@@ -337,9 +337,7 @@ def test_new_looks_with_only_the_voice_remade_are_refused_and_nothing_changes(
 # --- "Show her in five different rooms" -------------------------------------------------------
 
 FACE: dict[str, Any] = {"person_shown": "has face", "kind": "talking"}
-# The plan as the whole-plan rules let it be planned (jobs.plan_rules): scenes 2, 4 and 5 are
-# B-roll, scene 3 the one middle scene she talks in. `five_shown` turns them into the talking
-# scenes of a plan made before those rules.
+# The presenter appears in all six checked scenes, including the five whose rooms can change.
 ROOMS_PLAN: dict[str, Any] = {
     **PLAN,
     "plan": {
@@ -348,6 +346,7 @@ ROOMS_PLAN: dict[str, Any] = {
             {**PLAN["plan"]["scenes"][0]},
             broll(
                 {
+                    **FACE,
                     "line": (
                         "Hand-thrown, holds 350 ml, and dishwasher safe for "
                         "everyday drinks every single day."
@@ -366,12 +365,14 @@ ROOMS_PLAN: dict[str, Any] = {
             ),
             broll(
                 {
+                    **FACE,
                     "line": "It holds 350 ml of your favourite hot drink at home every single day.",
                     "shows": "She sets the mug down on a wooden table.",
                 }
             ),
             broll(
                 {
+                    **FACE,
                     "line": "It is dishwasher safe, so cleaning up after your drink takes seconds.",
                     "shows": "She places the mug on the top rack of a dishwasher.",
                 }
@@ -455,11 +456,6 @@ def five_shown(
         ("read_page", {"link": product_page_url, "target_seconds": 60}),
     )
     owner_says(fake_model, say, "Plan it", ("write_plan", plan_for_scenes(ROOMS_PLAN)))
-    # Every scene after the first shows her face, as a plan made before the whole-plan rules
-    # can: those rules allow no more than three talking scenes.
-    Scene.objects.filter(number__in=ROOMS, kind="broll").update(
-        **FACE, talking_style="talking while doing it", product_state="in use"
-    )
     fake_model.respond("fact_check", facts_ok(*SCENES))
     fake_model.respond(
         "produce",

@@ -55,7 +55,8 @@ def test_a_back_view_the_agent_never_picked_reaches_the_image_model_and_the_chec
     say: Callable[..., None],
 ) -> None:
     job = Job.objects.get()
-    back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
+    colour = cut_and_send.planned_colour(job.scenes.get(number=2))
+    back = page_photo(job, label("side", "back", colour, BACK_WORDS))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
@@ -137,7 +138,8 @@ def test_an_edit_and_the_end_picture_each_get_the_views_once(
     say: Callable[..., None],
 ) -> None:
     job = Job.objects.get()
-    back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
+    colour = cut_and_send.planned_colour(job.scenes.get(number=2))
+    back = page_photo(job, label("side", "back", colour, BACK_WORDS))
     back_file = job.library.get(number=back).file
     view_line = f"Extra view, page photo {back}: {BACK_WORDS[:-1]} (side: back)."
     fake_model.respond(
@@ -317,7 +319,8 @@ def test_a_view_with_no_side_and_a_pick_gone_from_the_library_are_told_in_notice
     session_id: str,
 ) -> None:
     job = Job.objects.get()
-    sideless = page_photo(job, label("side", "none", "sage-green", "The mug, its side unclear."))
+    colour = cut_and_send.planned_colour(job.scenes.get(number=2))
+    sideless = page_photo(job, label("side", "none", colour, "The mug, its side unclear."))
     grip = page_photo(job, IN_USE)
     picks = [{"item": 1, "take": "Copy the glaze."}, {"item": grip, "take": "Copy the grip."}]
     fake_model.respond(

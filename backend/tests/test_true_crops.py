@@ -26,7 +26,10 @@ from .library_photos import label
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_end_pictures import END_PICTURE
-from .test_scene_face_swap import FACE_PASSES
+from .test_scene_face_swap import (
+    FACE_PASSES,
+    scene_two_with_presenter,  # noqa: F401
+)
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -252,6 +255,7 @@ def test_an_other_colour_picks_crop_is_recoloured(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    Job.objects.get().photos.filter(position=1).update(shows_product_colour=True)
     number = held_photo(colour="black")
     fake_model.respond("pick_side_photos", picker_answer(number))
     draw(fake_model, steps, say, number)
@@ -267,7 +271,7 @@ def test_an_other_colour_picks_crop_is_recoloured(
 
 def test_a_strangers_face_is_swapped_on_the_crop(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    scene_two_with_presenter: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
