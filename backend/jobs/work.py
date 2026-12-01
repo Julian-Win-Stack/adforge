@@ -4294,58 +4294,19 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
 
 
 def what_the_judge_did(step: SceneStep, clip: ProducedItem) -> str:
-    """What the clip judge and the fixing agent did before `clip` was kept as a B-roll clip
-    step's clip, as a sentence to follow another, for the producer to tell the shop owner:
-    nothing when the judge passed its first clip or didn't judge it. A first clip the judge
-    couldn't check is kept as it is, and the shop owner is told (Julian, 2026-10-14: "treat
-    that as pass"); so is one it couldn't tell is right, for the shop owner to decide (#228)."""
-    first = _clip_tries(step)[0]
-    verdict = (first.ruling or {}).get("verdict")
+    """Report the kept clip's findings for a historical clip step."""
+    verdict = (clip.ruling or {}).get("verdict")
     if verdict == "not_checked":
         return " The clip judge couldn't check this clip, so it is kept unchecked."
     if verdict == "unsure":
-        # The shop owner was told in the chat what the references never show (#228).
         return (
             " The clip judge couldn't tell whether this clip is right, so it is kept for the "
             "shop owner to check."
         )
-    if verdict != "fail":
-        return ""
-    faults = " ".join(dict.fromkeys(clip_judge.still_failing(_ruling(first))))
-    failed = f' The clip judge failed the first clip it made ("{faults}")'
-    ended = agent_fix(step)
-    if ended is None:
-        return f"{failed}, and it couldn't be made again, so it is kept as it is."
-    if ended.passed is not None:
-        passed = ended.passed.remake
-        from jobs import owner_answers  # It imports the watcher, which imports this module.
-
-        answered = (
-            " once the shop owner answered its question," if owner_answers.answered(step) else ""
-        )
-        return (
-            f"{failed}, so the fixing agent filmed it again, and{answered} the judge passed try "
-            f"{passed}.{_assemble_again(step)}"
-        )
-    filmed = len(_clip_tries(step)) - 1
-    tried = {0: "before filming a try", 1: "after 1 try"}.get(filmed, f"after {filmed} tries")
-    if ended.paused_at is not None:
-        return (
-            f"{failed}, and {tried} the fixing agent's fix stopped for the shop owner's pause, "
-            f"so {_what_is_kept(step)} is in the ad meanwhile. {_carry_it_on(step)}"
-        )
-    gave_up = (
-        f"{failed}, and the fixing agent filmed as many tries as it may ({filmed}), none passing"
-        if ended.ended_by_cap
-        else f"{failed}, and the fixing agent gave up after {filmed} tries"
-    )
-    if _kept_a_try(step, ended):
-        return (
-            f"{gave_up}, so {_what_is_kept(step)} is in the ad. Scene {step.scene.number}'s card "
-            "shows the shop owner every try, so they can put one in the ad from it, for "
-            f"nothing.{_assemble_again(step)}"
-        )
-    return f"{gave_up}.{_assemble_again(step)}"
+    if verdict == "fail":
+        findings = " ".join(dict.fromkeys(clip_judge.still_failing(_ruling(clip))))
+        return f" The kept clip has these findings: {findings}{_assemble_again(step)}"
+    return _assemble_again(step)
 
 
 def _assemble_again(step: SceneStep) -> str:

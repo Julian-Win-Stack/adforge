@@ -117,6 +117,8 @@ STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
+CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
+CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
 SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")

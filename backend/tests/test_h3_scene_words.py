@@ -57,6 +57,7 @@ def test_quality_off_still_transcribes_and_no_word_check_runs(
         "scene_agent",
         turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     calling(
         fake_model,
@@ -65,7 +66,9 @@ def test_quality_off_still_transcribes_and_no_word_check_runs(
     )
     run(fake_model, steps)
     [filmed] = results_of("film")
-    assert filmed.splitlines()[-2] == "It passes."
+    assert ("It passes." in filmed.splitlines()) is checks_on
+    if not checks_on:
+        assert "You may keep this clip." in filmed
     assert handoffs("check_words") == []
     assert paid_for().count("transcribe_line") == 1
     assert ("check_clip_pass_through" in paid_for()) is checks_on

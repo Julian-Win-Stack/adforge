@@ -83,17 +83,21 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("use_real_photo", {})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.steps_run("All three scenes are filmed.")
 
     scenes = list(Job.objects.get().scenes.order_by("number"))
     assert [scene.status for scene in scenes] == [Scene.Status.FINISHED] * 3
     attempts = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
-    talking, product, real_photo = attempts[::2]
+    assert len(attempts) == 9
+    talking, product, real_photo = attempts[::3]
     assert {"draw_starting_picture", "film"} <= {tool.name for tool in talking.tools}
     assert {"draw_silent_picture", "film_silent"} <= {tool.name for tool in product.tools}
     assert {"use_real_photo", "film_silent"} <= {tool.name for tool in real_photo.tools}
@@ -155,6 +159,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
         "scene_agent",
         turn(calls=[("draw_starting_picture", draw)]),
         turn(calls=[("film", film)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.told(
         "Go ahead and film.",
@@ -172,7 +177,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     job = Job.objects.get()
     assert job.photos.get(position=1).has_face
     clip = job.produced.get(kind=ProducedItem.Kind.CLIP)
-    [first, _] = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
+    [first, _, _] = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
     intro = first.handoff.conversation[0]
     assert isinstance(intro, Said) and action in intro.text
     assert playbooks.read("people") in first.instructions

@@ -9,7 +9,7 @@ from .conftest import HeldSteps
 
 
 def script_scene_agents(fake_model: FakeModel, *, scenes: int = 1) -> None:
-    """Queue one draw and one film for each scene; external checks pass by default."""
+    """Queue a draw, film and choice for each scene; external checks pass by default."""
     from gateway.models import ModelCall
 
     from .test_scene_film import FILM
@@ -41,6 +41,7 @@ def script_scene_agents(fake_model: FakeModel, *, scenes: int = 1) -> None:
             "scene_agent",
             turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
             turn(calls=[("film", FILM)]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         )
 
 
