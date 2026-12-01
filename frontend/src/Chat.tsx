@@ -79,6 +79,7 @@ export function Chat({
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
+  const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
   const thread = useRef<HTMLDivElement>(null);
@@ -123,6 +124,7 @@ export function Chat({
         show(polled.messages, true);
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
+        setPendingPastedPages(polled.pendingPastedPages);
         setPollError(null);
       } catch {
         if (stopped) return;
@@ -435,8 +437,9 @@ export function Chat({
                         </>
                       )}
                       {message.role === "user" &&
-                        producerReadUpTo !== null &&
-                        message.seq > producerReadUpTo && (
+                        (message.pasted_page
+                          ? pendingPastedPages.includes(message.seq)
+                          : producerReadUpTo !== null && message.seq > producerReadUpTo) && (
                           <span className="message-waiting">waiting</span>
                         )}
                     </li>

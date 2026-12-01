@@ -335,6 +335,54 @@ def test_a_page_pasted_while_the_producer_answers_a_question_is_kept_without_ano
     assert the_paste(api, session_id)["pasted_page_result"] == "accepted"
 
 
+def test_a_pasted_page_stays_waiting_until_checked_even_after_a_later_message_is_read(
+    api: APIClient,
+    fake_model: FakeModel,
+    unreadable: str,
+    session_id: str,
+    paste: Callable[..., Any],
+    say: Callable[..., None],
+) -> None:
+    messages_url = f"/api/sessions/{session_id}/messages/"
+    pending: list[tuple[str | None, str | None, int, int]] = []
+
+    def send_the_page_and_a_later_message() -> None:
+        sent = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
+        assert sent.status_code == 201, sent.json()
+        say("Make it cheerful.")
+
+    def poll_before_the_paste_is_checked() -> None:
+        response = api.get(messages_url)
+        chat = response.json()
+        pasted = next(message for message in chat if message["pasted_page"])
+        later = next(message for message in chat if message["text"] == "Make it cheerful.")
+        pending.append(
+            (
+                response.headers.get("X-Pending-Pasted-Pages"),
+                response.headers.get("X-Producer-Read-Up-To"),
+                pasted["seq"],
+                later["seq"],
+            )
+        )
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(
+        "produce",
+        meanwhile(send_the_page_and_a_later_message, turn(calls=[("see_page", {})])),
+        meanwhile(poll_before_the_paste_is_checked, turn(says="Cheerful works.")),
+        turn(says="Got your page."),
+    )
+
+    say("Where do I paste my page?")
+
+    (pending_paste, read_mark, paste_seq, later_seq) = pending[0]
+    assert paste_seq < later_seq
+    assert pending_paste == str(paste_seq)
+    assert read_mark == str(later_seq)
+    assert the_paste(api, session_id)["pasted_page_result"] == "accepted"
+    assert api.get(messages_url, {"after": later_seq}).headers.get("X-Pending-Pasted-Pages") == ""
+
+
 def test_a_question_typed_while_a_one_photo_paste_is_checked_doesnt_answer_the_pause(
     api: APIClient,
     fake_model: FakeModel,

@@ -5,8 +5,11 @@ is stored straight away, and the producer reads it when its model call returns."
 import time
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 import pytest
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
@@ -102,6 +105,56 @@ def test_an_interrupt_stops_waiting_when_the_producer_starts_its_next_turn(
     ]
     poll(after=0)
     assert polls[-1] == ([1, 2, 3], "2")
+
+
+def test_a_poll_that_catches_the_reply_also_catches_the_read_mark(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=60)
+    say("An ad for my mug.")
+    a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
+    fake_model.respond("produce", turn(says="Send me its page."))
+    answered = False
+
+    def answer_as_the_poll_reads_messages(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        nonlocal answered
+        if not answered and sql.startswith("SELECT") and 'FROM "chat_message"' in sql:
+            answered = True
+            restart_dead_producers()
+        return execute(sql, *args)
+
+    with connection.execute_wrapper(answer_as_the_poll_reads_messages):
+        response = api.get(f"/api/sessions/{session_id}/messages/")
+
+    assert [message["text"] for message in response.json()] == [
+        "An ad for my mug.",
+        "Send me its page.",
+    ]
+    assert response.headers.get("X-Producer-Read-Up-To") == "1"
+
+
+def test_a_legacy_reply_marks_its_photo_message_read_and_leaves_a_repeat_waiting(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="What does it look like?"), turn(says="I see the mug."))
+    say("An ad for my mug.")
+    say("Try this.", ("front.png", MUG_FRONT))
+    a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=60)
+    say("Try this.", ("front.png", MUG_FRONT))
+    executor = MigrationExecutor(connection)
+    try:
+        executor.migrate([("chat", "0025_merge_0024_ad_style_choice_0024_plan_card")])
+    finally:
+        latest = MigrationExecutor(connection)
+        latest.migrate(latest.loader.graph.leaf_nodes())
+
+    response = api.get(f"/api/sessions/{session_id}/messages/")
+
+    assert [message["seq"] for message in response.json() if message["text"] == "Try this."] == [
+        3,
+        5,
+    ]
+    assert response.headers.get("X-Producer-Read-Up-To") == "3"
 
 
 def test_once_the_producer_has_replied_the_next_message_starts_it_again(
