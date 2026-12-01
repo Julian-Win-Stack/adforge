@@ -1,3 +1,4 @@
+import json
 import mimetypes
 import uuid
 from collections import defaultdict
@@ -16,7 +17,7 @@ from adforge import file_store
 from agents import card_picks, page_panel, pause, plan_card
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
-from jobs import card_versions, notices, owner_checks, work
+from jobs import card_versions, notices, owner_checks, step_lines, work
 from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
@@ -42,6 +43,7 @@ MAX_PASTED_PAGE_CHARACTERS = 200_000
 PAUSED_HEADER = "X-Session-Paused"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
+STEP_LINE_HEADER = "X-Step-Line"
 
 # What the user is told when another session is working: only one works at a time.
 ANOTHER_SESSION_IS_BUSY = "Another ad is being made right now. Please try again once it's finished."
@@ -503,14 +505,15 @@ def session_messages(request: Request, session_id: str) -> Response:
     # Read the mark afterwards so the reply can't come with a mark from before it.
     found.refresh_from_db(fields=["paused_at", "producer_read_up_to"])
     pending_pastes = page_panel.unlooked_at(found).order_by("seq").values_list("seq", flat=True)
-    return Response(
-        shown,
-        headers={
-            PAUSED_HEADER: "true" if found.paused_at is not None else "false",
-            READ_UP_TO_HEADER: str(found.producer_read_up_to),
-            PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
-        },
-    )
+    headers = {
+        PAUSED_HEADER: "true" if found.paused_at is not None else "false",
+        READ_UP_TO_HEADER: str(found.producer_read_up_to),
+        PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
+    }
+    if (line := step_lines.current(found)) is not None:
+        # JSON keeps any future non-ASCII text safe in the header while preserving the list.
+        headers[STEP_LINE_HEADER] = json.dumps(line)
+    return Response(shown, headers=headers)
 
 
 def _send(session: Session, sending: SendSerializer) -> Response:

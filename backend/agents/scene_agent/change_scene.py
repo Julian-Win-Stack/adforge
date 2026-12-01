@@ -104,11 +104,15 @@ class ChangeScene(Tool):
         )
         lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
         wanted["line"] = " ".join(self.line.split())
-        if not wanted["line"]:
-            raise Refused("the scene's line cannot be blank.")
-        lifecycle._validate_line(
-            wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
-        )
+        if scene.sound == "music":
+            if wanted["line"]:
+                raise Refused("Leave the line blank for a scene with only music.")
+        else:
+            if not wanted["line"]:
+                raise Refused("the scene's line cannot be blank.")
+            lifecycle._validate_line(
+                wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
+            )
         if self.packaging_photo is not None:
             missing = plan_edits.packaging_missing(scene, number=self.packaging_photo)
             if missing is not None:

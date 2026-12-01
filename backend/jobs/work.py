@@ -94,6 +94,7 @@ from .checks import (
     MOST_BROLL_SHORTENINGS,
     MOST_LENGTHENINGS,
     MOST_REWRITES,
+    PLAN_FORM_FACT_RULES,
     SHORTEN_INSTRUCTIONS,
     SHORTEN_LINE_INSTRUCTIONS,
     FactCheck,
@@ -1813,13 +1814,26 @@ def _ask_fact_check(
         video_transcripts=_video_transcripts(job),
         video_moments=library_sheets.moments_text(job),
     )
-    output = fact_check_for([line.scene for line in lines], showing=showing)
+    numbers = [line.scene for line in lines]
+    output = fact_check_for(numbers, showing=showing)
+    planned_scenes = list(
+        job.scenes.filter(number__in=numbers)
+        .exclude(on_screen="")
+        .order_by("number")
+        .values_list("number", flat=True)
+    )
+    instructions = FACT_CHECK_INSTRUCTIONS
+    if planned_scenes:
+        named = ", ".join(map(str, planned_scenes))
+        instructions += f"\nFor scenes {named} from the plan form, also apply these rules.\n"
+        instructions += PLAN_FORM_FACT_RULES
+    instructions = presenter_words(job.person_gender).render(instructions)
 
     def ask(images: list[Image]) -> FactCheck:
         return call_model(
             job=job,
             purpose="fact_check",
-            instructions=presenter_words(job.person_gender).render(FACT_CHECK_INSTRUCTIONS),
+            instructions=instructions,
             handoff=handoff,
             output=output,
             images=images,
@@ -2188,6 +2202,8 @@ def _a_line_to_fit(job: Job, words_per_second: float) -> tuple[Scene, Fit] | Non
 
 def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
     """Lengthen short lines, shorten long lines, then hand remaining problems to the producer."""
+    if scene.sound == "music":
+        return None
     seconds = line_seconds(scene.line, words_per_second)
     if seconds > LONGEST_BROLL_LINE_SECONDS:
         shortened = job.model_calls.filter(
@@ -2921,7 +2937,11 @@ def person_and_room(step: SceneStep, person_shown: str) -> tuple[ProducedItem | 
     job = step.scene.job
     before = _before_picture(step)
     with _one_job_at_a_time(PERSON_AND_ROOM_LOCK, job):
-        portrait = latest(job, ProducedItem.Kind.PORTRAIT)
+        portrait = (
+            latest(job, ProducedItem.Kind.PORTRAIT)
+            if step.scene.saved_person_in_shot is not False
+            else None
+        )
         if portrait is None:
             if person_shown == Scene.PersonShown.HAS_FACE:
                 # Nobody to draw in it: said in red, and the clip is sent no such picture.
@@ -2995,6 +3015,13 @@ def person_shown_for(kind: str, asked: str = "") -> Scene.PersonShown:
     return Scene.PersonShown.NO_FACE
 
 
+def person_shown_in(scene: Scene) -> Scene.PersonShown:
+    """Whether to send the saved person's reference, including for older plans."""
+    if scene.saved_person_in_shot is None:
+        return person_shown_for(scene.kind, scene.person_shown)
+    return Scene.PersonShown.HAS_FACE if scene.saved_person_in_shot else Scene.PersonShown.NO_FACE
+
+
 def face_kept(was_kind: str, was_shown: str, kind: str, asked: str) -> Scene.PersonShown:
     """Who a scene of kind `was_kind` showing `was_shown` shows once it is of kind `kind`,
     asked `asked`: a B-roll scene keeps her face only when it already showed it (the planner
@@ -3016,7 +3043,7 @@ def scene_place(scene: Scene, person_shown: str) -> tuple[Drawn, ProducedItem | 
     place_edit's), else of the ad's; the presenter in it drawn from the portrait as it
     stands. None when that picture isn't drawn yet: never the picture of another place or
     of the person as they were."""
-    person_shown = person_shown_for(scene.kind, scene.person_shown)
+    person_shown = person_shown_in(scene)
     drawn = drawn_for(person_shown)
     return drawn, place_of(scene, drawn)
 
@@ -4361,8 +4388,8 @@ def _make_clip(
 
 
 def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
-    """Send the scene agent's picture and optional page-video piece. H3's length comes
-    from the written line."""
+    """Send the scene agent's picture and optional page-video piece, at the saved length
+    or the length calculated from the written line."""
     if sent.mode not in {"start_frame", "reference"} or sent.starting_picture is None:
         raise ClipFailed("A B-roll clip needs its scene agent's starting picture and filming mode.")
     seconds = sent.seconds or h3_clip_seconds(len(step.line.split()))
@@ -4887,6 +4914,8 @@ def clip_voice_is_current(scene: Scene, clip: ProducedItem) -> bool:
     """
     from agents import voice_changes
 
+    if scene.sound == "music":
+        return True
     started = clip.step.started_at if clip.step is not None else clip.created_at
     if voice_changes.changed_after(scene.job, started):
         return False

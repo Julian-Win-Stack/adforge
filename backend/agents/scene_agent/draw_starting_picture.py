@@ -30,6 +30,7 @@ from jobs import (
     notices,
     scene_references,
     side_photos,
+    step_lines,
     work,
 )
 from jobs.library import LibraryEntry
@@ -185,23 +186,26 @@ def make_picture(
             else:
                 prompt = picture_prompt(form, jobs)
             keys = ([editing.file] if editing else []) + [p.file for p in photos]
-            logo = product_logo.describe(
-                call,
-                scene,
-                prompt,
-                product_photos,
-                first=2 if editing else 1,
-                picture_count=len(keys),
-            )
-            prompt = logo.add_to(prompt, keys)
-            logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
-            key = edit_picture(
-                job=scene.job,
-                purpose="draw_scene_picture",
-                prompt=prompt,
-                pictures=keys,
-                details={"logo": logo_record},
-            )
+            with step_lines.showing(
+                scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
+            ):
+                logo = product_logo.describe(
+                    call,
+                    scene,
+                    prompt,
+                    product_photos,
+                    first=2 if editing else 1,
+                    picture_count=len(keys),
+                )
+                prompt = logo.add_to(prompt, keys)
+                logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
+                key = edit_picture(
+                    job=scene.job,
+                    purpose="draw_scene_picture",
+                    prompt=prompt,
+                    pictures=keys,
+                    details={"logo": logo_record},
+                )
         if isinstance(key, BlockedBySafetyFilter):
             raise key
     except BlockedBySafetyFilter:
@@ -215,7 +219,7 @@ def make_picture(
         scene.job,
         key,
         evidence,
-        scene=scene.number,
+        scene_step=call.agent_fix.step,
         colour=colour,
         starting=scene,
         making="edited picture" if editing else "starting picture",
@@ -484,11 +488,11 @@ def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry)
     """Crop to the product first (its true crop, else the redrawn cut-out when the side
     picker failed), swap any remaining stranger, then match the planned colour."""
     item = side_photos.for_a_pick(scene.job, original, scene=scene.number)
-    item = face_swap.for_clip(scene.job, item, scene=scene.number)
+    item = face_swap.for_scene(scene, item)
     colour = cut_and_send.planned_colour(scene)
     ad = cut_and_send.ad_colour(scene.job)
     own = cut_and_send.in_their_own_colour(scene.job, originals)
-    if item.colour in (colour, "none") or original.number in own:
+    if not colour or item.colour in (colour, "none") or original.number in own:
         return item
     video = scene.piece.get("video") if scene.piece else None
     reference = cut_and_send.colour_reference(

@@ -52,6 +52,24 @@ def test_a_photo_is_cropped_to_the_tall_frame_with_its_own_pixels(
     assert PIL.ImageChops.difference(opened(fitted.file), expected).getbbox() is None
 
 
+def test_a_close_crop_keeps_the_original_photo_fitting_offset() -> None:
+    photo = striped(1400, 2400)
+    key = saved(photo)
+    fitted = real_photo.fit(None, key, focus_x=100)  # type: ignore[arg-type]
+    source = real_photo.detail_source(key, fitted.how, 100, 50)
+    assert source is not None
+    crop_box = (108, 768, 540, 1536)
+    frame_size = (FRAME_WIDTH, FRAME_HEIGHT)
+    frame = opened(fitted.file)
+    fitted_crop = frame.crop(crop_box).resize(frame_size, PIL.Image.Resampling.LANCZOS)
+
+    close = real_photo.sharpen_detail(fitted_crop, crop_box, source)
+
+    # Fitting starts 50 native pixels from the left, at 1.25 native pixels per frame pixel.
+    expected = photo.crop((185, 960, 725, 1920)).resize(frame_size, PIL.Image.Resampling.LANCZOS)
+    assert PIL.ImageChops.difference(close, expected).getbbox() is None
+
+
 def test_a_photo_too_small_for_the_frame_is_not_fitted() -> None:
     with pytest.raises(real_photo.PhotoNotFitted, match="300 pixels wide"):
         real_photo.fit(None, saved(striped(300, 600)))  # type: ignore[arg-type]
