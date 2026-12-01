@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0113_merge_shared_product_and_checked_plans"),
+        ("jobs", "0115_merge_shared_product_and_preserved_scenes"),
     ]
 
     operations = [
@@ -20,7 +20,12 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="product",
-            name="page_branding_pending",
+            name="page_branding_queued_at",
+            field=models.DateTimeField(blank=True, db_index=True, null=True),
+        ),
+        migrations.AddField(
+            model_name="product",
+            name="page_branding_retried",
             field=models.BooleanField(default=False),
         ),
         migrations.AddField(

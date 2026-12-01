@@ -1,77 +1,147 @@
 """Optional page work that runs after the Product's accepted page is committed."""
 
+import asyncio
 import io
-from base64 import b64encode
 from collections import Counter
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import batched
 
 from bs4 import BeautifulSoup
 from celery import shared_task
 from django.db import transaction
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 from PIL import Image
-from playwright.sync_api import Error as BrowserError
-from playwright.sync_api import sync_playwright
+from playwright.async_api import Error as BrowserError
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
 
-from . import notices, page, page_branding
+from . import branding_browser, notices, page, page_branding
 from .models import Job, Product
-from .page_source import SavedPageMissing
+from .page_source import SavedPageMissing, current_source
 
-_MAX_LOGO_BYTES = 2_000_000
 _LOGO_SIDE = 640
+_STALE_BRANDING = timedelta(minutes=10)
 
 
 def queue_page_branding(job: Job, page_key: str, charset: str | None) -> None:
     """Schedule the optional read only once the accepted page can be found by the worker."""
-    transaction.on_commit(partial(_dispatch_branding, str(job.pk), page_key, charset), robust=True)
+    queued_at = job.product.page_branding_queued_at
+    assert queued_at is not None
+    transaction.on_commit(
+        partial(_dispatch_branding, str(job.pk), page_key, charset, queued_at.isoformat()),
+        robust=True,
+    )
 
 
-def _dispatch_branding(job_id: str, page_key: str, charset: str | None) -> None:
+def _dispatch_branding(job_id: str, page_key: str, charset: str | None, queued: str) -> None:
+    if current_source() is not None:
+        # A frozen source belongs to this process. A broker worker would use the live shop.
+        keep_page_branding(job_id, page_key, charset, queued)
+        return
     try:
-        keep_page_branding.apply_async(args=(job_id, page_key, charset), retry=False)
+        keep_page_branding.apply_async(args=(job_id, page_key, charset, queued), retry=False)
     except (OperationalError, OSError) as error:
-        if (job := _job_for_page(job_id, page_key)) is not None:
-            _finish(job, page_key, None, [], [(notices.PAGE_BRANDING_FAILED, str(error))])
+        if (job := _job_for_page(job_id, page_key, datetime.fromisoformat(queued))) is not None:
+            notices.post_notice(
+                job,
+                notices.PAGE_BRANDING_FAILED,
+                f"Queueing page branding: {error}",
+                Message.Level.PROBLEM,
+            )
+
+
+@shared_task
+def recover_page_branding() -> None:
+    """Try once more if dispatch or the worker was lost, and settle a second stalled attempt."""
+    cutoff = timezone.now() - _STALE_BRANDING
+    stale = Product.objects.filter(page_branding_queued_at__lt=cutoff)
+    for product_id in stale.values_list("pk", flat=True):
+        with transaction.atomic():
+            product = stale.select_for_update(skip_locked=True).filter(pk=product_id).first()
+            if product is None or product.page_branding_queued_at is None:
+                continue
+            job = product.jobs.order_by("number").first()
+            if job is None:
+                product.page_branding_queued_at = None
+                product.save(update_fields=["page_branding_queued_at"])
+                continue
+            job.product = product
+            key, queued = product.page_html_key, product.page_branding_queued_at
+            if product.page_branding_retried:
+                _finish(
+                    job,
+                    key,
+                    queued,
+                    None,
+                    [],
+                    [
+                        (
+                            notices.PAGE_BRANDING_FAILED,
+                            "The second page-branding attempt did not finish.",
+                        )
+                    ],
+                )
+                continue
+            product.page_branding_queued_at = timezone.now()
+            product.page_branding_retried = True
+            product.save(update_fields=["page_branding_queued_at", "page_branding_retried"])
+            notices.post_notice(
+                job,
+                notices.PAGE_BRANDING_RECOVERED,
+                "Page branding was still pending, so it was queued once more.",
+                Message.Level.INFO,
+            )
+            queue_page_branding(job, key, None)
 
 
 @shared_task(reject_on_worker_lost=True)
-def keep_page_branding(job_id: str, page_key: str, charset: str | None) -> None:
+def keep_page_branding(job_id: str, page_key: str, charset: str | None, queued: str) -> None:
     """Keep optional branding for the exact page queued, even when the task is redelivered."""
-    job = _job_for_page(job_id, page_key)
+    queued_at = datetime.fromisoformat(queued)
+    job = _job_for_page(job_id, page_key, queued_at)
     if job is None:
         return
     new_notices: list[tuple[notices.Kind, str]] = []
     try:
         soup = BeautifulSoup(file_store.read(page_key), "html.parser", from_encoding=charset)
     except (OSError, ValueError, RecursionError) as error:
-        _finish(job, page_key, None, [], [(notices.PAGE_BRANDING_FAILED, str(error))])
+        _finish(job, page_key, queued_at, None, [], [(notices.PAGE_BRANDING_FAILED, str(error))])
         return
+    urls = page_branding.logo_urls(soup, job.product.page_final_url)
     try:
-        colours = page_branding.colours(soup)
-    except (ValueError, OverflowError, RecursionError) as error:
+        colours = page_branding.hex_colours(asyncio.run(branding_browser.applied_paint(soup)))
+    except (
+        BrowserError,
+        OSError,
+        OverflowError,
+        RecursionError,
+        TimeoutError,
+        ValueError,
+    ) as error:
         new_notices.append((notices.PAGE_BRANDING_FAILED, f"Reading brand colours: {error}"))
         colours = []
     logo: bytes | None = None
-    urls = page_branding.logo_urls(soup, job.product.page_final_url)
     if not urls:
         new_notices.append((notices.SHOP_LOGO_MISSING, "The accepted page shows no shop logo."))
     skipped = []
-    for url in urls[:3]:
+    for url in urls[: page_branding.MOST_LOGO_URLS]:
         try:
-            downloaded = page.download(url, max_bytes=_MAX_LOGO_BYTES, what="shop logo")
+            downloaded = page.download(
+                url, max_bytes=page_branding.MAX_LOGO_BYTES, what="shop logo"
+            )
             content = downloaded.content
             if downloaded.content_type == "image/svg+xml":
-                content = _svg_picture(content)
+                content = asyncio.run(branding_browser.svg_picture(content))
             logo, from_pixels = _logo_picture(content)
         except (
             OSError,
             ValueError,
             BrowserError,
+            TimeoutError,
             Image.DecompressionBombError,
             page.PageUnreadable,
             OutsideServiceDown,
@@ -83,13 +153,15 @@ def keep_page_branding(job_id: str, page_key: str, charset: str | None) -> None:
         break
     if skipped:
         new_notices.append((notices.PAGE_BRANDING_FAILED, "Shop logo: " + "; ".join(skipped)))
-    _finish(job, page_key, logo, colours, new_notices)
+    _finish(job, page_key, queued_at, logo, colours, new_notices)
 
 
-def _job_for_page(job_id: str, page_key: str) -> Job | None:
+def _job_for_page(job_id: str, page_key: str, queued_at: datetime) -> Job | None:
     return (
         Job.objects.select_related("product", "session")
-        .filter(pk=job_id, product__page_html_key=page_key, product__page_branding_pending=True)
+        .filter(
+            pk=job_id, product__page_html_key=page_key, product__page_branding_queued_at=queued_at
+        )
         .first()
     )
 
@@ -97,6 +169,7 @@ def _job_for_page(job_id: str, page_key: str) -> Job | None:
 def _finish(
     job: Job,
     page_key: str,
+    queued_at: datetime,
     logo: bytes | None,
     colours: list[str],
     warnings: list[tuple[notices.Kind, str]],
@@ -104,7 +177,7 @@ def _finish(
     with transaction.atomic():
         product = (
             Product.objects.select_for_update()
-            .filter(pk=job.product_id, page_html_key=page_key, page_branding_pending=True)
+            .filter(pk=job.product_id, page_html_key=page_key, page_branding_queued_at=queued_at)
             .first()
         )
         if product is None:
@@ -115,29 +188,11 @@ def _finish(
             except OSError as error:
                 warnings.append((notices.PAGE_BRANDING_FAILED, f"Saving the shop logo: {error}"))
         product.brand_colours = colours
-        product.page_branding_pending = False
-        product.save(update_fields=["shop_logo", "brand_colours", "page_branding_pending"])
+        product.page_branding_queued_at = None
+        product.save(update_fields=["shop_logo", "brand_colours", "page_branding_queued_at"])
         for kind, problem in warnings:
             level = Message.Level.PROBLEM if kind.failure else Message.Level.INFO
             notices.post_notice(job, kind, problem, level)
-
-
-def _svg_picture(content: bytes) -> bytes:
-    """Read SVG as an offline image with no script or resource access; keep only its pixels."""
-    source = b64encode(content).decode("ascii")
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            tab = browser.new_page(java_script_enabled=False, offline=True)
-            tab.route("**/*", lambda route: route.abort())
-            tab.set_content(
-                "<style>body{margin:0} img{display:block;max-width:640px;max-height:640px}</style>"
-                f'<img src="data:image/svg+xml;base64,{source}">',
-                timeout=5000,
-            )
-            return tab.locator("img").screenshot(omit_background=True, timeout=5000)
-        finally:
-            browser.close()
 
 
 def _logo_picture(content: bytes) -> tuple[bytes, list[str]]:

@@ -18,7 +18,7 @@ from django.conf import settings
 
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
-from . import page_branding
+from . import page_branding, photos
 from .page_source import current_source
 
 MAX_PAGE_BYTES = 5_000_000
@@ -231,8 +231,11 @@ def parse(page: Download) -> ProductPage:
     groups = [item for item in declared_products if "ProductGroup" in schema_types(item)]
     described = products or groups
     logo_urls = page_branding.logo_urls(soup, page.final_url)
+    logo_keys = {photos.same_key(url) for url in logo_urls}
     photo_urls = [
-        url for url in _photo_urls(soup, described, page.final_url) if url not in logo_urls
+        url
+        for url in _photo_urls(soup, described, page.final_url)
+        if photos.same_key(url) not in logo_keys
     ]
     canonical = _canonical(soup, page.final_url)
     name = _first_text(product.get("name") for product in described) or _title(soup)

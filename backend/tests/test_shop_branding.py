@@ -1,10 +1,13 @@
 """The shared shop branding comes through the product-page read with providers faked."""
 
 import io
+import json
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 from PIL import Image
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
@@ -15,7 +18,7 @@ from agents.page_for_producer import page_view
 from gateway.fake import FakeModel
 from jobs.library import library_of
 from jobs.models import Job, Product
-from jobs.tasks import keep_page_branding
+from jobs.tasks import keep_page_branding, recover_page_branding
 
 from .conftest import (
     PRODUCT_PAGE,
@@ -26,6 +29,7 @@ from .conftest import (
     given_to_the_producer,
     picture,
     producer_turns,
+    shampoo_picked,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -40,8 +44,16 @@ def test_the_product_page_keeps_the_shops_logo_and_colours_apart_from_its_photos
 ) -> None:
     page = firecrawl.page_read["data"]
     page["rawHtml"] = page["rawHtml"].replace(
-        "</body>", '<header><img src="/shop-logo.png" alt="Shop logo"></header></body>'
+        "</body>",
+        '<header><picture><source srcset="/cdn/shop/files/shop-mark_120x.png?v=42 120w, '
+        '/cdn/shop/files/shop-mark_600x.png?v=42 600w"><img data-src="/shop-logo.png" '
+        'alt="Shop logo"></picture></header></body>',
     )
+    current_src = f"{firecrawl.shop}/cdn/shop/files/shop-mark_600x.png?v=42&width=600"
+    returned = firecrawl.marked["data"]["actions"]["javascriptReturns"][3]
+    marks = json.loads(returned["value"])
+    marks["imgs"].append({"n": 102, "src": current_src, "alt": "Shop logo", "w": 301, "h": 111})
+    returned["value"] = json.dumps(marks)
     logo = Image.new("RGB", (80, 40), "#21529e")
     logo.paste("#f4a261", (60, 0, 80, 40))
     png = io.BytesIO()
@@ -49,7 +61,11 @@ def test_the_product_page_keeps_the_shops_logo_and_colours_apart_from_its_photos
     httpserver.expect_request("/shop-logo.png").respond_with_data(
         png.getvalue(), content_type="image/png"
     )
+    httpserver.expect_request("/cdn/shop/files/shop-mark.png").respond_with_data(
+        picture(320, 400, (33, 82, 158)), content_type="image/png"
+    )
     fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 102]}))
 
     producer.told(
         f"Make an ad for {shampoo_page_url}",
@@ -62,6 +78,8 @@ def test_the_product_page_keeps_the_shops_logo_and_colours_apart_from_its_photos
     assert file_store.whole_picture(file_store.read(product.shop_logo))
     assert product.brand_colours == ["#21529e", "#f4a261"]
     assert product.shop_logo not in [item.file for item in library_of(job)]
+    assert job.photos.count() == 1
+    assert all("shop-mark" not in photo.source_url for photo in job.photos.all())
     (read,) = [
         answer
         for answer in given_to_the_producer(producer_turns())
@@ -107,9 +125,11 @@ def test_logo_download_failure_leaves_the_page_and_its_declared_colours_usable(
 ) -> None:
     url = _shop_page(
         httpserver,
-        head='<meta name="theme-color" content="#145b62">',
-        header='<header><img class="logo" src="/missing-logo.png"></header>'
-        '<button style="background-color: rgb(245, 128, 35)">Add to cart</button>',
+        head='<meta name="theme-color" content="#abc123">'
+        "<style>.shop header {background: #145b62} .other header {background: #abc123} "
+        ".shop button.cta {background: #123456; background-color: rgb(245, 128, 35)}</style>",
+        header='<div class="shop"><header><img class="logo" src="/missing-logo.png"></header>'
+        '<button class="cta">Add to cart</button></div>',
     )
     httpserver.expect_request("/missing-logo.png").respond_with_data("Gone", status=404)
     _read_page(producer, fake_model, url)
@@ -135,7 +155,8 @@ def test_the_declared_shop_svg_is_kept_as_a_picture(
     httpserver.expect_request("/brand.svg").respond_with_data(
         '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
         '<rect width="65" height="40" fill="#286928"/>'
-        '<rect x="65" width="15" height="40" fill="#af3144"/></svg>',
+        '<rect x="65" width="15" height="40" fill="#af3144"/>'
+        f'<image href="{httpserver.url_for("/outside-image.png")}" width="20" height="20"/></svg>',
         content_type="image/svg+xml",
     )
     _read_page(producer, fake_model, url)
@@ -145,6 +166,7 @@ def test_the_declared_shop_svg_is_kept_as_a_picture(
         assert logo.format == "PNG"
         assert logo.size == (80, 40)
     assert product.brand_colours == ["#286928", "#af3144"]
+    assert all(request.path != "/outside-image.png" for request, _ in httpserver.log)
 
 
 def test_page_read_returns_before_branding_and_old_work_cant_overwrite_the_current_page(
@@ -154,9 +176,9 @@ def test_page_read_returns_before_branding_and_old_work_cant_overwrite_the_curre
     product_page_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    dispatched: list[tuple[str, str, str | None]] = []
+    dispatched: list[tuple[str, str, str | None, str]] = []
 
-    def hold(*, args: tuple[str, str, str | None], **_: Any) -> None:
+    def hold(*, args: tuple[str, str, str | None, str], **_: Any) -> None:
         dispatched.append(args)
 
     monkeypatch.setattr(keep_page_branding, "apply_async", hold)
@@ -165,7 +187,7 @@ def test_page_read_returns_before_branding_and_old_work_cant_overwrite_the_curre
 
     job = Job.objects.get()
     assert job.status == Job.Status.PAGE_READ
-    assert job.product.page_branding_pending
+    assert job.product.page_branding_queued_at is not None
     (work,) = dispatched
     assert work[:2] == (str(job.pk), job.page_html_key)
     assert all(request.path != "/late-logo.png" for request, _ in httpserver.log)
@@ -187,8 +209,46 @@ def test_page_read_returns_before_branding_and_old_work_cant_overwrite_the_curre
     job.product.refresh_from_db()
     assert job.product.shop_logo == "replacement.png"
     assert job.product.brand_colours == ["#0162d4"]
-    assert job.product.page_branding_pending
+    assert job.product.page_branding_queued_at is not None
     assert [request.path for request, _ in httpserver.log].count("/late-logo.png") == 1
+
+
+def test_lost_branding_dispatch_is_recovered_once_and_uses_the_accepted_page(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatched: list[tuple[str, str, str | None, str]] = []
+
+    def hold(*, args: tuple[str, str, str | None, str], **_: Any) -> None:
+        dispatched.append(args)
+
+    monkeypatch.setattr(keep_page_branding, "apply_async", hold)
+    url = _shop_page(
+        httpserver, header='<header><img src="/shop-logo.png" alt="Shop logo"></header>'
+    )
+    httpserver.expect_request("/shop-logo.png").respond_with_data(
+        picture(80, 40, (16, 32, 48)), content_type="image/png"
+    )
+    _read_page(producer, fake_model, url)
+    job = Job.objects.get()
+    Product.objects.filter(pk=job.product_id).update(
+        page_branding_queued_at=timezone.now() - timedelta(minutes=11)
+    )
+    recover_page_branding()
+    recover_page_branding()
+    original, retried = dispatched
+    assert original[:2] == retried[:2] == (str(job.pk), job.page_html_key)
+    assert original[-1] != retried[-1]
+    keep_page_branding(*original)
+    assert all(request.path != "/shop-logo.png" for request, _ in httpserver.log)
+    keep_page_branding(*retried)
+    job.product.refresh_from_db()
+    assert job.product.page_branding_queued_at is None
+    assert file_store.exists(job.product.shop_logo)
+    assert [row["kind"] for row in job.product.warnings].count("page_branding_recovered") == 1
 
 
 def _read_page(producer: ScriptedProducer, fake_model: FakeModel, url: str) -> None:

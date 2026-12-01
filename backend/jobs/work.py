@@ -925,7 +925,8 @@ def keep_page(
     product.page_canonical_url = product_page.canonical[:2000]
     product.shop_logo = ""
     product.brand_colours = []
-    product.page_branding_pending = True
+    product.page_branding_queued_at = timezone.now()
+    product.page_branding_retried = False
     with transaction.atomic():
         product.save(
             update_fields=[
@@ -938,7 +939,8 @@ def keep_page(
                 "page_canonical_url",
                 "shop_logo",
                 "brand_colours",
-                "page_branding_pending",
+                "page_branding_queued_at",
+                "page_branding_retried",
             ]
         )
         job.status = Job.Status.PAGE_READ

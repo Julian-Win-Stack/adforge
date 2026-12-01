@@ -22,12 +22,12 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
     product = Product.objects.only(
-        "selling_facts", "shop_logo", "brand_colours", "page_branding_pending", "page_reviews"
+        "selling_facts", "shop_logo", "brand_colours", "page_branding_queued_at", "page_reviews"
     ).get(pk=job.product_id)
     facts = product.selling_facts
     missing = (
         "Still reading the page's branding."
-        if product.page_branding_pending
+        if product.page_branding_queued_at is not None
         else selling_facts.NOT_ON_PAGE
     )
     parts = [

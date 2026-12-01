@@ -68,7 +68,8 @@ class Product(models.Model):
         blank=True,
         help_text="Up to three hex colours from the shop's page or logo.",
     )
-    page_branding_pending = models.BooleanField(default=False)
+    page_branding_queued_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    page_branding_retried = models.BooleanField(default=False)
     photo_worry = models.TextField(
         blank=True,
         help_text="Why the page's photos are doubtful, handed to the planner to ask with its "

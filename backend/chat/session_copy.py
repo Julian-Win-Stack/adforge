@@ -293,7 +293,7 @@ def _copy_of(row: models.Model, new: dict[Model, dict[Any, Any]]) -> models.Mode
         setattr(made, field.attname, value)
     if isinstance(made, Product):
         # Pending page work belongs to the original session; the copy keeps its snapshot.
-        made.page_branding_pending = False
+        made.page_branding_queued_at = None
     return made
 
 
