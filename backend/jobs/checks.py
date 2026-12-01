@@ -22,7 +22,6 @@ from .pace import (
 )
 from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
 from .planning import (
-    MOST_OVERLAY_CHARACTERS,
     NOT_A_CLAIM,
     SPOKEN_LINE_RULE,
     ChatMessage,
