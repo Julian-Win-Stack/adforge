@@ -1620,29 +1620,26 @@ def _older_voice_words(job: Job) -> str:
     return f"A {job.person_gender}'s voice. {job.person_voice}"
 
 
-def create_person(job: Job) -> ProducedItem:
-    """Make the presenter's portrait; H3 uses the plan's voice words, with no sample.
+def create_person(job: Job, *, photo: str | None = None) -> ProducedItem:
+    """Keep the owner's photo or draw the first portrait; H3 uses the plan's voice words.
 
     Only what the job doesn't have yet is made, so run again it pays for nothing new, and
     what was paid for before a worker stopped is kept rather than paid for again."""
     portrait = latest(job, ProducedItem.Kind.PORTRAIT)
-    if portrait is None:
+    if portrait is not None:
+        return portrait
+    if photo is None:
         paid_for = _paid_for_before(job, "draw_person")
         if paid_for:
-            file = paid_for["file"]
+            photo = paid_for["file"]
         else:
             with step_lines.showing(job, step_lines.MAKING_PERSON):
-                file = draw_picture(
+                photo = draw_picture(
                     job=job,
                     purpose="draw_person",
                     prompt=PORTRAIT_PROMPT.format(who=_who_the_person_is(job)),
                 )
-        portrait = ProducedItem.objects.create(
-            job=job,
-            kind=ProducedItem.Kind.PORTRAIT,
-            file=file,
-        )
-    return portrait
+    return ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.PORTRAIT, file=photo)
 
 
 # How the producer's own instruction is put on top of a standard prompt for the person
@@ -1660,26 +1657,21 @@ def _on_top(standard: str, instruction: str) -> str:
 def remake_person(
     job: Job, *, look: bool, instruction: str, call: ToolCall, photo: str | None = None
 ) -> ProducedItem | None:
-    """Draw a new portrait from the updated plan, producer instruction and optional owner photo.
+    """Keep the supplied photo as the portrait, or draw it from the plan and instruction.
     H3's voice words are saved by the producer after cost consent; no voice file is made.
-    Return the portrait, or None when only voice words changed; no voice file is made.
+    Return the portrait, or None when only voice words changed.
 
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
-    portrait = None
-    if look:
-        paid_for = _paid_for_before(job, "draw_person", charged_to=call)
-        if paid_for:
-            file = paid_for["file"]
-        else:
-            prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
-            with step_lines.showing(job, step_lines.MAKING_PERSON):
-                file = (
-                    edit_picture(job=job, purpose="draw_person", prompt=prompt, pictures=[photo])
-                    if photo is not None
-                    else draw_picture(job=job, purpose="draw_person", prompt=prompt)
-                )
-        portrait = _job_version(job, ProducedItem.Kind.PORTRAIT, file=file)
-    return portrait
+    if not look:
+        return None
+    paid_for = _paid_for_before(job, "draw_person", charged_to=call)
+    if paid_for:
+        photo = paid_for["file"]
+    elif photo is None:
+        prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
+        with step_lines.showing(job, step_lines.MAKING_PERSON):
+            photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
+    return _job_version(job, ProducedItem.Kind.PORTRAIT, file=photo)
 
 
 def _job_version(job: Job, kind: ProducedItem.Kind, **made: Any) -> ProducedItem:
@@ -3366,7 +3358,11 @@ def _kept_place(
     """The scene's next version of `kind`, the picture `file`; the same one when it was kept
     before the worker stopped, so the newest stays the scene's."""
     newest = scene.produced.filter(kind=kind).order_by("version").last()
-    if newest is not None and newest.file == file:
+    if (
+        newest is not None
+        and newest.file == file
+        and newest.person_id == (person.pk if person is not None else None)
+    ):
         return newest
     return ProducedItem.objects.create(
         job=scene.job,
@@ -4929,15 +4925,16 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
         from .scene_pictures import _place_inputs
 
         files = _place_inputs(clip.picture)
+        if current is not None and current.file in files:
+            return True
+        places = scene.job.produced.filter(file__in=files, person__isnull=False)
+        if current is not None and places.filter(person=current).exists():
+            return True
         portrait_id = (
             scene.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT, file__in=files)
             .values_list("pk", flat=True)
             .first()
-        ) or (
-            scene.job.produced.filter(file__in=files, person__isnull=False)
-            .values_list("person_id", flat=True)
-            .first()
-        )
+        ) or (places.values_list("person_id", flat=True).first())
     if portrait_id is None:
         original = scene.produced.filter(kind=ProducedItem.Kind.CLIP, file=clip.file).earliest(
             "created_at", "pk"

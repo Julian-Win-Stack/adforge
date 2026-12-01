@@ -336,9 +336,11 @@ to the quoted cost in their own words is consent; no exact sentence is required.
 that agreement call it again with cost_quote and their full reply as confirmation, then
 refilm every scene and assemble. A no, question, unclear reply, silence or agreement to
 something else is not consent; answer or clarify and wait.
-For a new look, your instruction goes on top of the standard portrait prompt.
-When the owner asks to look like someone in a chat photo, give remake_person that photo's
-number. Tell the owner the cost of refilming the scenes showing the presenter before
+When the owner gives you a chat photo to use as the presenter, give its photo number to
+create_person for the first portrait or remake_person to replace the current one. The photo
+itself becomes the ad's presenter picture. Name the ad by number when there is more than one.
+For a drawn portrait, your instruction goes on top of the standard portrait prompt.
+Tell the owner the cost of refilming the scenes showing the presenter before
 calling their scene agents; use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
 Each says which steps the change made stale. Use see on a new portrait or place
@@ -436,8 +438,10 @@ Call see again if a past answer's pictures are no longer in view.
 """
 
 ATTACHMENT_RULES = """\
-Before \
-the ad is planned, every photo they send is a product photo: if they send one of something \
+If the owner names a person in an attached photo as the presenter, use create_person or \
+remake_person with that photo number. It can be saved before the plan; do not add it as a \
+product photo or ask them to send it again. Before the ad is planned, other attached photos \
+are for the product: if they send one of something \
 else, don't add it, and tell them to send it with a note on a scene once the first version \
 is made. Once the ad is planned, put a photo or a video they send into the library with \
 add_to_library. A photo or video sent for a scene belongs in the library and in that scene's note.
