@@ -55,8 +55,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     )
     if not scenes:
         return "\n\n".join(section for section in (today, *planning, pictures) if section)
-    style = job.get_ad_style_display().lower()
-    lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes."]
+    name = "The plan"
+    if not any(scene.on_screen for scene in scenes):
+        name += f" ({job.get_ad_style_display().lower()})"
+    lines = [AD_AS_IT_STANDS, today, f"{name}: {len(scenes)} scenes."]
     lines += [_planned(scene) for scene in scenes]
     versions = [(scene, work.versions(scene)) for scene in scenes]
     for scene, found in versions:

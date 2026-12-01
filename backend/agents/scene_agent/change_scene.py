@@ -113,7 +113,9 @@ class ChangeScene(Tool):
                 kind_why=why if kind == Scene.Kind.BROLL else "",
                 person_shown=work.person_shown_for(kind, self.person_shown),
             )
-            lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
+        lifecycle._refuse_a_missing_own_place(
+            scene, work.person_shown_in(scene) if checked_plan else wanted["person_shown"]
+        )
         wanted["line"] = " ".join(self.line.split())
         if scene.sound == "music":
             if wanted["line"]:

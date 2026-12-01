@@ -190,7 +190,7 @@ class RunPlanningChecks(Tool):
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        if product_shots.is_product_shots(job):
+        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
             return _overlays_checked(job)
         try:
             problem = run_checks(job)
