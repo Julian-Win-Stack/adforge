@@ -95,7 +95,10 @@ def test_what_the_shop_says_in_its_videos_is_part_of_the_page(
 ) -> None:
     job = Job.objects.get()
     watched = ProductVideo.objects.create(
-        product=job.product, position=1, kind="file", transcript="Every mug is thrown by hand in Leeds."
+        product=job.product,
+        position=1,
+        kind="file",
+        transcript="Every mug is thrown by hand in Leeds.",
     )
     keep_watch(
         watched,
