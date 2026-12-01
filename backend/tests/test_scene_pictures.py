@@ -6,10 +6,10 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
-from jobs.models import ProducedItem, Scene
+from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import HeldSteps, handoffs, paid_for
-from .test_producer_broll import calling, checked, run  # noqa: F401
+from .conftest import HeldSteps, handoffs, paid_for, plan_for_scenes
+from .test_producer_broll import BROLL_PLAN, calling, check_broll_plan, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -52,9 +52,19 @@ def picture_checked(fake_model: FakeModel) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
 
+@pytest.fixture
+def sage_green_plan(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
+    """Save a checked ad for a shade that differs from its green page photos."""
+    plan = plan_for_scenes(BROLL_PLAN, product_colour="sage green")
+    calling(fake_model, say, ("write_plan", plan))
+    # The front photo is the stored colour reference used to match the other photo.
+    Job.objects.update(colour_photo_positions=[1])
+    check_broll_plan(fake_model, say)
+
+
 def test_drawn_picture_and_check_share_the_selected_inputs(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    sage_green_plan: None,
     picture_checked: None,
     steps: HeldSteps,
     say: Callable[..., None],
@@ -212,7 +222,7 @@ def test_failed_picture_can_be_edited_then_checked_with_same_picks(
 @pytest.mark.parametrize("edits", [1, 2])
 def test_edited_picture_keeps_earlier_photos_for_its_check_and_clip_judge(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    sage_green_plan: None,
     picture_checked: None,
     steps: HeldSteps,
     say: Callable[..., None],
@@ -335,7 +345,7 @@ def test_edited_picture_keeps_earlier_photos_for_its_check_and_clip_judge(
 @pytest.mark.parametrize("broken_source", ["missing", "other scene", "loop"])
 def test_incomplete_edit_chain_keeps_found_photos_and_records_a_developer_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    sage_green_plan: None,
     picture_checked: None,
     steps: HeldSteps,
     say: Callable[..., None],
@@ -537,7 +547,7 @@ def test_picked_photo_is_cut_out_and_recoloured_before_draw_and_check(
     from .conftest import LABELLED
 
     fake_model.respond("label_photo", LABELLED, {**LABELLED, "alone": "no", "colour": "black"})
-    request.getfixturevalue("scene_agent_ready")
+    request.getfixturevalue("sage_green_plan")
     fake_model.respond(
         "scene_agent",
         turn(

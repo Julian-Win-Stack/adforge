@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 from adforge.file_store import read, save
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import assembly
+from jobs import assembly, notices
 from jobs.card_parts import CardParts, Part, PartKind, Size
 from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.planning import END_CARD_SECONDS
@@ -710,7 +710,12 @@ def test_an_end_card_with_no_usable_photo_is_drawn_without_one_and_says_so(
     assert ad.end_card is not None and ad.end_card["file"] == ""
     assert video(read(ad.file))[2] == pytest.approx(15 + END_CARD_SECONDS, abs=0.1)
     # The side picker's boxes fill both photos, so no crop could leave the face out: said why.
-    (said,) = [text for _, text in recorded(api, session_id) if "end card" in text]
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    (said,) = [
+        warning["text"]
+        for warning in warnings
+        if warning["kind"] == notices.END_CARD_WITHOUT_PHOTO.name
+    ]
     assert "product photo 1: the product fills it" in said
     assert "product photo 2: the product fills it" in said
 

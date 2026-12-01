@@ -382,13 +382,11 @@ def test_a_note_on_a_silent_scene_opens_another_run_of_its_agent(
     assert paid_for().count("make_broll_clip") == 4
 
 
-def test_a_link_with_no_style_asked_still_plans_a_person_talking_ad(
-    fake_model: FakeModel, planned: None
-) -> None:
+def test_a_link_can_plan_talking_and_broll_without_an_ad_style(planned: None) -> None:
     job = Job.objects.get()
-    assert job.ad_style == "person_talking"
-    assert {scene.kind for scene in job.scenes.all()} <= {Scene.Kind.TALKING, Scene.Kind.BROLL}
-    assert ToolCall.objects.filter(tool="plan_ad").exists()
+    assert {scene.kind for scene in job.scenes.all()} == {Scene.Kind.TALKING, Scene.Kind.BROLL}
+    assert ToolCall.objects.filter(tool="write_plan", answer="made").exists()
+    assert not ToolCall.objects.filter(tool__in=["choose_ad_style", "plan_ad"]).exists()
 
 
 def test_an_overlay_is_changed_on_a_filmed_ad_without_filming_again(
