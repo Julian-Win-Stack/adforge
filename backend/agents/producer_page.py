@@ -152,6 +152,9 @@ class ReadPage(Tool):
                 product.page_text = ""
                 product.page_reviews = []
                 product.selling_facts = {}
+                product.shop_logo = ""
+                product.brand_colours = []
+                product.page_branding_pending = False
                 product.page_text_full = ""
                 product.page_html_key = ""
                 product.save(
@@ -160,6 +163,9 @@ class ReadPage(Tool):
                         "page_text",
                         "page_reviews",
                         "selling_facts",
+                        "shop_logo",
+                        "brand_colours",
+                        "page_branding_pending",
                         "page_text_full",
                         "page_html_key",
                     ]
@@ -219,10 +225,22 @@ class ReadPage(Tool):
             if picked.urls is None:
                 skipped = save_photos(job, product_page.photo_urls)
             else:
+                logos = set(product_page.shop_logo_urls)
+                urls = [
+                    url
+                    for url in picked.urls
+                    if url not in logos and picked.as_given.get(url) not in logos
+                ]
+                if picked.urls and not urls:
+                    urls = product_page.photo_urls
+                    declared = True
                 skipped = save_photos(
                     job,
-                    picked.urls,
-                    copies=picked.copies,
+                    urls,
+                    copies={
+                        url: tuple(link for link in links if link not in logos)
+                        for url, links in picked.copies.items()
+                    },
                     labels=picked.labels,
                     faces=picked.faces,
                     unnoted=picked.unnoted,

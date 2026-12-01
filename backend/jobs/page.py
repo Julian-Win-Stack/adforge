@@ -18,6 +18,7 @@ from django.conf import settings
 
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
+from . import page_branding
 from .page_source import current_source
 
 MAX_PAGE_BYTES = 5_000_000
@@ -77,6 +78,7 @@ class ProductPage:
     canonical: str = ""
     # Kept separately so ProductGroup and variant prices do not change how a price is picked.
     product_groups: list[dict[str, Any]] = field(default_factory=list)
+    shop_logo_urls: tuple[str, ...] = ()
 
 
 def download(url: str, *, max_bytes: int, what: str) -> Download:
@@ -228,7 +230,10 @@ def parse(page: Download) -> ProductPage:
     products = [item for item in declared_products if "Product" in schema_types(item)]
     groups = [item for item in declared_products if "ProductGroup" in schema_types(item)]
     described = products or groups
-    photo_urls = _photo_urls(soup, described, page.final_url)
+    logo_urls = page_branding.logo_urls(soup, page.final_url)
+    photo_urls = [
+        url for url in _photo_urls(soup, described, page.final_url) if url not in logo_urls
+    ]
     canonical = _canonical(soup, page.final_url)
     name = _first_text(product.get("name") for product in described) or _title(soup)
     declared_description = _first_text(product.get("description") for product in described)
@@ -255,6 +260,7 @@ def parse(page: Download) -> ProductPage:
         own_description=own_description,
         canonical=canonical,
         product_groups=groups,
+        shop_logo_urls=logo_urls,
     )
 
 
