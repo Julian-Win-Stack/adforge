@@ -117,6 +117,17 @@ def test_removing_a_waiting_message_keeps_other_media_numbers(
         "Use these instead.\n\n[Attached 1 picture and 1 video: owner photo 2 and owner video 2]",
     ]
     assert [message["seq"] for message in api.get(url).json()] == [1, 3, 4]
+    session = Session.objects.get(pk=session_id)
+    [owner_picture] = messages.owner_photos(session).values()
+    assert messages.chat_pictures(session) == {2: owner_picture}
+    messages.add(
+        session,
+        role=Message.Role.AGENT,
+        carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, owner_picture.file)],
+    )
+    assert [
+        (number, picture.message.seq) for number, picture in messages.chat_pictures(session).items()
+    ] == [(2, 3), (3, 5)]
 
 
 def test_withdrawing_the_only_queued_message_leaves_the_worker_nothing_to_answer(
