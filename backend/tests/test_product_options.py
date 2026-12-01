@@ -2,11 +2,11 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from jobs import product_options
-from jobs.models import Job
+from jobs.models import Job, Product
 
 
 def test_numbered_options_keep_the_page_name_including_older_paid_labels() -> None:
-    job = Job(product_options=['16" Snake Chain', "1"])
+    job = Job(product=Product(product_options=['16" Snake Chain', "1"]))
     option = TypeAdapter(product_options.answer(job))
 
     assert option.validate_python(1) == '16" Snake Chain'

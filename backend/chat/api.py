@@ -20,7 +20,7 @@ from agents import card_picks, page_panel, pause, plan_card
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, step_lines, work
-from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
+from jobs.models import PlanCard, ProducedItem, Product, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
@@ -368,13 +368,12 @@ def folder(request: Request, folder_id: str) -> Response:
 
 @api_view(["GET"])
 def session_warnings(request: Request, session_id: str) -> Response:
-    """Every warning recorded for the session's ad, in order: each fallback and failure,
-    the shop owner's chat shows or not, with its level and kind (spec #272). For the developer
-    and the run scripts (warnings.py), never the chat."""
+    """Each shared warning and each ad's own warnings, in time order (spec #272)."""
     found = get_object_or_404(Session, pk=session_id)
-    return Response(
-        [warning for job in found.jobs.order_by("created_at") for warning in job.warnings]
-    )
+    shared = Product.objects.filter(session=found).values_list("warnings", flat=True).first() or []
+    by_ad = found.jobs.order_by("created_at").values_list("ad_warnings", flat=True)
+    warnings = [*shared, *(warning for own in by_ad for warning in own)]
+    return Response(sorted(warnings, key=lambda warning: warning.get("at", "")))
 
 
 class SendSerializer(serializers.Serializer[None]):
