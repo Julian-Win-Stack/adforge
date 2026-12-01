@@ -122,6 +122,7 @@ def test_the_last_paid_scene_turn_survives_a_stop_before_its_tool_checkpoint(
     assert paid_for().count("scene_agent") == 1
     assert not ToolCall.objects.filter(tool=LOOK[0]).exists()
     (model_answer,) = ModelCall.objects.filter(purpose="scene_agent")
+    assert model_answer.output is not None
     request_id = model_answer.output["calls"][0]["call_id"]
     if legacy_checkpoint:
         checkpoint = model_answer.tool_call
