@@ -36,7 +36,6 @@ from jobs.work import (
     keep_the_clip_before_it_failed,
     kept_before_it_failed,
     latest,
-    music_cut_end,
     music_mood,
     music_prompts_for,
     music_seconds,
