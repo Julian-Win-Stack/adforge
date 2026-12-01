@@ -137,7 +137,14 @@ def _update(record, fields):
 
 def _job_records(tables, job):
     for model, key, refs in REFERENCES:
-        for row in tables[model].filter(**{key: job.pk}).iterator():
+        table = tables[model]
+        needed = {path.split(".", 1)[0] for path in refs}
+        if model == "SceneStep":
+            needed.add("photo_id")
+        fields = [
+            field.attname for field in table.model._meta.concrete_fields if field.attname in needed
+        ]
+        for row in table.filter(**{key: job.pk}).only(*fields).iterator():
             yield row, refs
 
 
@@ -170,15 +177,11 @@ def move_to_product(apps, schema_editor):
                 for kind, (model, field) in MEDIA.items()
             }
             numbers = {
-                kind: {
-                    getattr(row, field): getattr(row, field) + last[kind] for row in media[kind]
-                }
+                kind: {getattr(row, field): getattr(row, field) + last[kind] for row in media[kind]}
                 for kind, (_, field) in MEDIA.items()
             }
             shift = _shifter(numbers)
-            shared_warnings = [
-                each for each in job.warnings if each.get("kind") in PRODUCT_NOTICES
-            ]
+            shared_warnings = [each for each in job.warnings if each.get("kind") in PRODUCT_NOTICES]
             warnings.extend(shared_warnings)
             if len(group) > 1:
                 # Ad numbers and media numbers are also stable when copying a session.
@@ -355,9 +358,7 @@ def restore_to_jobs(apps, schema_editor):
                         made = tables[model].create(**{**fields, **new})
                         copied[kind][row.pk] = made.pk
                         if "created_at" in fields:
-                            tables[model].filter(pk=made.pk).update(
-                                created_at=fields["created_at"]
-                            )
+                            tables[model].filter(pk=made.pk).update(created_at=fields["created_at"])
             for row, refs in _job_records(tables, job):
                 updates = _numbers(_record_fields(row, refs), refs, shift)
                 if row._meta.model_name == "scenestep" and row.photo_id in copied[PHOTOS]:
