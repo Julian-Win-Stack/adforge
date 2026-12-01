@@ -131,16 +131,15 @@ def consent(
             reason="The voice change or the scenes being filmed changed since that quote. "
             "Here is the updated price. ",
         )
-    reply = (
-        call.session.messages.filter(
-            role=Message.Role.USER,
-            pasted_page=False,
-            created_at__gt=quoted.finished_at,
-            created_at__lt=call.created_at,
-        )
-        .order_by("seq")
-        .last()
+    replies = call.session.messages.filter(
+        role=Message.Role.USER,
+        pasted_page=False,
+        created_at__gt=quoted.finished_at,
+        created_at__lt=call.created_at,
     )
+    if call.read_up_to is not None:
+        replies = replies.filter(seq__lte=call.read_up_to)
+    reply = replies.order_by("seq").last()
     if reply is None or confirmation is None or reply.text != confirmation:
         raise Refused(
             "the owner has not confirmed this cost quote. Ask for agreement to the cost "
