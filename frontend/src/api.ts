@@ -381,8 +381,15 @@ export type CardVersion = {
   sent?: SentList | null;
 };
 
-/** A scene's clips, as its card shows them. */
-export type SceneVersions = { scene: number; versions: CardVersion[] };
+export type CardPicture = { number: number; url: string; clips: number[] };
+export type CardStartingPicture = CardPicture & { ends: CardPicture[] };
+
+/** A scene's clips and saved pictures, as its card shows them. */
+export type SceneVersions = {
+  scene: number;
+  versions: CardVersion[];
+  pictures?: CardStartingPicture[];
+};
 
 /** Each scene's clips as they stand now, for its card. */
 export async function getSceneVersions(sessionId: string): Promise<SceneVersions[]> {
