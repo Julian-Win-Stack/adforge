@@ -14,6 +14,7 @@ from jobs import (
     notices,
     owner_answers,
     stale,
+    step_lines,
     work,
 )
 from jobs.assembly import AssemblyFailed, AssemblyTimedOut
@@ -444,16 +445,17 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
         )
     scene_clips = [_clip_and_transcript(scene) for scene in scenes]
     try:
-        timeline = work.ad_timeline(scene_clips, music)
-        # Only compared here. The card's photo is described when the ad is joined.
-        card = end_card_parts(job, say=False).record()
-        for ad in job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, made_from=music).order_by(
-            "-version"
-        ):
-            if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
-                _show(session, ad, made_for)
-                return ad, True
-        ad = assemble_ad(job, scene_clips, music, timeline)
+        with step_lines.showing(job, step_lines.JOINING_AD):
+            timeline = work.ad_timeline(scene_clips, music)
+            # Only compared here. The card's photo is described when the ad is joined.
+            card = end_card_parts(job, say=False).record()
+            for ad in job.produced.filter(
+                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
+            ).order_by("-version"):
+                if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
+                    _show(session, ad, made_for)
+                    return ad, True
+            ad = assemble_ad(job, scene_clips, music, timeline)
     except AssemblyFailed as failed:
         post_notice(
             job,

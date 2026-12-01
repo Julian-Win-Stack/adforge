@@ -3203,7 +3203,7 @@ def edit_scene_place(scene: Scene, drawn: Drawn, edit: str) -> ProducedItem:
     that scene only, and its place from now on (Scene.place). NoPlaceYet when there is
     nothing to edit. Run again, as after a worker stopped, it pays for nothing already paid
     for."""
-    with step_lines.showing(scene.job, step_lines.MAKING_PLACE):
+    with step_lines.showing(scene.job, step_lines.MAKING_PLACE, scene=scene):
         base = place_of(scene, drawn)
         if base is None and drawn == "person_in_room" and scene.place_id is not None:
             base = presenter_in_place(scene)
@@ -3230,7 +3230,7 @@ def new_scene_place(scene: Scene, drawn: Drawn, place: str) -> list[ProducedItem
     portrait = latest(job, ProducedItem.Kind.PORTRAIT)
     if drawn == "person_in_room" and portrait is None:
         raise NoPresenterYet()
-    with step_lines.showing(job, step_lines.MAKING_PLACE):
+    with step_lines.showing(job, step_lines.MAKING_PLACE, scene=scene):
         if drawn == "person_in_room":
             assert portrait is not None
             person = _presenter_drawn(scene, portrait, place, made_from=None)
@@ -5227,7 +5227,7 @@ def assemble_ad(
         post_notice(job, kind, text, Message.Level.PROBLEM)
     card = end_card_parts(job)
     # ffmpeg reads and writes files on this machine, and the clips are in the file store.
-    with step_lines.showing(job, step_lines.JOINING_AD), tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder:
         parts = []
         for (clip, _), cut in zip(scenes, timeline.cuts, strict=True):
             path = Path(folder) / f"scene-{cut.scene}.mp4"
