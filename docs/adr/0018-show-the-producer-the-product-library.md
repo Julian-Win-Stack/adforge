@@ -1,5 +1,7 @@
 # Show the Producer the product library
 
+[0021](0021-producer-sees-media-directly.md) updates the picture budget when the Producer inspects media directly.
+
 Approved in the [agent rebuild spec](https://github.com/Julian-Win-Stack/adforge/issues/810) and [ticket #822](https://github.com/Julian-Win-Stack/adforge/issues/822). Amends the photo cap and display from [0016](0016-producer-sees-the-product-photos.md).
 
 The Producer proposes ideas and plans shots. It needs to see the pictures it can use, including frames from the shop's videos and pictures made during the chat.

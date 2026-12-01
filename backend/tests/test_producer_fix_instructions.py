@@ -7,7 +7,9 @@ def test_the_fix_limits_are_written_down_and_dated() -> None:
     docs = Path(__file__).resolve().parents[2] / "docs"
     limitations = (docs / "limitations.md").read_text()
     entry = next(
-        line for line in limitations.splitlines() if "**Nothing says a fix worked.**" in line
+        line
+        for line in limitations.splitlines()
+        if "**A check cannot guarantee a fix worked.**" in line
     )
     assert "2026-10-11" in entry
     asked_change = next(
