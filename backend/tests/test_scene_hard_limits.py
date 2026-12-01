@@ -131,6 +131,7 @@ def test_hard_limit_ends_before_paid_work_and_producer_explains_once(
     steps.run_held()
     assert [purpose for purpose in paid_for()[len(before) :] if purpose != "scene_agent"] == []
     assert reason in str(handoffs("produce")[-1])
+    assert "The scene has no usable clip and stays in the plan." in str(handoffs("produce")[-1])
     shown = str(chat(api, session_id))
     assert shown.count(reason) == 1
     assert "text overlay instead" in shown

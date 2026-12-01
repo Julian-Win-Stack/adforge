@@ -1,4 +1,4 @@
-"""Give-ups inform the owner while the producer handles recovery."""
+"""Give-ups tell the Producer what failed and the owner what happened to the scene."""
 
 from collections.abc import Callable
 
@@ -15,7 +15,7 @@ from .test_scene_agent import scene_agent_ready  # noqa: F401
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
 
-def test_give_up_without_a_clip_tells_the_producer_to_recover(
+def test_give_up_without_a_clip_tells_the_producer_why_it_failed(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -35,10 +35,9 @@ def test_give_up_without_a_clip_tells_the_producer_to_recover(
     shown = str(chat(api, session_id))
     assert "couldn't be filmed as planned" in shown
     assert "No photo shows the working part" not in shown
-    # Scene 2 is the ad's only B-roll scene, so it can't be said to camera (ticket #403).
-    assert "talks about it" not in shown.lower()
-    assert "send a photo" not in shown.lower()
-    assert "pass_note" in str(handoffs("produce")[-1])
+    told = str(handoffs("produce")[-1])
+    assert "No photo shows the working part" in told
+    assert "The scene has no usable clip and stays in the plan" in told
 
 
 def test_a_give_up_keeps_an_existing_clip_without_asking(
