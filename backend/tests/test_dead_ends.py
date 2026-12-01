@@ -816,7 +816,7 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     assert edited.answer == "made"
     # The new line isn't checked by the edit: it waits for the producer's planning checks
     # (#254: the checks run again on changed lines; code never reruns on its own).
-    assert "The planning checks haven't checked scene 3 against the page" in edited.result
+    assert "Run the planning checks to review the claims in scene 3" in edited.result
     assert not Scene.objects.get(number=3).fact_checked
     assert ModelCall.objects.filter(purpose="fact_check").count() == checked_before
 

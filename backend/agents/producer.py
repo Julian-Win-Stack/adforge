@@ -286,7 +286,8 @@ LENGTH_RULES = """\
 split lines that cannot fit one clip, then check again. Ask the owner to choose only when
 their own exact line cannot fit. Do not invent product facts, reviews or prices. The fact
 check reports unsupported claims. Fix them using the page or the owner's words, or tell
-the owner what the evidence did not support. """
+the owner what the evidence did not support. If the fact check cannot answer, scene work
+can continue. """
 
 ASSEMBLY_RULES = (
     """\

@@ -564,7 +564,7 @@ def test_an_added_scene_is_checked_then_made_and_the_others_move_later(
     assert (added.fact_checked, added.status) == (False, "planned")
     answer = answer_of("add_scene")
     assert "scene 2 added" in answer
-    assert "The planning checks haven't checked scene 2 against the page" in answer
+    assert "Run the planning checks to review the claims in scene 2" in answer
     start = (
         "start_scene_agent",
         {"scene": 2, "instruction": "Film its planned action.", "quotes": ["Go on"]},

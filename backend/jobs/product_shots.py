@@ -70,7 +70,9 @@ def edit_silent_scene(scene: Scene, changes: dict[str, str]) -> list[str]:
         for field in changed:
             setattr(scene, field, new[field])
         scene.fact_checked = False
-        scene.save(update_fields=[*changed, "fact_checked"])
+        scene.fact_check_input = ""
+        scene.fact_problems = []
+        scene.save(update_fields=[*changed, "fact_checked", "fact_check_input", "fact_problems"])
     return changed
 
 
@@ -79,10 +81,10 @@ def check_overlays(job: Job) -> str | None:
     from . import work
 
     findings = work.fact_findings(job, overlays_only=True)
-    if findings:
-        return " ".join(f"{finding.detail} {finding.reason}" for finding in findings)
     job.status = Job.Status.READY_TO_RENDER
     job.save(update_fields=["status"])
+    if findings:
+        return " ".join(f"{finding.detail} {finding.reason}" for finding in findings)
     return None
 
 

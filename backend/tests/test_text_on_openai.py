@@ -154,32 +154,19 @@ def test_a_fact_check_refused_by_both_services_never_counts_as_checked(
     assert calls[0].provider == "azure-openai"
     assert calls[1:] and all(call.provider == "openai" for call in calls[1:])
     assert all(call.outcome == "failed" for call in calls)
-    stopped = [
-        warning
-        for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
-        if warning["kind"] == "ad_blocked_by_filter"
-    ]
-    assert len(stopped) == 1
-    assert "isn't your fault" in stopped[0]["text"]
-    assert "try another product" in stopped[0]["text"].lower()
-    assert [
-        text
-        for role, text in chat(api, session_id)
-        if role == "notice" and text == stopped[0]["text"]
-    ] == [stopped[0]["text"]]
-    last_call = ModelCall.objects.last()
-    assert last_call is not None and last_call.purpose == "fact_check"
-    assert ModelCall.objects.filter(purpose="produce").count() == 4
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    assert all(warning["kind"] != "ad_blocked_by_filter" for warning in warnings)
     assert any(
-        "run_planning_checks" in text and "text blocked" in text
-        for _, text in recorded(api, session_id)
+        warning["kind"] == "tool_failed"
+        and "run_planning_checks" in warning["text"]
+        and "text blocked" in warning["text"]
+        for warning in warnings
     )
 
-    # The queued reply was never taken after the block; the next owner message wakes it.
-    say("Let's try a different product")
     assert chat(api, session_id)[-1] == ("agent", reply)
     last_call = ModelCall.objects.last()
-    assert last_call is not None and last_call.provider == "azure-openai"
+    assert last_call is not None and last_call.purpose == "produce"
+    assert last_call.provider == "azure-openai"
 
 
 def test_both_services_refuse_a_fact_check_photo_then_it_passes_on_openai_without_it(

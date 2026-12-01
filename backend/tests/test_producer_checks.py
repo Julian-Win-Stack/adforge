@@ -291,7 +291,8 @@ def test_the_fact_check_reads_the_card_that_will_actually_be_drawn(
 ) -> None:
     from jobs.card_parts import CardParts, PartKind
 
-    checking(fake_model, product_page_url, _plan_with_overlay("Holds 350 ml"), checks=False)
+    checking(fake_model, product_page_url, _plan_with_overlay("Holds 350 ml"))
+    fake_model.respond("fact_check", FACTS_OK)
     say(product_page_url)
     job = Job.objects.get()
     card = CardParts.of(
@@ -304,19 +305,48 @@ def test_the_fact_check_reads_the_card_that_will_actually_be_drawn(
     Job.objects.filter(pk=job.pk).update(end_card=card)
 
     checking_again(fake_model)
-    fake_model.respond(
-        "fact_check", failing(3, "The end card promises a lifetime guarantee.", passing=(1, 2))
-    )
+    fake_model.respond("fact_check", failing(3, "The end card promises a lifetime guarantee."))
     say("Check the ad.")
 
     report = results_of("run_planning_checks")[-1]
     assert "Scene 3" in report and "lifetime guarantee" in report
-    (sent,) = handoffs("fact_check")
-    last = sent["lines"][-1]
+    _, sent = handoffs("fact_check")
+    (last,) = sent["lines"]
     assert last["end_card_line"].splitlines() == ["Guaranteed for life", "$24.00", "17% off"]
     assert last["end_card_price"] == "$19.99"
     job.refresh_from_db()
     assert job.end_card == card
+
+    corrected = CardParts.of({PartKind.HEADLINE: {"text": "Stoneware Mug"}}).record()
+    Job.objects.filter(pk=job.pk).update(end_card=corrected)
+    checking_again(fake_model)
+    fake_model.respond("fact_check", facts_ok(3))
+    say("Check the edited card.")
+
+    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
+    (checked_again,) = handoffs("fact_check")[-1]["lines"]
+    assert checked_again["end_card_line"] == "Stoneware Mug"
+
+
+def test_an_edit_to_a_previously_checked_overlay_is_fact_checked(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    checking(
+        fake_model,
+        product_page_url,
+        _plan_with_overlay("Holds 350 ml"),
+        after_checks=[
+            turn(calls=[("edit_scene", {"scene": 2, "overlay": "Holds 500 ml"})]),
+            turn(calls=[("run_planning_checks", NO_CHOICES)]),
+        ],
+    )
+    fake_model.respond("fact_check", FACTS_OK, failing(2, "The overlay says 500 ml."))
+
+    say(product_page_url)
+
+    assert "Scene 2: The overlay says 500 ml." in results_of("run_planning_checks")[-1]
+    (overlay,) = handoffs("fact_check")[-1]["lines"]
+    assert (overlay["scene"], overlay["overlay"]) == (2, "Holds 500 ml")
 
 
 def test_an_overlay_the_producer_fixes_after_a_finding_is_checked_again(
@@ -449,6 +479,28 @@ def over_target(fake_model: FakeModel, product_page_url: str, say: Callable[...,
     )
     fake_model.respond("fact_check", FACTS_OK)
     say(f"Make an 11 second ad for {product_page_url}")
+
+
+def test_reported_facts_do_not_keep_an_older_plan_from_fitting_its_timing_and_making_music(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    checking(
+        fake_model,
+        product_page_url,
+        PLAN,
+        target_seconds=11,
+        after_checks=[turn(calls=[("create_music", {"mood": "calm warm piano"})])],
+    )
+    draft = PLAN["plan"]["scenes"]
+    unchanged = {"lines": [{"scene": n, "line": scene["line"]} for n, scene in enumerate(draft, 1)]}
+    fake_model.respond("shorten_script", unchanged, unchanged)
+    fake_model.respond("fact_check", failing(2, "The overlay is unsupported.", passing=(1, 3)))
+
+    say(product_page_url)
+
+    assert "Scene 2: The overlay is unsupported." in results_of("run_planning_checks")[-1]
+    assert paid_for().count("shorten_script") == 2
+    assert results_of("create_music")[-1].startswith("Made the music")
 
 
 def test_an_over_target_script_is_rewritten_and_its_new_lines_checked(

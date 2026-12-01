@@ -267,7 +267,7 @@ def test_the_portrait_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     )
 
 
-def test_a_recorded_fact_finding_survives_restart_without_another_check(
+def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
     fake_model: FakeModel, page_read: str, session_id: str, say: Callable[..., None]
 ) -> None:
     from .test_h3_planning import h3_plan
@@ -285,11 +285,15 @@ def test_a_recorded_fact_finding_survives_restart_without_another_check(
     fake_model.respond("plan_ad", plan)
     fake_model.respond("fact_check", failing(3, problem, passing=(1, 2)))
     with (
-        the_worker_stops(post_save, Scene, when=lambda scene: bool(scene.fact_problems)),
+        the_worker_stops(
+            post_save, Scene, when=lambda scene: scene.number == 2 and scene.fact_checked
+        ),
         pytest.raises(WorkerStopped),
     ):
         say("Plan it and check it")
 
+    assert not Scene.objects.filter(fact_checked=True).exists()
+    assert times_paid_for("fact_check") == 1
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="The last scene's price needs a change."))
     restart_dead_producers()
@@ -297,5 +301,6 @@ def test_a_recorded_fact_finding_survives_restart_without_another_check(
     (finding,) = results_of("run_planning_checks")
     assert f"Scene 3: {problem}" in finding
     assert Job.objects.get().scenes.get(number=3).line == line
+    assert set(Scene.objects.filter(fact_checked=True).values_list("number", flat=True)) == {1, 2}
     (checked,) = handoffs("fact_check")
     assert [given["scene"] for given in checked["lines"]] == [1, 2, 3]

@@ -779,11 +779,15 @@ class Scene(models.Model):
         help_text="The line, and what the scene shows, passed the fact check, or the user "
         "kept them.",
     )
+    fact_check_input = models.CharField(
+        max_length=64,
+        blank=True,
+        help_text="Hash of the scene content reviewed by the planning fact check.",
+    )
     fact_problems = models.JSONField(
         default=list,
         blank=True,
-        help_text="Why the fact check failed this line each time, oldest first. Two rewrites "
-        "are tried before the user is asked.",
+        help_text="Findings reported by the fact check, oldest first.",
     )
     owner_words = models.JSONField(
         default=list,

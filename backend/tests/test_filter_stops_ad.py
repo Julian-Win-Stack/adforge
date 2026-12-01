@@ -13,10 +13,10 @@ from rest_framework.test import APIClient
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, Turn
 from jobs.models import Job
 
-from .conftest import READABLE, HeldSteps, chat, recorded
+from .conftest import READABLE, HeldSteps, chat, recorded, results_of
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -75,28 +75,49 @@ def test_a_blocked_plan_stops_before_another_tool_or_turn_and_a_message_wakes_it
     assert chat(api, session_id)[-1] == ("agent", "Send the link for the next product.")
 
 
-def test_a_blocked_fact_check_stops_without_passing_or_taking_another_turn(
+def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
     fake_model: FakeModel,
     planned: None,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
+    steps: HeldSteps,
 ) -> None:
     def blocked(_: object) -> dict[str, Any]:
         raise BlockedBySafetyFilter("content_policy_violation")
 
     fake_model.answer_unscripted("fact_check", blocked)
-    fake_model.respond("produce", turn(calls=[("run_planning_checks", {})]))
-    turns_before = ModelCall.objects.filter(purpose="produce").count()
+    reply = "I’ll carry on with the scene."
+    fake_model.respond(
+        "produce",
+        turn(calls=[("create_person", {})]),
+        turn(
+            calls=[
+                ("run_planning_checks", {}),
+                (
+                    "start_scene_agent",
+                    {"scene": 2, "instruction": "Film it.", "quotes": ["Check the plan"]},
+                ),
+            ]
+        ),
+        turn(reply),
+    )
     say("Check the plan")
 
-    assert chat(api, session_id)[-1] == ("notice", KIND_MESSAGE)
-    assert ModelCall.objects.filter(purpose="produce").count() == turns_before + 1
+    assert chat(api, session_id)[-1] == ("agent", reply)
+    assert results_of("run_planning_checks")[0].startswith("Failed: ")
+    assert results_of("start_scene_agent")[0].startswith("Started scene 2's agent")
+    assert len(steps.held) == 1
     assert not Job.objects.get(session_id=session_id).scenes.filter(fact_checked=True).exists()
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    assert all(warning["kind"] != "ad_blocked_by_filter" for warning in warnings)
     assert any(
-        "run_planning_checks" in text and "content_policy_violation" in text
-        for _, text in recorded(api, session_id)
+        warning["kind"] == "tool_failed"
+        and "run_planning_checks" in warning["text"]
+        and "content_policy_violation" in warning["text"]
+        for warning in warnings
     )
+    assert not any(text == KIND_MESSAGE for _, text in chat(api, session_id))
 
 
 @pytest.mark.parametrize("purpose", ["check_page", "copy_page_text"])
@@ -181,6 +202,7 @@ def test_a_scene_finishing_after_the_filter_stop_cannot_wake_the_producer(
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
+    settings: Settings,
 ) -> None:
     fake_model.respond(
         "produce",
@@ -197,27 +219,13 @@ def test_a_scene_finishing_after_the_filter_stop_cannot_wake_the_producer(
     say("Go on")
     assert len(steps.held) == 1
 
-    def blocked(_: object) -> dict[str, Any]:
+    settings.PRODUCER_FILTER_RETRY_SECONDS = [0, 0]
+
+    def blocked(_: object) -> Turn:
         raise BlockedBySafetyFilter("content_policy_violation")
 
-    fake_model.answer_unscripted("fact_check", blocked)
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "edit_scene",
-                    {
-                        "scene": 1,
-                        "line": "Meet the Clay Co mug: hand-thrown, a lovely everyday mug "
-                        "for your home.",
-                    },
-                ),
-                ("run_planning_checks", {}),
-            ]
-        ),
-    )
-    say("Change the first line and check it")
+    fake_model.answer_unscripted("produce", blocked)
+    say("Change the first line")
     assert chat(api, session_id)[-1] == ("notice", KIND_MESSAGE)
     turns_before = ModelCall.objects.filter(purpose="produce").count()
     # Work already in flight can finish, but its result must not restart the stopped
