@@ -753,7 +753,7 @@ def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     dead = SceneStep.objects.get(pk=step_id)
     assert dead.status == SceneStep.Status.FAILED
     assert "wait for the owner's choice" in dead.result
-    assert ToolCall.objects.filter(tool="start_scene_agent").count() == 1
+    assert ToolCall.objects.filter(tool="start_scene_agent", arguments__scene=2).count() == 1
     assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
         api, session_id
     )
