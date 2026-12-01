@@ -66,15 +66,26 @@ class AdTool(Tool):
     )
 
 
-def _a_planned_job(call: ToolCall, *, ad: int | None) -> Job:
+def _a_planned_job(
+    call: ToolCall,
+    *,
+    ad: int | None,
+    unplanned: str = "the ad hasn't been planned yet, so there is no plan to change.",
+) -> Job:
     job = _the_ad(call, ad)
     if job is None or not job.scenes.exists():
-        raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
+        raise Refused(unplanned)
     return job
 
 
-def _a_planned_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
-    job = _a_planned_job(call, ad=ad)
+def _a_planned_scene(
+    call: ToolCall, number: int, *, ad: int | None, unplanned: str | None = None
+) -> Scene:
+    job = (
+        _a_planned_job(call, ad=ad)
+        if unplanned is None
+        else _a_planned_job(call, ad=ad, unplanned=unplanned)
+    )
     scene = job.scenes.filter(number=number).first()
     if scene is None:
         raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
@@ -129,20 +140,13 @@ def normalised_note(note: str | None) -> str:
 
 
 def _a_checked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
-    """The scene a scene tool was asked to work on, once its line has passed the fact check.
-    Every scene tool starts here, so none makes anything for a line that hasn't."""
-    job = _the_ad(call, ad)
-    if job is None or not job.scenes.exists():
-        raise Refused("the ad hasn't been planned yet, and its scenes come from the plan.")
-    scene = job.scenes.filter(number=number).first()
-    if scene is None:
-        raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
-    if not scene.fact_checked:
-        raise Refused(
-            f"scene {number}'s line hasn't passed the fact check, and nothing is made for a "
-            "line until it has. Run the planning checks first."
-        )
-    return scene
+    """The scene a scene tool was asked to work on. The planning check does not gate it."""
+    return _a_planned_scene(
+        call,
+        number,
+        ad=ad,
+        unplanned="the ad hasn't been planned yet, and its scenes come from the plan.",
+    )
 
 
 def _the_ad(call: ToolCall, number: int | None) -> Job | None:

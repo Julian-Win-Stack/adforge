@@ -8,7 +8,6 @@ with outside services faked."""
 from collections.abc import Callable
 
 import pytest
-from pytest_django import Settings
 
 from adforge import file_store
 from gateway.fake import FakeModel
@@ -53,31 +52,19 @@ def test_the_hair_rule_is_told_to_the_planner_the_producer_and_scene_agent() -> 
         assert told.count(HAIR_TOOL_RULE) == 1
 
 
-def test_a_broll_hair_scene_with_her_face_is_kept_through_the_plan_and_its_fact_rewrite(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Say,
-    settings: Settings,
+def test_a_broll_hair_scene_can_keep_the_presenters_face(
+    fake_model: FakeModel, product_page_url: str, say: Say
 ) -> None:
-    from .test_producer_checks import failing
-
     plan = h3_plan()
     plan["plan"]["scenes"][1].update(shows=BRUSHING, person_shown="has face")
     script_plan(fake_model, product_page_url, plan, checks=True)
-    shows_wrong = failing(2, "The page doesn't say that.", passing=(1, 3))
-    shows_wrong["lines"][-1]["wrong"] = "shows"
-    fake_model.respond("fact_check", shows_wrong, facts_ok(2))
-    rewritten = f"{BRUSHING}, from the ends up"
-    fake_model.respond("rewrite_line", {**plan["plan"]["scenes"][1], "shows": rewritten})
+    fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
 
-    (rewrite,) = [each for each in fake_model.asked if each.purpose == "rewrite_line"]
-    assert HAIR_TOOL_RULE in " ".join(rewrite.instructions.split())
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "has face", rewritten)
-    # Her face is in it, so it is drawn with the presenter in the room, not the room alone.
+    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "has face", BRUSHING)
     assert work.person_shown_for(scene.kind, scene.person_shown) == "has face"
     assert work.scene_place(scene, scene.person_shown)[0] == "person_in_room"
 

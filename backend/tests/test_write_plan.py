@@ -15,9 +15,21 @@ from gateway.fake import FakeModel, turn
 from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
 from jobs.models import Job, Scene
 
-from .conftest import LABELLED, READABLE, ScriptedProducer, chat, facts_ok, paid_for, results_of
+from .conftest import (
+    FACTS_OK,
+    LABELLED,
+    NO_CHOICES,
+    READABLE,
+    ScriptedProducer,
+    chat,
+    facts_ok,
+    handoffs,
+    paid_for,
+    results_of,
+)
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
+from .test_producer_checks import failing
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -128,6 +140,39 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert scenes[2].start_photo == 2
     assert scenes[2].silent == {"start": "real photo", "photo": 2, "seconds": 3.5}
     assert all(not scene.overlay for scene in scenes)
+
+
+@pytest.mark.parametrize("was_wrong", [False, True])
+def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, was_wrong: bool
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan())
+    first = failing(3, "The guarantees need evidence.", passing=(1, 2)) if was_wrong else FACTS_OK
+    fake_model.respond("fact_check", first, facts_ok(3))
+    shows = "A hand lifts the mug from the table."
+
+    producer.told(
+        "Check the plan and revise scene three.",
+        ("run_planning_checks", NO_CHOICES),
+        (
+            "edit_scene",
+            {
+                "scene": 3,
+                "scene_plan": {**MIXED_SCENES[2], "shows": shows},
+                "overlay": "Hand-thrown",
+            },
+        ),
+        ("run_planning_checks", NO_CHOICES),
+        ("create_music", {}),
+        "The plan is ready.",
+    )
+
+    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
+    assert results_of("create_music")[-1].startswith("Made the music")
+    assert "shorten_script" not in paid_for()
+    _, second = handoffs("fact_check")
+    (edited,) = second["lines"]
+    assert (edited["scene"], edited["shows"], edited["overlay"]) == (3, shows, "Hand-thrown")
 
 
 def test_the_producer_gets_all_plan_problems_without_saving_any_of_the_plan(

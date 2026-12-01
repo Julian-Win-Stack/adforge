@@ -37,6 +37,7 @@ from .conftest import (
     video,
 )
 from .test_h3_planning import h3_plan
+from .test_producer_checks import failing
 from .test_scene_face_swap import FACE_PASSES
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -249,7 +250,7 @@ def test_no_person_is_created_for_a_product_shots_ad(
     assert "draw_person" not in paid_for()
 
 
-def test_an_overlay_the_page_does_not_state_is_caught_and_nothing_is_filmed(
+def test_an_unsupported_overlay_is_reported_and_music_can_still_be_made(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -282,8 +283,32 @@ def test_an_overlay_the_page_does_not_state_is_caught_and_nothing_is_filmed(
         None,
     ]
     assert "Scene 2" in results_of("run_planning_checks")[-1]
-    assert results_of("create_music")[-1].startswith("Refused")
+    assert results_of("create_music")[-1].startswith("Made the music")
     assert any("Scene 2" in text for _, text in recorded(api, session_id))
+
+
+@pytest.mark.parametrize("was_wrong", [False, True])
+def test_editing_a_silent_scene_rechecks_the_changed_overlay(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, was_wrong: bool
+) -> None:
+    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
+    first = (
+        failing(2, "Its overlay lacks support.", passing=(1, 3)) if was_wrong else facts_ok(1, 2, 3)
+    )
+    fake_model.respond("fact_check", first, facts_ok(2))
+
+    producer.told(
+        "Check it and change scene 2 to Dishwasher safe.",
+        ("run_planning_checks", NO_CHOICES),
+        ("edit_scene", {"scene": 2, "overlay": "Dishwasher safe", "owner_asked": True}),
+        ("run_planning_checks", NO_CHOICES),
+        "Done.",
+    )
+
+    assert results_of("run_planning_checks")[-1].startswith("The checks passed")
+    _, second = handoffs("fact_check")
+    (edited,) = second["lines"]
+    assert (edited["scene"], edited["overlay"]) == (2, "Dishwasher safe")
 
 
 def test_a_longer_ad_with_more_scenes_is_planned_and_a_new_plan_replaces_the_old(

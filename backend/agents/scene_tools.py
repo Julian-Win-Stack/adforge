@@ -47,7 +47,7 @@ class StartSceneAgent(AdTool):
                 h3_clip_seconds(len(scene.line.split()))
             except ValueError as error:
                 raise Refused(
-                    f"{error} Run the planning checks and get a shorter line before filming."
+                    f"Scene {scene.number} cannot be filmed in one clip. {error} Shorten it first."
                 ) from error
         if not self.instruction.strip():
             raise Refused("say what this scene must do in the producer's instruction.")

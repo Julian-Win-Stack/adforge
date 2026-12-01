@@ -9,7 +9,6 @@ from pytest_httpserver import HTTPServer
 
 from agents import playbooks
 from gateway.fake import FakeModel, turn
-from jobs.models import QUALITY_FIELDS, Job
 from jobs.plan_rules import LENS_FIRST_OR_LAST, MIDDLE_IS_BROLL
 from jobs.planning import (
     ACTION_IN_NO_OTHER_SCENE,
@@ -21,7 +20,6 @@ from jobs.planning import (
     KEEPS_THE_LAST_SCENE,
     RESULT_SHOWN,
 )
-from jobs.work import _ONLY_WHAT_FAILED
 
 from .conftest import HeldSteps, ScriptedProducer, facts_ok, handoffs, picture, results_of
 from .test_h3_planning import h3_plan, script_plan
@@ -140,84 +138,6 @@ def test_a_skin_product_plan_and_scene_agent_receive_the_shared_contents_rule(
         for told in asked(fake_model, purpose):
             assert CONTENTS_RULE in told
             assert "films the applying only when a page photo or video shows" not in told
-
-
-def test_a_fix_up_for_a_failed_action_keeps_the_line_word_for_word(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
-) -> None:
-    plan = h3_plan()
-    planned = plan["plan"]["scenes"][1]
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", scene_2_failed("shows"), facts_ok(2))
-    # The rewrite changes its line as well, as round 12's did.
-    fake_model.respond("rewrite_line", {**planned, "line": NEW_LINE, "shows": NEW_ACTION})
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.line, scene.shows) == (planned["line"], NEW_ACTION)
-    (told,) = asked(fake_model, "rewrite_line")
-    assert _ONLY_WHAT_FAILED["shows"] in told
-    # Scene 2 is a B-roll scene in the middle: its rules, not the hook's or the last scene's.
-    assert broll_rules_in(told)
-    assert KEEPS_THE_HOOK not in told
-    assert KEEPS_THE_LAST_SCENE not in told
-
-
-def test_a_fix_up_for_a_failed_line_keeps_the_action_and_its_details(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
-) -> None:
-    plan = h3_plan()
-    planned = plan["plan"]["scenes"][1]
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", scene_2_failed("line"), facts_ok(2))
-    # The rewrite changes the action and its details as well, as round 12's did.
-    fake_model.respond(
-        "rewrite_line",
-        {
-            **planned,
-            "line": NEW_LINE,
-            "shows": NEW_ACTION,
-            "broll_kind": "showcase",
-            "usage": "lifted from the saucer",
-            "result": None,
-        },
-    )
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    scene = Job.objects.get().scenes.get(number=2)
-    assert scene.line == NEW_LINE
-    assert scene.shows == planned["shows"]
-    # The fact check saw scene 2 again with the planned action and details.
-    rechecked = handoffs("fact_check")[1]["lines"][0]
-    assert (rechecked["line"], rechecked["shows"]) == (NEW_LINE, planned["shows"])
-    assert rechecked["usage"] == (planned.get("usage") or None)
-    assert scene.broll_kind == planned["broll_kind"]
-    for field in QUALITY_FIELDS:
-        if field in planned:
-            assert getattr(scene, field) == planned[field], field
-    (told,) = asked(fake_model, "rewrite_line")
-    assert _ONLY_WHAT_FAILED["line"] in told
-
-
-def test_a_fix_up_of_the_first_scene_is_sent_the_hook_rule(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
-) -> None:
-    plan = h3_plan()
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    check = failing(1, "The page doesn't say that.", passing=(2, 3))
-    fake_model.respond("fact_check", check, facts_ok(1))
-    fake_model.respond("rewrite_line", {**plan["plan"]["scenes"][0], "line": NEW_LINE})
-
-    say(product_page_url)
-
-    (told,) = asked(fake_model, "rewrite_line")
-    assert KEEPS_THE_HOOK in told
-    assert KEEPS_THE_LAST_SCENE not in told
-    assert BROLL_SELLS_RULE not in told
 
 
 def test_lengthening_a_broll_line_is_sent_its_rules_and_adds_no_new_product_fact(

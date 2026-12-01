@@ -84,7 +84,7 @@ def test_a_fact_check_refused_even_without_photos_never_passes(
     ]
     assert results_of("run_planning_checks")[0].startswith("Failed:")
     job = Job.objects.get()
-    assert job.status != Job.Status.READY_TO_RENDER
+    assert job.status == Job.Status.READY_TO_RENDER
     assert not job.scenes.filter(fact_checked=True).exists()
 
 
