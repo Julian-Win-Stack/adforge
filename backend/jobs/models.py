@@ -9,6 +9,14 @@ from django.utils import timezone
 from .plan_rules import PlanScene
 
 
+class AdStyle(models.TextChoices):
+    """How a job's ad is made (Ad style, CONTEXT.md). The labels are what the shop owner
+    reads."""
+
+    PERSON_TALKING = "person_talking", "Person talking"
+    PRODUCT_SHOTS = "product_shots", "Product shots"
+
+
 class Job(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued"
@@ -106,6 +114,13 @@ class Job(models.Model):
         'them: {"url": link, "files": {"page", "marked", "product", "screenshot": key in the '
         'file store}, "picker_images": [[label, key], ...]}, each added as it arrives. Empty '
         "until Firecrawl has answered.",
+    )
+    product_options = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="The product options the page sells under this one listing (two stones, "
+        "four colours, three sizes), in the page's own names, as the photo picker named them "
+        "(#780). Two or more put the product-option question on the plan card.",
     )
     colours = models.JSONField(
         default=list,
@@ -216,6 +231,41 @@ class Job(models.Model):
         help_text="The target and scene lines kept longer after automatic shortenings; "
         "a changed script must fit its target again.",
     )
+    chosen_plan = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="What the shop owner chose on the plan card: the plan (style, seconds, "
+        "title, built on, opens, doubt) and their answer to each other question. Null until a "
+        "plan card is answered; the plan card's lock holds until then (agents/plan_card.py).",
+    )
+    ad_style = models.CharField(
+        max_length=20,
+        choices=AdStyle.choices,
+        default=AdStyle.PERSON_TALKING,
+        db_default=AdStyle.PERSON_TALKING,
+        help_text="How the ad is made (Ad style, CONTEXT.md): a person talking to camera, the "
+        "default, or product shots, silent scenes of the product with music and overlays.",
+    )
+    style_choice = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text="How the producer chose the ad style (Buyer's doubt, CONTEXT.md), for the "
+        'developer, never the shop owner: {"doubts": [...], "chosen": ..., "style": ..., '
+        '"why": ..., "owner_asked": ...}. Empty until it chooses.',
+    )
+    shots_plan = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="A product-shots ad's plan beyond its scenes, as the producer wrote it: "
+        '{"story": ..., "built_on": ..., "music_mood": ...}. Empty for a person-talking ad.',
+    )
+    made_up_person = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Whether the shop owner asked for a made-up person in place of the model in "
+        "their photos, in a product-shots ad (make_up_a_person): only then is a face swapped.",
+    )
     warnings = models.JSONField(
         default=list,
         blank=True,
@@ -290,6 +340,12 @@ class ProductPhoto(models.Model):
     target = models.TextField(
         blank=True,
         help_text="In a line-up, where this product stands among the others; else blank.",
+    )
+    option = models.TextField(
+        blank=True,
+        default="",
+        help_text="The product option it shows, as the page names it (Job.product_options); "
+        "blank when it shows no single one, so it is usable for every option.",
     )
     label = models.TextField(
         blank=True,
@@ -413,6 +469,12 @@ class LibraryItem(models.Model):
         blank=True,
         help_text="For a line-up, the product's position in it, as long as the picker wrote it.",
     )
+    option = models.TextField(
+        blank=True,
+        default="",
+        help_text="The product option it shows, as the page names it (Job.product_options); "
+        "blank when it shows no single one, so it is usable for every option.",
+    )
     label = models.TextField(
         help_text="One free sentence for prompts and the planner. Code never parses it."
     )
@@ -478,6 +540,8 @@ class Scene(models.Model):
     class Kind(models.TextChoices):
         TALKING = "talking"
         BROLL = "broll", "B-roll"
+        # A product-shots ad's scene: no presenter and no spoken line (Silent scene).
+        SILENT = "silent"
 
     class Status(models.TextChoices):
         PLANNED = "planned"
@@ -505,6 +569,13 @@ class Scene(models.Model):
         blank=True,
         help_text="What a B-roll scene shows, in plain words, while the person's voice says "
         "the line over it. Blank for a scene where the person talks to camera.",
+    )
+    silent = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="A silent scene's plan beyond what it shows and its overlay: the library "
+        "number of the product photo it starts on, its camera move and its length in seconds, "
+        'such as {"photo": 2, "move": "push in", "seconds": 4.0}. Null for any other scene.',
     )
     overlay = models.TextField(
         blank=True,
@@ -1608,6 +1679,39 @@ class AgentFixTry(models.Model):
 
     def __str__(self) -> str:
         return f"Try {self.number}"
+
+
+class PlanCard(models.Model):
+    """A plan card the producer showed the shop owner (spec #768): 1 to 3 questions, one of
+    them always which of 3 plans, each with the producer's pick. Nothing is made until the
+    newest card of a job is answered. A card is open until it is answered or a newer card
+    replaces it."""
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="plan_cards")
+    tool_call = models.OneToOneField(
+        "agents.ToolCall",
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="The producer's show_plan_card call.",
+    )
+    card = models.JSONField(
+        help_text="The card as the producer wrote it: its opening sentence and its questions, "
+        "each with its choices and the producer's pick (agents/plan_card.py:Card)."
+    )
+    answer = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The index of the choice the shop owner picked in each question, by the "
+        "question's key. Null while the card is open.",
+    )
+    answered_at = models.DateTimeField(null=True, blank=True)
+    replaced_at = models.DateTimeField(
+        null=True, blank=True, help_text="When a newer card replaced it; it then takes no answer."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"Plan card {self.pk}"
 
 
 class OwnerQuestion(models.Model):
