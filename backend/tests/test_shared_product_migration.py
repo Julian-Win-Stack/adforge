@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> None:
-    before = [("jobs", "0112_merge_ideas_and_selling_facts")]
+    before = [("jobs", "0113_merge_photo_notes_and_session_ideas")]
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     try:
@@ -49,11 +49,15 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
             job=first, number=1, file="first.png", source={"came_from": "page_photo", "photo": 1}
         )
         video = videos.create(job=variant, position=1, kind="video", file="variant.mp4")
-        photo = photos.create(job=variant, position=1, file="variant.png", from_video=video)
+        pixel_note = "1024 x 1024 px, sharp"
+        photo = photos.create(
+            job=variant, position=1, file="variant.png", from_video=video, pixel_note=pixel_note
+        )
         kept = library.create(
             job=variant,
             number=1,
             file=photo.file,
+            pixel_note=pixel_note,
             source={"came_from": "look_frame", "video": 1, "second": 0.2},
         )
         scene = scenes.create(
@@ -96,6 +100,8 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
             assert ad.product.page_reviews == first.page_reviews
             assert ad.product.selling_facts == first.selling_facts
             assert ad.product_photos == [2]
+            assert ad.photos.get(pk=photo.pk).pixel_note == pixel_note
+            assert ad.library.get(pk=kept.pk).pixel_note == pixel_note
             saved = ProducedItem.objects.get(pk=picture.pk)
             [evidence] = evidence_photos(saved)
             assert evidence.library_number == 2
@@ -125,6 +131,8 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
             (video.pk, 1)
         ]
         assert list(library.filter(job_id=variant.pk).values_list("pk", "number")) == [(kept.pk, 1)]
+        assert photos.get(pk=photo.pk).pixel_note == pixel_note
+        assert library.get(pk=kept.pk).pixel_note == pixel_note
         assert scenes.get(pk=scene.pk).piece == {"video": 1, "moment": 1}
         assert steps.get(pk=step.pk).photo_id == photo.pk
         assert steps.get(pk=step.pk).pictures_sent == step.pictures_sent
