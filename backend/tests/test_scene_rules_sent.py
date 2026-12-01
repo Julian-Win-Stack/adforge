@@ -1,6 +1,4 @@
-"""A fix-up changes only what failed, and every step that can change a scene after planning
-is sent that scene's rules by its place in the ad (Julian, Nov 8 2026, thread "Stop rule
-drift after planning", parts 1 to 3). Through the chat, with outside models scripted."""
+"""Rules and advice for scene changes through the chat, with outside models scripted."""
 
 from collections.abc import Callable
 from typing import Any
@@ -9,6 +7,7 @@ import pytest
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 
+from agents import playbooks
 from gateway.fake import FakeModel, turn
 from jobs.models import QUALITY_FIELDS, Job
 from jobs.plan_rules import LENS_FIRST_OR_LAST, MIDDLE_IS_BROLL
@@ -300,7 +299,7 @@ def test_the_producer_is_sent_every_places_rules(
     assert broll_rules_in(told)
 
 
-def test_the_scene_agent_is_sent_its_scenes_rules(
+def test_a_broll_scene_gets_its_playbooks_without_the_planners_shape_rules(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -316,20 +315,19 @@ def test_the_scene_agent_is_sent_its_scenes_rules(
     )
     run(fake_model, steps)
 
-    # Scene 2 is a B-roll scene in the middle. The proven B-roll rule and lens first or last
-    # are in the scene agent's own words already, so they aren't said twice.
     told = asked(fake_model, "scene_agent")[0]
-    assert BROLL_ONE_ACTION_INSTRUCTIONS.strip() in told
-    for rule in (ACTION_IN_NO_OTHER_SCENE[1:], RESULT_SHOWN, HOW_TO_METHOD):
-        assert rule in told
-    assert told.count(BROLL_SELLS_RULE) == 1
-    assert f"Any scene: {CONTENTS_RULE}" in told
+    assert playbooks.read("people") in told
+    assert playbooks.read("checking") in told
+    assert playbooks.read("talking-scene") not in told
+    assert told.count(CONTENTS_RULE) == 1
+    assert BROLL_SELLS_RULE not in told
+    assert ACTION_IN_NO_OTHER_SCENE[1:] not in told
     assert LENS_FIRST_OR_LAST not in told
     assert KEEPS_THE_HOOK not in told
     assert KEEPS_THE_LAST_SCENE not in told
 
 
-def test_the_scene_agent_is_sent_its_scenes_new_rules_after_a_kind_change(
+def test_the_scene_agent_gets_new_playbooks_after_a_kind_change(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -367,10 +365,9 @@ def test_the_scene_agent_is_sent_its_scenes_new_rules_after_a_kind_change(
         "The scene row changed: kind."
     )
     first, then = asked(fake_model, "scene_agent")[:2]
-    assert f"Scene 2, a middle talking scene: {MIDDLE_IS_BROLL}" in first
-    # A talking scene is told the contents rule too (Julian, Nov 10 2026 00:13: a give-up came
-    # back as a talking scene of her rubbing foam on).
-    assert f"Any scene: {CONTENTS_RULE}" in first
-    assert "Scene 2, a B-roll scene:" not in first
-    assert "Scene 2, a B-roll scene:" in then
-    assert MIDDLE_IS_BROLL not in then
+    assert playbooks.read("talking-scene") in first
+    assert playbooks.read("talking-scene") not in then
+    for told in (first, then):
+        assert playbooks.read("people") in told
+        assert playbooks.read("checking") in told
+        assert MIDDLE_IS_BROLL not in told

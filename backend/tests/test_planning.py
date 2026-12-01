@@ -196,9 +196,8 @@ def test_the_hooks_problem_and_her_opinion_need_no_source() -> None:
     assert HOOK_WORDS in rules_for([Place(1, broll=False)], 3)
 
 
-def test_every_line_writer_keeps_the_shared_spoken_style() -> None:
+def test_legacy_planning_and_rewrites_keep_the_shared_spoken_style() -> None:
     from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
-    from agents.scene_agent.instructions import INSTRUCTIONS as SCENE_INSTRUCTIONS
     from jobs.checks import (
         LENGTHEN_LINE_INSTRUCTIONS,
         SHORTEN_INSTRUCTIONS,
@@ -207,7 +206,7 @@ def test_every_line_writer_keeps_the_shared_spoken_style() -> None:
     from jobs.planning import LINE_SELLS, SPOKEN_LINE_RULE
 
     # Regression-3 (Julian, Nov 15 2026): 8 of 14 lines narrated her hands. Every line writer
-    # hears that a line sells instead, inside the shared spoken style.
+    # in the legacy planning flow hears that a line sells instead, inside the shared style.
     assert LINE_SELLS in SPOKEN_LINE_RULE
     for instructions in (
         PLAN_INSTRUCTIONS,
@@ -215,7 +214,6 @@ def test_every_line_writer_keeps_the_shared_spoken_style() -> None:
         LENGTHEN_LINE_INSTRUCTIONS,
         SHORTEN_INSTRUCTIONS,
         PRODUCER_INSTRUCTIONS,
-        SCENE_INSTRUCTIONS,
     ):
         assert SPOKEN_LINE_RULE in instructions
 
@@ -968,11 +966,10 @@ def test_a_plan_breaking_several_told_rules_names_every_one_once() -> None:
 # --- The emotional after in the last scene (Julian, Nov 8 2026) ------------------------------
 
 
-def test_the_last_line_keeps_the_after_then_ask_in_every_step_that_writes_it() -> None:
+def test_legacy_planning_keeps_the_last_lines_after_then_ask() -> None:
     # Creatify's passing ads end on her talking: how it feels now, answering her hook, then a
-    # friend's casual ask. Every step that can rewrite the last line keeps both beats.
+    # friend's casual ask. The legacy planning and rewriting steps keep both beats.
     from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
-    from agents.scene_agent.instructions import INSTRUCTIONS as SCENE_AGENT_INSTRUCTIONS
     from jobs.planning import KEEPS_THE_LAST_SCENE, LAST_SCENE_FREE_HAND, LAST_SCENE_LINE
     from jobs.scene_rules import Place, rules_for
 
@@ -981,8 +978,7 @@ def test_the_last_line_keeps_the_after_then_ask_in_every_step_that_writes_it() -
     # The other steps get it with the last scene's rules (tests/test_scene_rules_sent.py).
     for told in (rules_for([Place(3, broll=False)], 3), PRODUCER_INSTRUCTIONS):
         assert KEEPS_THE_LAST_SCENE in told
-    for told in (PRODUCER_INSTRUCTIONS, SCENE_AGENT_INSTRUCTIONS):
-        assert LAST_SCENE_FREE_HAND in told
+    assert LAST_SCENE_FREE_HAND in PRODUCER_INSTRUCTIONS
 
 
 def test_a_plan_can_end_on_broll() -> None:

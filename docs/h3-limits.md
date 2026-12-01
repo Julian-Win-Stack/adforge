@@ -4,25 +4,23 @@ Boreal-H3 (Creatify's video model, "H3") films every clip, with its own speech a
 
 **Keep it up to date.** When a grade shows a new failure, or a fix lands or is dropped, edit the entry in the same PR. Entries: **What H3 does**, **How we get around it** (`file:function`), **Proof** (rounds and clip ids from Julian's grades), **Status**.
 
-Rules proven by grades live in `docs/agents/proven-broll-rules.md` and change only with Julian's OK; this doc says why they exist and where code enforces them.
+The [proven B-roll rules](agents/proven-broll-rules.md) record the original grades and rule
+wording. The scene agents get those lessons as [playbook](playbooks/) tips.
 
 Paths below are under `backend/`.
 
 ## Hard limits
 
-Each `Hard limit` bullet below is read into the producer's and every scene agent's
-instructions. Add any new hard limit here; the remaining entries describe habits and
-workarounds, not early refusals.
+The producer reads the `Hard limit` bullets below. The remaining entries describe habits and
+workarounds.
 
 - **Hard limit:** H3 cannot spell or write reliably readable words in the picture. On-screen words go in the overlay: the producer sets it with edit_scene for free, without refilming.
 - **Hard limit:** H3 cannot make tiny print or label letters reliably readable. Offer the text overlay instead.
 
-Both agents are told these limits by `agents/hard_limits.py:hard_limits`. The producer
-answers these asks itself (an overlay, or a plain "can't" with the overlay offered) without
-starting a scene agent. As a backup, a scene agent given one anyway ends before drawing or
-filming with hand_back: a reason and an alternative for the producer, who sets the overlay
-or tells the owner once. Every hand_back is recorded as a developer notice
-(`SCENE_HANDED_BACK`), without an owner notice. Use give_up when the scene agent could not make the scene.
+The producer reads these limits through `agents/hard_limits.py:hard_limits` and handles those
+requests itself. The edit playbook also gives tips on lettering. A scene agent can use
+`hand_back` to give the producer a reason and an alternative. Each call records a developer
+notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
 
 ## 1. It copies whatever is in the pictures
 
@@ -81,7 +79,7 @@ or tells the owner once. Every hand_back is recorded as a developer notice
   - The scene agent can attempt two clips in one run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). An owner's remake starts a new run with its own picture and clip budgets.
   - The result is described as a finished state backed by a short "no X" (`VideoForm.shows_up_later`).
   - Contents are shown coming out or already finished, never changing, in talking and B-roll scenes, even when a page photo or video shows the change (`jobs/planning.py:CONTENTS_RULE`, #653; Julian's OK, Nov 14 2026 20:58 UTC). Starting and end pictures show the same state; if both are needed, each gets a B-roll scene joined by a cut. For contents used on the body, the order is the finished spot as a page photo shows it, visibly different and clearly framed with no pointing or rubbing; then contents coming out onto a fingertip, palm or applicator; then talking, still never applying. Finished scenes move the product, glass or spoon, never the contents. Cleaners wiping or scrubbing marks and drink or sauce pours stay allowed. This replaces the old page-photo/video applying exception (round 13 root cause 4; applying never passed: Glow Recipe R6, Krave R8-R10, Bondi R12-R13; Julian passed the Nov 10 2026 result/fingertip test). The rule is told to the planner and every scene kind, never checked.
-  - Without her face (except a planned still shot), a hand or the product is never told to stay unmoving (`agents/scene_agent/instructions.py:INSTRUCTIONS`, `VideoForm.beats`).
+  - For a scene without her face, the people playbook and `VideoForm.beats` advise describing the movement of hands and product.
 - **Proof:** R3 N5 s2, R5 blueland s2, R5 olipop s3, R8 n02 s4, R9 clip 3839, R10 clip 4137; end-picture test mostly passed. The B-roll hold-still ban (after R12 p08 s2) is untested.
 - **Status:** In code. Rewording the same shot never fixed physics.
 
@@ -100,7 +98,7 @@ or tells the owner once. Every hand_back is recorded as a developer notice
 - **What H3 does:** Ban-list prompts failed every time (round 5). Clashing orders ("upright" with "nozzle down") bent the product.
 - **How we get around it:** Describe what should happen, backed by a short "no X" at most. No contradictions. The start picture is checked before paying.
 - **Proof:** Round 5 root cause (`docs/lessons.md`).
-- **Status:** Prompt rule (`agents/scene_agent/instructions.py`, `VideoForm`).
+- **Status:** Advice in the scene playbooks and `VideoForm`.
 
 ## 8. Colours drift when pictures disagree
 
@@ -113,7 +111,7 @@ or tells the owner once. Every hand_back is recorded as a developer notice
 
 - **What H3 does:** Letters drift and labels go soft, even on clips that otherwise pass.
 - **How we get around it:**
-  - On-screen words use the producer's overlay, without refilming. The producer answers requests for readable tiny print itself and offers the overlay; a scene agent hands back any that slip through with hand_back (Hard limits above). The form refuses quoted text (`agents/scene_forms.py:has_quoted_text`, checked in `Film.run`).
+  - The producer can add on-screen words with an overlay without refilming. The edit playbook explains when to use it for tiny print. The film tool refuses quoted text (`agents/scene_forms.py:has_quoted_text`, checked in `Film.run`).
   - Picture prompts say "no text on props" (`PICTURE_ENDING`).
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - Label rule: a show-only scene holds the product close for its look; this cannot promise readable letters (Hard limits above); a product in use has no size rule (`jobs/picture_rules.py:LABEL_RULE`). Prompt only.
@@ -220,7 +218,7 @@ or tells the owner once. Every hand_back is recorded as a developer notice
 ## 21. It invents any product part the starting picture doesn't show
 
 - **What H3 does:** In start-picture mode it gets the starting picture, not the product photos. It guesses parts cut off by the frame, hidden under a hand or turned away when they come into view. It also moves on its own despite prompt instructions to keep a part hidden.
-- **How we get around it:** A product small enough to show whole up close (a bottle, a wallet, a shoe, a gadget) is shown whole from one side, its whole outline inside the frame. A big product spread out in the scene (a sheet on a bed, a rug on a floor) may be cut by the frame, and the clip never moves into the cut-off part; shrinking it to fit stretched the arms (#716). The agent judges size from the scene, not the plan's size field. A natural hand grip may cover part. The scene agent never plans a move that reveals a hidden part. Detail scenes still start on the whole product; a closer view comes only from a planned still shot's push-in cut from that picture's own pixels. End pictures and picture checks still cover hidden parts (`agents/scene_agent/instructions.py`, `agents/scene_forms.py:PictureForm`, #707).
+- **How we get around it:** The scene playbooks advise showing a small product whole from one side, keeping hidden parts out of view during movement, and using a crop for a close-up. A large product can extend past the frame when the clip stays within the visible area. Shrinking a large product to fit stretched the arms (#716). The picture form describes framing and a natural grip (`agents/scene_forms.py:PictureForm`). End pictures and picture checks still cover hidden parts (#707).
   - For a draw or edit of the starting picture, a vision call describes the printed logo on the side the camera sees. The image model gets that description and, when there is room, a close-up cut from the exact product photo sent for the draw. The starting picture records the description, source photo and crop or the reason the step fell back (`agents/scene_agent/product_logo.py:describe`, #717).
 - **Proof:** Julian's graded hidden-part fails: 3 of 14 were parts cut off by the frame, 10 were covered or turned-away parts revealed later (#706). The before-filming move check above also shows that H3 invents motion despite both pictures keeping a part hidden. Hands (#716, Nov 18, picture-only tests on the same saved plans for 17 products): with the size split and no hand covers, Julian passed 63 of 65 starting pictures on hands, including the 5 scenes whose old pictures led to failed clips; hand covers in fix steps fell from 33 to 4. The 2 fails were bulky products balanced on a flat palm; with the wrapped-fingers grip added, he passed all ([side tests](test-rounds/side-tests.md#starting-picture-hands)).
 - **Status:** In code.

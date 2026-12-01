@@ -26,7 +26,7 @@ def instructions_given(fake_model: FakeModel, purpose: str) -> list[str]:
     return [each.instructions for each in fake_model.turns_taken if each.purpose == purpose]
 
 
-def test_both_agents_are_told_the_documented_limits_and_no_count_limit(
+def test_the_producer_gets_the_documented_limits(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
@@ -45,13 +45,13 @@ def test_both_agents_are_told_the_documented_limits_and_no_count_limit(
         ("start_scene_agent", {"scene": 2, "instruction": "Make it.", "quotes": ["Go on"]}),
     )
     run(fake_model, steps)
-    for purpose in ("produce", "scene_agent"):
-        given = instructions_given(fake_model, purpose)
-        assert given
-        assert all(line in each for each in given for line in limits)
-        assert all("hand_back" in each for each in given)
-        assert not any("exact count" in each for each in given)
-        assert not any(old in each for each in given for old in ("cannot_film", "needs_producer"))
+    producer = instructions_given(fake_model, "produce")
+    scene = instructions_given(fake_model, "scene_agent")
+    assert producer and scene
+    assert all(line in each for each in producer for line in limits)
+    assert all("hand_back" in each for each in producer)
+    assert not any(line in each for each in scene for line in limits)
+    assert not any("exact count" in each for each in [*producer, *scene])
 
 
 def test_overlay_note_edits_a_busy_scene_without_drawing_or_filming(

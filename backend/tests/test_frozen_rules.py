@@ -41,34 +41,22 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
 
 # #371, approved Nov 4: short negatives may support a positive description, and
 # counted action beats are distinct from spoken numbers and clock times.
-VIDEO_FORM_NEGATIVES = (
-    "Describe what should happen in the video form; a short 'no X' may back it up."
-)
 VIDEO_FORM_COUNTED_BEATS = (
     "Keep spoken-style numbers and clock times out of the action description; "
     "a counted action beat, such as after the third bounce, is allowed."
 )
 
 
-def test_the_scene_agent_allows_supporting_negatives_and_counted_action_beats() -> None:
-    from agents.scene_agent.instructions import INSTRUCTIONS
+def test_the_video_form_allows_supporting_negatives_and_counted_action_beats() -> None:
     from agents.scene_forms import VideoForm
 
-    assert VIDEO_FORM_NEGATIVES in " ".join(INSTRUCTIONS.split())
     assert VIDEO_FORM_COUNTED_BEATS in " ".join((VideoForm.__doc__ or "").split())
-    assert "code refuses not" not in INSTRUCTIONS
     assert "no lists of what must not happen" not in (VideoForm.__doc__ or "")
 
 
 # #374, approved Nov 4: know-how is fixed in the instructions and tool schema,
 # before the agent fills the tool, rather than added after every failed clip.
 # #408, approved Nov 6: end pictures from the first try, with the four cases as guidance.
-END_PICTURE_POINTER = (
-    "make_end_picture makes the clip's last frame from the starting picture, from the first "
-    "try on: for a result where the product touched, a push-in ending on a crop of the real "
-    "label, a clip that drifts or ends in the wrong place, or an action that must stop at a "
-    "set point. These are examples, not a limit; follow its notes."
-)
 END_PICTURE_NOTE = (
     "Edit the starting picture into an end picture: the clip's last frame, sent to H3 with "
     "the starting picture. Use it, from the first try on, when the clip must end on a result "
@@ -93,12 +81,10 @@ END_PICTURE_FILM_BOXES = {
 }
 
 
-def test_end_picture_guidance_stays_in_the_instructions_and_tool_boxes() -> None:
-    from agents.scene_agent.instructions import INSTRUCTIONS
+def test_end_picture_guidance_stays_in_the_tool_boxes() -> None:
     from agents.scene_agent.make_end_picture import MakeEndPicture
     from agents.scene_forms import VideoForm
 
-    assert END_PICTURE_POINTER in " ".join(INSTRUCTIONS.split())
     assert " ".join(MakeEndPicture.spec().description.split()) == END_PICTURE_NOTE
     for name, description in END_PICTURE_BOXES.items():
         assert MakeEndPicture.model_fields[name].description == description
