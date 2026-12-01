@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from jobs import scene_references
 from jobs.library import (
     LookFrame,
     Made,
@@ -166,6 +167,34 @@ def test_a_version_of_another_item_must_name_an_earlier_item_and_its_own_colour(
         add_to_library(job, "jobs/x/item-2.jpg", FRONT, source)
 
     assert job.product.library.count() == 1
+
+
+def test_cyclic_versions_have_one_original_for_exclusions(monkeypatch: pytest.MonkeyPatch) -> None:
+    job = a_job()
+    for number in range(1, 7):
+        add_to_library(job, f"jobs/x/item-{number}.jpg", FRONT, PagePhoto(photo=number))
+    # The library schema refuses forward pointers. Give the reference resolver a malformed
+    # graph directly to exercise a two-item cycle, a self-reference, and a missing original.
+    links = {1: 3, 2: 3, 3: 2, 4: 4, 5: 99}
+    items = [
+        item.model_copy(update={"source": ProductOnly(of=links[item.number])})
+        if item.number in links
+        else item
+        for item in library_of(job)
+    ]
+    monkeypatch.setattr(scene_references, "library_of", lambda _: items)
+    scene = job.scenes.create(number=1, excluded=[3, 4, 5])
+
+    assert [scene_references.original_number(job, number) for number in range(1, 7)] == [
+        2,
+        2,
+        2,
+        4,
+        99,
+        6,
+    ]
+    assert scene_references.excluded(scene) == {2, 4, 99}
+    assert scene_references.excluded_among(scene, [6, 1, 3, 2, 4, 3, 5, 99]) == [1, 3, 2, 4, 5]
 
 
 SQUEEZE = WatchedMoment(

@@ -54,8 +54,11 @@ def tier_2(scene: Scene, picks: Sequence[ScenePicture] | None = None) -> list[Sc
 
 
 def _original(everything: dict[int, LibraryEntry], number: int) -> int:
-    item = everything.get(number)
-    while item is not None and isinstance(item.source, Version):
+    visited: dict[int, int] = {}
+    while (item := everything.get(number)) is not None and isinstance(item.source, Version):
+        if number in visited:
+            # Every starting point in or leading into the cycle uses the same number.
+            return min(list(visited)[visited[number] :])
+        visited[number] = len(visited)
         number = item.source.of
-        item = everything.get(number)
     return number
