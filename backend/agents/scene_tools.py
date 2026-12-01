@@ -21,8 +21,10 @@ logger = logging.getLogger(__name__)
 
 
 class StartSceneAgent(AdTool):
-    """Start one scene's agent in the background, with the producer's instruction.
-    A spoken line must fit a clip. A scene that shows the ad's saved person needs their picture."""
+    """Start one filmed scene's agent in the background, with the producer's instruction.
+    A spoken line must fit a clip. A scene that shows the ad's saved person needs their picture.
+    Use the words page for text-only scenes.
+    """
 
     name = "start_scene_agent"
     scene: int

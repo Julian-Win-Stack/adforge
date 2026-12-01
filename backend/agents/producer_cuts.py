@@ -43,26 +43,30 @@ class SetCutWindows(AdTool):
                 job.scenes.filter(cut_window__cleared=True).values_list("number", flat=True)
             )
             try:
-                clips, music = assembly_inputs(job, music_required=False)
+                parts, music = assembly_inputs(job, music_required=False)
             except Refused as stopped:
                 if not expired:
                     raise
                 raise Refused("\n".join([*_clearing_notes(expired), str(stopped)])) from stopped
-            by_number: dict[int, tuple[Scene, ProducedItem]] = {}
-            for clip, _ in clips:
-                assert clip.scene is not None
-                by_number[clip.scene.number] = (clip.scene, clip)
+            by_number = {part.scene.number: part for part in parts}
             requested: dict[int, dict[str, float | int]] = {}
             for choice in self.windows:
                 if choice.scene in requested:
                     raise Refused(f"give one cut window for scene {choice.scene}.")
                 if choice.scene not in by_number:
                     raise Refused(f"this ad has no scene {choice.scene}.")
-                _, clip = by_number[choice.scene]
+                clip = by_number[choice.scene].clip
+                if clip is None:
+                    raise Refused(
+                        f"scene {choice.scene} has no clip. Its text cut uses the planned length."
+                    )
                 requested[choice.scene] = _window_of(choice, clip)
 
             changed = []
-            for number, (scene, clip) in by_number.items():
+            for number, part in by_number.items():
+                scene, clip = part.scene, part.clip
+                if clip is None:
+                    continue
                 saved = scene.cut_window
                 current = work.clip_window(scene, clip.pk)
                 if saved is not None and current is None:
@@ -72,7 +76,7 @@ class SetCutWindows(AdTool):
                     scene.cut_window = window
                     changed.append(scene)
             try:
-                timeline = work.ad_timeline(clips, music, job=job)
+                timeline = work.ad_timeline(parts, music, job=job)
             except assembly.InvalidCutWindow as invalid:
                 raise Refused("\n".join([*_clearing_notes(expired), str(invalid)])) from invalid
             Scene.objects.bulk_update(changed, ["cut_window"])
@@ -80,7 +84,9 @@ class SetCutWindows(AdTool):
             ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
             if music is None:
                 reply.append("Make the music before joining the ad.")
-                if not any(cut.sounded for cut in timeline.cuts):
+                if not any(cut.sounded for cut in timeline.cuts) and any(
+                    part.clip is not None for part in parts
+                ):
                     reply.append(
                         "These are the current lengths. The cut ends can move to the beat."
                     )

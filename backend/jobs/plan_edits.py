@@ -37,7 +37,7 @@ from .owner_direction import (
     tell_line_change,
     words_to_keep,
 )
-from .plan_checks import CheckedPlan, check_plan, scene_fields, speech_problem
+from .plan_checks import CheckedPlan, check_plan, new_scene, scene_fields, speech_problem
 from .plan_form import PlanForm, SavedPerson, ScenePlan
 from .plan_rules import WOULD_BREAK, PlanScene, a_scene_change_breaks, newly_broken
 from .planning import (
@@ -158,9 +158,15 @@ def edit_form_scene(
                 "keep the owner's exact script, or give line_change_reason naming the "
                 "unsupported fact or video-model maximum that requires changing it."
             )
+        was_text = scene.kind == Scene.Kind.TEXT
         for name in changed:
             setattr(scene, name, fields[name])
         saved = [*changed, "owner_words"]
+        text_only = scene.kind == Scene.Kind.TEXT
+        if was_text != text_only:
+            scene.status = Scene.Status.FINISHED if text_only else Scene.Status.PLANNED
+            scene.fact_check_input = ""
+            saved.extend(("status", "fact_check_input"))
         if new_owner_line:
             remember_line(scene, replace=True)
         if "line" in filmed:
@@ -170,8 +176,11 @@ def edit_form_scene(
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
-        if filmed - {"seconds", "silent"} or ("overlay" in changed and scene.fact_problems):
-            scene.fact_checked = False
+        if was_text != text_only or (
+            not text_only
+            and (filmed - {"seconds", "silent"} or ("overlay" in changed and scene.fact_problems))
+        ):
+            scene.fact_checked = text_only
             scene.fact_problems = []
             saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
@@ -181,7 +190,7 @@ def edit_form_scene(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
         edited = Edited(changed={number: changed} if changed else {})
-        if changed:
+        if changed and not text_only:
             _told(edited, scene)
         return edited
 
@@ -204,18 +213,19 @@ def add_form_scene(
         candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
         checked = _check_form(job, candidate, person=person, voice=voice)
-        added = Scene(
-            job=job,
-            number=len(scenes) + 1,
+        added = new_scene(
+            job,
+            len(scenes) + 1,
+            new,
+            checked.paths[at - 1],
             overlay=" ".join((overlay or "").split()),
-            **scene_fields(new, checked.paths[at - 1]),
         )
         remember_line(added, replace=True)
         added.save()
         _save_form_choices(job, person, voice)
         scenes.insert(at - 1, added)
         renumber(job, scenes)
-        return Edited(changed={at: ["added"]}, to_check=[at])
+        return Edited(changed={at: ["added"]}, to_check=[] if added.fact_checked else [at])
 
 
 def _scene_index(scenes: Sequence[Scene], number: int) -> int:

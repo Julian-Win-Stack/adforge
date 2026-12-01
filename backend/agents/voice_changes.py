@@ -26,7 +26,7 @@ def affected_scenes(job: Job, *, look: bool, voice: bool) -> list[Scene]:
     """Scenes that use a changed voice or show a changed saved person."""
     return [
         scene
-        for scene in job.scenes.order_by("number")
+        for scene in job.scenes.exclude(kind=Scene.Kind.TEXT).order_by("number")
         if (voice and scene.sound != "music")
         or (look and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None))
     ]

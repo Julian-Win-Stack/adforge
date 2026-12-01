@@ -82,7 +82,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         lines += [_planned(scene) for scene in scenes]
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:
-            lines.append(f"Scene {scene.number}: {_versions(found)}")
+            if scene.kind != Scene.Kind.TEXT:
+                lines.append(f"Scene {scene.number}: {_versions(found)}")
         if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
@@ -133,10 +134,14 @@ def _edit_pending(
     session: Session, job: Job, versions: Sequence[tuple[Scene, list[work.Version]]]
 ) -> bool:
     """All clips are ready and their edit is still to be delivered."""
-    cuts = []
+    cuts: list[tuple[int | None, str, list[float] | None, float | None]] = []
     for scene, found in versions:
         if scene.status != Scene.Status.FINISHED:
             return False
+        if scene.kind == Scene.Kind.TEXT:
+            assert scene.seconds is not None
+            cuts.append((None, "", None, round(scene.seconds, 3)))
+            continue
         clip = next((version.clip for version in reversed(found) if version.clip), None)
         if clip is None:
             return False
@@ -146,6 +151,7 @@ def _edit_pending(
                 clip.pk,
                 "" if job.words_page else scene.overlay,
                 list(window) if window is not None else None,
+                None,
             )
         )
 
@@ -157,7 +163,15 @@ def _edit_pending(
         ).exists()
     ):
         return True
-    if cuts != [(cut["clip"], cut.get("overlay") or "", cut.get("window")) for cut in ad.cuts]:
+    if cuts != [
+        (
+            cut["clip"],
+            cut.get("overlay") or "",
+            cut.get("window"),
+            round(cut["end"] - cut["start"], 3) if cut["clip"] is None else None,
+        )
+        for cut in ad.cuts
+    ]:
         return True
     music = work.latest(job, ProducedItem.Kind.MUSIC)
     if music is not None and ad.made_from_id != music.pk:
@@ -170,6 +184,8 @@ def _edit_pending(
 def scene_in_full(scene: Scene) -> str:
     """Everything kept of a scene: its plan, each version, and each clip's whole sent list."""
     lines = [f"Scene {scene.number} ({scene.status}). {_planned(scene)}"]
+    if scene.kind == Scene.Kind.TEXT:
+        return lines[0]
     found = work.versions(scene)
     if not found:
         lines.append("No version made yet.")

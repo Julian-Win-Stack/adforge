@@ -66,6 +66,12 @@ def test_every_cut_lands_on_the_beat_nearest_its_planned_place(
     assert on_the_beat(planned, held, beats) == (lengths, off_beat)
 
 
+def test_only_the_footage_moves_to_beats_around_a_fixed_text_cut() -> None:
+    assert on_the_beat(
+        [1.2, 1.1, 1.2], [2, 1.1, 2], [0.75, 1.5, 2.25, 3, 3.75], fixed=[False, True, False]
+    ) == ([1.5, 1.1, 1.15], [])
+
+
 def test_music_ffmpeg_cant_read_has_no_beats_and_says_why() -> None:
     from types import SimpleNamespace
 

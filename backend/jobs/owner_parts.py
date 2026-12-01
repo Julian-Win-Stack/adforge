@@ -181,9 +181,12 @@ def _sharing(scene: Scene, part: OwnerPart) -> list[Scene]:
     """Every other scene of the ad whose plan shows `part` and whose clip isn't made yet: the
     part is one thing for the whole ad, so a yes or a correction on one is on them all. A scene
     whose clip is made keeps its clip and its part."""
+    other_shots = (
+        scene.job.scenes.exclude(pk=scene.pk).exclude(shows="").exclude(kind=Scene.Kind.TEXT)
+    )
     return [
         other
-        for other in scene.job.scenes.exclude(pk=scene.pk).exclude(shows="")
+        for other in other_shots
         if _shows(other, part) and not other.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
     ]
 
