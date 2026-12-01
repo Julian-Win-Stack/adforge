@@ -47,7 +47,7 @@ from gateway.gateway import (
     transcription_from,
 )
 from gateway.types import BlockedBySafetyFilter, Handoff, Image, Transcription, UnusableReply, Word
-from jobs import clip_judge, colours, frame_sheets, notices, page
+from jobs import clip_judge, colours, frame_sheets, notices, page, step_lines
 from jobs.frame_sheets import FrameSheet
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -259,9 +259,16 @@ def watch_videos(
             told.append(_too_long(job, video))
         else:
             to_watch.append(video)
-    with ThreadPoolExecutor(
-        max_workers=max(1, min(len(to_watch), settings.WATCH_VIDEO_CONCURRENCY))
-    ) as pool:
+    if not to_watch:
+        return told
+    # A saved page video with a file has its source link. Owner uploads have no link.
+    page_session = job.session if any(video.source_url for video in to_watch) else None
+    with (
+        step_lines.showing(page_session, step_lines.WATCHING_PAGE_VIDEOS),
+        ThreadPoolExecutor(
+            max_workers=max(1, min(len(to_watch), settings.WATCH_VIDEO_CONCURRENCY))
+        ) as pool,
+    ):
         asked = [
             pool.submit(
                 contextvars.copy_context().run,

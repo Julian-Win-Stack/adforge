@@ -15,6 +15,7 @@ from jobs import (
     notices,
     page,
     product_options,
+    step_lines,
 )
 from jobs.library_items import add_kept_photos
 from jobs.models import (
@@ -172,7 +173,8 @@ class ReadPage(Tool):
                 ]
             )
         try:
-            checked = read_and_check_page(job, self.link)
+            with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
+                checked = read_and_check_page(job, self.link)
         except page.PageUnreadable as error:
             post_notice(
                 job,
@@ -198,7 +200,8 @@ class ReadPage(Tool):
         # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
         # The photos are picked while the text is copied.
         try:
-            copied, picked = copy_and_pick(job, read, product_page)
+            with step_lines.showing(call.session, step_lines.COPYING_AND_PICKING):
+                copied, picked = copy_and_pick(job, read, product_page)
         except (UnusableReply, OutsideServiceDown) as error:
             raise Failed(
                 f"picking this product's own text out of the page failed ({error}), so the "
@@ -217,35 +220,39 @@ class ReadPage(Tool):
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
-        if picked.urls is None:
-            skipped = save_photos(job, product_page.photo_urls)
-        else:
-            skipped = save_photos(
-                job,
-                picked.urls,
-                copies=picked.copies,
-                labels=picked.labels,
-                faces=picked.faces,
-                unnoted=picked.unnoted,
-                as_given=picked.as_given,
-                seen_small=picked.seen_small,
-            )
-            if skipped and not job.photos.exclude(source_url="").exists():
-                post_notice(
-                    job, notices.PAGE_PHOTOS_NOT_KEPT, _none_kept(skipped), Message.Level.PROBLEM
-                )
+        with step_lines.showing(call.session, step_lines.NOTING_PHOTOS):
+            if picked.urls is None:
                 skipped = save_photos(job, product_page.photo_urls)
-                declared = True
-            elif skipped:
-                post_notice(
+            else:
+                skipped = save_photos(
                     job,
-                    notices.PAGE_PHOTOS_NOT_KEPT,
-                    _not_downloaded(skipped),
-                    Message.Level.PROBLEM,
+                    picked.urls,
+                    copies=picked.copies,
+                    labels=picked.labels,
+                    faces=picked.faces,
+                    unnoted=picked.unnoted,
+                    as_given=picked.as_given,
+                    seen_small=picked.seen_small,
                 )
-        # The job's library starts from the page's photos, labelled, before the videos' look
-        # frames join it.
-        add_kept_photos(job, product_text=copied.text)
+                if skipped and not job.photos.exclude(source_url="").exists():
+                    post_notice(
+                        job,
+                        notices.PAGE_PHOTOS_NOT_KEPT,
+                        _none_kept(skipped),
+                        Message.Level.PROBLEM,
+                    )
+                    skipped = save_photos(job, product_page.photo_urls)
+                    declared = True
+                elif skipped:
+                    post_notice(
+                        job,
+                        notices.PAGE_PHOTOS_NOT_KEPT,
+                        _not_downloaded(skipped),
+                        Message.Level.PROBLEM,
+                    )
+            # The job's library starts from the page's photos, labelled, before the videos' look
+            # frames join it.
+            add_kept_photos(job, product_text=copied.text)
         # The gallery videos the picker picked, each watched for its moments, look frames,
         # colour and words (jobs.watcher). One that can't be watched is told in red.
         save_videos(job, list(picked.videos), page_url=download.final_url)

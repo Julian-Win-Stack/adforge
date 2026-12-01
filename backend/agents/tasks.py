@@ -23,7 +23,7 @@ from chat.models import Attachment, Message, Session
 from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
-from jobs import notices, owner_answers, stale
+from jobs import notices, owner_answers, stale, step_lines
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -994,6 +994,7 @@ def carry_on_after_the_worker_starts() -> None:
     started while the worker was down."""
     with transaction.atomic():
         hold_one_at_a_time_lock()
+        step_lines.clear_abandoned_chat_lines()
         sessions = set(Session.objects.filter(producer_running=True).values_list("pk", flat=True))
         _scene_agent_children().filter(status=SceneStep.Status.RUNNING).update(
             status=SceneStep.Status.FINISHED
