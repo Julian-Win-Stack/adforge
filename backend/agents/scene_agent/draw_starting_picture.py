@@ -187,7 +187,10 @@ def make_picture(
                 prompt = picture_prompt(form, jobs)
             keys = ([editing.file] if editing else []) + [p.file for p in photos]
             with step_lines.showing(
-                scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
+                scene.job,
+                step_lines.MAKING_STARTING_PICTURE,
+                scene_step=call.agent_fix.step,
+                detail=call.why,
             ):
                 logo = product_logo.describe(
                     call,

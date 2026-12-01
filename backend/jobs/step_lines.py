@@ -16,10 +16,13 @@ logger = logging.getLogger(__name__)
 
 MAKING_STARTING_PICTURE = "making the starting picture"
 CHECKING_PICTURE = "checking the picture"
+MAX_DISPLAY_LENGTH = 120
 
 
 @contextmanager
-def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> Iterator[None]:
+def showing(
+    job: Job, action: str, *, scene_step: SceneStep | None = None, detail: str = ""
+) -> Iterator[None]:
     """Give this operation its own line for as long as it runs."""
     if job.session_id is None:
         yield
@@ -42,7 +45,7 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
         with transaction.atomic():
             line = StepLine.objects.create(
                 job=job,
-                action=action,
+                action=" ".join(detail.split()) or action,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
             )
@@ -53,7 +56,7 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
         yield
     finally:
         if line is not None:
-            _clear(line)
+            _clear(line, action)
 
 
 def current(session: Session) -> str | None:
@@ -74,22 +77,25 @@ def current(session: Session) -> str | None:
     if latest is None:
         return None
     action, number = latest
-    return f"Scene {number}: {action}" if number is not None else action
+    text = f"Scene {number}: {action}" if number is not None else action
+    if len(text) > MAX_DISPLAY_LENGTH:
+        return text[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
+    return text
 
 
-def _clear(line: StepLine) -> None:
+def _clear(line: StepLine, action: str) -> None:
     # Hiding the line and reclaiming its row have separate commits. A failed
     # delete must not make a completed phase eligible for the bubble again.
     try:
         with transaction.atomic():
             StepLine.objects.filter(pk=line.pk).update(active=False)
     except Exception as error:
-        _failed(line.job, line.action, "hide", error)
+        _failed(line.job, action, "hide", error)
     try:
         with transaction.atomic():
             line.delete()
     except Exception as error:
-        _failed(line.job, line.action, "clear", error)
+        _failed(line.job, action, "clear", error)
 
 
 def _failed(job: Job, action: str, operation: str, error: Exception) -> None:

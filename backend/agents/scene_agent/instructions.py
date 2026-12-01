@@ -9,6 +9,10 @@ from jobs.presenter_words import presenter_words
 SECOND_CLIP = (
     "If you film a second clip, change something, such as using a simpler action or a new picture."
 )
+STEP_LINE = (
+    "In step_line, you can give the shop owner one short sentence saying what you saw and what "
+    "you are doing next."
+)
 
 INSTRUCTIONS = (
     OWNER_WORDS_RULE
@@ -70,7 +74,9 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     if scene.kind == Scene.Kind.SILENT:
         from .silent import SILENT_INSTRUCTIONS
 
-        return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
+        return "\n\n".join(
+            (SILENT_INSTRUCTIONS, STEP_LINE, playbooks.read("product-shot"), checking)
+        )
     advice: tuple[str, ...]
     if scene.kind == Scene.Kind.TALKING:
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
@@ -79,4 +85,4 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     else:
         advice = (playbooks.read("people"),)
     words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((INSTRUCTIONS, *advice, checking)))
+    return words.render("\n\n".join((INSTRUCTIONS, STEP_LINE, *advice, checking)))
