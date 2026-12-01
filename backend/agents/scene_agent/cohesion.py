@@ -35,7 +35,7 @@ COHESION_INSTRUCTIONS = (
     "on its own, and the agent making one scene has just changed what it shows. You get "
     "the product: its name, the photos of the one exact product the ad shows (one version, "
     "one size) and its real size; the ad's other scenes in the order they play, each with "
-    "its kind, line and action; and the changed scene's old action and its new line and action. "
+    "its kind, line, action, use and result; and the changed scene's old action and new details. "
     "Does the new action show the same product and shared objects as the other scenes? "
     "It doesn't fit only "
     "when one of these is clearly true and the owner did not ask for that difference:\n"
@@ -65,6 +65,8 @@ class OtherScene(BaseModel):
     kind: str
     line: str
     shows: str
+    usage: str
+    result: str
 
 
 class CohesionHandoff(Handoff):
@@ -134,6 +136,8 @@ def _ask(scene: Scene, old_action: str) -> Cohesion | None:
                             if other.kind == Scene.Kind.TALKING
                             else ""
                         ),
+                        usage=other.usage,
+                        result=other.result,
                     )
                     for other in job.scenes.exclude(pk=scene.pk).order_by("number")
                 ],

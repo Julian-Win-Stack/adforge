@@ -255,9 +255,14 @@ def test_the_opening_can_show_a_result_without_an_action_or_a_fixed_broll_kind(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    from .test_scene_film import FILM
+    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+
     opening = Scene.objects.get(number=1)
     result = "The mug is full of tea beside the presenter."
     fake_model.respond("fact_check", facts_ok(1))
+    fake_model.respond("transcribe_line", {"text": opening.line})
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
     def changed() -> Any:
         scene = Scene.objects.get(number=1)
@@ -268,7 +273,7 @@ def test_the_opening_can_show_a_result_without_an_action_or_a_fixed_broll_kind(
             result,
             Scene.PersonShown.HAS_FACE,
         )
-        return GIVE_UP
+        return turn(calls=[("draw_starting_picture", PICTURE_FORM)])
 
     fake_model.respond(
         "scene_agent",
@@ -285,12 +290,31 @@ def test_the_opening_can_show_a_result_without_an_action_or_a_fixed_broll_kind(
             ]
         ),
         changed,
+        turn(calls=[("film", FILM)]),
     )
     started(fake_model, say, 1)
     run(fake_model, steps)
 
     assert result_of(1).startswith("The scene row changed:")
     assert handoffs("check_scene_cohesion")[-1]["new_result"] == result
+    intro = handoffs("scene_agent")[1]["conversation"][0]["text"]
+    opening_facts = intro.split("The whole plan:\nScene 1", 1)[1].split("\nScene 2", 1)[0]
+    assert result in opening_facts
+    assert "the presenter says it to camera" not in opening_facts
+    assert Scene.objects.get(number=1).status == Scene.Status.FINISHED
+
+    fake_model.respond("fact_check", facts_ok(2))
+    fake_model.respond("scene_agent", turn(calls=[change()]), GIVE_UP)
+    started(fake_model, say, 2)
+    run(fake_model, steps)
+
+    [compared_opening] = [
+        scene
+        for scene in handoffs("check_scene_cohesion")[-1]["other_scenes"]
+        if scene["number"] == 1
+    ]
+    assert compared_opening["shows"] == ""
+    assert compared_opening["result"] == result
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
@@ -671,6 +695,27 @@ def test_a_changed_talking_scene_can_show_the_product_in_its_box_without_a_packa
 
     assert result_of(1).startswith("The scene row changed:")
     assert "product_state" in result_of(1)
+
+
+@pytest.mark.parametrize("photo", [999, 2**100])
+def test_a_nonexistent_packaging_photo_is_refused_even_for_a_number_out_of_range(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    photo: int,
+) -> None:
+    last = Scene.objects.get(number=3)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[change(line=last.line, shows=last.shows, packaging_photo=photo)]),
+        GIVE_UP,
+    )
+    started(fake_model, say, 3)
+    run(fake_model, steps)
+
+    assert result_of(1).startswith(f"Refused: scene 3 names picture {photo} as its packaging photo")
+    assert Scene.objects.get(number=3).packaging_photo == last.packaging_photo
 
 
 @pytest.mark.parametrize(

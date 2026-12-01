@@ -859,12 +859,21 @@ class Scene(models.Model):
         self.packaging_photo = None
 
     def change_line(
-        self, line: str, shows: str | None = None, *, broll: dict[str, Any] | None = None
+        self,
+        line: str,
+        shows: str | None = None,
+        *,
+        broll: dict[str, Any] | None = None,
+        kind: str | None = None,
     ) -> None:
         """Give the scene a new line, what it shows if `shows` isn't None, and its B-roll
-        labels if `broll` isn't None, unsaved. A clip says the line and shows what it was
-        made for, so a finished scene is planned again: it needs a new clip. A scene that no
-        longer shows anything is a talking scene, with no B-roll labels."""
+        labels if `broll` isn't None, unsaved. A changed scene needs a new clip. An explicit
+        B-roll kind allows an empty action. Omitting `shows` on a line-only edit keeps the
+        details of an existing B-roll scene. A legacy edit giving an empty action without
+        setting the kind clears B-roll details."""
+        if kind is not None and kind != self.kind:
+            self.kind = kind
+            self.status = self.Status.PLANNED
         if line != self.line:
             self.line = line
             self.shortened_from = []
@@ -878,7 +887,8 @@ class Scene(models.Model):
             if value != getattr(self, field):
                 setattr(self, field, value)
                 self.status = self.Status.PLANNED
-        if not self.shows:
+        keeps_broll = self.kind == self.Kind.BROLL and (kind is not None or shows is None)
+        if not self.shows and not keeps_broll:
             self.broll_kind = self.person_shown = self.usage = self.result = ""
             self.needs = []
             self.owner_part = None
@@ -887,7 +897,9 @@ class Scene(models.Model):
         """The presenter's portrait as it stands, when the scene shows the presenter: talking
         to camera, or a B-roll scene with their face in it. None otherwise, or before the
         person is made. A new portrait makes what shows them stale (spec #247 point 9)."""
-        if self.shows and self.person_shown != self.PersonShown.HAS_FACE:
+        if (self.shows or self.kind == self.Kind.BROLL) and self.person_shown != (
+            self.PersonShown.HAS_FACE
+        ):
             return None
         return self.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).order_by("version").last()
 

@@ -110,6 +110,10 @@ class ChangeScene(Tool):
         lifecycle._validate_line(
             wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
         )
+        if self.packaging_photo is not None:
+            missing = plan_edits.packaging_missing(scene, number=self.packaging_photo)
+            if missing is not None:
+                raise Refused(missing)
         for field in ("shows", "usage", "result", "broll_kind"):
             wanted[field] = wanted[field].strip()
         changed = [field for field in wanted if wanted[field] != getattr(scene, field)]
@@ -133,16 +137,10 @@ class ChangeScene(Tool):
         broll = {
             field: wanted[field] for field in ("usage", "result", "broll_kind", "person_shown")
         }
-        scene.change_line(wanted["line"], wanted["shows"], broll=broll)
-        if kind == Scene.Kind.BROLL and not scene.shows:
-            # Older callers use an empty action to clear B-roll details. This edit sets
-            # them explicitly, even when the scene has no action.
-            for field, value in broll.items():
-                setattr(scene, field, value)
+        scene.change_line(wanted["line"], wanted["shows"], broll=broll, kind=kind)
         owner_replacement = is_owner_line(scene, wanted["line"]) and old_line != wanted["line"]
         if owner_replacement:
             remember_line(scene, replace=True)
-        scene.kind = wanted["kind"]
         scene.kind_why = wanted["kind_why"]
         for field in QUALITY_FIELDS:
             if field in wanted:
