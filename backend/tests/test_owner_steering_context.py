@@ -1,14 +1,18 @@
 """Owner facts, shared-scene changes, and short scripts through the chat (#550)."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from jobs.models import ProducedItem, Scene
+from jobs.pace import h3_clip_seconds
+from jobs.plan_edits import scene_plan
 
 from .conftest import HeldSteps, facts_ok, handoffs, results_of
+from .test_owner_steering import saved_line
 from .test_producer_broll import checked, run  # noqa: F401
 from .test_producer_fixes import shown  # noqa: F401
 from .test_producer_plan_edits import owner_says
@@ -17,6 +21,10 @@ from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _plan_for(number: int, **changes: object) -> dict[str, Any]:
+    return scene_plan(Scene.objects.get(number=number)).model_dump() | changes
 
 
 def scene_script(fake_model: FakeModel, *changes: tuple[str, dict[str, object]]) -> None:
@@ -92,7 +100,7 @@ def test_a_shared_owner_change_reaches_cohesion_while_the_other_scene_still_has_
         fake_model,
         say,
         "Put the mug on the wooden workbench in scene 3.",
-        ("edit_scene", {"scene": 3, "shows": old, "owner_asked": True}),
+        ("edit_scene", {"scene": 3, "scene_plan": _plan_for(3, shows=old), "owner_asked": True}),
     )
     words = "In scenes 2 and 3, set the mug on a tile instead of the wooden workbench."
     new = "A hand sets the mug on a tile."
@@ -137,7 +145,10 @@ def test_an_exact_owner_short_line_passes_planning_change_and_filming_at_the_sho
         fake_model,
         say,
         f'Scene {number} must say exactly "{line}".',
-        ("edit_scene", {"scene": number, "line": line, "owner_asked": True}),
+        (
+            "edit_scene",
+            {"scene": number, "scene_plan": _plan_for(number, line=line), "owner_asked": True},
+        ),
     )
     fake_model.respond("fact_check", facts_ok(number))
     owner_says(fake_model, say, "Check that line.", ("run_planning_checks", NO_CHOICES))
@@ -146,7 +157,7 @@ def test_an_exact_owner_short_line_passes_planning_change_and_filming_at_the_sho
     )
     assert not handoffs("lengthen_line")
     scene = Scene.objects.get(number=number)
-    scene_script(fake_model, change(line=line, shows=scene.shows, person_shown=scene.person_shown))
+    scene_script(fake_model, change(line=line, shows=scene.shows))
     note(fake_model, say, "Film that exact line.", scene=number)
     run(fake_model, steps)
 
@@ -163,24 +174,23 @@ def test_checking_an_expanded_ad_keeps_the_owners_exact_short_line(
     say: Callable[..., None],
 ) -> None:
     from .conftest import NO_CHOICES
-    from .test_producer_plan_edits import AS_BROLL, answer_of
+    from .test_producer_plan_edits import answer_of
 
     own = "Meet our mug for everyday morning tea."
     long = " ".join(["A mug from Kiln & Co for your favourite drink at home."] * 2)
+    expanded = {"line": long, "seconds": h3_clip_seconds(len(long.split()))}
     owner_says(
         fake_model,
         say,
         f'Scene 2 says exactly "{own}". Add another product view and expand the other lines.',
-        ("edit_scene", {"scene": 1, "line": long, "owner_asked": True}),
-        ("edit_scene", {"scene": 2, "line": own, "owner_asked": True}),
-        ("edit_scene", {"scene": 3, "line": long, "owner_asked": True}),
+        ("edit_scene", {"scene": 1, "scene_plan": _plan_for(1, **expanded), "owner_asked": True}),
+        ("edit_scene", {"scene": 2, "scene_plan": _plan_for(2, line=own), "owner_asked": True}),
+        ("edit_scene", {"scene": 3, "scene_plan": _plan_for(3, **expanded), "owner_asked": True}),
         (
             "add_scene",
             {
                 "at": 4,
-                "line": long,
-                "shows": "The mug rests on a display shelf.",
-                **AS_BROLL,
+                "scene_plan": _plan_for(2, shows="The mug rests on a display shelf.", **expanded),
                 "owner_asked": True,
             },
         ),
@@ -209,8 +219,14 @@ def test_a_short_line_the_app_wrote_after_the_first_ad_is_reported_unchanged(
         fake_model,
         say,
         "Make scene 2 more welcoming.",
-        ("edit_scene", {"scene": 2, "line": app_line, "owner_asked": True}),
+        (
+            "edit_scene",
+            {"scene": 2, "scene_plan": _plan_for(2, line=app_line), "owner_asked": True},
+        ),
     )
+    [refused] = results_of("edit_scene")
+    assert refused.startswith("Refused:") and "4 seconds of speech" in refused
+    saved_line(Scene.objects.get(number=2), app_line)
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
     assert "Scene 2's line takes about" in results_of("run_planning_checks")[-1]
@@ -233,20 +249,23 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     original = " ".join(["Our mug holds your tea"] * 12) + "."
     replacement = "This mug costs nineteen dollars and holds your favourite tea every morning."
     reason = "your script is longer than the video model can speak in one 15-second clip."
-    owner_says(
-        fake_model,
-        say,
-        f'Scene 2 must say exactly "{original}".',
-        ("edit_scene", {"scene": 2, "line": original, "owner_asked": True}),
-    )
+    fake_model.respond("produce", turn(says="I have your exact line."))
+    say(f'Scene 2 must say exactly "{original}".')
+    saved_line(Scene.objects.get(number=2), original)
+    replacement_plan = _plan_for(2, line=replacement)
     owner_says(
         fake_model,
         say,
         "Fit it into one clip while keeping my point.",
-        ("edit_scene", {"scene": 2, "line": replacement, "owner_asked": True}),
+        ("edit_scene", {"scene": 2, "scene_plan": replacement_plan, "owner_asked": True}),
         (
             "edit_scene",
-            {"scene": 2, "line": replacement, "owner_asked": True, "line_change_reason": reason},
+            {
+                "scene": 2,
+                "scene_plan": replacement_plan,
+                "owner_asked": True,
+                "line_change_reason": reason,
+            },
         ),
     )
     assert results_of("edit_scene")[-2].startswith("Refused:")
@@ -279,7 +298,10 @@ def test_a_checked_new_owner_script_replaces_the_old_script_without_a_rewrite_no
             fake_model,
             say,
             f'Scene 2 must say exactly "{line}".',
-            ("edit_scene", {"scene": 2, "line": line, "owner_asked": True}),
+            (
+                "edit_scene",
+                {"scene": 2, "scene_plan": _plan_for(2, line=line), "owner_asked": True},
+            ),
         )
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check my new line.", ("run_planning_checks", NO_CHOICES))
