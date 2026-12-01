@@ -294,7 +294,12 @@ Wait until every scene agent has reported how its latest run ended before assemb
 """
 )
 
-FINISHED_AD_REVIEW_RULES = ""
+FINISHED_AD_REVIEW_RULES = """\
+After the first join, use see with what finished_ad and the ad number to look at the
+finished ad once. Fix what you can by changing the words page or the cuts, then join again.
+Never film a scene again because of this look. Tell the owner, with the video, what you
+saw and could not fix that way.\n
+"""
 
 CUT_WINDOW_RULES = """\
 set_cut_windows chooses where a saved clip starts playing and how long it plays. For \
