@@ -1,7 +1,7 @@
 """The scene agent's machine rules and its scene's playbooks."""
 
 from agents import playbooks
-from agents.scene_forms import CODE_LINES, NO_CLIP_SPEECH
+from agents.scene_forms import BROLL_CODE_LINES, CODE_LINES, NO_CLIP_SPEECH
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
@@ -108,18 +108,37 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
     remake = (OWNER_REMAKE,) if owner_remake else ()
+    fixed = INSTRUCTIONS
     if scene.kind == Scene.Kind.SILENT:
-        from .silent import SILENT_INSTRUCTIONS
+        from .silent import instructions_for_start
 
-        return "\n\n".join((SILENT_INSTRUCTIONS, *remake, playbooks.read("product-shot"), checking))
-    if scene.sound == "music":
-        return "\n\n".join((MUSIC_ONLY_INSTRUCTIONS, *remake, playbooks.read("people"), checking))
+        fixed = instructions_for_start(scene)
+    elif scene.sound == "music":
+        fixed = MUSIC_ONLY_INSTRUCTIONS
+    elif scene.on_screen and scene.kind == Scene.Kind.BROLL:
+        fixed = (
+            _opening("H3 makes its picture and voice together.")
+            + "\n"
+            + _FORM_INSTRUCTIONS
+            + _SPOKEN_LINE
+            + BROLL_CODE_LINES
+            + _CLOSING_INSTRUCTIONS
+        )
     advice: tuple[str, ...]
-    if scene.kind == Scene.Kind.TALKING:
+    if scene.on_screen == "talking" or (not scene.on_screen and scene.kind == Scene.Kind.TALKING):
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif still_shot:
+    elif scene.on_screen == "product" or (
+        not scene.on_screen and (still_shot or scene.kind == Scene.Kind.SILENT)
+    ):
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)
-    words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((INSTRUCTIONS, *remake, *advice, checking)))
+    if scene.on_screen:
+        fixed += (
+            "\n\nFollow your scene's description for who appears and what happens. "
+            "Use the ad's saved person only when your scene says they appear."
+        )
+    instructions = "\n\n".join((fixed, *remake, *advice, checking))
+    if scene.kind == Scene.Kind.SILENT:
+        return instructions
+    return presenter_words(scene.job.person_gender).render(instructions)
