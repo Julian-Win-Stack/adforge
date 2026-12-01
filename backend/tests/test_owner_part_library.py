@@ -23,13 +23,11 @@ from .conftest import (
     photo,
     results_of,
 )
+from .legacy_ads import open_legacy_ad, save_legacy_ad
 from .part_scene import part_scene_agent  # noqa: F401
-from .test_producer_broll import DOES_A_JOB, calling, made_ready, run
+from .test_producer_broll import DOES_A_JOB, calling, run
 
-pytestmark = [
-    pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
-]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture(autouse=True)
@@ -82,18 +80,18 @@ FACTS_OK = facts_ok(1, 2, 3, 4)
 
 
 @pytest.fixture
-def planned(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
-    """The shop owner's chat, from the first message: the page read, then the ad planned
-    with the part in scenes 2 and 3."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PART_PLAN)
-    say("Plan it")
+def planned(page_read: str) -> None:
+    """The Product page opened in chat and a stored plan that uses the part twice."""
+    save_legacy_ad(PART_PLAN)
 
 
 @pytest.fixture
-def ready(planned: None, fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
-    """The person made, the script checked, and scene 2's starting picture, audio and
-    transcript made."""
+def checked_part_plan(planned: None, fake_model: FakeModel, say: Callable[..., None]) -> None:
+    """The presenter and the facts checked before starting that ad's scene work."""
+    check_part_plan(fake_model, say)
+
+
+def check_part_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
     fake_model.respond(
         "produce",
         turn(calls=[("create_person", {})]),
@@ -102,7 +100,30 @@ def ready(planned: None, fake_model: FakeModel, steps: HeldSteps, say: Callable[
     )
     fake_model.respond("fact_check", FACTS_OK)
     say("Make the person and check the script")
-    made_ready(fake_model, steps, say, (2,))
+
+
+def start_part_scene(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
+    calling(
+        fake_model,
+        say,
+        (
+            "start_scene_agent",
+            {"scene": 2, "instruction": "Show the planned lid in use.", "quotes": ["Go on"]},
+        ),
+    )
+    assert not results_of("start_scene_agent")[-1].startswith("Refused")
+    run(fake_model, steps)
+
+
+@pytest.fixture
+def ready(
+    checked_part_plan: None, fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
+) -> None:
+    """Scene work drew both scenes' shared part and stopped before making a clip."""
+    fake_model.respond(
+        "scene_agent", turn(calls=[("give_up", {"reason": "Leave filming for later."})])
+    )
+    start_part_scene(fake_model, steps, say)
 
 
 def scene(number: int) -> Scene:
@@ -133,9 +154,9 @@ def owner_says(
 # --- Drawn from the plan -----------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("planned")
+@pytest.mark.usefixtures("ready")
 @pytest.mark.without_end_card_rules
-def test_the_plan_draws_the_parts_picture_into_the_library_and_shows_it() -> None:
+def test_the_archived_plan_draws_the_parts_picture_when_scene_work_starts() -> None:
     (item,) = part_items()
     assert item.source == OwnerPart(part="lid", ad=1)
     # Labelled, as any library picture is.
@@ -153,9 +174,8 @@ def test_the_plan_draws_the_parts_picture_into_the_library_and_shows_it() -> Non
     for number in (2, 3):
         assert owner_parts.part_picture(scene(number)) == item
         assert owner_parts.picture_is_current(scene(number))
-    (planned,) = results_of("plan_ad")
-    assert f"library picture {item.number}" in planned
-    assert "say yes" not in planned
+    assert "say yes" not in shown.text.lower()
+    assert clips_of(2) == 0
 
 
 @pytest.mark.without_end_card_rules
@@ -170,7 +190,7 @@ def test_an_invented_part_is_drawn_and_filmed_in_one_owner_turn(
             row["owner_part"]["source"] = "invented"
     fake_model.respond(
         "produce",
-        turn(calls=[("plan_ad", {})]),
+        open_legacy_ad(plan),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(
@@ -187,7 +207,6 @@ def test_an_invented_part_is_drawn_and_filmed_in_one_owner_turn(
         ),
         turn(says="I drew the lid and started filming."),
     )
-    fake_model.respond("plan_ad", plan)
     fake_model.respond("fact_check", FACTS_OK)
     say("Make the ad")
     assert not results_of("start_scene_agent")[-1].startswith("Refused")
@@ -293,12 +312,13 @@ PART_WRONG = {
 
 @pytest.mark.without_end_card_rules
 def test_an_exhausted_part_drawing_is_recorded_without_asking_the_owner(
-    fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel,
+    checked_part_plan: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
 ) -> None:
     fake_model.respond("check_part_picture", PART_WRONG, PART_WRONG, PART_WRONG)
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PART_PLAN)
-    say("Plan it")
+    start_part_scene(fake_model, steps, say)
     assert len(handoffs("make_part_picture")) == 3
     assert part_items() == []
     warnings = Job.objects.get().warnings
@@ -307,34 +327,16 @@ def test_an_exhausted_part_drawing_is_recorded_without_asking_the_owner(
     assert "all 3 tries failed" in failures[0]["text"]
     assert not Message.objects.filter(role="notice", text__contains="the lid").exists()
     assert "send a photo" not in str(warnings)
-    assert "could not be drawn" in results_of("plan_ad")[0]
-
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="The script is checked."),
-    )
-    fake_model.respond("fact_check", FACTS_OK)
-    say("Make the person and check the script")
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
-    assert len(handoffs("make_part_picture")) == 3
     assert clips_of(2) == 0
     assert not SceneStep.objects.filter(status="running").exists()
 
 
 @pytest.mark.without_end_card_rules
 def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_is_asked_for(
-    fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel,
+    checked_part_plan: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
 ) -> None:
     drawing = fake_model.edit
 
@@ -342,14 +344,8 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
         raise OutsideServiceDown("the picture service answered 503")
 
     fake_model.edit = down  # type: ignore[method-assign]
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PART_PLAN)
-    say("Plan it")
+    start_part_scene(fake_model, steps, say)
 
-    (planned,) = results_of("plan_ad")
-    assert not planned.startswith("Failed")
-    assert "could not be drawn" in planned
-    assert "Start its scene agent" in planned
     assert Job.objects.get().scenes.count() == 4
     # Tried again on its own, so only recorded for the developer, in red (spec #272).
     (red,) = [
@@ -362,26 +358,7 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
     assert part_items() == []
 
     fake_model.edit = drawing  # type: ignore[method-assign]
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="The script is checked."),
-    )
-    fake_model.respond("fact_check", FACTS_OK)
-    say("Make the person and check the script")
-    made_ready(fake_model, steps, say, (2,))
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
+    start_part_scene(fake_model, steps, say)
     (item,) = part_items()
     assert owner_parts.part_picture(scene(2)) == item
     assert clips_of(2) == 1
@@ -408,16 +385,9 @@ TWO_SENTENCES: dict[str, Any] = {
 def test_one_part_in_two_sentences_is_drawn_once_for_both_scenes(
     fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
-    fake_model.respond(
-        "produce",
-        turn(calls=[("plan_ad", {})]),
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="Here's the plan."),
-    )
-    fake_model.respond("plan_ad", TWO_SENTENCES)
-    fake_model.respond("fact_check", FACTS_OK)
-    say("Plan it, make the person and check the script")
+    save_legacy_ad(TWO_SENTENCES)
+    check_part_plan(fake_model, say)
+    start_part_scene(fake_model, steps, say)
 
     # Drawn once, from scene 2's sentence, which scene 3 takes.
     (drawing,) = handoffs("make_part_picture")

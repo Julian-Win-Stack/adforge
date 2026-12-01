@@ -404,7 +404,7 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
     job = Job.objects.get()
     (ad,) = job.produced.filter(kind="finished_ad")
     assert [cut["scene"] for cut in ad.cuts] == [1, 2, 3]
-    # The ad ends on its end card, from the plan and the product's link, after its last scene.
+    # The fallback card uses the shared Product name, link and photo after the last scene.
     last = ad.cuts[-1]["end"]
     photo = job.photos.get(position=1).file
     assert ad.end_card == {
@@ -415,8 +415,6 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
             {
                 PartKind.PHOTO: {"file": photo},
                 PartKind.HEADLINE: {"text": "Stoneware Mug"},
-                PartKind.PRICE: {"text": "$24.00"},
-                PartKind.SMALL_LINE: {"text": "Hand-thrown, holds 350 ml, dishwasher safe."},
                 PartKind.SHOP_LINE: {"text": website_of(product_page_url)},
             }
         ).record(),
@@ -426,8 +424,6 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
     layout = assembly.end_card_layout(CardParts.model_validate(ad.end_card["card"]))
     assert [words.text for words in layout.words] == [
         "Stoneware Mug",
-        "$24.00",
-        "Hand-thrown, holds 350 ml, dishwasher safe.",
         website_of(product_page_url),
     ]
     assert ad.seconds == last + END_CARD_SECONDS

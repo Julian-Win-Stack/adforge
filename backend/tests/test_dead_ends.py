@@ -21,7 +21,7 @@ from chat.models import Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
-from jobs import notices, work
+from jobs import notices, plan_edits, work
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import (
     AgentFix,
@@ -44,9 +44,11 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     a_plan_with,
+    checked_plan,
     recorded,
     scripted_turns,
 )
+from .legacy_ads import archived_broll_checked  # noqa: F401
 from .legacy_records import historical_snapshot, seed_legacy_clip, seed_legacy_fix
 from .scene_script import script_scene_agents
 from .test_producer_auto_fix import legacy_clip_of_scene_2 as clip_of_scene_2
@@ -189,7 +191,7 @@ def test_a_clip_step_that_stops_after_its_first_clip_leaves_its_scene_to_make_ag
 
 def test_a_clip_kept_before_its_step_ended_can_be_kept_for_nothing(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -487,8 +489,9 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
 # --- A page read again only adds photos -----------------------------------------------------
 
 
+@pytest.mark.parametrize("the_plan", [checked_plan(product_photos=[1])], indirect=True)
 def test_a_page_read_again_after_the_plan_keeps_every_photo_and_its_colour_mark(
-    checked: None,  # noqa: F811
+    planned: None,
 ) -> None:
     job = Job.objects.get()
     before = list(job.photos.order_by("position").values_list("pk", "position", "source_url"))
@@ -621,7 +624,8 @@ def test_a_starting_picture_is_made_with_no_photo_marked_in_the_ads_colour(
     assert made.sent["photos"][0]["file"] == job.photos.get(position=2).file
     assert (
         ModelCall.objects.get(purpose="check_scene_picture").handoff["product_colour"]
-        == "sage-green"
+        == job.product_colour
+        == "green"
     )
 
 
@@ -677,7 +681,7 @@ def red_in_the_chat(api: APIClient, session_id: str) -> list[str]:
 @pytest.fixture
 def clipped_but_2(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -786,7 +790,6 @@ def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     assert ProducedItem.objects.filter(kind="finished_ad").exists(), last_result("assemble_ad")
 
 
-# The last line keeps saying the brand.
 ON_SALE = "Yours today for just $19.00 from Kiln & Co, on sale."
 
 
@@ -803,11 +806,12 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
         content_type="text/html",
     )
     checked_before = ModelCall.objects.filter(purpose="fact_check").count()
+    closing = plan_edits.scene_plan(Scene.objects.get(number=3)).model_dump()
     producer.told(
         f"Add my teapot too ({other_product}), and have scene 3 say it's on sale for $19.",
         [
             ("read_page", {"link": other_product, "target_seconds": None}),
-            ("edit_scene", {"scene": 3, "line": ON_SALE}),
+            ("edit_scene", {"scene": 3, "scene_plan": {**closing, "line": ON_SALE}}),
         ],
         "Scene 3 now says it's on sale. The teapot needs an ad of its own: start a new ad for it.",
     )

@@ -5,6 +5,7 @@ tools were told and answered, what the shop owner saw in the chat, what the fake
 was sent, and the reply describing the change. Every model is faked at the gateway; the
 clips are real tiny videos."""
 
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -20,7 +21,7 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import stale
+from jobs import plan_edits, stale
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
 from jobs.models import Job, ProducedItem, Product, Scene
 from jobs.reference_photos import clean_photo_of
@@ -30,6 +31,7 @@ from .conftest import (
     LABELLED,
     NO_CHOICES,
     NOTHING_WATCHED,
+    HeldSteps,
     ScriptedProducer,
     chat,
     facts_ok,
@@ -41,11 +43,12 @@ from .conftest import (
     recorded,
     scripted_turns,
 )
+from .legacy_ads import archived_broll_checked  # noqa: F401
 from .library_photos import label, page_photo
 from .scene_script import script_scene_agents
 from .sent_lists import piece
 from .test_make_picture import PASSES
-from .test_producer_broll import checked  # noqa: F401 (a fixture)
+from .test_producer_broll import assemble_through_the_chat, checked  # noqa: F401 (a fixture)
 from .test_producer_fixes import shown  # noqa: F401 (a fixture)
 from .test_producer_person_and_room import PLACES, ROOMS, five_shown  # noqa: F401
 from .test_producer_plan_edits import SHOWS_1, SHOWS_3
@@ -188,8 +191,16 @@ def newest_clip(scene: int) -> ProducedItem:
 
 
 def test_make_every_scene_broll_keeps_the_default_opening_but_changes_the_last(
-    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
+    fake_model: FakeModel,
+    producer: ScriptedProducer,
+    archived_broll_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
 ) -> None:
+    assemble_through_the_chat(fake_model, steps, say)
+    watched = Watched(fake_model, api, session_id)
     # Without the owner-steering flag the opening lock stays; the ending is freely chosen.
     said = "The opening stays talking; the last scene can be a product shot."
     producer.told(
@@ -293,18 +304,17 @@ def test_a_boring_scene_gets_a_new_action_and_one_new_clip(
 def test_make_it_shorter_refilms_only_where_the_line_changed(
     fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
 ) -> None:
-    old_line = Scene.objects.get(number=3).line
-    # The line already has the fewest words a line may (12 at 2.8 words a second), so the
-    # shorter one is shorter in letters.
-    assert len(SHORT_3) < len(old_line)
+    closing = plan_edits.scene_plan(Scene.objects.get(number=3)).model_dump()
+    assert len(SHORT_3) < len(closing["line"])
+    new_plan = {**closing, "line": SHORT_3}
     fake_model.respond("fact_check", facts_ok(3))
     producer.told(
         "Make it shorter.",
-        ("edit_scene", {"scene": 3, "line": SHORT_3}),
+        ("edit_scene", {"scene": 3, "scene_plan": new_plan}),
         ("run_planning_checks", NO_CHOICES),
         "The shorter line is checked.",
     )
-    assert told("edit_scene") == [{"scene": 3, "line": SHORT_3}]
+    assert told("edit_scene") == [{"scene": 3, "scene_plan": new_plan}]
     assert "clip" in answer_of("edit_scene") and "stale" in answer_of("edit_scene")
     script_scene_agents(fake_model)
     producer.told(
@@ -620,8 +630,12 @@ def test_five_different_rooms(
     assert watching.paid_for()[:10] == ["make_scene_person_in_room", "make_scene_room"] * 5
     sent = watching.broll_sent()
     assert len(sent) == 5
+    rooms = set()
     for asked, number in zip(sent, ROOMS, strict=True):
         scene = Scene.objects.get(number=number)
+        assert scene.saved_person_in_shot is True
+        room = scene.produced.get(kind="scene_room")
+        rooms.add(room.file)
         person = scene.produced.get(kind="scene_person_in_room")
         assert Attachment.objects.filter(file=person.file).exists()
         clip = newest_clip(number)
@@ -631,10 +645,11 @@ def test_five_different_rooms(
         # Her talking is drawn from her portrait and its own room alone; anything else from
         # the picture of her in its own room.
         if scene.kind == Scene.Kind.TALKING:
-            assert scene.produced.get(kind="scene_room").file in drawn_from
+            assert room.file in drawn_from
         else:
             assert person.file in drawn_from
         assert asked["starting_picture"] == file_store.read(clip.picture.file)
+    assert len(rooms) == len(ROOMS)
     assert watching.talking_sent() == []
     ad = watching.new_ad()
     assert ad.cuts[0] == five_shown.cuts[0]
