@@ -125,6 +125,7 @@ def test_all_three_scenes_can_fail_independently_and_stay_closed(
     )
     assert _covered(finished, 3) == ["1", "2", "3"]
     _ways_out(finished)
+    assert not re.search(r"\$\d", finished)
     refused = record["asks"][-1]["tool_calls"][0]["result"]
     assert _covered(refused, 3) == ["1", "2", "3"]
     assert all(

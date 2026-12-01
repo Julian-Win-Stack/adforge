@@ -12,14 +12,13 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from functools import cache
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet, Sum
+from django.db.models import QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -62,7 +61,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold, picture_budget
+from . import execution_boundary, fold, picture_budget, producer_history
 from .models import RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -400,9 +399,7 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
                 if agent.folds:
                     fold.fold_if_past(session, agent.name, agent.purpose)
                 if turn.says:
-                    messages.add(
-                        session, role=Message.Role.AGENT, text=with_the_total(turn.says, session)
-                    )
+                    messages.add(session, role=Message.Role.AGENT, text=turn.says)
                 if stopped:
                     say_it_stopped(
                         session,
@@ -1110,7 +1107,7 @@ def _conversation(
 # and every call left of a turn asked for before the agent was told of the pause: "starts
 # nothing" is the tools' rule, not only the agent's instructions.
 PAUSED = (
-    "paused. The shop owner pressed pause, so nothing that costs money is started until they "
+    "paused. The shop owner pressed pause, so no new work is started until they "
     "write again. Call it again after their message if it is still needed."
 )
 
@@ -1176,21 +1173,6 @@ def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
     )
 
 
-# What an agent writes where the shop owner is told what the chat has cost in all: code puts
-# in the figure as the message is kept, the turn that wrote it included, which the agent
-# can't know (round 7, item 6).
-TOTAL_COST = "[total cost]"
-
-
-def with_the_total(says: str, session: Session) -> str:
-    """`says` with TOTAL_COST put in as what every model call of the session cost, to the
-    cent."""
-    if TOTAL_COST not in says:
-        return says
-    spent = session.model_calls.aggregate(cost=Sum("cost_usd"))["cost"] or Decimal(0)
-    return says.replace(TOTAL_COST, f"${spent:.2f}")
-
-
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
 
@@ -1215,11 +1197,11 @@ def _as_given(
         result = happened.result
         if happened.kind == SceneStep.Kind.SCENE_AGENT:
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
-        return StepFinished(text=prefix + result)
+        return StepFinished(text=prefix + producer_history.step_answer(result))
     if isinstance(happened, SystemNote):
-        return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
+        return StepFinished(text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
-        # As one line: its tool, scene, outcome and cost, and the call's why, as it was made.
+        # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
         if happened.pictures:
             result += f" Its pictures are no longer shown. {picture_budget.recovery_hint(happened)}"
@@ -1230,17 +1212,24 @@ def _as_given(
             result=picture_budget.saved_answer(happened.tool, result),
         )
     if isinstance(happened, ToolCall):
+        arguments = happened.arguments
+        if happened.tool in ("remake_person", "use_version") and "cost_quote" in arguments:
+            arguments = arguments.copy()
+            old_approval = arguments.pop("cost_quote")
+            arguments.setdefault("approval", old_approval)
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
             # As the agent made the call: its why, kept apart on the row, too.
-            arguments={**happened.arguments, "why": happened.why}
-            if happened.why
-            else happened.arguments,
-            result=picture_budget.saved_answer(happened.tool, happened.result),
+            arguments={**arguments, "why": happened.why} if happened.why else arguments,
+            result=producer_history.tool_answer(
+                happened.tool, picture_budget.saved_answer(happened.tool, happened.result)
+            ),
             pictures=[Shown(**picture) for picture in happened.pictures],
         )
     text = messages.as_read(happened, numbered=True)
+    if happened.role == Message.Role.AGENT:
+        text = producer_history.agent_reply(text)
     if happened.role == Message.Role.USER and happened.answers_plan_card is not None:
         # Imported here: the plan card's tool is built on this module.
         from .plan_card import for_producer

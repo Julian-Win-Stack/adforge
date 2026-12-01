@@ -1,7 +1,7 @@
-"""A voice-change quote and its consent, kept in the normal tool checkpoints.
+"""A voice-change approval request and its consent, kept in the normal tool checkpoints.
 
-A quote describes one proposal and the current ad. It authorizes no work. Only a later
-whole owner reply confirming that quote allows the producer to replace the baked-in voice.
+The request describes one proposal and the current ad. A later whole owner reply confirming
+that request allows the producer to replace the baked-in voice.
 """
 
 import hashlib
@@ -11,7 +11,6 @@ from typing import Any
 
 from chat import messages
 from chat.models import Message
-from gateway.catalog import PRICE_PER_SECOND_OF_VIDEO
 from jobs.models import Job, Scene
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
@@ -20,7 +19,6 @@ from .ad_approvals import VOICE_OFFER as _QUOTE
 from .ad_approvals import confirms_offer, named_offer
 from .loop import Refused
 from .models import ToolCall
-from .money import dollars
 from .producer_common import _scenes
 
 
@@ -59,28 +57,25 @@ def _fingerprint(job: Job, proposal: dict[str, Any], scenes: list[Scene]) -> str
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _quote(
+def _request(
     job: Job, call: ToolCall, scenes: list[Scene], fingerprint: str, *, reason: str = ""
 ) -> str:
     try:
-        seconds = sum(
-            h3_planned_clip_seconds(scene.seconds)
-            if scene.sound == "music" and scene.seconds is not None
-            else h3_clip_seconds(len(scene.line.split()))
-            for scene in scenes
-        )
+        for scene in scenes:
+            if scene.sound == "music" and scene.seconds is not None:
+                h3_planned_clip_seconds(scene.seconds)
+            else:
+                h3_clip_seconds(len(scene.line.split()))
     except ValueError as error:
         raise Refused(
-            f"{error} Run the planning checks for shorter lines before quoting a voice change."
+            f"{error} Run the planning checks for shorter lines before changing the voice."
         ) from error
-    estimate = dollars(PRICE_PER_SECOND_OF_VIDEO["creatify/boreal-h3"] * seconds)
     scope = refilm_scope(job, scenes)
     change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
     question = named_offer(
         job,
-        reason + f"Changing the {change} means filming {scope} again. The estimated clip cost is "
-        f"{estimate} for one try per scene; pictures, checks and retries can add to it. "
-        "Do you agree to that cost?",
+        reason + f"Changing the {change} means filming {scope} again. "
+        "Would you like me to go ahead?",
     )
     if not call.session.messages.filter(
         role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
@@ -88,9 +83,9 @@ def _quote(
         messages.add(call.session, role=Message.Role.AGENT, text=question)
     return (
         _QUOTE
-        + json.dumps({"fingerprint": fingerprint, "question": question, "quote": call.pk})
-        + "\nNothing changed. Ask the owner and wait; after consent call remake_person "
-        f"with this cost_quote and their full confirmation to refilm {scope}."
+        + json.dumps({"fingerprint": fingerprint, "question": question, "approval": call.pk})
+        + "\nNothing changed. The chat asked the owner. Wait for their reply. After they agree, "
+        "call remake_person with this approval number and their full reply as confirmation."
     )
 
 
@@ -100,19 +95,19 @@ def consent(
     proposal: dict[str, Any],
     scenes: list[Scene],
     *,
-    quote_id: int | None,
+    request_id: int | None,
     confirmation: str | None,
 ) -> str | None:
-    """Return a new quote, or allow precisely the quoted change after full-message consent.
+    """Request approval, or allow precisely the proposed change after full-message consent.
 
-    There is no new approval model: the quote's immutable result and arguments are its
+    The request's immutable result and arguments are its
     checkpoint, and the later call keeps the owner's full confirmation in its arguments.
     """
     fingerprint = _fingerprint(job, proposal, scenes)
-    if quote_id is None:
-        return _quote(job, call, scenes, fingerprint)
+    if request_id is None:
+        return _request(job, call, scenes, fingerprint)
     quoted = ToolCall.objects.filter(
-        pk=quote_id,
+        pk=request_id,
         session=call.session,
         job=job,
         tool="remake_person",
@@ -120,17 +115,16 @@ def consent(
     ).first()
     if quoted is None or not quoted.result.startswith(_QUOTE):
         raise Refused(
-            "that voice-change cost quote does not exist in this ad. Request a quote first."
+            "that voice-change approval request does not exist in this ad. Ask for approval first."
         )
     record = json.loads(quoted.result.removeprefix(_QUOTE).split("\n", 1)[0])
     if record["fingerprint"] != fingerprint:
-        return _quote(
+        return _request(
             job,
             call,
             scenes,
             fingerprint,
-            reason="The voice change or the scenes being filmed changed since that quote. "
-            "Here is the updated price. ",
+            reason="The proposed voice change or the scenes being filmed have changed. ",
         )
     replies = call.session.messages.filter(
         role=Message.Role.USER,
@@ -143,8 +137,8 @@ def consent(
     reply = replies.order_by("seq").last()
     if reply is None or confirmation is None or reply.text != confirmation:
         raise Refused(
-            "the owner has not confirmed this cost quote. Ask for agreement to the cost "
-            "and wait for their reply; pass their full reply exactly as written."
+            "the owner has not confirmed this voice change. Wait for their agreement and pass "
+            "their full reply exactly as written."
         )
     if not confirms_offer(job, call, quoted, reply):
         raise Refused("that reply does not confirm this voice change. Say which ad you mean.")
