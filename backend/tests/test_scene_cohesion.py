@@ -105,7 +105,7 @@ def test_a_mismatched_change_is_saved_and_the_scene_agent_gets_the_finding(
     assert asked["new_action"] == action
     assert [scene["number"] for scene in asked["other_scenes"]] == [1, 3]
     assert asked["product_photos"][0].startswith("1. ")
-    assert asked["real_size"] == "350 ml mug, about 10 cm tall"
+    assert asked["real_size"] == "350 ml"
     assert any(level == "problem" and reason in note for level, note in recorded(api, session_id))
     # The give-up puts the planned action back.
     assert Scene.objects.get(number=2).shows == planned
