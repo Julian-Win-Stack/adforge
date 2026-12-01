@@ -557,7 +557,8 @@ def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_
     assert stale_by_scene() == [[], *[["starting_picture", "clip"]] * 5]
     for call in ToolCall.objects.filter(tool="set_place"):
         assert "starting picture and clip are stale now" in call.result
-        assert "Look at it" in call.result
+        number = call.arguments["scene"]
+        assert f'Use see with scene {number} and what "place"' in call.result
     assert steps.held == []
     # Each picture was shown to the shop owner.
     assert (
