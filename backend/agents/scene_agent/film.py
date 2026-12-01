@@ -264,7 +264,10 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
             clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first()
             if clip is None:
                 with step_lines.showing(
-                    scene.job, f"filming clip {row.number}", scene_step=fixing.step
+                    scene.job,
+                    f"filming clip {row.number}",
+                    scene_step=fixing.step,
+                    detail=row.tool_call.why,
                 ):
                     clip = work._make_clip(
                         step,

@@ -18,6 +18,10 @@ OWNER_REMAKE = (
     "whether it is fixed. You may keep the earlier clip as try 0.\n"
     "If it isn't fixed and you film another clip, take a different approach."
 )
+STEP_LINE = (
+    "In step_line, you can give the shop owner one short sentence saying what you saw and what "
+    "you are doing next."
+)
 
 
 def _opening(filming: str) -> str:
@@ -138,7 +142,7 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
             "\n\nFollow your scene's description for who appears and what happens. "
             "Use the ad's saved person only when your scene says they appear."
         )
-    instructions = "\n\n".join((fixed, *remake, *advice, checking))
+    instructions = "\n\n".join((fixed, STEP_LINE, *remake, *advice, checking))
     if scene.kind == Scene.Kind.SILENT:
         return instructions
     return presenter_words(scene.job.person_gender).render(instructions)

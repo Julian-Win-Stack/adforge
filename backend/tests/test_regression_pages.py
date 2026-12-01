@@ -31,6 +31,7 @@ from .conftest import (
     FakeDns,
     FakeFirecrawl,
     a_video,
+    picture,
     shampoo_picked,
 )
 from .test_producer_page import reading
@@ -81,10 +82,21 @@ def test_save_pages_then_a_link_only_chat_reads_the_same_text_and_photos_offline
     monkeypatch: pytest.MonkeyPatch,
     dns: FakeDns,
     settings: Settings,
+    httpserver: HTTPServer,
 ) -> None:
     dns.records["localhost"] = PUBLIC_ADDRESS
     store = Store(tmp_path / "store")
     scenario = a_scenario(shampoo_page_url)
+    logo_url = httpserver.url_for("/declared-shop-logo.png")
+    answer = firecrawl.page_read["data"]
+    answer["rawHtml"] = answer["rawHtml"].replace(
+        "</head>",
+        '<script type="application/ld+json">{"@type":"Organization",'
+        f'"logo":"{logo_url}"}}</script></head>',
+    )
+    httpserver.expect_request("/declared-shop-logo.png").respond_with_data(
+        picture(80, 40, (11, 22, 33)), content_type="image/png"
+    )
     assert save_page(store, scenario)
     assert ModelCall.objects.count() == 0  # Saving never calls a model.
     assert len(firecrawl.requests) == 3
@@ -92,16 +104,30 @@ def test_save_pages_then_a_link_only_chat_reads_the_same_text_and_photos_offline
     live = start_chat(api, fake_model, shampoo_page_url)
     live_job = Job.objects.get(session_id=live)
     assert live_job.page_text
+    live_logo = file_store.read(live_job.product.shop_logo)
     live_photos = [file_store.read(photo.file) for photo in live_job.photos.order_by("position")]
     requests_before = len(firecrawl.requests)
     dns.lookups.clear()
     monkeypatch.setattr(httpx, "stream", no_network)
     monkeypatch.setattr(httpx, "post", no_network)
     settings.FIRECRAWL_API_KEY = ""  # Replay needs no Firecrawl account.
-    with use_page_source(SavedPageSource(store.page_dir(scenario.key))):
+    folder = store.page_dir(scenario.key)
+    with use_page_source(SavedPageSource(folder)):
         saved = start_chat(api, fake_model, shampoo_page_url)
 
+    # A snapshot from before logos were captured can have the HTML but not the image.
+    legacy = SavedPageSource(folder)
+    del legacy.manifest["downloads"][logo_url]
+    with use_page_source(legacy):
+        old = start_chat(api, fake_model, shampoo_page_url)
+
     saved_job = Job.objects.get(session_id=saved)
+    old_job = Job.objects.get(session_id=old)
+    assert old_job.status == Job.Status.PAGE_READ
+    assert not old_job.product.shop_logo
+    assert any(warning["kind"] == "page_branding_failed" for warning in old_job.product.warnings)
+    assert file_store.read(saved_job.product.shop_logo) == live_logo
+    assert saved_job.product.brand_colours == ["#0b1621"]
     assert saved_job.page_text == live_job.page_text
     assert saved_job.page_text_full == live_job.page_text_full
     assert file_store.read(saved_job.page_html_key) == file_store.read(live_job.page_html_key)

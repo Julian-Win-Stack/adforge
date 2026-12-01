@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Self
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import urlparse
 
 from PIL import Image, ImageOps, ImageStat
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
@@ -25,6 +25,8 @@ from . import colours, product_options
 from .colours import NONE, entries, entry
 from .library import Alone, Kind, PictureLabel, Side
 from .models import Job
+from .photo_urls import full_size as full_size
+from .photo_urls import same_key as same_key
 
 # The picker's label rules for one picture's fixed fields (jobs.library.PictureLabel): the
 # picker's own, and the labelling call's for a photo the picker never saw.
@@ -199,14 +201,6 @@ SMALLEST_PHOTO = 100
 # labelled again from its own file, and its copies found by comparing files: what the picker
 # said of it was a guess (round 13, root cause 1).
 SEEN_BIG = 150
-# The size Shopify's image server was asked for in a file name, just before its type:
-# `_<w>x<h>`, `_x<h>` or one of its old size names, with any crop and pixel density (`@2x`)
-# after it.
-SHOPIFY_SIZE = re.compile(
-    r"_(?:\d+x\d*|x\d+|pico|icon|thumb|small|compact|medium|large|grande|original|master)"
-    r"(?:_crop_[a-z]+)?(?:@\dx)?(?=\.)",
-    re.I,
-)
 
 
 class PickHandoff(Handoff):
@@ -697,45 +691,8 @@ def widest_url(picture: dict[str, Any]) -> str:
     return url
 
 
-def full_size(url: str) -> str:
-    """`url` with the size asked of the shop's image server taken off: Shopify's width,
-    height and crop, and its `_<w>x<h>` size in the file name; Amazon's `._..._.` part.
-    BigCommerce's stencil size; WordPress's -<w>x<h> copy. Other shops' links are left as
-    they are."""
-    parts = urlparse(url)
-    if "/cdn/shop/" in parts.path or "cdn.shopify.com" in parts.netloc:
-        kept = [
-            (key, value)
-            for key, value in parse_qsl(parts.query, keep_blank_values=True)
-            if key not in ("width", "height", "crop")
-        ]
-        path = SHOPIFY_SIZE.sub("", parts.path)
-        return urlunparse(parts._replace(path=path, query=urlencode(kept)))
-    if "media-amazon.com" in parts.netloc:
-        return urlunparse(parts._replace(path=re.sub(r"\._[^/]*_\.", ".", parts.path), query=""))
-    if BIGCOMMERCE_SIZE.search(parts.path):
-        # BigCommerce's stencil server: /images/stencil/<w>x<h>/... serves any size, and
-        # "original" the uploaded photo.
-        return urlunparse(
-            parts._replace(path=BIGCOMMERCE_SIZE.sub("/images/stencil/original/", parts.path))
-        )
-    if "/wp-content/uploads/" in parts.path and WORDPRESS_SIZE.search(parts.path):
-        # WordPress (WooCommerce) keeps the upload and adds -<w>x<h> copies of it.
-        return urlunparse(parts._replace(path=WORDPRESS_SIZE.sub("", parts.path)))
-    return url
-
-
-BIGCOMMERCE_SIZE = re.compile(r"/images/stencil/(?:\d+x\d+|\d+w)/")
-WORDPRESS_SIZE = re.compile(r"-\d+x\d+(?=\.(?:jpe?g|png|webp|gif)$)", re.IGNORECASE)
 # A kept page photo smaller than this on its longest side is posted as TINY_PAGE_PHOTO.
 TINY_SIDE = 400
-
-
-def same_key(url: str) -> str:
-    """What one photo's links have in common at every size: host and path, with Shopify's
-    `_<w>x<h>` size part taken off."""
-    parts = urlparse(full_size(url))
-    return parts.netloc + re.sub(r"_\d+x\d*(?=\.)", "", parts.path)
 
 
 class Readable(NamedTuple):

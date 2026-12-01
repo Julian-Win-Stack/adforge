@@ -34,6 +34,7 @@ from jobs.work import NO_FIRECRAWL, keep_photo
 from .conftest import (
     COPIED,
     LABELLED,
+    MISSING_SHOP_LOGO,
     MUG_FRONT,
     MUG_SIDE,
     NO_CHOICES,
@@ -811,7 +812,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in given["page_text"]
     assert sorted(paid_for()) == ["check_page", "copy_page_text", "pick_photos"]
     assert notices(api, session_id) == []
-    assert job.warnings == []
+    assert [warning["kind"] for warning in job.warnings] == ["shop_logo_missing"]
 
 
 def _firecrawl_is_down(firecrawl: FakeFirecrawl, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -877,7 +878,8 @@ def test_firecrawl_being_down_reads_the_page_plainly_and_says_so(
             f"Firecrawl couldn't open the page ({why}). Read it with the plain download "
             "instead, so text that needs JavaScript or sits in closed tabs may be missing from "
             "the ad.",
-        )
+        ),
+        MISSING_SHOP_LOGO,
     ]
 
 
@@ -939,6 +941,7 @@ def test_without_a_firecrawl_key_the_page_is_read_plainly_and_says_so(
     assert recorded(api, session_id) == [
         ("problem", NO_FIRECRAWL),
         ("info", labelled_by_the_call(2)),
+        MISSING_SHOP_LOGO,
     ]
 
 
@@ -1111,6 +1114,7 @@ def test_a_failed_screenshot_falls_back_to_the_declared_photos(
         ),
         # The picker never saw the declared photos: a call of their own labels them.
         ("info", labelled_by_the_call(2)),
+        MISSING_SHOP_LOGO,
     ]
 
 
@@ -1175,7 +1179,7 @@ def test_a_page_with_no_product_record_is_picked_without_one(
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
-    assert recorded(api, session_id) == [notice]
+    assert recorded(api, session_id) == [notice, MISSING_SHOP_LOGO]
     # With no record the price is the one the page declares.
     assert f"{PRICES_HEADING}34.00 USD{DECLARED_DATA_HEADING}" in Job.objects.get().page_text
 
@@ -1235,6 +1239,7 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
     assert recorded(api, session_id) == [
         ("problem", why + DECLARED_INSTEAD),
         ("info", labelled_by_the_call(2)),
+        MISSING_SHOP_LOGO,
     ]
 
 
@@ -1299,6 +1304,7 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
         ),
         # The declared photos used instead are labelled by a call of their own.
         *([("info", labelled_by_the_call(2))] if DECLARED_INSTEAD in notice else []),
+        MISSING_SHOP_LOGO,
     ]
 
 

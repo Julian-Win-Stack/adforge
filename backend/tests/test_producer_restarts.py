@@ -23,6 +23,7 @@ from jobs.models import Job, ProducedItem, ProductPhoto
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
+    MISSING_SHOP_LOGO,
     MUG_FRONT,
     MUG_SIDE,
     NO_CHOICES,
@@ -187,6 +188,7 @@ def test_a_turn_paid_for_when_the_worker_stopped_is_taken_again_without_paying(
     assert [text for _, text in recorded(api, session_id)] == [
         NO_FIRECRAWL,
         labelled_by_the_call(2),
+        MISSING_SHOP_LOGO[1],
     ]
 
 

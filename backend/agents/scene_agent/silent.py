@@ -192,7 +192,10 @@ class UseRealPhoto(Tool):
         if original is None:
             raise Refused(f"library item {number} is no longer in the library.")
         with step_lines.showing(
-            scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
+            scene.job,
+            step_lines.MAKING_STARTING_PICTURE,
+            scene_step=call.agent_fix.step,
+            detail=call.why,
         ):
             try:
                 item = face_swap.for_scene(scene, original)
