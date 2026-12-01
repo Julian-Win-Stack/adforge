@@ -9,6 +9,10 @@ from jobs.presenter_words import presenter_words
 SECOND_CLIP = (
     "If you film a second clip, change something, such as using a simpler action or a new picture."
 )
+STEP_LINE = (
+    "In step_line, you can give the shop owner one short sentence saying what you saw and what "
+    "you are doing next."
+)
 
 
 def _opening(filming: str) -> str:
@@ -124,7 +128,7 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
             "\n\nFollow your scene's description for who appears and what happens. "
             "Use the ad's saved person only when your scene says they appear."
         )
+    instructions = "\n\n".join((fixed, STEP_LINE, *advice, checking))
     if scene.kind == Scene.Kind.SILENT:
-        return "\n\n".join((fixed, *advice, checking))
-    words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((fixed, *advice, checking)))
+        return instructions
+    return presenter_words(scene.job.person_gender).render(instructions)
