@@ -172,7 +172,7 @@ def test_a_worker_restart_clears_page_work_that_was_left_running(
 
         monkeypatch.setattr(StepLine, "delete", cannot_delete)
 
-    Job.objects.create(session_id=session_id)
+    Job.start(Session.objects.get(pk=session_id))
     # A stopped worker cannot reach its cleanup, so the row is still active at startup.
     StepLine.objects.create(session_id=session_id, action="Fetching the page")
     assert _line(api, session_id) == "Fetching the page"

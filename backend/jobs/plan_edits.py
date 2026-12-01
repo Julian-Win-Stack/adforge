@@ -33,7 +33,6 @@ from .models import (
 from .notices import post_notice
 from .owner_direction import (
     keeps_exact_line,
-    owner_steering,
     remember_line,
     tell_line_change,
     words_to_keep,
@@ -371,7 +370,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
         line = " ".join(str(fields.get("line") or "").split())
         scene = Scene(job=job, number=0, line=line)
         _apply(scene, {key: value for key, value in fields.items() if value is not None})
-        if owner_steering(job, owner_asked):
+        if owner_asked:
             remember_line(scene, replace=True)
         _check(scene, owner_asked=owner_asked)
         # Its number is given once the others have moved, so two never share one.
@@ -458,7 +457,7 @@ def renumber(
 ) -> None:
     """Number the plan's scenes 1, 2, 3... in the order `in_order` gives them, one scene per
     number, and move each scene's chat files to its new number."""
-    if in_order and not in_order[0].on_screen and not owner_steering(job, owner_asked):
+    if in_order and not in_order[0].on_screen and not owner_asked:
         try:
             check_opening_kind(1, in_order[0].kind)
         except ValueError as error:
@@ -537,7 +536,7 @@ def _check(scene: Scene, *, owner_asked: bool = False, previous_kind: str | None
     if missing is not None:
         raise CantEdit(missing)
     try:
-        if scene.kind != previous_kind and not owner_steering(scene.job, owner_asked):
+        if scene.kind != previous_kind and not owner_asked:
             check_opening_kind(scene.number, scene.kind)
         H3PlannedScene.model_validate(
             {
@@ -606,7 +605,7 @@ class Before:
 def _check_the_plan(job: Job, before: Before, *, owner_asked: bool = False) -> None:
     """CantEdit when the plan now breaks a whole-plan rule it kept before the edit, as the
     planner is refused, or its last line no longer says the brand it said."""
-    if owner_steering(job, owner_asked):
+    if owner_asked:
         broken = _check_the_scene_change(job, before, owner_asked=True)
         let_through(job, None, "The producer’s plan edit", broken)
         return
@@ -620,11 +619,10 @@ def _check_the_scene_change(job: Job, before: Before, *, owner_asked: bool = Fal
     """CantEdit when an edit of one scene has the plan newly break a whole-plan rule such a
     change is still refused for, or its last line no longer says the brand it said. The other
     rules it newly breaks, said, for `let_through`, or None."""
-    steering = owner_steering(job, owner_asked)
     breaks = a_scene_change_breaks(before.scenes, plan_scenes(job))
     if breaks.refused is not None:
         raise CantEdit(f"{WOULD_BREAK} {breaks.refused}")
-    if not steering:
+    if not owner_asked:
         _check_the_brand(job, before)
     return breaks.let_through
 

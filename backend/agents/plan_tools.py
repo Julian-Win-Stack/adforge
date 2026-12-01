@@ -8,7 +8,6 @@ from chat.models import Message
 from jobs import colours, notices
 from jobs.library import library_of
 from jobs.models import Job, Scene
-from jobs.owner_direction import owner_steering
 from jobs.plan_checks import CheckedPlan, check_plan, scene_fields
 from jobs.plan_form import PlanForm
 
@@ -37,7 +36,7 @@ class WritePlan(Tool, PlanForm):
                 owner_option=(job.chosen_plan or {}).get("product_option"),
                 listed_colours=job.colours,
                 target_seconds=job.target_seconds,
-                exact_owner_lines=self._exact_owner_lines(call, job),
+                exact_owner_lines=self._exact_owner_lines(call),
             )
             if not checked.problems:
                 return self._save(call, job, checked)
@@ -81,10 +80,8 @@ class WritePlan(Tool, PlanForm):
         call.save(update_fields=["result", "answer"])
         return result
 
-    def _exact_owner_lines(self, call: ToolCall, job: Job) -> set[str]:
-        """Keep a spoken line the owner supplied verbatim after the first ad."""
-        if not owner_steering(job, owner_asked=True):
-            return set()
+    def _exact_owner_lines(self, call: ToolCall) -> set[str]:
+        """Keep a spoken line the owner supplied verbatim."""
         seen = call.session.messages.order_by("seq")
         if call.read_up_to is not None:
             seen = seen.filter(seq__lte=call.read_up_to)

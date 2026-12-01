@@ -642,7 +642,9 @@ def the_library_and_its_video_are_ready() -> None:
             PictureLabel(kind="side", side="front", alone="yes", colour="green", label="The mug."),
             PagePhoto(photo=1),
         )
-    video = ProductVideo.objects.create(job=job, position=1, kind=ProductVideo.Kind.VIDEO)
+    video = ProductVideo.objects.create(
+        product=job.product, position=1, kind=ProductVideo.Kind.VIDEO
+    )
     keep_watch(video, VideoWatch.model_validate(WATCHED_VIDEO))
 
 

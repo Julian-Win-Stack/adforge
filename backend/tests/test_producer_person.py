@@ -11,6 +11,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from agents.producer_person import CreatePerson
 from chat import messages
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import work
@@ -47,7 +48,7 @@ def test_only_the_named_ad_gets_the_owners_photo(
 ) -> None:
     first_ad = Job.objects.get()
     assert first_ad.session is not None
-    other_ad = first_ad.session.jobs.create(product_url=first_ad.product_url)
+    other_ad = Job.start(first_ad.session)
     first_portrait = first_ad.produced.create(
         kind="portrait", file=file_store.save("other-presenter.png", MUG_SIDE)
     )
@@ -74,7 +75,7 @@ def test_only_the_named_ad_gets_the_owners_photo(
 
 
 def test_a_recovered_photo_remake_keeps_its_paid_legacy_portrait(session_id: str) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     call = ToolCall.objects.create(
         session_id=session_id,
         job=job,
@@ -110,7 +111,7 @@ def test_a_recovered_photo_remake_keeps_its_paid_legacy_portrait(session_id: str
 
 
 def test_a_pending_presenter_call_keeps_its_ad_after_another_is_added(session_id: str) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     call = ToolCall.objects.create(
         session_id=session_id,
         job=job,
@@ -119,13 +120,14 @@ def test_a_pending_presenter_call_keeps_its_ad_after_another_is_added(session_id
         tool="create_person",
         arguments={},
     )
-    Job.objects.create(session_id=session_id)
+    Job.start(Session.objects.get(pk=session_id))
+    call.refresh_from_db()
 
     assert CreatePerson()._job(call) == job
 
 
 def test_a_clip_with_a_reselected_photo_uses_the_current_presenter(session_id: str) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     reused = file_store.save("first-person.png", MUG_FRONT)
     other = file_store.save("other-person.png", MUG_SIDE)
     original, _, current = [
@@ -153,7 +155,7 @@ def test_a_clip_with_a_reselected_photo_uses_the_current_presenter(session_id: s
 
 
 def test_an_unchanged_room_picture_keeps_the_new_portrait_provenance(session_id: str) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     old = job.produced.create(kind="portrait", version=1, file="person.png")
     current = job.produced.create(kind="portrait", version=2, file="person.png")
     scene = job.scenes.create(number=1, line="Meet your new favorite mug.")

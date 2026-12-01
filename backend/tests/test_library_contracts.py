@@ -30,7 +30,7 @@ from jobs.library import (
     sent_list_of,
     watch_of,
 )
-from jobs.models import Job, LibraryItem, ProducedItem, ProductVideo
+from jobs.models import Job, LibraryItem, ProducedItem, Product, ProductVideo
 
 pytestmark = pytest.mark.django_db
 
@@ -51,7 +51,9 @@ IN_USE = PictureLabel(
 
 
 def a_job() -> Job:
-    return Job.objects.create(product_url="https://shop.example/press")
+    return Job.objects.create(
+        product=Product.objects.create(product_url="https://shop.example/press")
+    )
 
 
 def test_library_numbers_run_in_the_order_items_enter_and_come_back_as_they_went_in() -> None:
@@ -106,7 +108,7 @@ def test_a_row_kept_before_a_value_left_its_set_still_reads_back_with_that_value
     readable, while a new record with that value is still refused."""
     job = a_job()
     add_to_library(job, "jobs/x/photo-1.jpg", FRONT, PagePhoto(photo=1))
-    LibraryItem.objects.filter(job=job).update(side="left")
+    LibraryItem.objects.filter(product=job.product).update(side="left")
 
     assert library_of(job)[0].model_dump()["side"] == "left"
     with pytest.raises(ValidationError):
@@ -202,13 +204,17 @@ def test_moments_are_numbered_per_video_in_time_order() -> None:
 
 def test_a_video_watch_is_kept_on_its_video_and_comes_back_as_it_went_in() -> None:
     job = a_job()
-    video = ProductVideo.objects.create(job=job, position=1, kind=ProductVideo.Kind.VIDEO)
+    video = ProductVideo.objects.create(
+        product=job.product, position=1, kind=ProductVideo.Kind.VIDEO
+    )
     watch = VideoWatch.model_validate(a_watch())
 
     keep_watch(video, watch)
 
     assert watch_of(ProductVideo.objects.get(pk=video.pk)) == watch
-    assert watch_of(ProductVideo.objects.create(job=job, position=2, kind="video")) is None
+    assert (
+        watch_of(ProductVideo.objects.create(product=job.product, position=2, kind="video")) is None
+    )
 
 
 def test_a_moment_over_the_video_apis_limit_is_still_a_moment_for_the_cut_to_trim() -> None:
