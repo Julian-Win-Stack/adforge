@@ -1,8 +1,9 @@
-"""Read scene tool results written before the two-clip cap."""
+"""Read scene tool calls saved under earlier rules."""
 
 import re
+from typing import Any
 
-from .lifecycle import CLIP_LIMIT_REACHED, NEVER_FILMS_A_FAILED_PICTURE
+from .lifecycle import CLIP_LIMIT_REACHED
 
 _PICTURE_TOOLS = {
     "draw_starting_picture",
@@ -27,6 +28,18 @@ _PICTURE_REFUSAL = re.compile(
     r"This run can't get more picture tries \(\d+ of each kind at most\): "
     r"film a passed picture or carry on down the ladder\.) "
     r"(?:Starting|End) pictures have their own tries\. Nothing was done\.$"
+)
+_FILM_PICTURE_REFUSAL = re.compile(
+    r"Refused: (?:A B-roll scene cannot film a failed picture\.|"
+    r"A B-roll scene never films a failed picture: change the scene with the ladder\.|"
+    r"Choose picture or closest_picture, not both\.|"
+    r"Film only after the selected starting picture has passed its check or gone unchecked\.|"
+    r"Choose a failed picture only after all \d+ starting pictures of this run failed the check\.|"
+    r"Say why this failed picture is the closest to the product photos\.|"
+    r"Name a failed starting picture from this scene's current run\.|"
+    r"The end picture failed its check; make it again before filming\. "
+    r"Only after all \d+ end-picture tries are used may a talking scene film with the last "
+    r"failed end picture\. Starting-picture tries do not use that budget\.) Nothing was done\."
 )
 _CLIP_STEPS = re.compile(
     r"\nFix it by where the clip first goes wrong\.[^\n]*"
@@ -76,11 +89,8 @@ def tool_result(tool: str, result: str) -> str:
             rf"Refused: (?:{_TALKING_SWITCH}|{_BACK_TO_TALKING}) Nothing was done\.", result
         ):
             return f"Refused: {CLIP_LIMIT_REACHED} Nothing was done."
-        if result == (
-            "Refused: A B-roll scene never films a failed picture: change the scene with the "
-            "ladder. Nothing was done."
-        ):
-            return f"Refused: {NEVER_FILMS_A_FAILED_PICTURE} Nothing was done."
+        if _FILM_PICTURE_REFUSAL.fullmatch(result):
+            return "Refused: Earlier picture-check rules blocked this attempt. Nothing was done."
         result = _CLIP_STEPS.sub("", result)
         result = _CLIP_REMINDER.sub("", result)
         return re.sub(rf"\n(?:{_TALKING_SWITCH}|{_BACK_TO_TALKING})\Z", "", result)
@@ -95,3 +105,15 @@ def tool_result(tool: str, result: str) -> str:
             "Use give_up if you could not make the scene. Nothing was done."
         )
     return result
+
+
+def tool_arguments(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Use the ordinary picture selector for a saved call with a closest-picture choice."""
+    if tool != "film" or not {"closest_picture", "reason"}.intersection(arguments):
+        return arguments
+    current = arguments.copy()
+    closest = current.pop("closest_picture", None)
+    current.pop("reason", None)
+    if closest is not None and current.get("picture") is None:
+        current["picture"] = closest
+    return current

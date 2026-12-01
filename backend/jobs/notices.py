@@ -102,8 +102,8 @@ PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
 # A clean picture of an owner photo kept with its check giving no answer.
 OWNER_PHOTO_UNCHECKED = _developer("owner_photo_unchecked")
 PLACE_NOT_DRAWN = _developer("place_not_drawn")
-# The closest failed picture filmed: the ad goes on, the owner has nothing to do.
-CLOSEST_PICTURE_FILMED = _developer("closest_picture_filmed")
+# A starting picture that failed its check was filmed.
+FAILED_STARTING_PICTURE_FILMED = _developer("failed_starting_picture_filmed")
 STEP_NOT_MADE = _developer("step_not_made")
 STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # A completion or restore had no clip made for the live scene, so it awaits filming.

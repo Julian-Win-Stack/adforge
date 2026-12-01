@@ -31,7 +31,6 @@ from jobs import (
     library_items,
     notices,
     real_photo,
-    scene_pictures,
 )
 from jobs.models import ProducedItem, Scene
 from jobs.pace import LONGEST_CLIP_SECONDS, SHORTEST_CLIP_SECONDS
@@ -39,7 +38,7 @@ from jobs.pace import LONGEST_CLIP_SECONDS, SHORTEST_CLIP_SECONDS
 from . import lifecycle, page_views
 from . import still_shot as stills
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
-from .film import close_try, render_try, submit_try
+from .film import close_try, render_try, starting_picture, submit_try
 from .instructions import SECOND_CLIP
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
@@ -284,7 +283,7 @@ def _drawn_instead(scene: Scene, photo: int, why: str) -> Refused:
 
 
 class FilmSilent(Tool):
-    """Film a passed or unchecked starting picture of this silent scene as a slow camera move
+    """Film a starting picture of this silent scene as a slow camera move
     between the picture and a crop of it around crop_x, crop_y. The clip judge answers; you
     see its frames."""
 
@@ -312,23 +311,7 @@ class FilmSilent(Tool):
             window = current_run(fixing)
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
-            picture = current_picture(call)
-            if self.picture is not None:
-                picture = scene.produced.filter(
-                    kind=ProducedItem.Kind.STARTING_PICTURE, pk=self.picture
-                ).first()
-                if picture is None:
-                    raise Refused("Name a starting picture from this scene.")
-            if picture is None or (picture.ruling or {}).get("status") not in {
-                "passed",
-                "unchecked",
-            }:
-                raise Refused(
-                    "Film only after the selected starting picture has passed its check "
-                    "or gone unchecked."
-                )
-            if not scene_pictures.matches(picture, scene):
-                raise Refused("The starting picture is out of date; draw and check a new picture.")
+            picture = starting_picture(call, self.picture)
             if any(has_quoted_text(box) for box in self.form.model_dump().values()):
                 raise Refused("The video form has quoted text; a silent clip has no words.")
             first, last = stills.frames(

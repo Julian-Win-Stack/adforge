@@ -33,7 +33,7 @@ KEPT_RULES = {
         "beside it. Say whether the change you wanted actually shows."
     ),
     "a3-036": (
-        "Then choose: film the new picture, film an earlier passed or unchecked picture from this "
+        "Then choose: film the new picture, film an earlier current picture from this "
         "scene by its ID, or draw again without filming."
     ),
     "a3-037": "A run starts with six starting-picture tries, shared by drawing and editing.",

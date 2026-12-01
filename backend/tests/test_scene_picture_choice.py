@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse, Turn, UnusableReply
 
-from .conftest import HeldSteps, handoffs, paid_for, results_of
+from .conftest import HeldSteps, handoffs, paid_for
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
@@ -72,8 +72,8 @@ def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_aga
     assert "make_broll_clip" not in paid_for()
 
 
-@pytest.mark.parametrize("unchecked", [False, True])
-def test_agent_can_film_an_earlier_eligible_picture_and_the_card_shows_it(
+@pytest.mark.parametrize("ruling", ["passed", "unchecked", "failed"])
+def test_agent_can_film_an_earlier_picture_and_the_card_shows_it(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
@@ -81,11 +81,16 @@ def test_agent_can_film_an_earlier_eligible_picture_and_the_card_shows_it(
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
-    unchecked: bool,
+    ruling: str,
 ) -> None:
-    if unchecked:
+    if ruling == "unchecked":
         fake_model.respond(
             "check_scene_picture", UnusableReply("Unavailable", input_tokens=0, output_tokens=0)
+        )
+    elif ruling == "failed":
+        fake_model.respond(
+            "check_scene_picture",
+            {**PICTURE_PASSES, "physics": {"passes": False, "says": "The mug floats."}},
         )
     selected: list[str] = []
 
@@ -123,44 +128,6 @@ def test_agent_can_film_an_earlier_eligible_picture_and_the_card_shows_it(
     assert card["versions"][0]["picture"] == card["picture"]
     assert paid_for().count("draw_scene_picture") == 2
     assert paid_for().count("make_broll_clip") == 1
-
-
-@pytest.mark.parametrize("draws", [1, 6])
-def test_naming_a_failed_picture_does_not_bypass_the_closest_picture_rule(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    draws: int,
-) -> None:
-    failed = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The mug floats."}}
-    fake_model.answer_unscripted("check_scene_picture", lambda _: failed)
-
-    def choose_failed() -> Turn:
-        request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
-        first = next(
-            each
-            for each in request.handoff.conversation
-            if isinstance(each, ToolUse) and each.tool == "draw_starting_picture"
-        )
-        return turn(
-            calls=[("film", {**FILM, "picture": int(first.result.split(":")[0].split()[-1])})]
-        )
-
-    fake_model.respond(
-        "scene_agent",
-        *[turn(calls=[("draw_starting_picture", PICTURE_FORM)]) for _ in range(draws)],
-        choose_failed,
-        turn(calls=[("give_up", {"reason": "Need another view."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert "selected starting picture has passed" in str(results_of("film"))
-    assert "make_broll_clip" not in paid_for()
 
 
 @pytest.mark.parametrize("edit", [False, True])

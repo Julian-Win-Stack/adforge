@@ -732,9 +732,22 @@ def opened(key: str) -> PIL.Image.Image:
         return picture.convert("RGB")
 
 
+@pytest.mark.parametrize("passed", [True, False])
 def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over_them(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    passed: bool,
 ) -> None:
+    from .conftest import recorded
+    from .test_scene_pictures import PICTURE_PASSES
+
+    fake_model.respond(
+        "check_scene_picture",
+        {**PICTURE_PASSES, "physics": {"passes": passed, "says": "The mug's shadow is off."}},
+    )
     one_scene_started(
         producer,
         fake_model,
@@ -763,6 +776,13 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
     sent = clip.sent or {}
     assert sent["starting_picture"]["file"] == picture.file
     assert sent["end_picture"]["file"] != picture.file
+    assert (
+        any(
+            f"filmed starting picture {picture.pk} despite its failed check" in text
+            for _, text in recorded(api, session_id)
+        )
+        is not passed
+    )
 
 
 def test_a_real_photo_that_cant_be_fitted_is_drawn_instead_and_the_owner_is_told(

@@ -267,7 +267,7 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
                 ToolUse(
                     call_id=call.call_id,
                     tool=call.tool,
-                    arguments=call.arguments,
+                    arguments=history.tool_arguments(call.tool, call.arguments),
                     result=history.tool_result(call.tool, call.result),
                     pictures=[Shown(**picture) for picture in call.pictures],
                 )

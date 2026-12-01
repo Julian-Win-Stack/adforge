@@ -1,4 +1,4 @@
-"""A B-roll scene cannot film a failed picture. A talking scene can use a fallback."""
+"""A picture check reports its finding and leaves the filming choice to the scene agent."""
 
 from collections.abc import Callable
 from typing import Any
@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
+from gateway.types import ToolUse, Turn
 from jobs.models import ProducedItem
 
 from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded, results_of
@@ -18,34 +18,10 @@ from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
-NEVER = "A B-roll scene cannot film a failed picture."
 FLOATS = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The object floats."}}
 NO_LABEL = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
 # Scene 2 is B-roll and scene 3 talking in the checked mug plan.
 BROLL, TALKING = 2, 3
-
-
-def closest(scene: int) -> Callable[[], Turn]:
-    """The scene agent filming its first failed starting picture as the closest one."""
-
-    def call() -> Turn:
-        picture = ProducedItem.objects.filter(
-            kind="starting_picture", scene__number=scene
-        ).earliest("version")
-        return turn(
-            calls=[
-                (
-                    "film",
-                    {
-                        **FILM,
-                        "closest_picture": picture.pk,
-                        "reason": "Its shape is the closest to the photos.",
-                    },
-                )
-            ]
-        )
-
-    return call
 
 
 def draws(count: int) -> list[Turn]:
@@ -61,106 +37,149 @@ def start(fake_model: FakeModel, say: Callable[..., None], scene: int) -> None:
     )
 
 
-def test_a_broll_scene_is_refused_its_closest_failed_picture_and_nothing_is_paid(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    fake_model.answer_unscripted("check_scene_picture", lambda _: FLOATS)
-    fake_model.respond(
-        "scene_agent",
-        *draws(6),
-        closest(BROLL),
-        turn(calls=[("give_up", {"reason": "Every picture failed."})]),
-    )
-    start(fake_model, say, BROLL)
-    run(fake_model, steps)
-    assert results_of("film") == [f"Refused: {NEVER} Nothing was done."]
-    assert "make_broll_clip" not in paid_for()
-    assert not ProducedItem.objects.filter(kind="clip").exists()
-
-
-def test_a_broll_scene_is_refused_its_failed_end_picture_once_its_tries_are_used_up(
+@pytest.mark.parametrize("scene", [BROLL, TALKING], ids=["broll", "talking"])
+def test_a_scene_films_its_first_failed_starting_picture_with_a_developer_notice(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: Any,
     session_id: str,
+    scene: int,
 ) -> None:
-    fake_model.respond("check_scene_picture", PICTURE_PASSES, *([NO_LABEL] * 6))
+    fake_model.respond("check_scene_picture", FLOATS)
+
+    def film_after_reading_the_check() -> Turn:
+        request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
+        (drawing,) = [
+            item
+            for item in request.handoff.conversation
+            if isinstance(item, ToolUse) and item.tool == "draw_starting_picture"
+        ]
+        assert '"status": "failed"' in drawing.result
+        assert "The object floats." in drawing.result
+        return turn(calls=[("film", FILM)])
+
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(5)],
-        turn(calls=[("film", FILM)]),
+        *draws(1),
+        film_after_reading_the_check,
+        turn(calls=[("give_up", {"reason": "This clip should have passed."})]),
+    )
+    start(fake_model, say, scene)
+    run(fake_model, steps)
+
+    assert paid_for().count("make_broll_clip") == 1, results_of("film")
+    clip = ProducedItem.objects.get(kind="clip", scene__number=scene)
+    picture = ProducedItem.objects.get(kind="starting_picture", scene__number=scene)
+    assert clip.picture_id == picture.pk
+    [notice] = [
+        text
+        for kind, text in _warnings(api, session_id)
+        if kind == "failed_starting_picture_filmed"
+    ]
+    assert f"Scene {scene}" in notice
+    assert f"starting picture {picture.pk}" in notice
+    assert ("problem", notice) in recorded(api, session_id)
+    assert not any(
+        message["text"] == notice
+        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
+    )
+
+
+@pytest.mark.parametrize("scene", [BROLL, TALKING], ids=["broll", "talking"])
+def test_a_scene_can_film_its_first_failed_end_picture(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: Any,
+    session_id: str,
+    scene: int,
+) -> None:
+    fake_model.respond("check_scene_picture", PICTURE_PASSES, NO_LABEL)
+    fake_model.respond(
+        "scene_agent",
+        *draws(1),
         turn(calls=[("make_end_picture", END_PICTURE)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "Every end picture failed."})]),
-    )
-    start(fake_model, say, BROLL)
-    run(fake_model, steps)
-    tried, refused = results_of("film")
-    # With end-picture tries left, the agent is told to make it again, as before.
-    assert "make it again" in tried
-    assert refused == f"Refused: {NEVER} Nothing was done."
-    assert paid_for().count("make_end_picture") == 6
-    assert "make_broll_clip" not in paid_for()
-    assert not any(kind == "failed_end_picture_filmed" for kind, _ in _warnings(api, session_id))
-
-
-def test_a_talking_scene_films_its_closest_failed_picture_with_a_developer_notice(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
-) -> None:
-    fake_model.answer_unscripted("check_scene_picture", lambda _: FLOATS)
-    fake_model.respond(
-        "scene_agent",
-        *draws(6),
-        closest(TALKING),
         turn(calls=[("give_up", {"reason": "This clip should have passed."})]),
     )
-    start(fake_model, say, TALKING)
+    start(fake_model, say, scene)
     run(fake_model, steps)
-    assert paid_for().count("make_broll_clip") == 1, results_of("film")
-    clip = ProducedItem.objects.get(kind="clip", scene__number=TALKING)
-    first = ProducedItem.objects.filter(kind="starting_picture", scene__number=TALKING)
-    assert clip.picture_id == first.earliest("version").pk
-    assert any("closest failed picture" in text for _, text in recorded(api, session_id))
-    assert any(kind == "closest_picture_filmed" for kind, _ in _warnings(api, session_id))
 
-
-def test_a_talking_scene_films_its_last_failed_end_picture_with_a_developer_notice(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
-) -> None:
-    fake_model.respond("check_scene_picture", PICTURE_PASSES, *([NO_LABEL] * 6))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(6)],
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "This clip should have passed."})]),
-    )
-    start(fake_model, say, TALKING)
-    run(fake_model, steps)
+    assert "The label is gone." in results_of("make_end_picture")[0]
     [clip] = handoffs("make_broll_clip")
-    last = ProducedItem.objects.filter(kind="end_picture").latest("version")
-    assert clip["end_picture"] == last.file
+    end = ProducedItem.objects.get(kind="end_picture", scene__number=scene)
+    assert clip["end_picture"] == end.file
     [notice] = [
         text for kind, text in _warnings(api, session_id) if kind == "failed_end_picture_filmed"
     ]
-    assert f"end picture {last.pk}" in notice
-    assert "all 6 end-picture tries" in notice
+    assert f"Scene {scene}" in notice
+    assert f"end picture {end.pk}" in notice
+    assert ("problem", notice) in recorded(api, session_id)
+    assert not any(
+        message["text"] == notice
+        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
+    )
+
+
+def test_another_scenes_picture_cannot_be_filmed(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond(
+        "scene_agent",
+        *draws(1),
+        turn(calls=[("give_up", {"reason": "Only drawing the picture for now."})]),
+    )
+    start(fake_model, say, TALKING)
+    run(fake_model, steps)
+    picture = ProducedItem.objects.get(kind="starting_picture", scene__number=TALKING)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("film", {**FILM, "picture": picture.pk})]),
+        turn(calls=[("give_up", {"reason": "Need another picture."})]),
+    )
+    start(fake_model, say, BROLL)
+    run(fake_model, steps)
+
+    assert "Name a starting picture from this scene." in results_of("film")[0]
+    assert "make_broll_clip" not in paid_for()
+
+
+def test_a_legacy_call_with_two_picture_ids_is_refused_without_filming(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+    def film_with_two_ids() -> Turn:
+        first, second = ProducedItem.objects.filter(
+            kind="starting_picture", scene__number=BROLL
+        ).order_by("pk")
+        return turn(
+            calls=[
+                ("film", {**FILM, "picture": first.pk, "closest_picture": second.pk, "reason": ""})
+            ]
+        )
+
+    fake_model.respond(
+        "scene_agent",
+        *draws(2),
+        film_with_two_ids,
+        turn(calls=[("give_up", {"reason": "Need another picture."})]),
+    )
+    start(fake_model, say, BROLL)
+    run(fake_model, steps)
+
+    assert results_of("film")[0].startswith("Refused:")
+    assert "make_broll_clip" not in paid_for()
 
 
 def test_changing_the_action_adds_no_starting_or_end_picture_tries(
