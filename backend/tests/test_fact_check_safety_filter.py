@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ModelRequest
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import FACTS_OK, HeldSteps, a_plan_with, chat, facts_ok, recorded, results_of
 from .test_producer_checks import checking, images_shown
@@ -67,9 +67,11 @@ def test_a_fact_check_refused_even_without_photos_never_passes(
     product_page_url: str,
     say: Callable[..., None],
 ) -> None:
-    checking(fake_model, product_page_url, a_plan_with(colour_photos=[1, 2]))
+    checking(fake_model, product_page_url, a_plan_with(colour_photos=[1, 2]), target_seconds=12)
+    new_line = " ".join(["tea"] * 25)
 
     def refuse(request: ModelRequest[Any]) -> dict[str, Any]:
+        Scene.objects.filter(number=2).update(line=new_line)
         raise BlockedBySafetyFilter("content_filter")
 
     fake_model.answer_unscripted("fact_check", refuse)
@@ -82,10 +84,15 @@ def test_a_fact_check_refused_even_without_photos_never_passes(
         ["Photo 2"],
         [],
     ]
-    assert results_of("run_planning_checks")[0].startswith("Failed:")
+    (result,) = results_of("run_planning_checks")
+    assert result.startswith("Failed:")
+    assert "safety filter" in result
+    assert "23 seconds" in result and "11 seconds over the 12-second target" in result
+    assert new_line in result
     job = Job.objects.get()
     assert job.status == Job.Status.READY_TO_RENDER
     assert not job.scenes.filter(fact_checked=True).exists()
+    assert any(warning["kind"] == "tool_failed" for warning in job.warnings)
 
 
 def test_a_filmed_scene_can_change_after_a_fact_check_photo_is_left_out(

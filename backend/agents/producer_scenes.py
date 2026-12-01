@@ -43,7 +43,6 @@ from jobs.planning import (
 )
 from jobs.scene_paths import describe_planned_scene
 from jobs.work import (
-    LineTooShort,
     latest,
     moments_by_video,
     plan,
@@ -175,10 +174,9 @@ def _parts_drawn(job: Job) -> str:
 
 
 class RunPlanningChecks(AdTool):
-    """Report unsupported facts in the scenes and the end card against the page and
-    what the owner said. The fact check reports findings without changing the plan.
-    Review any findings and fix the claims or tell the owner. Scene work can continue
-    if the fact check cannot give an answer. Legacy line and target length checks still run."""
+    """Report factual and length findings from the plan without changing it. Tell the
+    owner the planned length before making the ad. Fix findings in the plan or tell the
+    owner; scene work can continue when the fact check cannot give an answer."""
 
     name = "run_planning_checks"
 
@@ -186,26 +184,26 @@ class RunPlanningChecks(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
-            return _overlays_checked(job)
-        try:
-            problems = run_checks(job)
-        except LineTooShort as short:
-            post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, str(short), Message.Level.PROBLEM)
-            raise Refused(str(short)) from short
-        if not problems:
+        review = run_checks(job)
+        summary = (
+            f"Planned length with the end card: {review.duration:g} seconds."
+            if review.duration is not None
+            else "The planned length cannot be estimated until every scene has a usable duration."
+        )
+        if not review.problems and review.fact_error is None:
             return "\n".join(
                 [
                     f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
+                    summary,
                     _script(job),
                 ]
             )
         fixes = {
             "line": "Fix the claim using the page or the owner's own words, or tell the owner "
             "what the source could not confirm.",
-            "line_length": "Split the scene or rewrite its line with the scene tools, then run "
-            "the planning checks again. The clip limit applies to every scene, including "
-            "talking scenes. Do not ask the shop owner.",
+            "line_length": "Adjust the scene or its line so it fits one clip. Split a line "
+            "that needs more than one clip, then check the plan again.",
+            "ad_length": "Adjust the plan or tell the owner how long it will be before making it.",
             "owner_line_length": "Ask the shop owner, with splitting as your pick, in about "
             'these words: "This line is too long for one clip. Split it into two scenes, '
             'keeping every word (one extra clip)? Or shall I shorten it?" Make nothing for '
@@ -218,7 +216,7 @@ class RunPlanningChecks(AdTool):
             "Then run the planning checks again.",
         }
         report = []
-        for problem in problems:
+        for problem in review.problems:
             finding = f"{problem.detail} {problem.reason}"
             if problem.about != "line":
                 finding = f"{problem.detail} Why: {problem.reason} {fixes[problem.about]}"
@@ -230,25 +228,14 @@ class RunPlanningChecks(AdTool):
                 scene=problem.scene.number if problem.scene else None,
             )
             report.append(finding)
-        if any(problem.about == "line" for problem in problems):
+        if any(problem.about == "line" for problem in review.problems):
             report.append(fixes["line"])
-        return "\n".join([*report, _script(job)])
-
-
-def _overlays_checked(job: Job) -> str:
-    """The planning checks of a product-shots ad: its overlays and end card against the page.
-    Its scenes have no spoken line, so no line is fitted to a clip or the target."""
-    failed = product_shots.check_overlays(job)
-    if failed is None:
-        return (
-            "The checks passed: every overlay and the end card match the page or what the "
-            "shop owner said. Next: create_music, then start every scene together."
-        )
-    post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, failed, Message.Level.PROBLEM)
-    return (
-        f"{failed} Fix the unsupported words using the page or the owner's own words, "
-        "or tell the owner what the source could not confirm."
-    )
+        if not any(problem.about == "ad_length" for problem in review.problems):
+            report.append(summary)
+        findings = "\n".join([*report, _script(job)])
+        if review.fact_error is not None:
+            raise loop.PartialFailure(review.fact_error, findings) from review.fact_error
+        return findings
 
 
 # B-roll pictures belong to the scene agent, including the first make.
@@ -984,8 +971,12 @@ def _script(job: Job) -> str:
 
 
 def _kind_said(scene: Scene) -> str:
-    """A scene's kind, and a talking scene's style and product state, said as not set on a
-    scene planned before they were given."""
+    """Read back the approved picture and sound choices, including older plans."""
+    if scene.on_screen:
+        sound = {"speaking": "speaking", "voice_over": "voice-over", "music": "music only"}
+        return f"{scene.on_screen}, {sound.get(scene.sound, scene.sound)}"
+    if scene.kind == Scene.Kind.SILENT:
+        return "product shot, music only"
     if scene.kind == Scene.Kind.BROLL:
         return "B-roll"
     return (

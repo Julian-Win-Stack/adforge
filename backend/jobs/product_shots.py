@@ -80,18 +80,6 @@ def edit_silent_scene(scene: Scene, changes: dict[str, str]) -> list[str]:
     return changed
 
 
-def check_overlays(job: Job) -> str | None:
-    """Report findings from legacy product-shot overlays and the end card."""
-    from . import work
-
-    findings = work.fact_findings(job, overlays_only=True)
-    job.status = Job.Status.READY_TO_RENDER
-    job.save(update_fields=["status"])
-    if findings:
-        return " ".join(f"{finding.detail} {finding.reason}" for finding in findings)
-    return None
-
-
 @dataclass(frozen=True)
 class Beats:
     """The beats found in the ad's music, or None and why not."""

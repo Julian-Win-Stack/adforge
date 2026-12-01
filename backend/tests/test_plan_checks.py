@@ -147,6 +147,7 @@ def test_target_includes_the_end_card_and_allows_a_shorter_ad(
         form, [photo(1, "cream"), photo(2, "green")], target_seconds=target_seconds
     )
     assert checked.problems == []
+    assert not checked.length_finding
 
 
 def test_a_short_exact_owner_line_stays_usable_but_cannot_exceed_the_h3_limit() -> None:

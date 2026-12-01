@@ -198,11 +198,7 @@ def test_the_hooks_problem_and_her_opinion_need_no_source() -> None:
 
 def test_legacy_planning_and_rewrites_keep_the_shared_spoken_style() -> None:
     from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
-    from jobs.checks import (
-        LENGTHEN_LINE_INSTRUCTIONS,
-        SHORTEN_INSTRUCTIONS,
-        SHORTEN_LINE_INSTRUCTIONS,
-    )
+    from jobs.checks import SHORTEN_LINE_INSTRUCTIONS
     from jobs.planning import LINE_SELLS, SPOKEN_LINE_RULE
 
     # Regression-3 (Julian, Nov 15 2026): 8 of 14 lines narrated her hands. Every line writer
@@ -211,8 +207,6 @@ def test_legacy_planning_and_rewrites_keep_the_shared_spoken_style() -> None:
     for instructions in (
         PLAN_INSTRUCTIONS,
         SHORTEN_LINE_INSTRUCTIONS,
-        LENGTHEN_LINE_INSTRUCTIONS,
-        SHORTEN_INSTRUCTIONS,
         PRODUCER_INSTRUCTIONS,
     ):
         assert SPOKEN_LINE_RULE in instructions
@@ -994,11 +988,7 @@ def test_a_plan_can_end_on_broll() -> None:
 
 
 def test_a_rewrite_of_the_last_line_must_keep_saying_the_brand() -> None:
-    from jobs.checks import (
-        LineToCheck,
-        rewritten_line_for,
-        shortened_script_for,
-    )
+    from jobs.checks import rewritten_line_for
 
     dropped = {"line": "Yours for twelve bucks, honestly just get one."}
     kept = {"line": "Yours for twelve bucks from Kiln & Co, honestly just get one."}
@@ -1009,29 +999,6 @@ def test_a_rewrite_of_the_last_line_must_keep_saying_the_brand() -> None:
     assert rewritten_line_for("Kiln & Co").model_validate(kept).line == kept["line"]
     # Any other scene, or an ad with no brand, has none to keep.
     assert rewritten_line_for("").model_validate(dropped).line == dropped["line"]
-
-    script = [
-        LineToCheck(scene=number, line="A line.", shows=None, usage=None, result=None)
-        for number in (1, 2)
-    ]
-    with pytest.raises(ValidationError, match=re.escape(said)):
-        shortened_script_for(script, brand="Kiln & Co").model_validate(
-            {"lines": [{"scene": 1, "line": "A hook."}, {"scene": 2, **dropped}]}
-        )
-
-
-def test_a_shortening_never_drops_the_last_scene() -> None:
-    # Dropping it would end the ad on another scene, such as B-roll, with no after.
-    from jobs.checks import LineToCheck, shortened_script_for
-
-    script = [
-        LineToCheck(scene=number, line="A line.", shows=None, usage=None, result=None)
-        for number in (1, 2, 3)
-    ]
-    with pytest.raises(ValidationError, match="Keep the last scene, the call to action"):
-        shortened_script_for(script).model_validate(
-            {"lines": [{"scene": 1, "line": "A hook."}, {"scene": 2, "line": "From Kiln & Co."}]}
-        )
 
 
 def test_a_change_to_the_last_line_is_held_to_the_brand_only_if_it_said_it() -> None:
