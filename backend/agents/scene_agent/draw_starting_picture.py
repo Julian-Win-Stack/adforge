@@ -35,12 +35,12 @@ from jobs import (
 )
 from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneAgentRun
-from jobs.plan_rules import BOX_STATES, STATE_LOOKS, STYLE_LOOKS
 from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 from jobs.recolour import recolour
+from jobs.scene_details import BOX_STATES
 
-from . import lifecycle, media, page_views, product_logo
+from . import lifecycle, page_views, product_logo
 from .photos import MOST_EDIT_PHOTOS, SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check
 
@@ -95,9 +95,8 @@ def make_picture(
     if any(pick.item not in originals or not pick.take.strip() for pick in picks):
         raise Refused("Pick a library photo and say what to take from it.")
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
-    hard_list.refuse_how_to_photo(scene.job, [pick.item for pick in picks])
     if editing is None:
-        _refuse_without_a_product_photo(scene, originals, picks)
+        _note_missing_product_photos(scene, originals)
     packaging = _packaging_photo(scene, originals, picks)
     if packaging is not None and len(picks) >= MOST_EDIT_PHOTOS:
         raise Refused(
@@ -162,8 +161,7 @@ def make_picture(
         photos.append(SelectedPhoto(file=file, line=f"Image {len(photos) + 1}{job}"))
     evidence = photos if editing is None else [*evidence, *views]
     colour = cut_and_send.planned_colour(scene)
-    # Her camera setup is said first, before the photos' jobs, so the words set the camera.
-    jobs = [*talking_jobs(scene), *(photo.line for photo in photos)]
+    jobs = [photo.line for photo in photos]
     if scene.piece is not None:
         jobs.append(f"Draw the product in the page video's colour: {colour}.")
     previous = (
@@ -325,79 +323,37 @@ def keep_picture(
     return made
 
 
-# Her talking takes only her face from the portrait and only the room from the room alone; its
-# camera, framing and pose come from the words.
-PORTRAIT_JOB = (
-    "the person, the same person with the same face; take only the face and hair from it, "
-    "everything else comes from these words."
-)
-ROOM_JOB = (
-    "the room, empty; draw the person in this room with its look and its light, seen from "
-    "where these words put the camera."
-)
+PORTRAIT_JOB = "the scene's saved person; keep their face and hair."
+ROOM_JOB = "the scene's room, empty."
 
 
 def _place_photos(
     drawn: str, shared: ProducedItem, talking: tuple[ProducedItem, ProducedItem] | None
 ) -> list[tuple[str, str]]:
-    """The place pictures a new starting picture is drawn from, each with its job after
-    "Image N": her portrait and the room alone for her talking, else the shared picture."""
+    """Label the scene's place and identity references."""
     if talking is not None:
         portrait, room = talking
         return [(portrait.file, f": {PORTRAIT_JOB}"), (room.file, f": {ROOM_JOB}")]
-    keep = (
-        "person and room; keep the same look and light, except that a worn product's outfit "
-        "comes from its page photo."
-        if drawn == "person_in_room"
-        else "room alone; keep the same look and light."
-    )
-    return [(shared.file, f" shows the {keep}")]
+    label = "saved person and room" if drawn == "person_in_room" else "room alone"
+    return [(shared.file, f" shows the {label}.")]
 
 
-def talking_jobs(scene: Scene) -> list[str]:
-    """What a talking scene's starting picture is drawn in: its talking style and its product
-    state, each as it looks (jobs.plan_rules)."""
-    if scene.kind != Scene.Kind.TALKING:
-        return []
-    return [
-        presenter_words(scene.job.person_gender).render(f"{what}: {looks[value]}.")
-        for what, value, looks in (
-            ("How she is filmed", scene.talking_style, STYLE_LOOKS),
-            ("Where the product is", scene.product_state, STATE_LOOKS),
-        )
-        if value in looks
-    ]
-
-
-def _refuse_without_a_product_photo(
-    scene: Scene, originals: dict[int, LibraryEntry], picks: list[Pick]
-) -> None:
-    """Refused when a new starting picture picks none of the plan's product photos (the one
-    exact product, every scene the same), naming them. Photos the owner excluded for the
-    scene, or that the library no longer holds, don't count; when none is left, the picture
-    is drawn without one, with a developer notice."""
+def _note_missing_product_photos(scene: Scene, originals: dict[int, LibraryEntry]) -> None:
+    """Record when all the product photos from the plan are unavailable."""
     planned = scene.job.product_photos
     if not planned:
         return
     excluded = set(scene_references.excluded_among(scene, planned))
-    allowed = [number for number in planned if number in originals and number not in excluded]
-    if not allowed:
-        notices.post_notice(
-            scene.job,
-            notices.NO_PRODUCT_PHOTO_TO_PICK,
-            f"Scene {scene.number}'s starting picture was drawn without the plan's product "
-            f"photos ({', '.join(str(number) for number in planned)}): the owner excluded "
-            "them for this scene or the library no longer holds them.",
-            Message.Level.PROBLEM,
-        )
+    if any(number in originals and number not in excluded for number in planned):
         return
-    if not any(pick.item in allowed for pick in picks):
-        raise Refused(
-            "Pick at least one of the product photos, "
-            + media.items(allowed)
-            + ": every scene draws the product from them, so it is the same product at the "
-            "same size in every scene. Other photos can be picked beside them."
-        )
+    notices.post_notice(
+        scene.job,
+        notices.NO_PRODUCT_PHOTO_TO_PICK,
+        f"Scene {scene.number}'s starting picture was drawn without the plan's product "
+        f"photos ({', '.join(str(number) for number in planned)}): the owner excluded "
+        "them for this scene or the library no longer holds them.",
+        Message.Level.PROBLEM,
+    )
 
 
 def _packaging_photo(

@@ -10,11 +10,11 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The video model tends to freeze people when told to stay still, so give the face, head and free hand natural beats and describe the product hand's move in its own box.
 - Quoted words tend to get spoken or spelled oddly, so tie a small lift, shake or tilt to the sentence. Keep the photographed side facing the camera and let the product settle back.
 - A selfie takes a free hand, so use a propped phone when the last scene needs one hand for the product and the other to show the result.
-- The picture model tends to copy the shared pose, so draw a talking start from the portrait's face and hair and the empty room. Open the prompt with the chosen talking style, camera setup and product state.
+- The picture model tends to copy the shared pose, so try the portrait's face and hair with the empty room. State the chosen talking style, camera setup and product state early in the drawing prompt.
 - The video model tends to misread “the presenter,” so refer to the person in the shot plainly, as “the woman” when that describes her.
 - The video model tends to add shake, so say “Live-action vertical phone footage, UGC, filmed on a steady phone” and “The phone stays perfectly steady the whole time: no sway, no shake.” A small push-in can keep the phone steady.
-- A pasted portrait tends to look artificial, so draw the person in their room, in its light, relaxed and recognisable from their portrait.
-- The model tends to invent limbs when a pose mismatches product scale, so hold a tiny item between thumb and finger, hold a handheld object beside the face at chest height, or set a big item on the floor with a hand on it.
+- A pasted portrait tends to look artificial, so try drawing the person recognisably from their portrait, with a relaxed pose and the room's own light. Beauty filters, studio lights and added blur can work against that look.
+- The model tends to invent limbs when a pose mismatches product scale, so try holding a tiny item between thumb and finger, a handheld object beside the face at chest height, or a large item on the floor with a hand on it. Angle the label to the camera when it matters and leave room for the words on screen.
 
 ## Filming and checking the spoken line
 

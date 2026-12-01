@@ -24,31 +24,6 @@ from .test_scene_agent import scene_agent_ready  # noqa: F401 (a fixture)
 
 Say = Callable[..., None]
 
-# The selfie setup and reference jobs wired into a talking scene.
-SELFIE = (
-    "a vertical phone selfie video frame from her front camera, the phone held by her at "
-    "arm's length, close to her, a little above her eye level and angled slightly down; "
-    "her phone arm reaches out of the frame toward the camera, her shoulder and upper arm "
-    "in view at the frame's edge; a medium close-up taken close to her face through the "
-    "phone's wide front lens: her face takes up about a third of the frame's width, the top "
-    "of her head near the top edge, her eyes in the upper third, the frame cut at mid-chest, "
-    "a little off-centre; with her other hand she holds the product up beside her face at "
-    "chest height, close to the lens and large in the lower third of the frame; she talks "
-    "to the lens mid-sentence"
-)
-PORTRAIT_JOB = (
-    "the person, the same person with the same face; take only the face and hair from it, "
-    "everything else comes from these words."
-)
-ROOM_JOB = (
-    "the room, empty; draw the person in this room with its look and its light, seen from "
-    "where these words put the camera."
-)
-
-
-def _flat(text: str) -> str:
-    return " ".join(text.split())
-
 
 def test_a_plan_with_neighbouring_talking_scenes_in_one_setup_still_goes_ahead() -> None:
     reply = as_planned(lens_opening(), pouring(), sipping_close(talking_style="selfie"))
@@ -57,7 +32,7 @@ def test_a_plan_with_neighbouring_talking_scenes_in_one_setup_still_goes_ahead()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_her_talking_picture_says_the_setup_first_and_takes_her_portrait_and_the_room_alone(
+def test_a_talking_picture_uses_the_agents_camera_choice_and_sends_the_portrait_and_room(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -79,12 +54,10 @@ def test_her_talking_picture_says_the_setup_first_and_takes_her_portrait_and_the
     )
     run(fake_model, steps)
 
-    facts = _flat(handoffs("scene_agent")[0]["conversation"][0]["text"])
-    assert f"talking style: selfie ({SELFIE})" in facts
-    prompt = _flat(handoffs("draw_scene_picture")[0]["prompt"])
-    assert prompt.startswith(f"How she is filmed: {SELFIE}. Where the product is: ")
-    assert "Image 2: the product's packaging; draw its box as this photo shows it." in prompt
-    assert f"Image 3: {PORTRAIT_JOB} Image 4: {ROOM_JOB}" in prompt
+    facts = handoffs("scene_agent")[0]["conversation"][0]["text"]
+    assert "talking style: selfie" in facts
+    prompt = handoffs("draw_scene_picture")[0]["prompt"]
+    assert PICTURE_FORM["camera"] in prompt
     made = ProducedItem.objects.get(kind="starting_picture", scene__number=1)
     assert made.sent is not None
     job = made.job
@@ -159,7 +132,7 @@ def test_her_talking_picture_leaves_room_in_the_16_pictures_for_her_portrait_and
     )
     run(fake_model, steps)
 
-    refused = _flat(handoffs("scene_agent")[1]["conversation"][-1]["result"])
+    refused = " ".join(handoffs("scene_agent")[1]["conversation"][-1]["result"].split())
     assert refused.startswith("Refused: 14 at most for her talking")
     assert not handoffs("draw_scene_picture")
 

@@ -11,6 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import get_args
 
+from .scene_details import BOX_STATES as BOX_STATES
 from .scene_details import ProductState as ProductState
 from .scene_details import TalkingStyle as TalkingStyle
 
@@ -23,7 +24,6 @@ TALKING_STYLES: tuple[str, ...] = get_args(TalkingStyle)
 # Where the product is in a talking scene. "Out of the box" is the product alone, no box
 # shown; the two box states need a page photo of the packaging.
 PRODUCT_STATES: tuple[str, ...] = get_args(ProductState)
-BOX_STATES = ("in its box", "beside its box")
 
 # The one talking style a middle scene may have.
 DOING_IT: TalkingStyle = "talking while doing it"

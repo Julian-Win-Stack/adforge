@@ -29,13 +29,7 @@ from .pace import (
     typical_words_in_a_line,
     words_said_in,
 )
-from .picture_rules import (
-    HAIR_TOOL_RULE,
-    HOW_TO_METHOD_ONLY,
-    LABEL_RULE,
-    NO_FACE_RULE,
-    PLAN_OPEN_RULE,
-)
+from .picture_rules import HOW_TO_METHOD_ONLY, OPEN_RULE
 from .plan_rules import (
     AT_LEAST_ONE_BROLL,
     BOX_AND_PRODUCT,
@@ -276,8 +270,51 @@ SAY_WHAT_IT_IS = (
     "if it were real life."
 )
 
-# Ticket #477: a page's how-to photos (guides, steps, recipe cards) set how the product is
-# used; the scene agent is told the same of them.
+# Legacy planner directions, kept here until the Producer writes its own plans.
+LABEL_RULE = (
+    "A scene that only shows the product to the lens holds it close to the lens, so its "
+    "printed letters are big. A scene where the product is in use has no size rule: the "
+    "product is as big in the frame as the action needs."
+)
+
+PLAN_OPEN_RULE = (
+    f"{OPEN_RULE} With no such photo, pick an action that doesn't need the product opened. "
+    "A scene never films the opening itself unless opening is the point of its line and a "
+    "photo shows the open state."
+)
+
+# Round 12 Crocs scene 2: a fact-check rewrite told "hands and product only" swapped feet
+# walking in the clogs for a hand holding them. Julian's rule, Nov 8 19:03: as long as the
+# face isn't shown, any of her body may be; a scene with a face shows the presenter, and
+# strangers' faces in photos are swapped for hers (jobs/face_swap.py).
+NO_FACE_RULE = (
+    "A B-roll scene never shows her face: it may show any part of her body with the "
+    "product, such as her hands, feet, legs, wrist or neck, and her voice speaks off camera. "
+    "The one exception: a B-roll scene where a one-sided brush works on her hair shows her "
+    'face ("has face"), her voice still off camera.'
+)
+
+# Round 13 hair retest (graded 1 of 4): a one-sided brush filmed bristles to the lens, its
+# unseen back made up; a round volumizer bent and its wrap looked unnatural, while the shot
+# of just the finished hair passed. Julian, Nov 10 2026 02:00: one-sided brushes keep his
+# face-in-shot rule of 00:08, held the way they work; tools the hair wraps around show the
+# after hair, never the wrapping (an exception to filming a result happening).
+HAIR_TOOL_RULE = (
+    "For a hair brush or styling tool, unless the shop owner says otherwise: when it is a "
+    "one-sided brush (bristles on one face only, such as a detangling brush), in every scene "
+    "where it works on her hair her face is in the shot, talking or with her voice off camera; "
+    "the brush or her hand covers the part of the hair being done right now; and the hair it "
+    "has already passed shows the result. She holds the brush the way it works: bristles into "
+    "the hair and its back to the camera. When no page photo shows the brush's back, the scene "
+    "films the result instead (she holds the brush and shows the finished hair), never the "
+    "brush turned round. This rule never drops a use on her hair from the plan: plan the use "
+    "the page shows, filmed this way. When the hair wraps around it (such as a round brush, a "
+    "hot-air volumizer brush, a curler or a curling iron), never film the wrapping: she holds "
+    "the product and shows the after effect, and the hair after looks clearly different from "
+    "her hair in earlier scenes; that scene shows the result without filming it happening."
+)
+
+# Ticket #477: page how-to photos set the method where a scene uses the product.
 HOW_TO_METHOD = (
     "When the library has how-to photos, every scene that uses the product plans their "
     "method into its usage. " + HOW_TO_METHOD_ONLY
@@ -1030,8 +1067,7 @@ class PlannedScene(ScriptScene):
         return self
 
 
-# How big the product is. Code owns the pose for each size (jobs.scenes.POSES), so a
-# chair is never asked for at chest height and studs are never lost on an open palm.
+# The size categories on the older planner's form.
 ProductSize = Literal["tiny", "handheld", "large"]
 
 # What the person presents as. Code puts it into both the portrait's prompt and H3's

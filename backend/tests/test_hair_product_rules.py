@@ -2,9 +2,8 @@
 problems"; root causes in round 13's hair retest): a one-sided brush works on her hair with
 her face in the shot, bristles into the hair and its back to the camera, or films the result
 when no photo shows its back; a tool the hair wraps around never films the wrapping and shows
-the after hair instead; and a page's how-to photo is never sent to the picture model, so its
-posed hands can't be copied, while the agent still follows its steps in words. Driven through
-the chat, outside services faked."""
+the after hair instead. The scene agent may pick a how-to reference. Driven through the chat,
+with outside services faked."""
 
 from collections.abc import Callable
 
@@ -15,7 +14,7 @@ from gateway.fake import FakeModel
 from jobs import work
 from jobs.library import PagePhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job
-from jobs.picture_rules import HAIR_TOOL_RULE
+from jobs.planning import HAIR_TOOL_RULE
 
 from .conftest import LABELLED, HeldSteps, facts_ok, photo, results_of
 from .test_h3_planning import h3_plan, script_plan
@@ -99,7 +98,7 @@ def how_to(library: Job) -> int:  # noqa: F811
     return library_of(library)[-1].number
 
 
-def test_the_scene_agent_cant_send_a_how_to_photo_to_the_picture_model(
+def test_the_scene_agent_can_send_a_how_to_photo_to_the_picture_model(
     fake_model: FakeModel,
     library: Job,  # noqa: F811
     how_to: int,
@@ -110,16 +109,11 @@ def test_the_scene_agent_cant_send_a_how_to_photo_to_the_picture_model(
     scene = a_scene(library, 1)
     prepare_scenes(fake_model, say, steps, scene)
 
-    call, drawings = draw_for(fake_model, say, steps, scene, 1, how_to)
+    call, [drawing] = draw_for(fake_model, say, steps, scene, 1, how_to)
 
-    assert call.result.startswith("Refused:")
-    assert f"Library item {how_to} is a how-to photo" in call.result
-    assert "Follow its steps in words" in call.result
-    assert drawings == []
-    call, [drawing] = draw_for(fake_model, say, steps, scene, 1)
     assert call.answer == "made"
     how_to_file = library_of(library)[how_to - 1].file
-    assert how_to_file not in drawing.handoff["pictures"]
+    assert how_to_file in drawing.handoff["pictures"]
 
 
 def test_the_producer_cant_make_a_picture_from_a_how_to_photo(

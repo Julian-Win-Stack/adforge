@@ -27,9 +27,9 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.notices import post_notice
-from jobs.picture_rules import NO_FACE_RULE
 from jobs.plan_rules import ProductState, TalkingStyle
 from jobs.planning import (
+    NO_FACE_RULE,
     BrollKind,
     Part,
     PersonShown,
