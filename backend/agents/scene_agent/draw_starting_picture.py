@@ -291,7 +291,13 @@ def keep_picture(
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)
-                    for field in ("line", "shows", "person_shown", "place_id")
+                    for field in (
+                        "line",
+                        "shows",
+                        "person_shown",
+                        "place_id",
+                        "saved_person_in_shot",
+                    )
                 },
             },
         )

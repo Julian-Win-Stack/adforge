@@ -6,6 +6,7 @@ import pytest
 
 from agents import playbooks
 from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
+from agents.scene_forms import HOOK_PART, LAST_PART
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import Turn
@@ -257,6 +258,6 @@ def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     assert results_of("change_scene")[-1].startswith("The scene row changed:")
     # The scene agent knows which scene is the hook, to tell a problem hook from a result one.
     plan = str(handoffs("scene_agent")[-1])
-    assert "part: hook (the ad" in plan
+    assert HOOK_PART in plan
     # And which is the last, the after then the ask: only the scene playing last.
-    assert plan.count("part: call to action, the last scene (the ad") == 1
+    assert plan.count(LAST_PART) == 1

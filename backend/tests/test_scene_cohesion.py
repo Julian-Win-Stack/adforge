@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge.retry import OutsideServiceDown
 from gateway.fake import FakeModel, turn
 from jobs import notices
-from jobs.models import Job, ProducedItem, Scene
+from jobs.models import Job, ProducedItem, Product, Scene
 
 from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded
 from .test_producer_broll import calling, checked, run  # noqa: F401
@@ -35,7 +35,8 @@ def test_a_starting_picture_can_use_a_reference_outside_the_plans_product_photos
 ) -> None:
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
-    Job.objects.update(product_photos=[1], real_size="8 fl oz bottle", real_size_estimated=True)
+    Job.objects.update(product_photos=[1])
+    Product.objects.update(real_size="8 fl oz bottle", real_size_estimated=True)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     only_the_side = {**PICTURE_FORM, "picks": [{"item": 2, "take": "Copy the handle."}]}
     beside_the_side = {

@@ -1710,7 +1710,7 @@ def test_creatify_out_of_credits_fails_the_clip_as_out_of_money(
 def test_music_fal_refuses_for_money_is_not_asked_again_and_the_developer_is_told(
     httpserver: HTTPServer, fal: FalProvider, slept: list[float]
 ) -> None:
-    job = Job.objects.create(session=Session.objects.create())
+    job = Job.start(Session.objects.create())
     httpserver.expect_request("/sonilo/v1.1/text-to-music").respond_with_json(
         FAL_EXHAUSTED, status=403
     )
@@ -1796,7 +1796,7 @@ def test_another_service_out_of_money_never_moves_pictures_to_azure(
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
-    job = Job.objects.create(session=Session.objects.create())
+    job = Job.start(Session.objects.create())
     ModelCall.objects.create(
         session=job.session,
         job=job,

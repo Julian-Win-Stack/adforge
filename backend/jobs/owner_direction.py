@@ -1,10 +1,10 @@
-"""Owner steering keeps checked words separate from the ad's presentation defaults."""
+"""Keep the owner's checked words and facts separate from presentation defaults."""
 
 from agents.owner_quotes import QuoteNotFound, check_session_quotes
 from chat.models import Message
 
 from . import notices
-from .models import Job, Scene, SceneAgentRun
+from .models import Scene, SceneAgentRun
 from .notices import post_notice
 
 OWNER_FACTS_RULE = (
@@ -16,29 +16,21 @@ OWNER_FACTS_RULE = (
 )
 
 OWNER_WORDS_RULE = (
-    "The hook, spoken-line style, closing line, scene kinds and order, middle B-roll and "
-    "showing to the lens are defaults for the first ad. After the first ad, the owner's "
-    "clear request wins over those defaults. Keep their checked exact words, especially "
-    "a line or script they gave verbatim; never rewrite it just to fit a default. Only an "
-    "unsupported fact or video-model maximum may require changing it; explain which line "
-    "changed and why. An exact owner line is never lengthened or refused for being short; "
-    "film it at the video model’s minimum clip length. Facts must still match the page "
-    "or the owner’s words; never invent "
-    "facts, change the product or bypass the video model's limits or picture evidence. "
-    "When a note does not say what to change, ask one short question with 2 or 3 concrete "
-    "options and spend nothing until the owner answers. " + OWNER_FACTS_RULE
+    "The owner's clear request wins over presentation defaults. Keep their checked exact words, "
+    "especially a line or script they gave verbatim. Only an unsupported fact or video-model "
+    "maximum may require changing it. Tell the owner the old line, the new line and why it "
+    "changed. An exact owner line is never lengthened or refused for being short. Film it at "
+    "the video model's minimum clip length. " + OWNER_FACTS_RULE
 )
 
-
-def owner_steering(job: Job, owner_asked: bool) -> bool:
-    """Default presentation rules yield only to owner changes after the first ad."""
-    return owner_asked and job.produced.filter(kind="finished_ad").exists()
+OWNER_CHANGE_QUESTION = (
+    "If the owner's change needs a choice you cannot make from their request, ask one short "
+    "question with 2 or 3 concrete options. Wait for the answer before starting that change."
+)
 
 
 def words_to_keep(scene: Scene) -> list[str]:
     """Checked scene notes and any exact line the owner supplied, each kept verbatim."""
-    if not scene.job.produced.filter(kind="finished_ad").exists():
-        return []
     words: list[str] = list(scene.owner_words)
     run = (
         SceneAgentRun.objects.filter(agent_fix__step__scene=scene)
@@ -54,7 +46,7 @@ def words_to_keep(scene: Scene) -> list[str]:
 
 def remember_line(scene: Scene, *, replace: bool = False) -> None:
     """Keep a checked exact line across rewrites; a new owner script replaces the old one."""
-    if (scene.owner_words and not replace) or not owner_steering(scene.job, True):
+    if scene.owner_words and not replace:
         return
     scene.owner_words = [scene.line] if is_owner_line(scene, scene.line) else []
 
@@ -106,7 +98,5 @@ def is_owner_line(scene: Scene, line: str) -> bool:
 
 
 def keeps_exact_line(scene: Scene, line: str | None = None) -> bool:
-    """An owner's checked exact script after the first ad keeps its words at any length."""
-    return owner_steering(scene.job, True) and is_owner_line(
-        scene, scene.line if line is None else line
-    )
+    """An owner's checked exact script keeps its words at any length."""
+    return is_owner_line(scene, scene.line if line is None else line)
