@@ -98,6 +98,8 @@ CODE_LINES = (
     "So every clip moves from its first frame: in a still shot only the camera moves."
 )
 
+NO_CLIP_SPEECH = "Sound: none. No speech."
+
 NOT_NEEDED = re.compile(r"^\s*not needed( here)?\s*\.?\s*$", re.IGNORECASE)
 QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)\'.+?\'(?!\w)|(?<!\w)‘.+?’(?!\w)', re.DOTALL)
 
@@ -412,9 +414,10 @@ def video_prompt(
     gender: str = "",
     hook: bool = False,
     still_shot: StillShot = NOT_STILL,
+    speech: bool = True,
 ) -> str:
     """The video prompt as it is sent: code's lines around the agent's boxes. Talking
-    delivery fits each line; B-roll keeps its off-camera voice wording."""
+    delivery fits each line; B-roll speaks off camera when the scene has a line."""
     words = presenter_words(gender)
     cleaned = [
         re.sub(r"^(and )?then\s+", "", beat.strip().rstrip("."), flags=re.IGNORECASE)
@@ -431,7 +434,9 @@ def video_prompt(
     talking = []
     opener = BROLL_OPENER
     steady_phone = ""
-    if kind == "talking":
+    if not speech:
+        sound = NO_CLIP_SPEECH
+    elif kind == "talking":
         opener = TALKING_OPENER
         steady_phone = STEADY_PHONE_LINE
         delivery = _box(form.delivery).rstrip(".")
@@ -458,7 +463,7 @@ def video_prompt(
             "Sound: room tone, the action's sounds and the presenter's voice. No music."
         )
     action = form.after_last_word.strip()
-    if _box(action):
+    if speech and _box(action):
         after_last_word = _box("After the last word, " + action[:1].lower() + action[1:])
     parts = [
         SPEED_LINE,

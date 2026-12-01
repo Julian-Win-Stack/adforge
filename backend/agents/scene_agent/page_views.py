@@ -349,7 +349,7 @@ def _words(item: LibraryEntry, side: str, shows: str | None) -> str:
 
 
 def _other_colour(item: _Sided, colour: str) -> str:
-    if item.colour in (colour, "none"):
+    if not colour or item.colour in (colour, "none"):
         return ""
     return (
         f" This photo shows the product in {item.colour}; it shows the shape only. The ad's "
