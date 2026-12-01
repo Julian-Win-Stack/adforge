@@ -661,7 +661,16 @@ def test_an_idea_for_an_option_no_photo_shows_cant_be_taken(
 SHOTS_PLAN: dict[str, Any] = {
     "story": "The mug from every side.",
     "built_on": "It is hand-thrown.",
-    "scenes": [{"shows": "The mug.", "photo": 1, "move": "push in", "overlay": "", "seconds": 4}],
+    "scenes": [
+        {
+            "shows": "The mug.",
+            "photo": 1,
+            "start": "real photo",
+            "move": "push in",
+            "overlay": "",
+            "seconds": 4,
+        }
+    ],
     "music_mood": "calm piano",
     "product_name": "Stoneware Mug",
     "product_colour": "green",

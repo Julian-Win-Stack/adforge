@@ -262,7 +262,7 @@ def test_a_longer_ad_with_more_scenes_is_planned_and_a_new_plan_replaces_the_old
 
     job = Job.objects.get()
     assert job.scenes.count() == 5
-    assert product_shots.ad_seconds(job) == 29.5  # 5 x 5.5 s and the 2 s end card
+    assert product_shots.ad_seconds(job) == 30.5  # 5 x 5.5 s and the 3 s end card
     assert job.target_seconds is None  # the owner's own target is kept
     assert Scene.with_removed.filter(job=job, removed_at__isnull=False).count() == 3
 
