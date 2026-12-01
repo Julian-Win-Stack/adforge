@@ -6,14 +6,16 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.models import ToolCall
+from agents.plan_tools import WritePlan
+from agents.producer_common import _with_its_page
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.gateway import running_tool
 from gateway.types import BlockedBySafetyFilter
 from jobs import notices
 from jobs.models import ProducedItem, SceneStep
 
-from .conftest import PLAN, ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
 from .scene_script import script_scene_agents
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_write_plan import MIXED_SCENES, plan
@@ -126,24 +128,28 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     product_page_url: str,
     api: APIClient,
     session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _card_shown(producer, product_page_url)
     tried: list[int] = []
     blocked = True
 
-    def planner(_: object) -> dict[str, Any]:
-        call = running_tool()
-        assert call is not None and call.job is not None
-        tried.append(call.job.number)
-        if blocked and call.job.number == 2:
-            raise BlockedBySafetyFilter("content_policy_violation")
-        return PLAN
+    save = WritePlan.run
 
-    fake_model.answer_unscripted("plan_ad", planner)
+    def required_write(tool: WritePlan, call: ToolCall) -> str:
+        job = _with_its_page(call, "its plan needs it", ad=tool.ad)
+        tried.append(job.number)
+        if blocked and job.number == 2:
+            raise BlockedBySafetyFilter("content_policy_violation")
+        return save(tool, call)
+
+    # Inject the required-tool failure at the ad boundary. Saving a plan makes no model call.
+    monkeypatch.setattr(WritePlan, "stops_ad_when_filter_blocks", True)
+    monkeypatch.setattr(WritePlan, "run", required_write)
     fake_model.respond(
         "produce",
-        turn(calls=[("plan_ad", {"ad": ad}) for ad in (2, 1, 2)]),
-        turn(calls=[("plan_ad", {"ad": ad}) for ad in (2, 3)]),
+        turn(calls=[("write_plan", plan(ad=ad)) for ad in (2, 1, 2)]),
+        turn(calls=[("write_plan", plan(ad=ad)) for ad in (2, 3)]),
         turn(says="I can keep making the other ads."),
     )
 
@@ -153,15 +159,17 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     session = Session.objects.get(pk=session_id)
     first, second, third = session.jobs.order_by("number")
     assert [first.scenes.count(), second.scenes.count(), third.scenes.count()] == [3, 0, 3]
-    assert tried == [2, 2, 1, 3]
+    assert tried == [2, 1, 3]
     assert list(
-        session.tool_calls.filter(tool="plan_ad").order_by("pk").values_list("answer", flat=True)
+        session.tool_calls.filter(tool="write_plan").order_by("pk").values_list("answer", flat=True)
     ) == ["cant", "made", "cant", "cant", "made"]
     assert any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in second.ad_warnings)
     assert not any(w["kind"] == notices.AD_BLOCKED_BY_FILTER.name for w in first.warnings)
     assert not any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in third.ad_warnings)
 
     blocked = False
-    producer.told("Try ad 2 with a different opening.", ("plan_ad", {"ad": 2}), "I have its plan.")
+    producer.told(
+        "Try ad 2 with a different opening.", ("write_plan", plan(ad=2)), "I have its plan."
+    )
     assert second.scenes.count() == 3
     assert tried[-1] == 2

@@ -10,9 +10,9 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import owner_parts
 from jobs.library import LibraryEntry, OwnerPart, library_of
-from jobs.models import Job, ReferencePhoto, Scene
+from jobs.models import Job, ProducedItem, ReferencePhoto, Scene
 
-from .conftest import HeldSteps, ScriptedProducer, handoffs, paid_for, photo, results_of
+from .conftest import HeldSteps, ScriptedProducer, paid_for, photo, results_of
 from .part_scene import part_scene_agent, script_part_picture  # noqa: F401
 from .test_producer_broll import (
     DOES_A_JOB,
@@ -146,5 +146,7 @@ def test_owner_parts_film_with_the_ad_and_a_correction_films_the_redrawn_part(
     assert not results_of("start_scene_agent")[-1].startswith("Refused")
     producer.steps_run()
     assert clips_of(2) == 2
-    assert handoffs("recolour_picture")[-1]["pictures"][0] == after.file
+    clip = ProducedItem.objects.filter(kind="clip", scene__number=2).latest("pk")
+    assert clip.picture is not None and clip.picture.sent is not None
+    assert after.file in [photo["file"] for photo in clip.picture.sent["photos"]]
     assert paid_for().count("make_part_picture") == 2

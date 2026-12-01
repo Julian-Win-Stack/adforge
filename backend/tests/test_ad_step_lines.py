@@ -18,7 +18,7 @@ from jobs import assembly, step_lines, work
 from jobs.card_parts import CardParts
 from jobs.models import Job, SceneStep
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps
+from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, plan_for_scenes
 from .test_producer_assemble import ads_shown, finish
 from .test_producer_broll import BROLL_PLAN
 from .test_scene_step_lines import _line
@@ -41,8 +41,11 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
         seen.append(_line(api, session_id))
         return {}
 
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", BROLL_PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan_for_scenes(BROLL_PLAN))]),
+        turn(says="Here's the plan."),
+    )
     say("Plan it")
 
     fake_model.respond("draw_person", watch)

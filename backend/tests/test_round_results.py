@@ -28,6 +28,7 @@ from jobs.library import (
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 
 from .conftest import HeldSteps
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .legacy_records import legacy_assemble_through_the_chat
 from .test_library_contracts import SENT_LIST_FIXTURE
 from .test_producer_auto_fix import FLOATS, SPINS, remade_once, remade_twice  # noqa: F401
@@ -143,7 +144,7 @@ def test_each_scene_exports_its_kind_and_the_planners_why_for_grading(
 
 def test_an_old_ads_talking_clips_are_exported_for_grading_with_no_kind_why(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     tmp_path: Path,

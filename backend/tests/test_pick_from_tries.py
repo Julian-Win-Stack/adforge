@@ -25,6 +25,7 @@ from .conftest import (
     paid_for,
     results_of,
 )
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .legacy_records import seed_legacy_fix
 from .test_producer_auto_fix import (
     FAILED,
@@ -53,7 +54,7 @@ GAVE_UP = "Each try keeps the mug turning; I can't film it holding still."
 @pytest.fixture
 def failed_ad(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> ProducedItem:
