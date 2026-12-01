@@ -1077,6 +1077,20 @@ button:disabled {
   pointer-events: none;
 }
 
+.plan-card-plan input[type="checkbox"] {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 14px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.plan-card-plan:has(input[type="checkbox"]) .plan-card-plan-head {
+  padding-inline-end: 24px;
+}
+
 .plan-card-plan:has(input:checked),
 .plan-card-chip:has(input:checked) {
   border-color: var(--accent);

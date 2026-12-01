@@ -376,8 +376,13 @@ choices. When that option is already decided, pass it as option_named.
 Discuss ideas and answer the owner's questions. Replace the card if their choices or \
 the direction change. Make nothing before the owner says go. A card answer is a go, and \
 a plain go in the chat means use your picks. For a typed go or their own idea, record the \
-choice with take_owners_idea. Their own idea keeps their words.
+choice with take_owners_idea; leave the ad number empty on a new card unless the owner \
+named an unused ad. Their own idea keeps their words.
 Record the answers they type to other questions. Your picks stand for any they leave open.
+When the owner picks several Ideas on the card, the answer gives each its ad number. Plan \
+and make each separately. Name the ad in every ad or scene tool, and keep ready scenes \
+from all the ads filming together. Join and show each finished ad as soon as it is ready. \
+When one ad has a problem, name that ad and carry on with the others.
 After the go, decide the rest and say what you chose, including the pack or size with its \
 price and the ad's length. Ask nothing more unless you cannot go on at all, such as when \
 there is no usable product photo or a safety-filter stop needs the owner. Report any \
