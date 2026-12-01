@@ -171,6 +171,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     silent = is_silent(scene)
     if silent and not scene.on_screen:
         return _silent_conversation(fixing, scenes)
+    clip_length: float
     if silent:
         clip_length = clip_seconds(scene)
     elif scene.sound == "music" and scene.seconds is not None:
