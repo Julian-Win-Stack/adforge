@@ -9,7 +9,6 @@ from django.utils import timezone
 from agents import asked_changes, loop
 from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
-from agents.scene_forms import PULL_BACK, PUSH_IN
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
@@ -37,6 +36,7 @@ from .silent import (
     UseRealPhoto,
     scene_facts,
 )
+from .still_shot import PULL_BACK, PUSH_IN, normalize_direction
 
 PENDING_NOTE_DELIVERED = SceneAgentRun.PENDING_DELIVERED
 AGENT = "scene_agent"
@@ -445,7 +445,7 @@ def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
     )
     return (
         last is not None
-        and last.tool_call.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+        and normalize_direction(last.tool_call.arguments.get("still_shot")) in (PULL_BACK, PUSH_IN)
         and last.scene_row == lifecycle._row(fixing.step.scene)
     )
 

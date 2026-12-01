@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from agents.scene_forms import BROLL_OPENER, TALKING_OPENER
+from agents.scene_forms import BROLL_SOUND, LIP_SYNC_LINE
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
@@ -98,7 +98,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert sent[0]["prompt_enhancement"] is False
     assert f"<d>[English] {line}</d>" in sent[0]["prompt"]
     assert h3_agent_ready.person_voice.rstrip(".") in sent[0]["prompt"]
-    assert BROLL_OPENER in sent[0]["prompt"] and ((TALKING_OPENER in sent[0]["prompt"]) is talking)
+    assert (LIP_SYNC_LINE if talking else BROLL_SOUND) in sent[0]["prompt"]
     assert not {"design_voice", "speak_line", "measure_voice"} & set(paid_for())
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.LINE_AUDIO).exists()
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
@@ -158,13 +158,11 @@ def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
     assert "passes" in str(results_of("film"))
 
 
-def test_video_quotes_go_back_to_the_agent_before_any_h3_request(
+def test_video_form_can_quote_a_product_detail_and_keeps_the_script(
     producer: Any,
     fake_model: FakeModel,
     product_page_url: str,
 ) -> None:
-    from agents.scene_forms import VideoForm
-
     from .conftest import NO_CHOICES, READABLE
     from .test_scene_pictures import PICTURE_PASSES
 
@@ -177,22 +175,12 @@ def test_video_quotes_go_back_to_the_agent_before_any_h3_request(
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
-    quoted_forms = [
-        {
-            "form": {
-                **FILM["form"],
-                field: ['A banner reads "Save today"']
-                if field == "beats"
-                else 'A banner reads "Save today"',
-            }
-        }
-        for field in VideoForm.model_fields
-    ]
+    detail = 'The mug has a stamp reading "Kiln & Co"'
+    form = {**FILM["form"], "delivery": "Upbeat and casual", "camera": detail}
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *(turn(calls=[("film", form)]) for form in quoted_forms),
-        turn(calls=[("film", {"form": {**FILM["form"], "delivery": "Upbeat and casual"}})]),
+        turn(calls=[("film", {"form": form})]),
     )
     producer.told(
         product_page_url,
@@ -208,15 +196,13 @@ def test_video_quotes_go_back_to_the_agent_before_any_h3_request(
     )
     producer.steps_run("This scene is ready.")
 
-    results = results_of("film")
-    assert len(results) == len(quoted_forms) + 1
-    assert all(result.startswith("Refused:") for result in results[:-1])
-    sent = handoffs("make_broll_clip")
-    assert len(sent) == 1
-    assert '"Save today"' not in sent[0]["prompt"]
+    (result,) = results_of("film")
+    assert not result.startswith("Refused:")
+    (sent,) = handoffs("make_broll_clip")
+    assert detail in sent["prompt"]
     assert (
         f"She talks straight to the lens, upbeat and casual, and says with {voice.rstrip('.')}: "
-        f"<d>[English] {line}</d>" in (sent[0]["prompt"])
+        f"<d>[English] {line}</d>" in sent["prompt"]
     )
     agent_view = str(handoffs("scene_agent")[0])
     assert "The line takes" not in agent_view
