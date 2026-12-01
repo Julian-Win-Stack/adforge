@@ -90,7 +90,7 @@ class MakeEndPicture(EditForm, Tool):
             scene.job,
             key,
             photos,
-            scene=scene.number,
+            scene_step=call.agent_fix.step,
             colour=cut_and_send.planned_colour(scene),
             for_owner=False,
             passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,

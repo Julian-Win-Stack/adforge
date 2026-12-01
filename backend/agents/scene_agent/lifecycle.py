@@ -322,25 +322,10 @@ def _drawn_as(own: ProducedItem) -> Literal["person_in_room", "room"]:
 
 def _validate_line(line: str, *, owner_exact: bool = False) -> None:
     """Keep the speech maximum; apply the default minimum only to app-written lines."""
-    from jobs.pace import (
-        FIXED_WORDS_PER_SECOND,
-        SHORTEST_BROLL_LINE_SECONDS,
-        fewest_words_in_a_broll_line,
-        h3_clip_seconds,
-    )
+    from jobs.pace import h3_line_problem
 
-    words = len(line.split())
-    minimum = fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)
-    if words < minimum and not owner_exact:
-        raise Refused(
-            f"The line needs at least {minimum} words ({SHORTEST_BROLL_LINE_SECONDS} seconds of "
-            "speech) "
-            "before it can be filmed."
-        )
-    try:
-        h3_clip_seconds(words)
-    except ValueError as error:
-        raise Refused(str(error)) from error
+    if problem := h3_line_problem(len(line.split()), owner_exact=owner_exact):
+        raise Refused(problem)
 
 
 def _row(scene: Scene) -> dict[str, Any]:

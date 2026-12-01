@@ -184,6 +184,14 @@ def owner_photos(session: Session, *, up_to: int | None = None) -> list[Attachme
     return list(photos.order_by("message__seq", "position"))
 
 
+def chat_pictures(session: Session, *, through: int | None = None) -> list[Attachment]:
+    """Every picture attached in the chat, in the order shown, from the owner or the app."""
+    pictures = Attachment.objects.filter(message__session=session, kind=Attachment.Kind.PICTURE)
+    if through is not None:
+        pictures = pictures.filter(message__seq__lte=through)
+    return list(pictures.select_related("message").order_by("message__seq", "position"))
+
+
 def owner_videos(session: Session) -> list[Attachment]:
     """Every video the shop owner attached in the chat, in the order sent: owner video 1
     first."""

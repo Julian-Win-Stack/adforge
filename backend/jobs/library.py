@@ -197,11 +197,13 @@ class FaceSwapped(_Shape):
 
 class Made(_Shape):
     """A picture the producer made with the picture model (spec #247 point 5): from its own
-    prompt, with these library items, by number, as references (none when drawn from the
-    prompt alone)."""
+    prompt, with these numbered library and chat pictures as references."""
 
     came_from: Literal["made"] = "made"
     references: list[Annotated[int, Field(ge=1)]]
+    chat_pictures: list[Annotated[int, Field(ge=1)]] = Field(
+        default_factory=list, exclude_if=lambda pictures: not pictures
+    )
 
 
 Source = Annotated[

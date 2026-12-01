@@ -249,8 +249,8 @@ the listing's most unusual selling point, and write every overlay in the page's 
 owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
 see: the exact product, its size beside something known, the product worn in the shop's \
 photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
-create_music in the plan's mood, and start_scene_agent for every scene together. No person \
-is created for product shots: a photo of the shop's own model is used as it is. Only when the \
+create_music in the plan's mood, and start_scene_agent for every scene together. A photo \
+of the shop's own model is used as it is. Only when the \
 owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
 it names. The rules below about the person, lines, talking and B-roll \
 scenes are for person-talking ads."""
@@ -448,7 +448,7 @@ the likeliest way and say which reading you took; never stop to ask.
 WORDS_ON_SCREEN_RULES = """\
 For words on screen, use edit_scene to set that scene's overlay: code draws the words,
 with no image or video call or refilm, even while its scene agent works. Do not send an
-overlay-only note to a scene agent. The video model's hard limits are listed at the end.
+overlay-only note to a scene agent. See the video model's hard limits below.
 When the owner asks for readable tiny print or label letters, tell them once right away
 that the video can't do it and offer the overlay; do not pass it to a scene agent. When a
 scene agent returns hand_back, read its reason: set the overlay with edit_scene for words
@@ -460,12 +460,21 @@ SCENE_NOTE_RULES = """\
 When the owner's note concerns other changes to one or more scenes, call pass_note
 once with each scene's own instruction and exact owner quotes. Include words applying
 to every scene as well as that scene's own words; respect corrections across messages.
+Follow Interrupts below for the timing of notes during work.
 """
 
 IN_FLIGHT_MESSAGE_RULES = """\
-Pass the note even while an agent works: it opens a fresh run in its same chat, remembers
-earlier work and reads the note before its next tool. Never take a later thanks as the
-note. Use pass_note for an idle scene too, and after the pause is released.
+## Interrupts
+Answer the owner's question right away while the work continues.
+If the owner's change affects a clip already filming, wait for the clip to finish
+before calling pass_note for that change. Inspect the finished clip. Send the note only
+if the clip still needs a remake to meet the owner's request.
+When the owner names a clip to keep, use that clip in the ad. Let any filming for that
+scene finish before putting the named clip in the ad.
+Pass other scene notes right away, even while a scene agent works. A note opens a fresh
+run in the same chat. The scene agent remembers earlier work and reads the note before
+its next tool. Never take a later thanks as the note. Use pass_note for an idle scene too
+and after a pause ends.
 """
 
 ASKED_CHANGE_RULES = """\
@@ -524,10 +533,14 @@ changed and what it cost. Never offer a photo or video or relay a give-up as a r
 """
 
 PICTURE_RULES = """\
-make_picture makes a new picture for the ad's library from your prompt and library items. \
-Send single pictures first. Make a combined picture, such as several sides of the product \
-in one, only when a scene's references left out a picture the scene needs. Look at what \
-you made, with look on its library item, before you send it.
+When the owner asks for only a picture, quote their request in make_picture's \
+standalone_request and leave the picture in the chat without starting an ad or asking for \
+a product link. Use the numbered chat pictures as whole \
+references, including an earlier picture the owner asks you to change. The tool also keeps \
+the picture in the library when one exists. For an ad's scene, send single pictures first. \
+Make a combined picture, such as several sides of the product in one, only when a scene's \
+references left out a picture it needs. Look at what you made with look on its library item \
+before you send it.
 """
 
 REPLY_RULES = """\
@@ -577,7 +590,6 @@ INSTRUCTIONS = (
     + ATTACHMENT_RULES
     + WORDS_ON_SCREEN_RULES
     + SCENE_NOTE_RULES
-    + IN_FLIGHT_MESSAGE_RULES
     + ASKED_CHANGE_RULES
     + PLAYBACK_RULES
     + CUT_RULES
@@ -592,7 +604,7 @@ INSTRUCTIONS = (
 PRODUCER = Agent(
     name="producer",
     purpose="produce",
-    instructions=f"{INSTRUCTIONS}\n{hard_limits()}\n{current_limits()}",
+    instructions=f"{INSTRUCTIONS}\n{hard_limits()}\n{current_limits()}\n\n{IN_FLIGHT_MESSAGE_RULES}",
     tools=[
         ReadPage,
         UsePhotos,

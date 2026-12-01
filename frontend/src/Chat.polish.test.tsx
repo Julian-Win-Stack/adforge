@@ -47,11 +47,20 @@ function made(scene: number, kind: SceneStep["kind"]): SceneStep {
 }
 
 /** Opens a session whose server holds `messages`, numbered in order, and waits for them. */
-async function session(messages: Omit<Message, "seq">[]) {
+async function session(
+  messages: Omit<Message, "seq">[],
+  stepLine: () => string | null = () => null,
+) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   vi.stubGlobal("fetch", async (url: string) => {
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
-    return Response.json(numbered.filter((message) => message.seq > after));
+    const line = stepLine();
+    return Response.json(
+      numbered.filter((message) => message.seq > after),
+      {
+        headers: line === null ? {} : { "X-Step-Line": JSON.stringify(line) },
+      },
+    );
   });
   render(
     <Chat
@@ -204,6 +213,31 @@ test("before any scene is made, the agent's bubble says it is working, with its 
   expect(within(working).getByText("The agent is working")).toBeTruthy();
   expect(working.querySelectorAll(".dots i")).toHaveLength(3);
 });
+
+test(
+  "an empty message poll updates the waiting bubble after the agent has answered",
+  {
+    timeout: 10000,
+  },
+  async () => {
+    let line: string | null = "Scene 2: filming clip 1";
+    await session([said("user", "Make it"), said("agent", "On it.")], () => line);
+
+    const working = screen.getByRole("group", { name: "The agent's turn" });
+    expect(within(working).getByText("Scene 2: filming clip 1")).toBeTruthy();
+
+    line = "Scene 2: checking clip 1";
+    expect(await within(working).findByText(line, {}, { timeout: 3500 })).toBeTruthy();
+
+    line = null;
+    await waitFor(
+      () => expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull(),
+      {
+        timeout: 3500,
+      },
+    );
+  },
+);
 
 test("while pictures are made, the agent's bubble counts the scenes done", async () => {
   await session([
