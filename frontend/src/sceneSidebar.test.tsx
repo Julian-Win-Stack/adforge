@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ScenePanel } from "./ScenePanel";
 import { useSceneWork } from "./sceneWork";
+import { adFinished } from "./scenes";
 import { SessionList, sessionTitle } from "./SessionList";
 import type {
   Attachment,
@@ -55,7 +56,8 @@ const FINISHED_AD = said([file("video", "/ad.mp4", null)]);
 /** The panel as the chat holds it, its notes and clips kept beside it. */
 function Panel({ sessionId, messages }: { sessionId: string | null; messages: Message[] }) {
   const work = useSceneWork({ sessionId, messages, watch: null, onSend: async () => {} });
-  return <ScenePanel messages={messages} work={work} />;
+  const first = work.byAd.get(1);
+  return first ? <ScenePanel finished={adFinished(messages)} work={first} /> : null;
 }
 
 function showPanel(messages: Message[], width = 1400) {
