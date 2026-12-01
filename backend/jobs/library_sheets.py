@@ -260,7 +260,7 @@ def named(left_out: list[Image]) -> list[str]:
 def tile_text(item: LibraryEntry) -> str:
     """What is written under a library picture on its sheet: its number and label, and for a
     look frame the video and second it is from."""
-    text = f"{item.number}. {item.label}"
+    text = f"{item.number}. {item.display_label}"
     if isinstance(item.source, LookFrame):
         text += f" (from the product's video {item.source.video} at {item.source.second:g} s)"
     return text
