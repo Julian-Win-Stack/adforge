@@ -142,8 +142,21 @@ def kept_before(step: SceneStep) -> ProducedItem | None:
 
 
 def restore_earlier(fixing: AgentFix, window: SceneAgentRun, scene: Scene) -> bool:
-    """Undo this window's work and retain the earlier clip if it still fits the plan."""
-    restore_edits(scene, fixing.scene_runs.filter(pk=window.pk), {})
+    """Undo unfinished work from this and superseded windows of the same remake."""
+    windows = fixing.scene_runs.filter(number__lte=window.number)
+    last_kept = (
+        windows.filter(kept__isnull=False)
+        .order_by("number")
+        .values_list("number", flat=True)
+        .last()
+    )
+    restore_edits(
+        scene,
+        windows.filter(
+            Q(pk=window.pk) | Q(number__gt=last_kept or 0, reason=SceneAgentRun.SUPERSEDED)
+        ),
+        {},
+    )
     earlier = fixing.first_clip
     if earlier is None or not work.says_the_line_as_it_stands(scene, earlier):
         return False
