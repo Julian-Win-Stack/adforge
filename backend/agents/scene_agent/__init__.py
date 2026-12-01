@@ -20,7 +20,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 
-from . import lifecycle, media
+from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
 from .draw_starting_picture import DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
@@ -268,7 +268,7 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
                     call_id=call.call_id,
                     tool=call.tool,
                     arguments=call.arguments,
-                    result=call.result,
+                    result=history.tool_result(call.tool, call.result),
                     pictures=[Shown(**picture) for picture in call.pictures],
                 )
             )

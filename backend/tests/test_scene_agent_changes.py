@@ -11,7 +11,6 @@ from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
 from jobs.plan_rules import (
-    AT_LEAST_ONE_BROLL,
     BOX_NEEDS_PACKAGING,
     LENS_FIRST_OR_LAST,
     SETUP_LOOKS,
@@ -19,7 +18,7 @@ from jobs.plan_rules import (
 from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
-from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded
+from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded, results_of
 from .test_producer_broll import BROLL_PLAN, calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
@@ -598,6 +597,16 @@ def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_not
 ) -> None:
     # Round 12's KONG scene 3 was lost when this fallback was refused (Julian, Nov 9 2026): a
     # change to one scene goes ahead, and the rules it now breaks are recorded.
+    from .test_scene_review_fixes import TALKING_2, broll_before_the_last, check_middle_scenes
+
+    broll_before_the_last(fake_model, say, "A hand sets the mug down on the table.")
+    calling(
+        fake_model,
+        say,
+        ("edit_scene", {"scene": 2, "kind": "talking", "owner_asked": True, **TALKING_2}),
+    )
+    assert not results_of("edit_scene")[-1].startswith("Refused:")
+    check_middle_scenes(fake_model, say)
     fake_model.respond("fact_check", facts_ok(2))
 
     def changed() -> Any:
@@ -617,8 +626,6 @@ def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_not
     ]
     assert notice.startswith("The scene agent changed scene 2 and it went ahead")
     assert f"Scene 2 only shows the product to the lens. {LENS_FIRST_OR_LAST}" in notice
-    # Scene 2 was the ad's only B-roll scene, so that rule is named too.
-    assert AT_LEAST_ONE_BROLL in notice
 
 
 @pytest.mark.parametrize(

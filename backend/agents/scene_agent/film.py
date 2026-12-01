@@ -308,9 +308,19 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
     assert sent.scene_run is not None
     window = SceneAgentRun.objects.get(pk=sent.scene_run)
     if row.clip is None:
+        # Older workers could reserve a third try before making the provider request.
+        # Recover clips already requested, but apply the new cap to unstarted renders.
+        beyond_cap = (
+            window.clips > lifecycle.MOST_TRIES
+            and fixing.tries.filter(sent__scene_run=window.pk, number__lte=row.number).count()
+            > lifecycle.MOST_TRIES
+        )
         try:
             clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first() or work._make_clip(
-                step, motion=row.video_prompt, sent=sent
+                step,
+                motion=row.video_prompt,
+                sent=sent,
+                new_render_refusal=lifecycle.CLIP_LIMIT_REACHED if beyond_cap else "",
             )
         except Exception as error:
             # A render that failed, whatever stopped it, used up its try: the last one ends

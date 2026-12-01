@@ -92,7 +92,6 @@ def test_an_end_picture_on_the_same_start_is_filmed_after_a_judge_fail(
 
     failed, passed = results_of("film")
     assert "It fails." in failed
-    assert FLOATS in failed
     assert "It passes." in passed
     clips = handoffs("make_broll_clip")
     assert len(clips) == 2

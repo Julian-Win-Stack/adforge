@@ -5,6 +5,7 @@ from typing import ClassVar, Literal
 
 from django.db import transaction
 from pydantic import Field, StrictInt, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
@@ -42,8 +43,7 @@ class ChangeScene(Tool):
     """Change your scene's row, drawing and filming nothing. An action may show only the
     end result. A changed scene is held to the plan's rules, and a changed action is checked
     against the other scenes: the same product, size and shared objects. Changed words are
-    fact checked against the page and all owner messages, whose stated facts win. Scenes can
-    change kind: explain
+    fact checked against the page and all owner messages, whose stated facts win. Explain
     why her hands cannot show the line when choosing B-roll. When the line stays but the
     action changes, the first call shows you the line to decide whether it fits: call again
     to confirm."""
@@ -60,10 +60,10 @@ class ChangeScene(Tool):
     result: str = Field(description='The result for "does a job"; empty otherwise.')
     broll_kind: Literal["does a job", "showcase", "shows the problem"]
     person_shown: Literal["no face", "has face"]
-    kind: Literal["talking", "broll"] | None = Field(
+    # Existing checkpoints may repeat "talking" on an already-talking scene.
+    kind: Literal["broll"] | SkipJsonSchema[Literal["talking"]] | None = Field(
         default=None,
-        description="For an H3-voiced ad: talking on camera or B-roll, her face out of frame "
-        "unless the B-roll is a one-sided brush on her hair.",
+        description="Choose B-roll or omit to keep the scene's kind.",
     )
     kind_why: str | None = Field(
         default=None,
@@ -117,6 +117,8 @@ class ChangeScene(Tool):
         if wanted.get("shows_to_lens") is None and "shows_to_lens" not in kept:
             wanted["shows_to_lens"] = False
         kind = self.kind or scene.kind
+        if scene.kind == Scene.Kind.BROLL and kind == Scene.Kind.TALKING:
+            raise Refused("The producer can change this scene to talking in the plan.")
         try:
             if kind != scene.kind and not owner_steering(scene.job, lifecycle.owner_asked(run)):
                 check_opening_kind(scene.number, kind)
