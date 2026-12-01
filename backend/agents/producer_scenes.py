@@ -40,6 +40,7 @@ from jobs.planning import (
     pictures_missing,
     piece_missing,
 )
+from jobs.scene_paths import describe_planned_scene
 from jobs.work import (
     LineTooShort,
     latest,
@@ -974,7 +975,9 @@ def _script(job: Job) -> str:
     """Each scene's kind, a talking scene's style and product state, its line, and what it
     shows while the voice says it: what the whole-plan rules read of the plan."""
     return "The script:\n" + "\n".join(
-        f"{scene.number}. [{_kind_said(scene)}] {scene.line}"
+        describe_planned_scene(scene)
+        if scene.on_screen
+        else f"{scene.number}. [{_kind_said(scene)}] {scene.line}"
         + (f" (Shows, while the voice says it: {scene.shows})" if scene.shows else "")
         for scene in job.scenes.all()
     )

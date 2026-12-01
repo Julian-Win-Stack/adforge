@@ -45,3 +45,23 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
     if sound == "voice_over":
         return "Voice-over on a shot starting from a shop photo cannot be filmed yet."
     return "Filming a drawn person using the product with only music isn't available yet."
+
+
+def describe_choices(scene: Scene) -> str:
+    """The plan form's choices, in the words the agents read."""
+    starts = scene.starts_from.replace("_", " ")
+    sound = scene.sound.replace("_", " ")
+    return f"on screen: {scene.on_screen}; starts from: {starts}; sound: {sound}"
+
+
+def describe_planned_scene(scene: Scene) -> str:
+    """The current plan-form row as it reads in a tool answer or state snapshot."""
+    length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
+    start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
+    person = "yes" if scene.saved_person_in_shot else "no"
+    return (
+        f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
+        f"Shows: {scene.shows}"
+        + (f' Line: "{scene.line}".' if scene.line else "")
+        + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+    )

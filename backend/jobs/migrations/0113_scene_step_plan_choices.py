@@ -2,7 +2,6 @@
 
 from django.db import migrations, models
 
-
 CHOICES = (
     "on_screen",
     "starts_from",
@@ -32,7 +31,7 @@ def keep_existing_plan_choices(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0111_merge_selling_facts_and_checked_plans"),
+        ("jobs", "0112_merge_ideas_and_selling_facts"),
     ]
 
     operations = [

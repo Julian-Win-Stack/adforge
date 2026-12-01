@@ -271,7 +271,7 @@ def _check_form(
 
 
 def _save_form_choices(job: Job, person: SavedPerson | None, voice: str | None) -> None:
-    changes = []
+    changes: list[str] = []
     if person is not None and not job.person_looks:
         job.person_looks, job.person_gender = person.looks, person.gender
         changes.extend(("person_looks", "person_gender"))

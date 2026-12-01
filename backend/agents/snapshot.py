@@ -18,6 +18,7 @@ from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.product_shots import is_silent
+from jobs.scene_paths import describe_planned_scene
 
 from . import playbooks
 from .loop import TOTAL_COST
@@ -135,6 +136,8 @@ def scene_in_full(scene: Scene) -> str:
 
 
 def _planned(scene: Scene) -> str:
+    if scene.on_screen:
+        return describe_planned_scene(scene)
     if is_silent(scene):
         plan = scene.silent or {}
         return (

@@ -1,7 +1,7 @@
 """A scene's row changes independently of drawing and filming."""
 
 from copy import deepcopy
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from django.db import transaction
 from pydantic import Field, StrictInt, field_validator
@@ -20,6 +20,7 @@ from jobs.owner_direction import (
     words_to_keep,
 )
 from jobs.scene_details import ProductState, TalkingStyle, packaging_photo_number
+from jobs.scene_paths import describe_planned_scene
 
 from . import cohesion, lifecycle
 
@@ -28,10 +29,11 @@ SNAPSHOT = (*lifecycle.KEPT, "scene_pictures", "piece", "kind", "kind_why", "sec
 
 
 class ChangeScene(Tool):
-    """Change your scene's row, drawing and filming nothing. A changed action is checked
-    against the other scenes for the same product, size and shared objects. The answer
-    reports mismatches. Changes are fact checked against the page and all owner messages,
-    whose stated facts win."""
+    """Change your scene's row, drawing and filming nothing. For a scene on the plan form,
+    change what it shows or says and keep its approved filming choices. A changed action
+    is checked against the other scenes for the same product, size and shared objects.
+    The answer reports mismatches. Changes are fact checked against the page and all
+    owner messages, whose stated facts win."""
 
     name: ClassVar[str] = "change_scene"
     line: str = Field(description="The scene's exact line, kept or a new true one.")
@@ -92,29 +94,42 @@ class ChangeScene(Tool):
             field.attname: deepcopy(getattr(scene, field.attname))
             for field in scene._meta.concrete_fields
         }
-        kept = {field for field in QUALITY_FIELDS if getattr(self, field) is None}
-        wanted = self.model_dump(exclude={"kind", "kind_why", "line_change_reason", *kept})
+        checked_plan = bool(scene.on_screen)
         kind = self.kind or scene.kind
-        if scene.kind == Scene.Kind.BROLL and kind == Scene.Kind.TALKING:
-            raise Refused("The producer can change this scene to talking in the plan.")
-        why = (self.kind_why if self.kind_why is not None else scene.kind_why).strip()
-        wanted.update(
-            kind=kind,
-            kind_why=why if kind == Scene.Kind.BROLL else "",
-            person_shown=work.person_shown_for(kind, self.person_shown),
-        )
-        lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
+        wanted: dict[str, Any]
+        if checked_plan:
+            if kind != scene.kind:
+                raise Refused("The Producer can change this scene's filming path in the plan.")
+            if not self.shows.strip():
+                raise Refused("the scene must say what it shows.")
+            wanted = {"shows": self.shows.strip()}
+        else:
+            if scene.kind == Scene.Kind.BROLL and kind == Scene.Kind.TALKING:
+                raise Refused("The producer can change this scene to talking in the plan.")
+            kept = {field for field in QUALITY_FIELDS if getattr(self, field) is None}
+            wanted = self.model_dump(exclude={"kind", "kind_why", "line_change_reason", *kept})
+            why = (self.kind_why if self.kind_why is not None else scene.kind_why).strip()
+            wanted.update(
+                kind=kind,
+                kind_why=why if kind == Scene.Kind.BROLL else "",
+                person_shown=work.person_shown_for(kind, self.person_shown),
+            )
+            lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
         wanted["line"] = " ".join(self.line.split())
-        if not wanted["line"]:
-            raise Refused("the scene's line cannot be blank.")
-        lifecycle._validate_line(
-            wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
-        )
-        if self.packaging_photo is not None:
+        if checked_plan and scene.sound == "music":
+            if wanted["line"]:
+                raise Refused("a scene with only music cannot have a spoken line.")
+        else:
+            if not wanted["line"]:
+                raise Refused("the scene's line cannot be blank.")
+            lifecycle._validate_line(
+                wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
+            )
+        if not checked_plan and self.packaging_photo is not None:
             missing = plan_edits.packaging_missing(scene, number=self.packaging_photo)
             if missing is not None:
                 raise Refused(missing)
-        for field in ("shows", "usage", "result", "broll_kind"):
+        for field in {"shows", "usage", "result", "broll_kind"} & wanted.keys():
             wanted[field] = wanted[field].strip()
         changed = [field for field in wanted if wanted[field] != getattr(scene, field)]
         if not changed:
@@ -134,19 +149,22 @@ class ChangeScene(Tool):
         remember_line(scene)
         owner_words = words_to_keep(scene)
         old_action = scene.shows
-        broll = {
-            field: wanted[field] for field in ("usage", "result", "broll_kind", "person_shown")
+        broll: dict[str, Any] = {
+            field: wanted[field]
+            for field in ("usage", "result", "broll_kind", "person_shown")
+            if field in wanted
         }
         scene.change_line(wanted["line"], wanted["shows"], broll=broll, kind=kind)
         owner_replacement = is_owner_line(scene, wanted["line"]) and old_line != wanted["line"]
         if owner_replacement:
             remember_line(scene, replace=True)
-        scene.kind_why = wanted["kind_why"]
-        for field in QUALITY_FIELDS:
-            if field in wanted:
-                setattr(scene, field, wanted[field])
-        if scene.kind == Scene.Kind.BROLL:
-            scene.clear_talking_fields()
+        if not checked_plan:
+            scene.kind_why = wanted["kind_why"]
+            for field in QUALITY_FIELDS:
+                if field in wanted:
+                    setattr(scene, field, wanted[field])
+            if scene.kind == Scene.Kind.BROLL:
+                scene.clear_talking_fields()
         mismatch = (
             cohesion.checked(scene, old_action)
             if {"shows", "usage", "result"} & set(changed)
@@ -158,18 +176,17 @@ class ChangeScene(Tool):
             scene.status = Scene.Status.PLANNED
         if {"line", "shows", "usage", "result"} & set(changed):
             _fact_checked(scene)
-        # Keep legacy second-state bookkeeping serialized when scene agents edit together.
+        saved_fields = [name for name, value in before.items() if getattr(scene, name) != value]
+        also: list[str] = []
         with transaction.atomic():
             Job.objects.select_for_update().get(pk=scene.job_id)
+            scene.refresh_from_db(fields=["number"])
             # External checks run without the ad lock. Save only this call's changes,
             # preserving overlays and other fields the producer changed meanwhile.
-            scene.save(
-                update_fields=[
-                    name for name, value in before.items() if getattr(scene, name) != value
-                ]
-            )
-            also = plan_edits.keep_second_states(scene.job)
-            scene.refresh_from_db(fields=["second_state"])
+            scene.save(update_fields=saved_fields)
+            if not checked_plan:
+                also = plan_edits.keep_second_states(scene.job)
+                scene.refresh_from_db(fields=["second_state"])
         tell_line_change(
             scene,
             old_line,
@@ -181,6 +198,8 @@ class ChangeScene(Tool):
         if mismatch is not None:
             cohesion.record_finding(scene, mismatch)
             also.append(f"Cohesion check: {mismatch}")
+        if checked_plan:
+            also.append(describe_planned_scene(scene))
         return (
             f"The scene row changed: {', '.join(changed)}. Nothing was drawn or filmed. "
             + " ".join(also)
