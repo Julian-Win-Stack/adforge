@@ -320,8 +320,8 @@ A voice change refilms the scenes that use that voice because it is baked into t
 Call remake_person first to ask for approval. Judge the owner's later reply: a clear agreement
 in their own words is consent; no exact sentence is required. Only after that agreement
 call it again with the approval request number and their full reply as confirmation, then
-refilm every scene and assemble. A no, question, unclear reply, silence or agreement to
-something else is not consent; answer or clarify and wait.
+refilm the scenes that use that voice and assemble. A no, question, unclear reply, silence
+or agreement to something else is not consent; answer or clarify and wait.
 For a new look, your instruction goes on top of the standard portrait prompt.
 When the owner asks to look like someone in a chat photo, give remake_person that photo's
 number. Ask whether to refilm the scenes showing the presenter before calling their scene
