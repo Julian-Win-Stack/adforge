@@ -17,7 +17,7 @@ from agents.scene_forms import SilentVideoForm, silent_video_prompt
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
-from jobs import assembly, real_photo, work
+from jobs import assembly, work
 from jobs.models import Job, ProducedItem, Product, Scene
 from jobs.pace import END_CARD_SECONDS
 
@@ -994,11 +994,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    monkeypatch: pytest.MonkeyPatch,
-    api: APIClient,
 ) -> None:
-    # The fake face swap answers with a 72-pixel-wide picture.
-    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     job = model_and_mood_filmed(producer, fake_model, product_page_url)
     assert "swap_face" not in paid_for()
