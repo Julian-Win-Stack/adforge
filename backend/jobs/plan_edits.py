@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Case, PositiveSmallIntegerField, Value, When
+from django.db.models import Case, PositiveSmallIntegerField, Q, Value, When
 from django.db.models.functions import Cast
 from django.utils import timezone
 from pydantic import ValidationError
@@ -130,7 +130,7 @@ def edit_form_scene(
         scenes = list(job.scenes.select_for_update().order_by("number"))
         index = _scene_index(scenes, number)
         scene = scenes[index]
-        candidate = [_scene_plan(each) for each in scenes]
+        candidate = [scene_plan(each) for each in scenes]
         if replacement is not None:
             candidate[index] = replacement
         checked = _check_form(job, candidate, person=person, voice=voice)
@@ -201,7 +201,7 @@ def add_form_scene(
         scenes = list(job.scenes.select_for_update().order_by("number"))
         if not 1 <= at <= len(scenes) + 1:
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
-        candidate = [_scene_plan(scene) for scene in scenes]
+        candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
         checked = _check_form(job, candidate, person=person, voice=voice)
         added = Scene(
@@ -225,7 +225,8 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
     raise CantEdit(f"the ad has no scene {number}: its scenes are 1 to {len(scenes)}.")
 
 
-def _scene_plan(scene: Scene) -> ScenePlan:
+def scene_plan(scene: Scene) -> ScenePlan:
+    """The checked form for a scene already in the plan."""
     return ScenePlan.model_validate(
         {
             "on_screen": scene.on_screen,
@@ -415,12 +416,12 @@ def remove_scene(scene: Scene, *, owner_asked: bool = False) -> Edited:
         number = scene.number
         if scene.on_screen:
             remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
-            _check_form(job, [_scene_plan(each) for each in remaining])
-            _take_out(scene)
+            _check_form(job, [scene_plan(each) for each in remaining])
+            take_out(job, [scene])
             renumber(job, remaining)
             return Edited(changed={number: ["removed"]})
         before = Before.of(job)
-        _take_out(scene)
+        take_out(job, [scene])
         renumber(job, list(job.scenes.order_by("number")), owner_asked=owner_asked)
         edited = Edited(changed={number: ["removed"]})
         edited.also += keep_second_states(job)
@@ -428,10 +429,12 @@ def remove_scene(scene: Scene, *, owner_asked: bool = False) -> Edited:
     return edited
 
 
-def _take_out(scene: Scene) -> None:
-    Scene.objects.filter(pk=scene.pk).update(removed_at=timezone.now())
-    # Its card no longer occupies the number another scene can move up into.
-    _move_chat_scenes(scene.job, {scene.number: None})
+def take_out(job: Job, scenes: Sequence[Scene]) -> None:
+    """Take scenes out of the plan, within the caller's job lock, and detach their cards."""
+    Scene.objects.filter(pk__in=[scene.pk for scene in scenes], job=job).update(
+        removed_at=timezone.now()
+    )
+    _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 
 def reorder(job: Job, order: Sequence[int], *, owner_asked: bool = False) -> Edited:
@@ -449,7 +452,7 @@ def reorder(job: Job, order: Sequence[int], *, owner_asked: bool = False) -> Edi
         moved = [number for position, number in enumerate(order, start=1) if position != number]
         in_order = [scenes[number] for number in order]
         if in_order and in_order[0].on_screen:
-            _check_form(job, [_scene_plan(each) for each in in_order])
+            _check_form(job, [scene_plan(each) for each in in_order])
             renumber(job, in_order)
             return Edited(changed={number: ["moved"] for number in moved})
         before = Before.of(job)
@@ -465,10 +468,11 @@ def renumber(
     in_order: Sequence[Scene],
     *,
     owner_asked: bool = False,
+    checked_form: bool = False,
 ) -> None:
     """Number the plan's scenes 1, 2, 3... in the order `in_order` gives them, one scene per
     number, and move each scene's chat files to its new number."""
-    if in_order and not in_order[0].on_screen and not owner_asked:
+    if in_order and not in_order[0].on_screen and not checked_form and not owner_asked:
         try:
             check_opening_kind(1, in_order[0].kind)
         except ValueError as error:
@@ -716,8 +720,10 @@ def _told(edited: Edited, scene: Scene) -> None:
 
 
 def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:
-    """Move the chat's messages and files in the job's session that name scene `old` by
-    number to `numbers[old]`, all at once (None: no scene's)."""
+    """Move the ad's chat messages and files to the new scene numbers, all at once.
+
+    Older rows without an ad number belong to the first ad.
+    """
     if not numbers:
         return
 
@@ -730,12 +736,15 @@ def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:
             output_field=PositiveSmallIntegerField(),
         )
 
-    Attachment.objects.filter(message__session=job.session, scene__in=numbers).update(
-        scene=moved("scene")
-    )
-    Message.objects.filter(session=job.session, step_scene__in=numbers).update(
-        step_scene=moved("step_scene")
-    )
-    Message.objects.filter(session=job.session, suggested_note_scene__in=numbers).update(
+    attachments = Q(ad=job.number)
+    messages = Q(step_ad=job.number)
+    if job.number == 1:
+        attachments |= Q(ad__isnull=True)
+        messages |= Q(step_ad__isnull=True)
+    files = Attachment.objects.filter(attachments, message__session=job.session)
+    chat = Message.objects.filter(messages, session=job.session)
+    files.filter(scene__in=numbers).update(scene=moved("scene"))
+    chat.filter(step_scene__in=numbers).update(step_scene=moved("step_scene"))
+    chat.filter(suggested_note_scene__in=numbers).update(
         suggested_note_scene=moved("suggested_note_scene")
     )

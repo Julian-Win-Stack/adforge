@@ -3,6 +3,8 @@ from decimal import Decimal
 from django.db import models
 from django.db.models import Sum
 
+REPLAN_GO = "replan go"
+
 
 class ToolCall(models.Model):
     """A checkpoint: one tool an agent called, what it was called with, and what it

@@ -51,6 +51,7 @@ function made(scene: number, kind: SceneStep["kind"]): SceneStep {
 async function session(
   messages: Omit<Message, "seq">[],
   stepLine: () => string | null = () => null,
+  scenePlanVersion = "0",
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   vi.stubGlobal("fetch", async (url: string) => {
@@ -59,7 +60,10 @@ async function session(
     return Response.json(
       numbered.filter((message) => message.seq > after),
       {
-        headers: line === null ? {} : { "X-Step-Line": JSON.stringify(line) },
+        headers: {
+          "X-Scene-Plan-Version": scenePlanVersion,
+          ...(line === null ? {} : { "X-Step-Line": JSON.stringify(line) }),
+        },
       },
     );
   });
@@ -736,4 +740,122 @@ test("a watch notice waits for its clip to be published instead of playing a dif
   await waitFor(() =>
     expect(within(card).getByLabelText("Scene 1's v1").getAttribute("src")).toBe("/old.mp4#t=0.1"),
   );
+});
+
+test("an open chat refreshes remapped and retired clips while old ad cuts keep their time", async () => {
+  const original = [
+    said("user", "Make an ad."),
+    said("agent", "", {
+      attachments: [{ ...file("video", "/retired.mp4", 1), finished_ad: false }],
+      step: made(1, "clip"),
+    }),
+    said("agent", "", {
+      attachments: [{ ...file("video", "/kept.mp4", 2), finished_ad: false }],
+      step: made(2, "clip"),
+    }),
+    said("agent", "Here is the ad.", {
+      attachments: [
+        {
+          ...file("video", "/ad.mp4", null),
+          finished_ad: true,
+          scene_times: [
+            { scene: 1, start: 0, end: 3, current_scene: 1 },
+            { scene: 2, start: 3, end: 6, current_scene: 2 },
+          ],
+        },
+      ],
+    }),
+  ];
+  const revised = [
+    original[0],
+    said("agent", "", {
+      attachments: [{ ...file("video", "/retired.mp4", null), finished_ad: false }],
+    }),
+    said("agent", "", {
+      attachments: [{ ...file("video", "/kept.mp4", 1), finished_ad: false }],
+      step: made(1, "clip"),
+    }),
+    said("agent", "Here is the ad.", {
+      attachments: [
+        {
+          ...file("video", "/ad.mp4", null),
+          finished_ad: true,
+          scene_times: [
+            { scene: 1, start: 0, end: 3, current_scene: null },
+            { scene: 2, start: 3, end: 6, current_scene: 1 },
+          ],
+        },
+      ],
+    }),
+  ];
+  let replanned = false;
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/scenes/")) return Response.json([]);
+    const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
+    return Response.json(
+      (replanned ? revised : original)
+        .map((message, index) => ({ ...message, seq: index + 1 }))
+        .filter((message) => message.seq > after),
+      { headers: { "X-Scene-Plan-Version": replanned ? "12" : "0" } },
+    );
+  });
+  try {
+    render(
+      <Chat
+        sessionId="session-1"
+        title="Mug"
+        sidebarOpen
+        onShowSidebar={() => {}}
+        onSent={() => {}}
+      />,
+    );
+    const ad = await screen.findByRole("group", { name: "Your ad" });
+    const row = (name: RegExp) =>
+      within(within(ad).getByRole("list", { name: "Scenes" })).queryByRole("button", { name });
+    expect(row(/Scene 2/)).toBeTruthy();
+    replanned = true;
+    await waitFor(() => expect(row(/Scene 2/)).toBeNull(), { timeout: 3500 });
+    expect(row(/Scene 1/)?.textContent).toContain("0:03–0:06");
+    expect(screen.getAllByRole("group", { name: "Your ad" })).toHaveLength(1);
+    expect(
+      screen
+        .getAllByLabelText("Video the agent made")
+        .some((video) => video.getAttribute("src") === "/retired.mp4"),
+    ).toBe(true);
+
+    const video = within(ad).getByLabelText("Video the agent made") as HTMLVideoElement;
+    fireEvent.click(within(ad).getByRole("button", { name: "Scene 1, 0:00 to 0:03" }));
+    expect(video.currentTime).toBe(0);
+    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(within(ad).getByRole("button", { name: "Scene 2, 0:03 to 0:06" }));
+    expect(video.currentTime).toBe(3);
+    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    play.mockRestore();
+  }
+});
+
+test("an older ad without cut identity leaves the replanned scene cards beside the chat", async () => {
+  await session(
+    [
+      said("user", "Use a different opening."),
+      said("agent", "Here is the old ad.", {
+        attachments: [{ ...file("video", "/old-ad.mp4", null), finished_ad: true }],
+      }),
+      said("agent", "The new opening is filmed.", {
+        attachments: [file("video", "/new-opening.mp4", 1)],
+        step: made(1, "clip"),
+      }),
+    ],
+    () => null,
+    "12",
+  );
+  const ad = await screen.findByRole("group", { name: "Your ad" });
+  expect(within(ad).queryByRole("button", { name: /Scene 1/ })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Scenes" })).getByRole("article", {
+      name: "Scene 1",
+    }),
+  ).toBeTruthy();
 });

@@ -9,8 +9,11 @@ import {
 } from "react";
 import {
   ApiError,
+  INITIAL_SCENE_PLAN,
   answerPlanCard,
   getMessagesSince,
+  revisionOf,
+  sameScenePlan,
   sendMessage,
   pauseSession,
   startSession,
@@ -93,6 +96,8 @@ export function Chat({
   const lastSeq = useRef(0);
   const lastChange = useRef<number | null>(null);
   const removed = useRef(new Set<number>());
+  const planSeen = useRef(INITIAL_SCENE_PLAN);
+  const [scenePlan, setScenePlan] = useState(INITIAL_SCENE_PLAN);
   const thread = useRef<HTMLDivElement>(null);
   // A new session is made once, so a refused first message doesn't leave another empty
   // session behind on every retry.
@@ -139,15 +144,43 @@ export function Chat({
       clearTimeout(timer);
       asking = true;
       try {
-        const polled = await getMessagesSince(
-          sessionId as string,
-          lastSeq.current,
-          lastChange.current,
-        );
+        const id = sessionId as string;
+        let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
         if (stopped) return;
-        if (polled.sessionName !== null) showTitle(sessionId as string, polled.sessionName);
+        const beforePlan = planSeen.current;
+        if (!sameScenePlan(polled.scenePlan, beforePlan) && lastSeq.current > 0) {
+          // Replanning changes which scene old messages refer to. Refresh their cards.
+          polled = await getMessagesSince(id, 0, lastChange.current);
+          if (stopped) return;
+          const refreshed = polled.messages;
+          const through = refreshed.at(-1)?.seq ?? 0;
+          lastSeq.current = Math.max(lastSeq.current, through);
+          for (const seq of polled.removed) removed.current.add(seq);
+          setMessages((previous) => {
+            const shown = new Map(previous.map((message) => [message.seq, message]));
+            const revised = refreshed.map((message) => {
+              const earlier = shown.get(message.seq);
+              return earlier && (earlier.change ?? 0) > (message.change ?? 0) ? earlier : message;
+            });
+            return [...revised, ...previous.filter(({ seq }) => seq > through)].filter(
+              ({ seq }) => !removed.current.has(seq),
+            );
+          });
+          const afterPlan = polled.scenePlan;
+          setWatch((watching) =>
+            watching && revisionOf(beforePlan, watching.ad) !== revisionOf(afterPlan, watching.ad)
+              ? null
+              : watching,
+          );
+        } else {
+          show(polled.messages, true, polled.removed);
+        }
+        if (polled.sessionName !== null) showTitle(id, polled.sessionName);
         lastChange.current = polled.change;
-        show(polled.messages, true, polled.removed);
+        if (!sameScenePlan(polled.scenePlan, beforePlan)) {
+          planSeen.current = polled.scenePlan;
+          setScenePlan(polled.scenePlan);
+        }
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
@@ -281,6 +314,7 @@ export function Chat({
     sessionId,
     messages,
     watch,
+    scenePlan,
     onSend: (text, attachments, ad) =>
       send(
         text,
@@ -332,16 +366,18 @@ export function Chat({
     }
   }
   const withScenes = [...work.byAd.values()].filter(({ cards }) => cards.length > 0);
+  const lacksCutMap = (ad: number) =>
+    revisionOf(scenePlan, ad) > 0 && !newestAds.get(ad)?.scene_times?.length;
   // Each finished ad has its own scene list. The panel remains available while any ad works.
   const inProgress = withScenes.find(
-    ({ ad, cards }) => !newestAds.has(ad) || cards.some((card) => card.busy),
+    ({ ad, cards }) => !newestAds.has(ad) || lacksCutMap(ad) || cards.some((card) => card.busy),
   );
   const panel = inProgress && (withScenes.find(({ ad }) => ad === chosenAd) ?? inProgress);
   const attachmentView = (message: Message, attachment: Attachment, index: number) => {
     const ad = attachmentAd(message, attachment);
     const label = work.multiAd ? `Ad ${ad}` : "Your ad";
     const adWork = work.byAd.get(ad);
-    return attachment === newestAds.get(ad) && adWork ? (
+    return attachment === newestAds.get(ad) && adWork && !lacksCutMap(ad) ? (
       <FinishedAd
         key={attachment.position}
         attachment={attachment}
