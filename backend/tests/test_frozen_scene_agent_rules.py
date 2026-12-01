@@ -42,10 +42,13 @@ KEPT_RULES = {
         "Filming an earlier picture makes it the working picture for your next redraw or edit. "
         "Drawing again makes the new picture the working picture."
     ),
-    "a3-052": "H3 receives the starting picture and its end picture when one exists.",
+    "a3-052": (
+        "In picture mode H3 receives only the starting picture and its end picture when one exists."
+    ),
     "a3-053": (
         "For a page-video scene, they go as Image 1 and Image 2 beside the page-video piece. "
-        "Without an end picture, only Image 1 goes beside it."
+        "Without an end picture, only Image 1 goes beside it. "
+        "The prompt adds 'The clip starts exactly like Image 1.'"
     ),
     "a3-066": (
         "A changed line or action is fact checked before the change is saved. "
@@ -57,7 +60,7 @@ KEPT_RULES = {
     ),
     "a3-101": (
         "Always draw a starting picture with draw_starting_picture, filling the picture form. "
-        "The starting picture is an order the clip must follow."
+        "The clip must follow the starting picture and its end picture when one exists."
     ),
     "a3-106": "Stay within your own scene.",
     "a3-111": "Never show a side or part no photo shows.",
@@ -67,7 +70,10 @@ KEPT_RULES = {
         "corrections win over the page. Use the page's method when the owner has not "
         "specified one, then common sense where both are silent."
     ),
-    "a3-130": "A note received while busy opens a new run in this same chat.",
+    "a3-130": (
+        "A note received while busy opens a new run in this same chat. "
+        "Read it before choosing your next tool."
+    ),
     "a3-131": "When code refuses a tool, read its reason and correct the call.",
     "a3-151": (
         "Call give_up with a plain reason that names what you tried when no workable approach "
