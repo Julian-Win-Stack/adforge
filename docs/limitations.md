@@ -4,13 +4,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 ## Can't do (told to the producer)
 
-- **Can't do:** Captions, on-screen words and end cards: fixed size/font/colours, always shown. End-card brand/line/price: fixed at planning. Offer keywords on-screen, spoken edits, brand colours through scene notes.
-- **Can't do:** Two presenters or celebrities: one made-up presenter only.
-- **Can't do:** Silence or owner's song: app-made instrumental music only. Offer another mood.
-- **Can't do:** Logos or non-English. Offer the brand name on-screen.
-- **Can't do:** Exact length. Offer fewer scenes/shorter lines; report resulting length.
-- **Can't do:** Stop a clip once filming starts. Let it finish, then change the next try.
-- **Can't do:** Whole-ad product photo/colour/size changes. Offer per-scene notes.
+- **Can't do:** Exact length. Offer fewer scenes or shorter lines and report the resulting length.
+- **Can't do:** Stop a clip once filming starts. It still finishes and is paid for. Change the next try instead.
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Insert owner's footage unchanged: movement reference only.
 
@@ -29,7 +24,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **A check cannot guarantee a fix worked.** The Producer can inspect the new picture or clip through `see`. Code shows the new ad with the change it made (Route B step 1, 2026-10-11). The judge checks the new starting picture or clip for the change (#131, 2026-10-13).
 - **The fixing agent trusts the clip judge.** When the judge fails a B-roll clip, the agent films tries until the judge passes one or it gives up. A wrong pass ends its tries on a bad clip, and a wrong fail can make it give up on a good one (prototype run, Oct 18: 5 of 10 cases went wrong this way, all the judge's mistakes). Every try stays a version the shop owner can pick. (Fixing agent build, Oct 19.)
 - **A scene can finish with a clip the judge failed.** While making the first ad, the producer tries one different idea of its own after a scene agent gives up. After that run, the last try stays in the ad and every try stays available on the card. With no clip at all, the scene becomes a talking scene with the same line, even if it was the only B-roll scene. If that also makes no clip, the scene leaves the ad. The owner is told what changed and the ad carries on without waiting. A failed owner-asked try keeps the clip the scene already had. (#662, #743.)
-- **Code stops the fixing agent in two places, as technical limits.** It ends the fix once the agent has filmed the tries cap with none passing (`MOST_TRIES` in backend/agents/fixing_agent.py, 6 today; a guard on money and time that the agent is never told, so it doesn't quit early): the last try stays in the ad (a fix's scene too, as on a give-up), every try stays a version the shop owner can swap in, and the fix's record says the cap ended it. And it refuses a new line that takes over 15 s to say, as the video model makes B-roll clips of 5 to 15 s only. Neither is a judgement about the scene: before the cap, the agent decides when to give up. There is no limit on its turns. (Fixing agent build review, Oct 19; spec #210 point 24, Julian Oct 28 23:57.)
+- **Scene runs have technical limits.** Each scene-agent run can make six starting pictures, six end pictures and two clips. The video model makes clips from 5 to 15 seconds. The app refuses a line that takes longer than 14 seconds to say. [H3 limits](h3-limits.md)
 - **An asked change closes on a scene after three tries.** It stays closed there for the rest of the session. A successful try counts too. If later remakes undo the result, requests to fix it again can use up the remaining tries. The count covers changes filed as scene notes. Editing the plan and filming can still happen outside that count. [How asked changes work](how-it-works.md#asked-changes)
 - **A new line's clip is made again.** When the shop owner changes what a scene says, the scene keeps its starting picture and how its clip moves, but its voice, transcript and clip are made again. A new line goes through the planning checks again like any line: one too long for its scene is shortened, or a B-roll line is said to camera, and until it fits every scene tool answers the producer "can't" with the reason. (Route B step 1, #138, 2026-10-12; a new line keeps the picture, Julian 2026-10-17.)
 - **Owner photos guide a scene's starting picture.** A photo sent with any scene's note enters the library and reaches that scene's agent, talking or B-roll. In a talking scene it guides the product she holds or shows, or the action the owner asks for; it is never sent raw to the video model. (#552, 2026-11-11.)

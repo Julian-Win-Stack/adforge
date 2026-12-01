@@ -22,7 +22,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import stale
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
-from jobs.models import Job, ProducedItem, Scene
+from jobs.models import Job, ProducedItem, Product, Scene
 from jobs.reference_photos import clean_photo_of
 
 from .conftest import (
@@ -400,7 +400,7 @@ def test_the_photo_with_the_lid_off_is_used_and_an_excluded_side_never(
     in_use = [page_photo(job, IN_USE) for _ in range(6)]
     # The page gained these photos after the side picker was asked for the ad's first
     # pictures; ask it again, so its sides (the page views since #525) include them.
-    Job.objects.filter(pk=job.pk).update(side_photos=None)
+    Product.objects.filter(pk=job.product_id).update(side_photos=None)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
         "scene_agent",

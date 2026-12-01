@@ -178,6 +178,7 @@ from .planning import (
     producer_decision_for,
     rules_not_kept,
 )
+from .product_card import keep_card
 from .reference_photos import ReferencePhotoUnusable
 from .scene_rules import scene_rules_of
 from .scenes import (
@@ -302,7 +303,7 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
     # A read run again, or the same link sent again, asks Firecrawl again.
     if job.firecrawl.get("files", {}).pop("page", None) is not None:
         job.firecrawl.pop("picker_images", None)
-        job.save(update_fields=["firecrawl"])
+        job.product.save(update_fields=["firecrawl"])
     try:
         source = page_source.current_source()
         with service_limits.for_job(job):
@@ -315,10 +316,13 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
     fresh_check = check_page(job, download, fresh_page)
     if fresh_check.decision == "unreadable":
         return CheckedRead(read, product_page, check)
-    job.firecrawl["files"]["page"] = file_store.save(
+    product = job.product
+    if product.firecrawl.get("url") != link:
+        product.firecrawl = {"url": link}
+    product.firecrawl.setdefault("files", {})["page"] = file_store.save(
         f"jobs/{job.pk}/firecrawl/page.json", json.dumps(answer, ensure_ascii=False).encode()
     )
-    job.save(update_fields=["firecrawl"])
+    product.save(update_fields=["firecrawl"])
     post_notice(
         job,
         notices.PAGE_READ_AGAIN,
@@ -373,7 +377,7 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
         job.firecrawl.get("files", {}) if job.firecrawl.get("url") == link else {}
     )
     if job.firecrawl.get("url") != link:
-        job.firecrawl = {"url": link, "files": saved}
+        job.product.firecrawl = {"url": link, "files": saved}
     answers: dict[_FirecrawlCall, _Answer | Exception] = {
         call: json.loads(file_store.read(saved[call]))
         for call in ("page", "marked", "product")
@@ -411,7 +415,7 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
                 f"jobs/{job.pk}/firecrawl/{call}.json",
                 json.dumps(answer, ensure_ascii=False).encode(),
             )
-            job.save(update_fields=["firecrawl"])
+            job.product.save(update_fields=["firecrawl"])
     return answers
 
 
@@ -899,36 +903,37 @@ def _picker_images(
         )
     job.firecrawl["picker_images"] = [[image.label, image.key] for image in images]
     job.firecrawl["picker_lines"] = shown.lines.model_dump()
-    job.save(update_fields=["firecrawl"])
+    job.product.save(update_fields=["firecrawl"])
     return images, shown.lines
 
 
 def keep_page(
     job: Job, download: page.Download, product_page: page.ProductPage, copied: PageCopy
 ) -> None:
-    """Store the page's claims, reviews, selling facts, whole text and original HTML.
-    Only for a page found to show its product, whose photos are kept."""
-    job.page_text = copied.text
-    job.page_reviews = copied.reviews
-    job.selling_facts = copied.selling_facts
-    job.page_text_full = product_page.text
-    job.page_html_key = file_store.save(f"jobs/{job.pk}/page.html", download.content)
+    """Store the product text, reviews, selling facts and original page on its Product."""
+    product = job.product
+    product.page_text = copied.text
+    product.page_reviews = copied.reviews
+    product.selling_facts = copied.selling_facts
+    product.page_text_full = product_page.text
+    product.page_html_key = file_store.save(f"jobs/{job.pk}/page.html", download.content)
     # Where the page is, so another link to the same product is known as this ad's.
-    job.page_final_url = download.final_url[:2000]
-    job.page_canonical_url = product_page.canonical[:2000]
-    job.status = Job.Status.PAGE_READ
-    job.save(
-        update_fields=[
-            "page_text",
-            "page_reviews",
-            "selling_facts",
-            "page_text_full",
-            "page_html_key",
-            "page_final_url",
-            "page_canonical_url",
-            "status",
-        ]
-    )
+    product.page_final_url = download.final_url[:2000]
+    product.page_canonical_url = product_page.canonical[:2000]
+    with transaction.atomic():
+        product.save(
+            update_fields=[
+                "page_text",
+                "page_reviews",
+                "selling_facts",
+                "page_text_full",
+                "page_html_key",
+                "page_final_url",
+                "page_canonical_url",
+            ]
+        )
+        job.status = Job.Status.PAGE_READ
+        job.save(update_fields=["status"])
 
 
 def check_page(job: Job, download: page.Download, product_page: page.ProductPage) -> PageCheck:
@@ -1216,7 +1221,7 @@ def keep_photo(
     if pixel_note is None:
         pixel_note = photo_quality.pixel_note(job, key, content)
     return ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         source_url=source_url,
         file=key,
@@ -1240,7 +1245,7 @@ def keep_photo(
 def keep_attached_photo(job: Job, position: int, file: str, *, has_face: bool) -> ProductPhoto:
     """Keep an already stored owner upload as a product photo at its existing file key."""
     return ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         file=file,
         has_face=has_face,
@@ -1337,7 +1342,14 @@ def plan(job: Job) -> ProducerDecision:
             )
             for number, scene in enumerate(planned.scenes, start=1)
         )
-        job.product_name = planned.product_name
+        keep_card(
+            job,
+            name=planned.product_name,
+            brand=planned.brand.strip(),
+            real_size=" ".join(planned.real_size.split()),
+            real_size_estimated=planned.real_size_estimated,
+            behaviour=planned.product_behaviour,
+        )
         job.product_colour = colours.entry(planned.product_colour)
         job.product_size = planned.product_size
         # A picture left out past the safety filter was never seen, so never marked.
@@ -1345,41 +1357,32 @@ def plan(job: Job) -> ProducerDecision:
         job.product_photos = [
             number for number in dict.fromkeys(planned.product_photos) if number not in unseen
         ]
-        job.real_size = " ".join(planned.real_size.split())
-        job.real_size_estimated = planned.real_size_estimated
-        job.product_behaviour = planned.product_behaviour
         job.person_gender = planned.person_gender
         job.person_looks = planned.person_looks
         job.person_voice = planned.person_voice
         job.script_format = planned.script_format or ""
-        job.brand = planned.brand.strip()
         job.end_card_line = " ".join(planned.end_card_line.split())
         job.end_card_price = planned.end_card_price.strip()
         job.status = Job.Status.PLANNED
         job.save(
             update_fields=[
-                "product_name",
                 "product_colour",
                 "product_size",
                 "product_photos",
-                "real_size",
-                "real_size_estimated",
-                "product_behaviour",
                 "person_gender",
                 "person_looks",
                 "person_voice",
                 "script_format",
-                "brand",
                 "end_card_line",
                 "end_card_price",
                 "status",
             ]
         )
-        job.photos.filter(
-            position__in=photos_of.photos(
-                [number for number in planned.colour_photos if number not in unseen], "colour"
-            )
-        ).update(shows_product_colour=True)
+        positions = photos_of.photos(
+            [number for number in planned.colour_photos if number not in unseen], "colour"
+        )
+        job.colour_photo_positions = list(dict.fromkeys([*job.colour_photo_positions, *positions]))
+        job.save(update_fields=["colour_photo_positions"])
     photos_of.tell(job)
     _tell_rules_not_kept(job, decision)
     return decision
@@ -1884,7 +1887,7 @@ def _is_last(scene: Scene) -> bool:
 def brand_to_keep(job: Job, scene: Scene) -> str:
     """The brand a rewrite of `scene`'s line must keep saying: the ad's brand when `scene` is
     its last and its line says it now, else blank (planning.brand_dropped)."""
-    if owner_changed_scene(scene) and job.produced.filter(kind="finished_ad").exists():
+    if owner_changed_scene(scene):
         return ""
     if not _is_last(scene):
         return ""
@@ -2223,7 +2226,7 @@ def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
             handoff__scene=scene.number,
         ).count()
         if not shortened and keeps_exact_line(scene):
-            # The owner's exact line after the first ad is never cut without asking them
+            # The owner's exact line is never cut without asking them
             # (#793); once they chose shortening, it takes the usual path.
             return "ask_owner"
         return "shorten_broll" if shortened < MOST_BROLL_SHORTENINGS else "hand_back"
@@ -2630,20 +2633,22 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
 
 
 MUSIC_PROMPT = (
-    "{mood}. Instrumental background music for a short video ad, with a clear beat. "
-    "No vocals or spoken words."
+    "{mood}. Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise."
 )
 # A music-only ad can land on a beat just after its planned end. Keep the room
 # previously used for product shots when asking for a new track.
 MUSIC_BEAT_ROOM_SECONDS = 3
 
-# Recognize already paid-for music made before the two prompts became one.
+# Recognize already paid-for music made with earlier prompts.
 _EARLIER_MUSIC_REQUESTS = (
     "Background music for a short video ad, played under a person speaking. "
     "Instrumental only, no vocals, no singing.",
     "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
     "steady, clear beat from the first second. Instrumental only, no vocals, no singing, no "
     "spoken words.",
+    "Instrumental background music for a short video ad, with a clear beat. "
+    "No vocals or spoken words.",
 )
 
 
@@ -3404,7 +3409,7 @@ def say_the_place_wasnt_drawn(step: SceneStep, failed: PlaceNotDrawn) -> None:
         "next scene showing the product gets its clip."
     )
     # A scene's clip sent again, as after a worker stopped, tells nothing twice.
-    job.refresh_from_db(fields=["warnings"])
+    job.refresh_from_db(fields=["ad_warnings", "product"])
     if all(warning["text"] != text for warning in job.warnings):
         post_notice(
             job, notices.PLACE_NOT_DRAWN, text, Message.Level.PROBLEM, scene=step.scene.number

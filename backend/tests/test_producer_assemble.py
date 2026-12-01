@@ -719,18 +719,18 @@ def every_photo_shows_a_face(*, side_picker_asked: bool) -> None:
     when `side_picker_asked`, else it hasn't been asked yet."""
     job = Job.objects.get()
     job.photos.update(has_face=True)
-    job.side_photos = None
+    job.product.side_photos = None
     # The scene pictures asked it while the scenes were made; as if they hadn't.
     ModelCall.objects.filter(purpose="pick_side_photos").delete()
     if side_picker_asked:
-        job.side_photos = {
+        job.product.side_photos = {
             "answer": {
                 "sides": [],
                 "boxes": [{"photo": n, "box": AROUND_THE_PRODUCT} for n in (1, 2)],
                 "left_out": [],
             }
         }
-    job.save(update_fields=["side_photos"])
+    job.product.save(update_fields=["side_photos"])
 
 
 def crop_of(number: int) -> LibraryItem:

@@ -55,16 +55,16 @@ _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
 class CreateMusic(Tool):
-    """Create instrumental background music for the plan and its end card. Use the ad's
-    planned mood unless you want to change it. Only once the planning checks have passed."""
+    """Create background music for the plan and its end card. Use the ad's planned music
+    description unless it needs to change. Only once the planning checks have passed."""
 
     name = "create_music"
 
     mood: str | None = Field(
         default=None,
         min_length=1,
-        description="Leave empty to use the plan's mood. Give a mood to change it, or when "
-        "the plan doesn't have one.",
+        description="Leave empty to use the music described in the plan. Describe the music "
+        "if it should change or if none is planned.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -76,7 +76,7 @@ class CreateMusic(Tool):
             raise Refused(not_passed)
         mood = music_mood(self.mood if self.mood is not None else job.music_mood)
         if not mood:
-            raise Refused("give the music a mood for this plan.")
+            raise Refused("describe how the music should sound for this plan.")
         seconds = music_seconds(job)
         made = job.produced.filter(
             kind=ProducedItem.Kind.MUSIC, text__in=music_prompts_for(mood), seconds__gte=seconds
@@ -98,8 +98,8 @@ class CreateMusic(Tool):
         music = create_music(job, mood, seconds)
         assert music.seconds is not None
         return (
-            f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}, "
-            "instrumental. It isn't shown to the shop owner: they hear it in the finished ad."
+            f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}. "
+            "It isn't shown to the shop owner: they hear it in the finished ad."
         )
 
 

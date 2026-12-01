@@ -17,7 +17,7 @@ def _opening(filming: str) -> str:
         "Stay within your own scene.\n"
         "The producer's instruction is labelled separately from the owner's checked, exact words. "
         "The producer's instruction is a starting point. Only the owner's checked, exact words "
-        "are locked. The plan's presentation rules are defaults after the first ad. "
+        "are locked. "
         "When the planned action can't be made, change the action yourself with change_scene and "
         "say why in your reply. Keep an action you can't make only when the owner's own words "
         "require that action.\n"

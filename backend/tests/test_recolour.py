@@ -24,7 +24,7 @@ from jobs.library import (
     add_to_library,
     library_of,
 )
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.recolour import recolour
 from jobs.threads import closing_its_connection
 
@@ -51,7 +51,9 @@ RED_FRAME = PictureLabel(
 
 def a_library() -> Job:
     """A job whose library holds 11 black page photos and, as item 12, a red look frame."""
-    job = Job.objects.create(product_url="https://shop.example/press")
+    job = Job.objects.create(
+        product=Product.objects.create(product_url="https://shop.example/press")
+    )
     for position in range(1, 12):
         file = file_store.save(f"jobs/{job.pk}/photo-{position}.png", photo(position))
         add_to_library(job, file, BLACK_SIDE, PagePhoto(photo=position))

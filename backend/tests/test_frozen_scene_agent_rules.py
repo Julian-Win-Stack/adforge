@@ -8,10 +8,10 @@ from agents.scene_forms import CODE_LINES
 # #810 keeps the six-picture budgets in a3-037 and a3-038.
 KEPT_RULES = {
     "a3-001": "You own one scene for the ad's whole life. H3 makes its picture and voice together.",
-    "a3-002": "After the first ad, the owner's clear request wins over those defaults.",
+    "a3-002": "The owner's clear request wins over presentation defaults.",
     "a3-017": (
         "The producer's instruction is a starting point. Only the owner's checked, exact words "
-        "are locked. The plan's presentation rules are defaults after the first ad."
+        "are locked."
     ),
     "a3-018": (
         "When the planned action can't be made, change the action yourself with change_scene and "

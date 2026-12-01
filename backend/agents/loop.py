@@ -9,7 +9,7 @@ replaced by one that runs the loop again and carries on where the checkpoints sa
 import inspect
 import logging
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -190,6 +190,10 @@ class Tool(BaseModel):
         """Do the work and say what happened. What it says is the result the agent is given,
         with any pictures it hands back."""
         raise NotImplementedError
+
+    def while_working(self, call: ToolCall) -> AbstractContextManager[None]:
+        """An optional scope for the work and the readability checks on its pictures."""
+        return nullcontext()
 
     @classmethod
     def spec(cls, *, asks_why: bool = False) -> ToolSpec:
@@ -753,13 +757,16 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
             raise Refused(
                 f"it was called with arguments it can't use ({_what_is_wrong(invalid)})."
             ) from invalid
-        with charged_to(call), asking_again(agent.asks_again):
-            result = given.run(call)
-        if isinstance(result, ToolResult):
-            for picture in result.pictures:
-                if not (picture.label and picture.key):
-                    raise ValueError(f"the {call.tool} tool gave a picture with no label or key")
-                check_readable(picture)
+        with given.while_working(call):
+            with charged_to(call), asking_again(agent.asks_again):
+                result = given.run(call)
+            if isinstance(result, ToolResult):
+                for picture in result.pictures:
+                    if not (picture.label and picture.key):
+                        raise ValueError(
+                            f"the {call.tool} tool gave a picture with no label or key"
+                        )
+                    check_readable(picture)
         return ToolAnswer.handed_back(result)
     except Refused as refused:
         return ToolAnswer.cant(f"{REFUSED} {refused} Nothing was done.")

@@ -56,7 +56,7 @@ from jobs.models import ReferencePhoto as ReferencePhoto
 from jobs.models import Scene as Scene
 from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
-from jobs.owner_direction import OWNER_WORDS_RULE
+from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
 from jobs.picture_rules import NO_FACE_RULE as NO_FACE_RULE
 from jobs.plan_rules import FIRST_IS_TALKING, RULES, styles_said
@@ -541,8 +541,7 @@ REPLY_RULES = (
 )
 
 WHOLE_PLAN_RULES = (
-    "\nHow the scenes of a plan go together, the rules the planner made it by: keep to them "
-    "for the first ad; after it, the owner’s clear request wins. "
+    "\nHow the legacy planner makes its plans by default. "
     + " ".join((FIRST_IS_TALKING, *RULES))
     + f" The styles: {styles_said()}."
     + " The script you are shown gives each scene's kind and a talking scene's style and "
@@ -559,6 +558,8 @@ SCENE_AND_LINE_RULES = (
 
 INSTRUCTIONS = (
     OWNER_WORDS_RULE
+    + "\n"
+    + OWNER_CHANGE_QUESTION
     + "\n"
     + PRODUCT_SHOTS_RULES
     + "\n"

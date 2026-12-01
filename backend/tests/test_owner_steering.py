@@ -181,23 +181,41 @@ def test_an_owner_line_still_too_long_after_shortening_is_handed_back_to_split(
     assert any("still takes too long to say" in text for _, text in recorded(api, session_id))
 
 
-def test_an_owner_mark_does_not_lift_the_opening_lock_before_the_first_ad(
+def test_an_owner_can_choose_the_opening_before_the_first_ad(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     say: Callable[..., None],
 ) -> None:
+    before = paid_for()
+    line = "Meet our mug."
     owner_says(
         fake_model,
         say,
-        "Open on the mug.",
+        f'Open on the mug and say exactly "{line}".',
         (
             "edit_scene",
-            {"scene": 1, "shows": "The mug sits on a windowsill.", **AS_BROLL, "owner_asked": True},
+            {
+                "scene": 1,
+                "shows": "The mug sits on a windowsill.",
+                **AS_BROLL,
+                "line": line,
+                "owner_asked": True,
+            },
         ),
     )
-    assert answer_of("edit_scene").startswith("Refused:")
-    assert "first scene" in answer_of("edit_scene")
-    assert Scene.objects.get(number=1).kind == "talking"
+    assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
+    scene = Scene.objects.get(number=1)
+    assert (scene.kind, scene.line) == ("broll", line)
+    owner_says(
+        fake_model,
+        say,
+        "Keep the opening words and change the angle.",
+        ("edit_scene", {"scene": 1, "line": "Our mug is ready for your morning tea."}),
+    )
+    assert "line_change_reason" in answer_of("edit_scene")
+    scene.refresh_from_db()
+    assert scene.line == line
+    assert paid_for() == before
 
 
 def test_owner_steering_keeps_the_picture_evidence_checks(

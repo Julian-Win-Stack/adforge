@@ -14,7 +14,6 @@ from jobs.models import QUALITY_FIELDS, Job, Scene
 from jobs.owner_direction import (
     is_owner_line,
     keeps_exact_line,
-    owner_steering,
     remember_line,
     tell_line_change,
     words_to_keep,
@@ -124,8 +123,7 @@ class ChangeScene(Tool):
         if not changed:
             return "Nothing changed: the scene row is already this."
         if (
-            owner_steering(scene.job, True)
-            and wanted["line"] != scene.line
+            wanted["line"] != scene.line
             and (scene.owner_words or is_owner_line(scene, scene.line))
             and not is_owner_line(scene, wanted["line"])
             and not self.line_change_reason.strip()
