@@ -113,16 +113,6 @@ def test_the_producer_cant_make_a_picture_from_a_how_to_photo(
     assert asked("make_picture") == []
 
 
-def test_a_face_stays_only_on_a_broll_scene_that_already_showed_it() -> None:
-    # A talking scene turned B-roll goes without her face, whatever is asked: only the
-    # planner gives a one-sided brush's B-roll scene "has face" (review of the hair build).
-    assert work.face_kept("talking", "has face", "broll", "has face") == "no face"
-    assert work.face_kept("broll", "no face", "broll", "has face") == "no face"
-    assert work.face_kept("broll", "has face", "broll", "has face") == "has face"
-    assert work.face_kept("broll", "has face", "broll", "no face") == "no face"
-    assert work.face_kept("broll", "has face", "talking", "no face") == "has face"
-
-
 def test_a_version_of_a_how_to_photo_is_refused_too(
     fake_model: FakeModel,
     library: Job,  # noqa: F811

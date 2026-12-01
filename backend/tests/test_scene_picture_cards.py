@@ -199,7 +199,7 @@ def test_only_a_photo_used_by_the_picture_makes_it_stale_when_the_library_change
     run(fake_model, steps)
     # No owner tool removes or replaces an existing library row yet. Change that input
     # at its stored boundary, then observe the real producer edit's stale answer.
-    source = Job.objects.get().library.get(number=changed_number)
+    source = Job.objects.get().product.library.get(number=changed_number)
     if remove:
         source.delete()
     else:
@@ -222,7 +222,7 @@ def test_a_removed_picture_source_is_refused_before_paying_for_film(
     from .conftest import paid_for, results_of
 
     def source_removed() -> Turn:
-        Job.objects.get().library.filter(number=1).delete()
+        Job.objects.get().product.library.filter(number=1).delete()
         return turn(calls=[("film", FILM)])
 
     fake_model.respond(
@@ -424,7 +424,7 @@ def test_edited_picture_and_clip_keep_the_original_draws_photo_dependencies(
         ),
     )
     run(fake_model, steps)
-    source = Job.objects.get().library.get(number=1)
+    source = Job.objects.get().product.library.get(number=1)
     if remove:
         source.delete()
     else:

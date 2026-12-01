@@ -43,7 +43,7 @@ def test_a_chat_created_ad_gets_every_code_answer_and_its_clip_counts(
 
     # The older shared plan fixture doesn't mark exact-product photos; choose one of
     # its actual page photos to exercise the pending-label answer too.
-    job.product_photos = list(job.library.values_list("number", flat=True)[:1])
+    job.product_photos = list(job.product.library.values_list("number", flat=True)[:1])
     assert job.product_photos
     # The record's planned seconds cannot override the finished file's measurement.
     job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).update(seconds=99)

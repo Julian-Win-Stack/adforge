@@ -27,6 +27,7 @@ from chat.models import Message, Session
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.types import ToolRequest, ToolUse, Turn
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     READABLE,
@@ -218,7 +219,7 @@ def test_a_tool_that_breaks_is_reported_with_its_scene_and_never_its_error_words
     job = session.jobs.first()
     if has_a_job:
         assert job is not None
-        assert [each["text"] for each in job.warnings] == [said]
+        assert [each["text"] for each in warnings_for_ad(job)] == [said]
     else:
         assert job is None
     assert not session.messages.filter(text=said).exists()
@@ -256,8 +257,8 @@ def test_a_second_product_page_in_the_session_is_answered_start_a_new_ad_for_tha
     # Refused before anything is read: its page was only opened to see where it is, nothing
     # was paid for, and the ad's page stays the one read.
     assert paid_for() == paid_before
-    assert Job.objects.get().product_url == page_read
-    assert "Stoneware Mug" in Job.objects.get().page_text
+    assert Job.objects.get().product.product_url == page_read
+    assert "Stoneware Mug" in Job.objects.get().product.page_text
 
 
 def test_a_link_that_led_to_the_ads_page_is_the_same_product_at_either_address(
@@ -441,7 +442,7 @@ def test_a_link_that_cant_be_opened_keeps_the_ad_on_its_first_product(
     assert "Keep this ad on its first product" in call.result
     # Nothing was read or paid for, and the ad's page stays the one read.
     assert paid_for() == paid_before
-    assert Job.objects.get().product_url == page_read
+    assert Job.objects.get().product.product_url == page_read
 
 
 @pytest.mark.parametrize(

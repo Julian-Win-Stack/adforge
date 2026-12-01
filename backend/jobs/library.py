@@ -573,4 +573,4 @@ def entry(row: LibraryItem) -> LibraryEntry:
 
 def library_of(job: Job) -> list[LibraryEntry]:
     """Every item in `job`'s library, by number."""
-    return [entry(row) for row in job.library.order_by("number")]
+    return [entry(row) for row in job.product.library.order_by("number")]

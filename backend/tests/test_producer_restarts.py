@@ -270,7 +270,7 @@ def test_a_page_the_worker_stopped_keeping_the_photos_of_is_read_again_without_p
     )
     with first_photo_kept, pytest.raises(WorkerStopped):
         say(f"Make an ad for {product_page_url}")
-    assert Job.objects.get().photos.count() == 1
+    assert Job.objects.get().product.photos.count() == 1
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="I read your mug's page."))
 
@@ -278,7 +278,7 @@ def test_a_page_the_worker_stopped_keeping_the_photos_of_is_read_again_without_p
 
     assert times_paid_for("check_page") == 1
     # The photo kept before the worker stopped isn't kept a second time.
-    photos = Job.objects.get().photos.all()
+    photos = Job.objects.get().product.photos.all()
     assert [(photo.position, file_store.read(photo.file)) for photo in photos] == [
         (1, MUG_FRONT),
         (2, MUG_SIDE),

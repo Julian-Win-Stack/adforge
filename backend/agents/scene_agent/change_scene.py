@@ -13,7 +13,6 @@ from jobs import plan_edits, work
 from jobs.models import QUALITY_FIELDS, Job, Scene
 from jobs.owner_direction import (
     is_owner_line,
-    keeps_exact_line,
     remember_line,
     tell_line_change,
     words_to_keep,
@@ -110,7 +109,7 @@ class ChangeScene(Tool):
             why = (self.kind_why if self.kind_why is not None else scene.kind_why).strip()
             wanted.update(
                 kind=kind,
-                kind_why=why if kind == Scene.Kind.BROLL else "",
+                kind_why=why,
                 person_shown=work.person_shown_for(kind, self.person_shown),
             )
         lifecycle._refuse_a_missing_own_place(
@@ -123,9 +122,7 @@ class ChangeScene(Tool):
         else:
             if not wanted["line"]:
                 raise Refused("the scene's line cannot be blank.")
-            lifecycle._validate_line(
-                wanted["line"], owner_exact=keeps_exact_line(scene, wanted["line"])
-            )
+            lifecycle._validate_line(wanted["line"])
         if not checked_plan and self.packaging_photo is not None:
             missing = plan_edits.packaging_missing(scene, number=self.packaging_photo)
             if missing is not None:
@@ -163,8 +160,6 @@ class ChangeScene(Tool):
             for field in QUALITY_FIELDS:
                 if field in wanted:
                     setattr(scene, field, wanted[field])
-            if scene.kind == Scene.Kind.BROLL:
-                scene.clear_talking_fields()
         mismatch = (
             cohesion.checked(scene, old_action)
             if {"shows", "usage", "result"} & set(changed)
@@ -193,9 +188,6 @@ class ChangeScene(Tool):
                 ]
             run.save(update_fields=["scene_edits"])
             scene.save(update_fields=saved_fields)
-            if not checked_plan:
-                also = plan_edits.keep_second_states(scene.job)
-                scene.refresh_from_db(fields=["second_state"])
         tell_line_change(
             scene,
             old_line,

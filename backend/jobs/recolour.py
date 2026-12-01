@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from chat.models import Message
 from gateway.gateway import edit_picture
 from gateway.types import BlockedBySafetyFilter
+from jobs.notices import warnings_for_ad
 
 from . import notices
 from .checked_pictures import made_and_checked, tried_before
@@ -94,13 +95,13 @@ def recolour(job: Job, number: int, colour: str, *, reference: int, scene: int) 
 
 
 def _item(job: Job, number: int) -> LibraryEntry:
-    return entry(job.library.get(number=number))
+    return entry(job.product.library.get(number=number))
 
 
 def _made_before(job: Job, number: int, colour: str) -> LibraryEntry | None:
     """The item of `job`'s library that is item `number` recoloured `colour`, if any."""
     source = Recoloured(of=number, colour=colour).model_dump()
-    row = job.library.filter(source=source).order_by("number").first()
+    row = job.product.library.filter(source=source).order_by("number").first()
     return None if row is None else entry(row)
 
 
@@ -121,7 +122,7 @@ def _say_it_fell_back(
     what goes instead, and what that means for the ad. A later scene asking for the same
     picture in the same colour gets the same, and isn't told again."""
     opening = _fell_back_opening(original, colour)
-    if any(warning["text"].startswith(opening) for warning in job.warnings):
+    if any(warning["text"].startswith(opening) for warning in warnings_for_ad(job)):
         return
     found = " ".join(f"Try {tries}: {problem}" for tries, problem in enumerate(problems, 1))
     post_notice(

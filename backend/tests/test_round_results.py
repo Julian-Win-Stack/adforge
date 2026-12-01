@@ -87,7 +87,7 @@ def test_a_remade_scene_is_exported_with_its_first_clip_and_kept_remake(
     assert scene["costs"]["total"] == len(step_calls) - 2
     ad = json.loads((run / AD / "ad.json").read_text())
     assert (ad["product_url"], ad["abandoned"], ad["first_finished_at"]) == (
-        Job.objects.get().product_url,
+        Job.objects.get().product.product_url,
         True,
         None,
     )
@@ -447,7 +447,7 @@ def test_each_ads_library_is_exported_as_a_text_list_to_read_without_the_chat(
     tmp_path: Path,
 ) -> None:
     job = Job.objects.get()
-    front = job.photos.get(position=1)
+    front = job.product.photos.get(position=1)
     add_to_library(
         job,
         front.file,
@@ -493,6 +493,6 @@ def test_an_ad_with_an_empty_library_exports_an_empty_list(
     remade_once: SceneStep,  # noqa: F811
     tmp_path: Path,
 ) -> None:
-    Job.objects.get().library.all().delete()
+    Job.objects.get().product.library.all().delete()
 
     assert (exported(tmp_path) / AD / "library.txt").read_text() == ""

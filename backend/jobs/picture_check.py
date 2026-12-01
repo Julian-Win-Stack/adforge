@@ -11,9 +11,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from gateway.types import Handoff
 
-# A picture that fails is drawn again at most this many times.
-MOST_REDRAWS = 2
-
 # The judge is asked about each picture up to this many times, each time on its own, and the
 # picture fails when this many of its answers fail it: one answer missed the impossible phone
 # about 1 run in 5 (reference/vision-judges.md, rule 6).

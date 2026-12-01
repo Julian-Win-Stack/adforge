@@ -206,7 +206,7 @@ def export_ad(job: Any, folder: str, out: Path, commit: str = "") -> dict[str, d
     (base / "ad.json").write_text(
         json.dumps(
             {
-                "product_url": job.product_url,
+                "product_url": job.product.product_url,
                 "app_commit": commit,
                 "started_at": job.created_at.isoformat(),
                 "first_finished_at": ads[0].created_at.isoformat() if ads else None,
@@ -226,7 +226,9 @@ def export_ad(job: Any, folder: str, out: Path, commit: str = "") -> dict[str, d
     (base / "notes.json").write_text(json.dumps(_notes(job), indent=1))
     from jobs.library_items import library_text
 
-    (base / "library.txt").write_text(library_text(job) + "\n" if job.library.exists() else "")
+    (base / "library.txt").write_text(
+        library_text(job) + "\n" if job.product.library.exists() else ""
+    )
 
     from jobs.models import AgentFix
 

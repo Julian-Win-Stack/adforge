@@ -521,11 +521,11 @@ def test_until_a_page_has_been_read_a_new_link_is_read_for_the_same_ad(
     say(f"Sorry, it's {product_page_url}")
 
     job = Job.objects.get()
-    assert (job.product_url, job.target_seconds) == (product_page_url, 15)
+    assert (job.product.product_url, job.target_seconds) == (product_page_url, 15)
     # What the ad is made from is the new page's, not the first one's.
-    assert "Stoneware Mug" in job.page_text
-    assert "12 products" not in job.page_text
-    assert job.photos.count() == 2
+    assert "Stoneware Mug" in job.product.page_text
+    assert "12 products" not in job.product.page_text
+    assert job.product.photos.count() == 2
     assert [call.job_id for call in ToolCall.objects.all()] == [job.pk, job.pk]
 
 
@@ -556,8 +556,8 @@ def test_a_page_without_a_usable_photo_isnt_read_yet_so_a_new_link_is_read_for_t
     say(f"Try {product_page_url}")
 
     job = Job.objects.get()
-    assert job.product_url == product_page_url
-    assert job.photos.count() == 2
+    assert job.product.product_url == product_page_url
+    assert job.product.photos.count() == 2
     assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
@@ -632,7 +632,7 @@ def test_another_link_to_the_same_page_after_a_read_that_kept_no_photo_is_checke
         "check_page",
         "copy_page_text",
     ]
-    assert Job.objects.get().product_url == second
+    assert Job.objects.get().product.product_url == second
 
 
 def test_a_new_link_that_cant_be_used_leaves_the_ad_without_a_page(
@@ -672,7 +672,7 @@ def test_a_new_link_that_cant_be_used_leaves_the_ad_without_a_page(
         "Refused: the product page hasn't been read yet, and the photos belong to its ad. "
         "Nothing was done."
     ]
-    assert not Job.objects.get().photos.exists()
+    assert not Job.objects.get().product.photos.exists()
 
 
 @pytest.mark.parametrize(
@@ -748,7 +748,7 @@ def test_once_a_page_has_been_read_a_link_to_another_page_is_refused(
         'shop owner "start a new ad for that" in plain words, with the chat\'s "New session" '
         "button, and go on with this ad. Nothing was done."
     )
-    assert Job.objects.get().product_url == page_read
+    assert Job.objects.get().product.product_url == page_read
     assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
@@ -783,7 +783,7 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
         "label_photo",
         "label_photo",
     ]
-    assert Job.objects.get().photos.count() == 2
+    assert Job.objects.get().product.photos.count() == 2
     assert ToolCall.objects.filter(tool="read_page").last().cost_usd() == 0  # type: ignore[union-attr]
 
 
@@ -815,15 +815,6 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
             id="person before the plan",
         ),
         pytest.param(
-            "planned",
-            "use_photos",
-            {"photos": []},
-            "Refused: the ad is already planned, so its product photos can't change now. A "
-            "photo of the shop owner's own thing goes with a note on a scene, once its clip is "
-            "made.",
-            id="photos after the plan",
-        ),
-        pytest.param(
             "page_read",
             "run_planning_checks",
             NO_CHOICES,
@@ -849,6 +840,28 @@ def test_a_tool_whose_inputs_dont_exist_yet_refuses_and_does_nothing(
 
     assert results_of(tool)[-1] == f"{refused} Nothing was done."
     assert paid_for() == already_paid_for
+
+
+@pytest.mark.parametrize("the_plan", [checked_plan(product_photos=[1])], indirect=True)
+def test_new_product_photo_after_planning_keeps_the_ads_photo_selection(
+    fake_model: FakeModel, planned: None, say: Callable[..., None]
+) -> None:
+    job = Job.objects.get()
+    fake_model.respond(
+        "produce",
+        turn(calls=[("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]})]),
+        turn(says="I saved the new Product photo."),
+    )
+
+    say("Here's another photo of this mug", ("mine.png", picture(300, 400, (60, 90, 70))))
+
+    job.refresh_from_db()
+    session = job.session
+    assert session is not None
+    new_photo = messages.owner_photos(session)[1].file
+    assert job.product.photos.filter(file=new_photo).exists()
+    assert job.product.library.filter(file=new_photo).exists()
+    assert job.product_photos == [1]
 
 
 @pytest.mark.parametrize("state", ["planned_for_18_seconds", "planned"])

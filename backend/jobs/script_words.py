@@ -134,28 +134,6 @@ def _amount(written: str) -> float:
     return float(written.replace(",", ""))
 
 
-def brand_missing(last_line: str, brand: str) -> str | None:
-    """Why the last scene's line `last_line` doesn't say the ad's `brand`, or None: a blank
-    brand, for a page whose text never writes one, is never checked (#423)."""
-    if not brand.strip() or says_the_brand(last_line, brand):
-        return None
-    return f'The last scene\'s line must say the brand, "{brand.strip()}", in its casual ask.'
-
-
-def brand_dropped(before: str, after: str, brand: str) -> str | None:
-    """Why a change that made `after` the last scene's line, where it was `before`, dropped
-    the ad's `brand` from it, or None. A plan whose last line didn't say it before the change
-    is held only to what it kept, as a plan edit is (plan_rules.newly_broken)."""
-    if brand_missing(before, brand) is not None:
-        return None
-    return brand_missing(after, brand)
-
-
-def says_the_brand(line: str, brand: str) -> bool:
-    """Whether `line` says `brand`, matched as jobs.script_words.tidy writes them."""
-    return _has_words(tidy(line), tidy(brand))
-
-
 def _has_words(text: str, words: str) -> bool:
     """Whether tidied `text` holds tidied `words` whole, never as part of a longer word."""
     return re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) is not None

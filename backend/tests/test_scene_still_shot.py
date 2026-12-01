@@ -16,6 +16,7 @@ from gateway.models import ModelCall
 from gateway.types import ClipFailed
 from jobs import notices
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401
@@ -137,7 +138,7 @@ def test_a_failed_end_picture_does_not_hold_back_a_still_shot_that_never_uses_it
     assert clip["end_picture"] != end
     assert not [
         warning
-        for warning in Job.objects.get().warnings
+        for warning in warnings_for_ad(Job.objects.get())
         if warning["kind"] == notices.FAILED_END_PICTURE_FILMED.name
     ]
 

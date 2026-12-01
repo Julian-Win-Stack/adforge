@@ -15,6 +15,7 @@ from gateway.fake import FakeModel
 from jobs import assembly, words_page
 from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
+from jobs.notices import warnings_for_ad
 
 from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, results_of
 from .test_assembly import clip, music
@@ -368,9 +369,11 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert "Legacy overlay" in captions[0]
     assert step_lines == ["Ad 1 · drawing the words", "Joining ad 2", "Ad 2 · drawing the words"]
     assert _line(api, session_id) is None
-    assert any(warning["kind"] == notices.WORDS_PAGE_MISSING.name for warning in second.warnings)
-    assert not first.warnings or all(
-        warning["kind"] != notices.WORDS_PAGE_MISSING.name for warning in first.warnings
+    assert any(
+        warning["kind"] == notices.WORDS_PAGE_MISSING.name for warning in warnings_for_ad(second)
+    )
+    assert all(
+        warning["kind"] != notices.WORDS_PAGE_MISSING.name for warning in warnings_for_ad(first)
     )
 
 
@@ -512,6 +515,6 @@ def test_drawing_failures_and_recovered_media_are_reported_to_developers(
     assert job.words_page is not None
     assert renders == [True, True, False]
     assert file_store.exists(job.words_page["redrawn"]["layer"])
-    kinds = [warning["kind"] for warning in job.warnings]
+    kinds = [warning["kind"] for warning in warnings_for_ad(job)]
     assert kinds.count(notices.WORDS_PAGE_DRAW_FAILED.name) == 1
     assert kinds.count(notices.WORDS_PAGE_LAYER_MISSING.name) == 1

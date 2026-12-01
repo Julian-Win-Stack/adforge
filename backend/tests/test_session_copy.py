@@ -16,6 +16,7 @@ from evals.owner_notes.chat import Chat, Notes, send_notes
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneStep
+from jobs.notices import warnings_for_ad
 from jobs.work import end_card_parts
 
 from .conftest import HeldSteps
@@ -229,7 +230,7 @@ def test_a_session_still_working_is_not_copied(
     assert "still" in refused.json()["detail"]
     assert Session.objects.count() == 1
     assert Message.objects.count() == messages_before
-    assert [w["kind"] for w in original.jobs.get().warnings][-1] == "copy_refused"
+    assert [w["kind"] for w in warnings_for_ad(original.jobs.get())][-1] == "copy_refused"
 
 
 def test_every_table_that_belongs_to_a_session_is_copied() -> None:

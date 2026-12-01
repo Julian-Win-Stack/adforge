@@ -1,4 +1,4 @@
-"""Owner exclusions remain a producer tool; scene agents choose every drawing photo."""
+"""Producer references keep the scene's product-library provenance and owner exclusions."""
 
 from collections.abc import Callable
 from typing import Any
@@ -6,9 +6,9 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
+from jobs.models import Scene
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
-from .scene_script import make_scene_clip
 from .test_producer_broll import calling, checked, made_ready, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_pictures import PICTURE_FORM
@@ -106,25 +106,41 @@ def set_references(fake_model: FakeModel, say: Callable[..., None], **asked: Any
     return results_of("set_references")[-1]
 
 
-@pytest.mark.parametrize(
-    "selection",
-    [
-        {"pictures": [{"number": 1, "for": "state"}]},
-        {"pictures": []},
-    ],
-)
-def test_photo_selections_are_refused_without_applying_exclusions(
+def test_the_producer_can_choose_and_clear_scene_photos_without_filming(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    selection: dict[str, Any],
 ) -> None:
-    answer = set_references(fake_model, say, exclude=[1], **selection)
-    assert answer.startswith("Refused: the scene agent picks its photos")
-    make_scene_clip(fake_model, steps, say)
-    assert paid_for().count("make_broll_clip") == 1
-    assert "kept try 1" in str(handoffs("produce"))
+    before = paid_for()
+    pictures = [{"number": 1, "for": "state"}]
+    answer = set_references(fake_model, say, pictures=pictures, exclude=[2])
+    assert not answer.startswith("Refused:")
+    scene = Scene.objects.get(number=2)
+    assert scene.scene_pictures == pictures and scene.excluded == [2]
+
+    conflict = set_references(fake_model, say, pictures=pictures, exclude=[1])
+    assert "both a scene picture and excluded" in conflict
+    retained_conflict = set_references(fake_model, say, exclude=[1])
+    assert "both a scene picture and excluded" in retained_conflict
+    scene.refresh_from_db()
+    assert scene.scene_pictures == pictures and scene.excluded == [2]
+    assert paid_for() == before and not steps.held
+
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need a new view."})]))
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show it.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+    assert "1 (state)" in str(handoffs("scene_agent")[-1]["conversation"][0]["text"])
+
+    answer = set_references(fake_model, say, pictures=[])
+    assert not answer.startswith("Refused:")
+    scene.refresh_from_db()
+    assert scene.scene_pictures == [] and scene.excluded == [2]
+    assert "make_broll_clip" not in paid_for()[len(before) :] and not steps.held
 
 
 def test_exclusions_are_a_set_and_null_keeps_the_owners_list(

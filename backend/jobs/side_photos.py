@@ -262,7 +262,7 @@ def _ask(job: Job) -> Answer:
         purpose="pick_side_photos",
         instructions=INSTRUCTIONS,
         handoff=PickerHandoff(
-            product=job.page_text[:MOST_PRODUCT_TEXT],
+            product=job.product.page_text[:MOST_PRODUCT_TEXT],
             photos=[
                 f"Photo {item.number}: {item.label} (kind {item.kind}, side {item.side}, alone "
                 f"{item.alone}, colour {item.colour}"

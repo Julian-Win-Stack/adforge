@@ -3,9 +3,9 @@ shows, drawn from the shop owner's words or invented by the planner (spec #210 p
 
 The part gets a picture of its own: drawn from its sentence beside a product photo, or the
 shop owner's photo of it cleaned (changed as their words say, when they said anything). It
-enters the job's library as an OwnerPart item, labelled, one item per part, and is shown to
-the shop owner as information. Scenes film without waiting for approval. A correction redraws
-the same item for every scene holding the part with no clip yet.
+enters the shared Product library as one labelled OwnerPart item per part. The picture is
+shown in the chat. A correction redraws the same item for every scene holding the part with
+no clip yet.
 
 - `draw_part_picture(scene)`: draws the current part and shows it; raises PartPictureFailed.
 - `part_picture(scene)`: the library item of the part as it stands, for a sender.
@@ -33,6 +33,7 @@ from gateway.types import (
     RefusedForMoney,
     UnusableReply,
 )
+from jobs.notices import warnings_for_ad
 
 from . import cut_out, library_items, notices, product_only, reference_photos
 from .job_locks import LIBRARY_LOCK, PART_PICTURE_LOCK, one_job_at_a_time
@@ -516,7 +517,7 @@ def draw_part_picture(scene: Scene) -> LibraryEntry:
             job,
             notices.PART_DRAWN,
             f"Scene {scene.number} shows the {name}, which none of your photos shows, so I "
-            f"drew this picture of it, {drawn_from}. I'll use it in the scene.",
+            f"drew this picture of it, {drawn_from}.",
             Message.Level.INFO,
             carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, file)],
         )
@@ -625,7 +626,7 @@ def _product_photo(job: Job) -> str:
         # Only the photo chosen is cut out, when it needs it (#273 point 5).
         return product_only.to_send(job, chosen[0]).file
     # An ad whose photos were kept before it had a library.
-    first = job.photos.filter(from_video=None).order_by("position").first()
+    first = job.product.photos.filter(from_video=None).order_by("position").first()
     if first is None:
         raise PartPictureFailed("the ad has no product photo to draw it beside")
     return first.file
@@ -639,19 +640,19 @@ def _kept(job: Job, part: OwnerPart, file: str, label: PictureLabel) -> LibraryI
     source = PartSource(part=name, ad=job.number)
     with one_job_at_a_time(LIBRARY_LOCK, job), transaction.atomic():
         Product.objects.select_for_update().get(pk=job.product_id)
-        row = job.library.filter(source=source.model_dump()).order_by("number").first()
+        row = job.product.library.filter(source=source.model_dump()).order_by("number").first()
         if row is None:
             row = _legacy_item(job, name)
         if row is None:
             number = add_to_library(job, file, label, source).number
-            return job.library.get(number=number)
+            return job.product.library.get(number=number)
         fields: dict[str, Any] = {"file": file, "source": source.model_dump(), **label.model_dump()}
         for field, value in fields.items():
             setattr(row, field, value)
         # Read back through its schema, so a bad row is never kept.
         entry(row)
         row.save(update_fields=list(fields))
-        job.library.filter(
+        job.product.library.filter(
             source__came_from=Recoloured.model_fields["came_from"].default,
             source__of=row.number,
         ).delete()
@@ -660,7 +661,7 @@ def _kept(job: Job, part: OwnerPart, file: str, label: PictureLabel) -> LibraryI
 
 def _legacy_item(job: Job, name: str) -> LibraryItem | None:
     """Keep a bare-name item's number only when it belongs to this ad."""
-    legacy = job.library.filter(source=PartSource(part=name).model_dump())
+    legacy = job.product.library.filter(source=PartSource(part=name).model_dump())
     if job.product.jobs.exclude(pk=job.pk).exists():
         references = Scene.with_removed.filter(owner_part_picture__in=legacy)
         own = references.filter(job=job).values("owner_part_picture_id")
@@ -716,7 +717,7 @@ def _say_it_failed(scene: Scene, name: str, why: str, *, retried: bool = False) 
     """Record why drawing the part failed."""
     text = f"Making the picture of the {name} for scene {scene.number} failed: {why}."
     logger.warning("Making the picture of the %s for scene %s failed: %s", name, scene.number, why)
-    told = {warning["text"] for warning in Job.objects.get(pk=scene.job_id).warnings}
+    told = {warning["text"] for warning in warnings_for_ad(Job.objects.get(pk=scene.job_id))}
     if text not in told:
         post_notice(
             scene.job, notices.PART_TRIED_AGAIN, text, Message.Level.PROBLEM, scene=scene.number

@@ -52,9 +52,9 @@ def can_change(message: Message, locked: Session) -> bool:
     return not (
         questions.filter(answers).exists()
         or any(
-            job.photos.filter(file__in=keys).exists()
-            or job.videos.filter(file__in=keys).exists()
-            or job.library.filter(Q(file__in=keys) | originals).exists()
+            job.product.photos.filter(file__in=keys).exists()
+            or job.product.videos.filter(file__in=keys).exists()
+            or job.product.library.filter(Q(file__in=keys) | originals).exists()
             for job in locked.jobs.all()
         )
     )

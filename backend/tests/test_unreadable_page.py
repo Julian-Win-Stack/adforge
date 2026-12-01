@@ -229,7 +229,7 @@ def test_a_page_read_as_a_bot_check_is_read_again_fresh_before_the_owner_is_aske
     # Only recorded for the developer: the shop owner has nothing to do about it.
     assert ("info", READ_AGAIN) in recorded(api, session_id)
     # The shop's own text, read the second time, is the page kept.
-    assert BOT_CHECK not in Job.objects.get().page_text_full
+    assert BOT_CHECK not in Job.objects.get().product.page_text_full
 
 
 def test_the_same_link_sent_again_after_two_bot_checks_is_read_again_not_replayed(
@@ -257,7 +257,7 @@ def test_the_same_link_sent_again_after_two_bot_checks_is_read_again_not_replaye
     assert len(firecrawl.asked("page")) == 3
     assert "proxy" not in firecrawl.asked("page")[2]
     assert "Kept 1 product photo." in results_of("read_page")[1]
-    assert BOT_CHECK not in Job.objects.get().page_text_full
+    assert BOT_CHECK not in Job.objects.get().product.page_text_full
 
 
 def test_a_fresh_read_that_worked_is_kept_for_a_read_run_again(

@@ -486,7 +486,7 @@ def test_a_parts_picture_is_drawn_beside_the_product_cut_out_of_a_photo_showing_
 ) -> None:
     assert call.job is not None
     # The tint's photo shows other things beside it: only it is drawn beside the part.
-    call.job.library.filter(number=1).update(alone="no")
+    call.job.product.library.filter(number=1).update(alone="no")
     scene = a_broll_scene(call, owner_part=APPLICATOR)
 
     a_part_picture(scene)

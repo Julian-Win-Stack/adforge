@@ -1,9 +1,6 @@
-"""Photos in scene notes (approved by Julian, Oct 29): the shop owner sends a photo with a
-scene's note, the photo is kept with that scene, the producer reads it so, and code holds the
-producer's turn open until the photo reaches that scene's agent, it tells the owner why it
-cannot be used. A vague note uses the likeliest reading without a question. Through the chat,
-the producer is faked and scripted, on the three-scene ad shown
-(scenes 1 and 3 her talking, scene 2 the mug)."""
+"""Scene-note photos retain their scene and reach its agent through the Producer. A bounded
+reminder gives the Producer time to handle the file or explain what happened to the owner.
+The chat scripts use a finished ad with two talking scenes and one shot of the mug."""
 
 from typing import Any
 
@@ -16,6 +13,7 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.library import PictureLabel, Recoloured, add_to_library, library_of
 from jobs.models import Job, Scene
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     LABELLED,
@@ -413,7 +411,7 @@ def test_a_photo_still_unused_after_two_reminders_is_told_to_the_owner_and_the_t
     assert len(reminders()) == 2
     assert ("notice", UNUSED) in watched.owner_saw()
     job = Job.objects.get()
-    assert UNUSED in str(job.warnings)
+    assert UNUSED in str(warnings_for_ad(job))
     (attachment,) = Attachment.objects.filter(message__role="user")
     attachment.refresh_from_db()
     assert attachment.settled_at is not None

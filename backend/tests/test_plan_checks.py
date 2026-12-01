@@ -150,7 +150,7 @@ def test_target_includes_the_end_card_and_allows_a_shorter_ad(
     assert not checked.length_finding
 
 
-def test_a_short_exact_owner_line_stays_usable_but_cannot_exceed_the_h3_limit() -> None:
+def test_a_short_line_is_usable_and_the_h3_maximum_still_applies() -> None:
     short = "Still hot."
     long = " ".join(["word"] * 40)
     both = [
@@ -158,7 +158,5 @@ def test_a_short_exact_owner_line_stays_usable_but_cannot_exceed_the_h3_limit() 
         {**MIXED_SCENES[1], "line": long},
     ]
     form = PlanForm.model_validate(plan(scenes=both))
-    checked = check_plan(
-        form, [photo(1, "green"), photo(2, "cream")], exact_owner_lines={short, long}
-    )
+    checked = check_plan(form, [photo(1, "green"), photo(2, "cream")])
     assert checked.problems == ["Scene 2: The line takes more than 14 seconds to say."]

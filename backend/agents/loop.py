@@ -34,6 +34,7 @@ from gateway.gateway import (
     check_readable,
     last_turn_given,
     past_the_safety_filter,
+    replay_turn,
     take_turn,
     text_step,
 )
@@ -544,6 +545,22 @@ def take_a_turn(
     return turn
 
 
+def replay_paid_turn(
+    session: Session, record: ModelCall, conversation: Sequence[Happened], tools: Sequence[ToolSpec]
+) -> Turn | None:
+    """Try only the stored answer, including if its safety-filter retry omitted pictures."""
+    conversation = without_refused_pictures(session, record.purpose, conversation)
+    shown = {(picture["label"], picture["key"]) for picture in record.images}
+    left_out = [
+        Image(label=picture.label, key=picture.key)
+        for each in conversation
+        if isinstance(each, (ToolUse, StepFinished))
+        for picture in each.pictures
+        if (picture.label, picture.key) not in shown
+    ]
+    return replay_turn(record, _leaving_out(conversation, left_out), tools)
+
+
 # What the notice of a refusal that named no picture adds: the pictures come back next turn.
 GIVEN_AGAIN = "They are given again on the next turn."
 
@@ -760,7 +777,8 @@ def _say_it_broke_a_rule_again(call: ToolCall, broke: AnswerBrokeItsRules) -> No
     source = call.job if call.job is not None else notices.product_for(call.session)
     # Recorded once while the last warning in red is this same one: the agent may call again
     # and break the same rule, and a different rule is recorded too.
-    if not (source.warnings and source.warnings[-1]["text"] == text):
+    warnings = notices.warnings_for_ad(source) if isinstance(source, Job) else source.warnings
+    if not warnings or warnings[-1]["text"] != text:
         post_notice(source, notices.ANSWER_BROKE_A_RULE, text, Message.Level.PROBLEM)
 
 

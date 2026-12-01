@@ -131,12 +131,12 @@ class ModelCallInline(admin.TabularInline[ModelCall, Job]):
 @admin.register(Job)
 class JobAdmin(admin.ModelAdmin[Job]):
     list_display = [
-        "product_url",
+        "product__product_url",
         "session",
         "number",
         "variant_of",
         "status",
-        "product_name",
+        "product__product_name",
         "target_seconds",
         "created_at",
     ]

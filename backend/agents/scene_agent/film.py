@@ -24,7 +24,7 @@ from jobs import (
     work,
 )
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
-from jobs.owner_direction import keeps_exact_line
+from jobs.notices import warnings_for_ad
 from jobs.pace import h3_planned_clip_seconds
 
 from . import history, lifecycle, page_views
@@ -95,14 +95,14 @@ class Film(Tool):
                 and call.arguments.get("closest_picture") is not None
             ):
                 raise Refused("Choose one starting picture ID.")
-            picture = starting_picture(call, self.picture)
             seconds = None
             if speaks:
-                lifecycle._validate_line(scene.line, owner_exact=keeps_exact_line(scene))
+                lifecycle._validate_line(scene.line)
             else:
                 if scene.seconds is None:
                     raise Refused("The scene needs a planned duration before filming.")
                 seconds = h3_planned_clip_seconds(scene.seconds)
+            picture = starting_picture(call, self.picture)
             still = self.still_shot != stills.NOT_STILL
             if still and scene.kind != Scene.Kind.BROLL:
                 raise Refused("Only a B-roll scene can be a planned still shot.")
@@ -333,7 +333,7 @@ def _note_failed_pictures(scene: Scene, row: AgentFixTry, sent: library.SentList
                 f"Scene {scene.number}: filmed {label} {number} despite its failed check "
                 f"(clip {row.clip_id})."
             )
-            if all(warning.get("text") != text for warning in locked.warnings):
+            if all(warning.get("text") != text for warning in warnings_for_ad(locked)):
                 notices.post_notice(locked, kind, text, Message.Level.PROBLEM, scene=scene.number)
 
 

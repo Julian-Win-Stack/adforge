@@ -10,14 +10,9 @@ from typing import Any
 # H3 speaks its own lines at a natural ad pace: every length check plans for this speed
 # (spec #401; round 11's clips spoke 1.93 to 2.10 words a second, too slow for an ad).
 FIXED_WORDS_PER_SECOND = 2.8
-# App-written lines fill their clips at the fixed speaking speed. Exact owner scripts
-# after the first ad may be shorter; their clips still last at least SHORTEST_CLIP_SECONDS.
-SHORTEST_BROLL_LINE_SECONDS = 4
+# Mention a short line to the Producer so it can consider the pause that remains.
+SHORT_SPEECH_SECONDS = 4
 LONGEST_BROLL_LINE_SECONDS = 14
-# A default-length ad's lines take about this long to say: the speech time of the 12 to 16
-# word lines planned at the old 2.5 words a second, so a faster speed means more words, not a
-# shorter ad.
-TYPICAL_LINE_SECONDS = (4.8, 6.4)
 # Each clip plays this long after its line, for the action after the last word, and is
 # rounded up to whole seconds, at least SHORTEST_CLIP_SECONDS and at most
 # LONGEST_CLIP_SECONDS. No more: padding is time H3 stretches her speech over.
@@ -28,9 +23,6 @@ LONGEST_CLIP_SECONDS = 15
 # request to fit three of H3's shortest clips and the three-second end card.
 END_CARD_SECONDS = 3
 LENGTH_ALLOWANCE_SECONDS = 3
-# A short ad's hook lands its point within this many seconds of the ad starting (TikTok's
-# guidance: the main point in the first 3 seconds).
-HOOK_POINT_SECONDS = 3
 
 
 def h3_clip_seconds(word_count: int) -> int:
@@ -51,21 +43,18 @@ def h3_planned_clip_seconds(seconds: float) -> int:
     return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
 
 
-def fewest_words_in_a_broll_line(words_per_second: float) -> int:
-    """The fewest words a B-roll line can have and take SHORTEST_BROLL_LINE_SECONDS to say."""
-    return math.ceil(round(SHORTEST_BROLL_LINE_SECONDS * words_per_second, 6))
+def short_line_finding(words: int) -> str:
+    """Report a short spoken line without requiring any minimum number of words."""
+    if words / FIXED_WORDS_PER_SECOND >= SHORT_SPEECH_SECONDS:
+        return ""
+    return (
+        f"The line has under {SHORT_SPEECH_SECONDS} seconds of speech. "
+        "Allow for the remaining time in the clip."
+    )
 
 
-def h3_line_problem(
-    words: int, *, owner_exact: bool = False, cut_seconds: float | None = None
-) -> str:
-    """Find a speech or planned cut that does not fit the estimated clip."""
-    minimum = fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)
-    if words < minimum and not owner_exact:
-        return (
-            f"The line needs at least {minimum} words ({SHORTEST_BROLL_LINE_SECONDS} seconds of "
-            "speech) before it can be filmed."
-        )
+def h3_line_problem(words: int, *, cut_seconds: float | None = None) -> str:
+    """Find a physical speech or planned-cut constraint."""
     try:
         filmed = h3_clip_seconds(words)
     except ValueError as error:
@@ -104,17 +93,6 @@ def target_length_finding(duration: float | None, target: int | None) -> str:
         f"The scenes and end card total {duration:g} seconds, "
         f"{duration - target:g} seconds over the {target}-second target."
     )
-
-
-def words_said_in(seconds: float, words_per_second: float) -> int:
-    """About how many words are said in `seconds`."""
-    return round(seconds * words_per_second)
-
-
-def typical_words_in_a_line(words_per_second: float) -> tuple[int, int]:
-    """About how many words a default-length ad's line has at `words_per_second`."""
-    least, most = TYPICAL_LINE_SECONDS
-    return round(least * words_per_second), round(most * words_per_second)
 
 
 def most_words_in_a_broll_line(words_per_second: float) -> int:

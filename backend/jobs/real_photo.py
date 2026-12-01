@@ -25,9 +25,6 @@ TALL = FRAME_WIDTH / FRAME_HEIGHT
 # background extended instead, as cropping a square photo to the tall frame keeps only 56%
 # of it and could cut the product off.
 LEAST_WIDTH_KEPT = 0.8
-# Limits for fitting a legible tall frame while retaining most of the product.
-SMALLEST_WIDTH = 400
-LEAST_HEIGHT_KEPT = 0.6
 # How far the extended picture's shape may be from the tall frame's before the photo's
 # pixels can't be laid back where they were.
 SHAPE_TOLERANCE = 0.05
@@ -142,16 +139,8 @@ def fit(
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
     width, height = picture.size
-    if width < SMALLEST_WIDTH:
-        raise PhotoNotFitted(f"it is only {width} pixels wide, too small to fill a tall frame")
-    left, top, right, bottom = box = _crop_box(picture.size, focus_x, focus_y)
+    left, _, right, _ = box = _crop_box(picture.size, focus_x, focus_y)
     if width / height <= TALL:
-        kept = bottom - top
-        if kept < height * LEAST_HEIGHT_KEPT:
-            raise PhotoNotFitted(
-                f"it is so tall that the frame would keep only {kept * 100 // height}% of it "
-                "and could cut the product off"
-            )
         return Fitted(_tall(picture.crop(box)), "cropped")
     kept = right - left
     if kept >= width * LEAST_WIDTH_KEPT:

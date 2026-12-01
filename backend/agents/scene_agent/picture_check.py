@@ -169,7 +169,7 @@ def check(
     handoff = PictureCheckHandoff(
         product_name=product_card.card_of(job).name,
         product_colour=product_colour,
-        page_text=page.for_model(job.page_text),
+        page_text=page.for_model(job.product.page_text),
         owner_chat=owner or "(none)",
         photos=lines,
     )

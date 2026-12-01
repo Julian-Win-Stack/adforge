@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from agents.models import AskedChangeFiling, ToolCall
 from chat.models import Attachment, Message
+from jobs.notices import warnings_for_ad
 
 from . import cut_out, library_items, notices, product_videos, reference_photos, watcher, work
 from .job_locks import one_job_at_a_time
@@ -32,12 +33,9 @@ class NotWaiting(Exception):
 
 @dataclass(frozen=True)
 class Handed:
-    """What became of the shop owner's answer: it goes to the fix still running (`running`),
-    a new fix of the scene starts from it (`new_fix`), it only went into the library as the
-    scene's clip passed (`library`, with a line on each file), or, with no photo or video,
-    nothing changes (`nothing`), or the scene cannot start yet (`waiting`)."""
+    """Where the owner's media reply goes: to the running scene, a new run, or the queue."""
 
-    kind: Literal["running", "new_fix", "library", "nothing", "waiting"]
+    kind: Literal["running", "new_fix", "waiting"]
     said: Sequence[str] = ()
 
 
@@ -52,22 +50,15 @@ def answer(
     handoff_call: ToolCall | None = None,
     asked_filing: AskedChangeFiling | None = None,
 ) -> Handed:
-    """Hand the shop owner's answer to `question` on: their `words`, and the keys in the
-    file store of the `photos` and `videos` they sent with them, and the producer's
-    `instruction` on what to do with it, handed on after them. With no photo or video, the
-    question is closed and nothing changes. Else, for a fix still running (or waiting on the
-    shop owner's pause) the answer waits for its next turn; for a fix that ended with no try
-    passing, its clip step runs again in a worker, which puts the files in the library and
-    opens the fix again from them, and the chat says the scene's clip is made again; for a
-    scene whose clip passed, the files only go into the library, here. Gives what became of
-    it. Raises NotWaiting when the question was answered already or withdrawn, or the scene
-    has a newer version than the clip the ended fix left in the ad; ValueError for an answer
-    with nothing in it."""
-    words = words.strip()
-    if not (words or photos or videos):
-        raise ValueError("an answer has words, a photo or a video")
+    """Hand the photos or videos supplied for a scene's question to its agent.
+
+    Carry along the owner's words and the Producer's instruction. A running scene gets
+    the reply on its next turn. An ended scene can start a new run with the supplied media.
+    The Producer routes other owner notes through the regular scene-note tools."""
+    if not photos and not videos:
+        raise ValueError("a media answer needs a photo or a video")
     given: dict[str, Any] = {
-        "words": words,
+        "words": words.strip(),
         "photos": list(photos),
         "videos": list(videos),
         "instruction": instruction.strip(),
@@ -82,12 +73,6 @@ def answer(
         if found is None or found.answered_at is not None or found.answer is not None:
             raise NotWaiting("the question was answered already, or withdrawn.")
         number = found.scene.number
-        if not (photos or videos):
-            # A "no", or words alone: nothing changes (round 7 spec section 4).
-            found.answer = given
-            found.answered_at = timezone.now()
-            found.save(update_fields=["answer", "answered_at"])
-            return Handed("nothing")
         fixing = AgentFix.objects.get(pk=found.agent_fix_id)
         if not fixing.is_scene_agent or (asked_filing is not None and fixing.finished_at is None):
             # Historical questions and answers with fresh requests go through the normal
@@ -416,7 +401,7 @@ def _clean_picture(job: Job, photo: str, cleaned_of: str, without_it: str) -> st
         "No clean picture from the shop owner's photo %s: %s; %s", photo, why, without_it
     )
     text = "I couldn't make a usable picture from a photo you sent, so I'm going on without it."
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(job, notices.OWNER_FILE_UNUSABLE, text, Message.Level.INFO)
     return Unusable(why)
 
@@ -458,7 +443,7 @@ def _videos(
         else:
             kept.append(video)
     if kept:
-        said += watcher.watch_videos(job, job.page_text, only=kept)
+        said += watcher.watch_videos(job, job.product.page_text, only=kept)
     for video in kept:
         video.refresh_from_db()
         watch = watch_of(video)

@@ -63,6 +63,8 @@ from gateway.types import (
     RefusedForMoney,
     UnusableReply,
 )
+from jobs.ad_photos import photos_for_ad
+from jobs.notices import warnings_for_ad
 from jobs.presenter_words import presenter_words
 
 from . import (
@@ -100,11 +102,11 @@ from .checks import (
     FactCheck,
     FactCheckHandoff,
     LineToCheck,
+    RewrittenLine,
     ShortenLineHandoff,
     count_words,
     fact_check_for,
     line_seconds,
-    rewritten_line_for,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
 from .library import Drawn, PictureLabel, SentList, lock_picture_positions, watch_of
@@ -126,7 +128,6 @@ from .models import (
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
-    owner_changed_scene,
     remember_line,
     tell_line_change,
     words_to_keep,
@@ -140,6 +141,7 @@ from .pace import (
     h3_clip_seconds,
     h3_line_problem,
     most_words_in_a_broll_line,
+    short_line_finding,
     target_length_finding,
 )
 from .picture_check import (
@@ -151,9 +153,6 @@ from .picture_check import (
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
 from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
-from .scene_rules import (
-    scene_rules_of,
-)
 from .scenes import (
     AD_ROOM_WORDS,
     BEFORE_PICTURE_INSTRUCTIONS,
@@ -167,7 +166,6 @@ from .scenes import (
     BeforePicturePlan,
     BrollSceneToDraw,
 )
-from .script_words import brand_missing
 from .threads import closing_its_connection as _closing_its_connection
 
 if TYPE_CHECKING:
@@ -275,8 +273,8 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
     ):
         return CheckedRead(read, product_page, check)
     # A read run again, or the same link sent again, asks Firecrawl again.
-    if job.firecrawl.get("files", {}).pop("page", None) is not None:
-        job.firecrawl.pop("picker_images", None)
+    if job.product.firecrawl.get("files", {}).pop("page", None) is not None:
+        job.product.firecrawl.pop("picker_images", None)
         job.product.save(update_fields=["firecrawl"])
     try:
         source = page_source.current_source()
@@ -348,9 +346,9 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
     new ones, asked for at the same time and each saved as soon as it arrives. A call that
     failed gives its error, which isn't saved: a read run again asks again."""
     saved: dict[str, str] = (
-        job.firecrawl.get("files", {}) if job.firecrawl.get("url") == link else {}
+        job.product.firecrawl.get("files", {}) if job.product.firecrawl.get("url") == link else {}
     )
-    if job.firecrawl.get("url") != link:
+    if job.product.firecrawl.get("url") != link:
         job.product.firecrawl = {"url": link, "files": saved}
     answers: dict[_FirecrawlCall, _Answer | Exception] = {
         call: json.loads(file_store.read(saved[call]))
@@ -384,7 +382,7 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
                 )
             answers[call] = answer
             # The picker's pictures were made from the answers before this one.
-            job.firecrawl.pop("picker_images", None)
+            job.product.firecrawl.pop("picker_images", None)
             saved[call] = file_store.save(
                 f"jobs/{job.pk}/firecrawl/{call}.json",
                 json.dumps(answer, ensure_ascii=False).encode(),
@@ -402,7 +400,7 @@ def _as_marked(job: Job, answer: _Answer) -> firecrawl.Marked | firecrawl.Firecr
         # Every picture's size known before the picker's list is made.
         marks=picker_grids.measured(marks),
         title=str(answer.get("metadata", {}).get("title") or ""),
-        screenshot=file_store.read(job.firecrawl["files"]["screenshot"]),
+        screenshot=file_store.read(job.product.firecrawl["files"]["screenshot"]),
     )
 
 
@@ -859,7 +857,8 @@ def _picker_images(
     the screenshot's parts, top to bottom, then the grids of the record's official photos,
     the hidden pictures and the video players. Kept with the job's Firecrawl answers, so a
     read run again shows the same files and pays for nothing twice."""
-    kept, lines = job.firecrawl.get("picker_images"), job.firecrawl.get("picker_lines")
+    kept = job.product.firecrawl.get("picker_images")
+    lines = job.product.firecrawl.get("picker_lines")
     if kept is not None and lines is not None:
         return [Image(label, key) for label, key in kept], photos.ShownLines(**lines)
     images: list[Image] = []
@@ -875,8 +874,8 @@ def _picker_images(
         raise ValueError(
             f"The picker can be shown {MOST_PICKER_IMAGES} pictures, not {len(images)}"
         )
-    job.firecrawl["picker_images"] = [[image.label, image.key] for image in images]
-    job.firecrawl["picker_lines"] = shown.lines.model_dump()
+    job.product.firecrawl["picker_images"] = [[image.label, image.key] for image in images]
+    job.product.firecrawl["picker_lines"] = shown.lines.model_dump()
     job.product.save(update_fields=["firecrawl"])
     return images, shown.lines
 
@@ -937,7 +936,7 @@ def check_page(job: Job, download: page.Download, product_page: page.ProductPage
         purpose="check_page",
         instructions=CHECK_INSTRUCTIONS,
         handoff=PageCheckHandoff(
-            product_url=job.product_url,
+            product_url=job.product.product_url,
             page_url=download.final_url,
             page_text=page.for_model(product_page.text),
             photo_count=len(product_page.photo_urls),
@@ -986,7 +985,9 @@ def save_photos(
     photos the job doesn't have yet: one at a link already kept, or with `copies` one in a
     copy group a kept photo was kept for, is left out. Photos already kept are never deleted
     or changed, so their numbers and what the plan marked on them stay."""
-    page_photos = job.photos.exclude(source_url="").filter(from_video=None).order_by("position")
+    page_photos = (
+        job.product.photos.exclude(source_url="").filter(from_video=None).order_by("position")
+    )
     links = set(page_photos.values_list("source_url", flat=True))
     # The photo kept for each link of its copy group, by what its links share at every size.
     kept_for: dict[str, ProductPhoto] = {}
@@ -1126,7 +1127,7 @@ def prepare_video_pictures(
     that repeat an existing page photo or another picture from the video."""
     seen = [
         photos.fingerprint_of(file_store.read(photo.file))
-        for photo in job.photos.exclude(source_url="")
+        for photo in job.product.photos.exclude(source_url="")
     ]
     saved: list[ProductPhoto] = []
     for moment in kept:
@@ -1335,14 +1336,14 @@ FACE_NOT_NOTED = (
 
 def _library_numbers(job: Job) -> set[int]:
     """The numbers of the pictures in `job`'s library, which a plan's scenes name."""
-    return set(job.library.values_list("number", flat=True))
+    return set(job.product.library.values_list("number", flat=True))
 
 
 def moments_by_video(job: Job) -> dict[int, int]:
     """How many moments each of `job`'s watched page videos has, by the video's number."""
     return {
         video.position: len(watched.moments)
-        for video in job.videos.filter(watched__isnull=False)
+        for video in job.product.videos.filter(watched__isnull=False)
         if (watched := watch_of(video)) is not None
     }
 
@@ -1409,7 +1410,7 @@ class _PhotosOfPictures:
                 else f"{named} no product photo of {'its' if one else 'their'} own, so "
                 f"{'it isn' if one else 'they aren'}'t marked as showing the ad's colour."
             )
-            if all(warning["text"] != text for warning in job.warnings):
+            if all(warning["text"] != text for warning in warnings_for_ad(job)):
                 post_notice(job, notices.NO_PHOTO_FOR_A_PICTURE, text, Message.Level.PROBLEM)
 
 
@@ -1440,7 +1441,7 @@ def _labelled(photo: ProductPhoto, picked_by: list[int]) -> Image:
 
 def _video_transcripts(job: Job) -> list[str]:
     """What the job's product videos say, in order, including old "music only" notes."""
-    return list(job.videos.exclude(transcript="").values_list("transcript", flat=True))
+    return list(job.product.videos.exclude(transcript="").values_list("transcript", flat=True))
 
 
 def _photos_to_pick_from(job: Job, room: int) -> list[ProductPhoto]:
@@ -1449,7 +1450,7 @@ def _photos_to_pick_from(job: Job, room: int) -> list[ProductPhoto]:
     those cut from its videos and the shop owner's. A job keeps up to page.MAX_PHOTOS page
     photos, more with its video pictures, and a model takes at most clip_judge.MOST_PICTURES
     pictures in one ask."""
-    photos = list(job.photos.order_by("position"))
+    photos = list(photos_for_ad(job).order_by("position"))
     kept = sorted(
         photos,
         key=lambda photo: (
@@ -1541,18 +1542,6 @@ def create_person(job: Job, *, photo: str | None = None) -> ProducedItem:
     return ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.PORTRAIT, file=photo)
 
 
-# How the producer's own instruction is put on top of a standard prompt for the person
-# (spec #247 point 6: a tool with an AI inside takes the producer's detailed instruction).
-# Not approved yet: the wording.
-ON_TOP = "{standard}\nOn top of that, which wins where the two differ: {instruction}"
-
-
-def _on_top(standard: str, instruction: str) -> str:
-    """`standard` with the producer's `instruction` on top, or alone when there is none."""
-    instruction = instruction.strip()
-    return ON_TOP.format(standard=standard, instruction=instruction) if instruction else standard
-
-
 def remake_person(
     job: Job, *, look: bool, instruction: str, call: ToolCall, photo: str | None = None
 ) -> ProducedItem | None:
@@ -1567,7 +1556,9 @@ def remake_person(
     if paid_for:
         photo = paid_for["file"]
     elif photo is None:
-        prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
+        who = _who_the_person_is(job)
+        direction = instruction.strip()
+        prompt = f"The person: {who}\n{direction}" if direction else PORTRAIT_PROMPT.format(who=who)
         with step_lines.showing(job, step_lines.MAKING_PERSON):
             photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
     return _job_version(job, ProducedItem.Kind.PORTRAIT, file=photo)
@@ -1795,7 +1786,8 @@ def _ask_fact_check(
                 picked_by.setdefault(position, []).append(scene.number)
     # A plan may mark no photo in the ad's colour: then every photo that fits is shown, with
     # the scenes' own picks always among them.
-    marked = job.photos.filter(shows_product_colour=True).exists()
+    ad_photos = photos_for_ad(job)
+    marked = ad_photos.filter(shows_product_colour=True).exists()
     photos: list[ProductPhoto] = []
     if showing:
         if marked:
@@ -1804,12 +1796,12 @@ def _ask_fact_check(
             fits = _photos_to_pick_from(job, clip_judge.MOST_PICTURES - len(picked_by))
             shown = Q(position__in=[photo.position for photo in fits])
         photos = list(
-            job.photos.filter(shown | Q(position__in=picked_by))
+            ad_photos.filter(shown | Q(position__in=picked_by))
             .select_related("from_video")
             .order_by("position")
         )
     handoff = FactCheckHandoff(
-        page_text=page.for_model(job.page_text),
+        page_text=page.for_model(job.product.page_text),
         conversation=conversation,
         product_colour=job.product_colour,
         lines=lines,
@@ -1908,21 +1900,6 @@ def _is_last(scene: Scene) -> bool:
     return not scene.job.scenes.filter(number__gt=scene.number).exists()
 
 
-def brand_to_keep(job: Job, scene: Scene) -> str:
-    """The brand a rewrite of `scene`'s line must keep saying: the ad's brand when `scene` is
-    its last and its line says it now, else blank (planning.brand_dropped)."""
-    if owner_changed_scene(scene):
-        return ""
-    if not _is_last(scene):
-        return ""
-    return _kept_brand(job, scene.line)
-
-
-def _kept_brand(job: Job, last_line: str) -> str:
-    brand = product_card.card_of(job).brand
-    return brand if brand_missing(last_line, brand) is None else ""
-
-
 def _estimated_scene_seconds(scene: Scene) -> float | None:
     """Time the planned cut, or estimate a legacy scene from its words."""
 
@@ -1943,7 +1920,9 @@ def _line_length_finding(scene: Scene) -> PlanningProblem | None:
         return None
     owner_exact = keeps_exact_line(scene)
     words = count_words(scene.line)
-    reason = h3_line_problem(words, owner_exact=owner_exact, cut_seconds=scene.seconds)
+    reason = h3_line_problem(words, cut_seconds=scene.seconds)
+    if not reason and not owner_exact:
+        reason = short_line_finding(words)
     if not reason:
         return None
     seconds = words / FIXED_WORDS_PER_SECOND
@@ -1996,19 +1975,17 @@ def _shorten_line(job: Job, scene: Scene, most_words: int) -> None:
     shortened = call_model(
         job=job,
         purpose="shorten_line",
-        instructions=presenter_words(job.person_gender).render(SHORTEN_LINE_INSTRUCTIONS)
-        + "\n"
-        + scene_rules_of(job, [scene]),
+        instructions=SHORTEN_LINE_INSTRUCTIONS,
         handoff=ShortenLineHandoff(
             owner_words=words_to_keep(scene),
-            page_text=page.for_model(job.page_text),
+            page_text=page.for_model(job.product.page_text),
             conversation=_conversation(job),
             product_colour=job.product_colour,
             script=[_to_check(each) for each in job.scenes.all()],
             scene=scene.number,
             most_words=most_words,
         ),
-        output=rewritten_line_for(brand_to_keep(job, scene)),
+        output=RewrittenLine,
     )
     line = " ".join(shortened.line.split())
     tell_line_change(
@@ -2458,8 +2435,7 @@ _ROOMS = (ProducedItem.Kind.ROOM_ALONE, ProducedItem.Kind.SCENE_ROOM)
 
 
 def person_shown_for(kind: str, asked: str = "") -> Scene.PersonShown:
-    """H3 talking scenes show her face; B-roll keeps it out of frame unless `asked` is "has
-    face" (a one-sided brush on her hair: planning.NO_FACE_RULE's one exception)."""
+    """Read the explicit presenter choice of a legacy scene. Talking implies a presenter."""
     if kind == Scene.Kind.TALKING or asked == Scene.PersonShown.HAS_FACE:
         return Scene.PersonShown.HAS_FACE
     return Scene.PersonShown.NO_FACE
@@ -2470,15 +2446,6 @@ def person_shown_in(scene: Scene) -> Scene.PersonShown:
     if scene.saved_person_in_shot is None:
         return person_shown_for(scene.kind, scene.person_shown)
     return Scene.PersonShown.HAS_FACE if scene.saved_person_in_shot else Scene.PersonShown.NO_FACE
-
-
-def face_kept(was_kind: str, was_shown: str, kind: str, asked: str) -> Scene.PersonShown:
-    """Who a scene of kind `was_kind` showing `was_shown` shows once it is of kind `kind`,
-    asked `asked`: a B-roll scene keeps her face only when it already showed it (the planner
-    gives it to a one-sided brush on her hair), so a talking scene turned B-roll never
-    carries its face over."""
-    had_face = was_kind == Scene.Kind.BROLL and was_shown == Scene.PersonShown.HAS_FACE
-    return person_shown_for(kind, asked.strip() if had_face else "")
 
 
 def drawn_for(person_shown: str) -> Drawn:
@@ -2850,7 +2817,7 @@ def say_the_place_wasnt_drawn(step: SceneStep, failed: PlaceNotDrawn) -> None:
     )
     # A scene's clip sent again, as after a worker stopped, tells nothing twice.
     job.refresh_from_db(fields=["ad_warnings", "product"])
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(
             job, notices.PLACE_NOT_DRAWN, text, Message.Level.PROBLEM, scene=step.scene.number
         )
@@ -2993,7 +2960,7 @@ def judge_starting_picture(
         )
         if unchecked:
             text = f"Please look at {named} yourself: I couldn't check it."
-            if all(warning["text"] != text for warning in job.warnings):
+            if all(warning["text"] != text for warning in warnings_for_ad(job)):
                 post_notice(job, notices.CHECK_IT_YOURSELF, text, Message.Level.INFO)
     return problems if len(problems) >= FAILS_TO_FAIL else []
 
@@ -3826,7 +3793,7 @@ def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
     if sent.mode not in {"start_frame", "reference"} or sent.starting_picture is None:
         raise ClipFailed("A B-roll clip needs its scene agent's starting picture and filming mode.")
     seconds = sent.seconds or h3_clip_seconds(len(step.line.split()))
-    videos = dict(step.scene.job.videos.values_list("position", "file"))
+    videos = dict(step.scene.job.product.videos.values_list("position", "file"))
     if sent.mode == "start_frame":
         return BrollClipHandoff(
             starting_picture=sent.starting_picture.file,
@@ -4948,7 +4915,7 @@ def end_card_parts(job: Job, *, say: bool = True) -> CardParts:
             PartKind.HEADLINE: {"text": product_card.card_of(job).name},
             PartKind.PRICE: {"text": job.end_card_price},
             PartKind.SMALL_LINE: {"text": job.end_card_line},
-            PartKind.SHOP_LINE: {"text": assembly.website_of(job.product_url)},
+            PartKind.SHOP_LINE: {"text": assembly.website_of(job.product.product_url)},
         }
     )
 
@@ -5001,7 +4968,9 @@ def end_card_photo(job: Job, *, say: bool = True) -> EndCardPhoto | None:
     cropped to the product with the face left out (`_cropped_to_the_product`). None, with a
     developer notice saying why, when there is none: the card is drawn without a photo. Only
     photos usable for the chosen product option (jobs.product_options)."""
-    usable = product_options.usable_photos(job, job.photos.filter(has_face=False, from_video=None))
+    usable = product_options.usable_photos(
+        job, photos_for_ad(job).filter(has_face=False, from_video=None)
+    )
     photo = (
         usable.filter(shows_product_colour=True).order_by("-alone", "position").first()
         or usable.order_by("position").first()
@@ -5029,7 +4998,7 @@ def _cropped_to_the_product(job: Job, *, say: bool = True) -> tuple[EndCardPhoto
     END_CARD_SMALLEST_CROP on its longest side and shows no face by its own face note. A
     frame of a video is never cropped. With why each photo tried couldn't be used."""
     faced = product_options.usable_photos(
-        job, job.photos.filter(has_face=True, from_video=None)
+        job, photos_for_ad(job).filter(has_face=True, from_video=None)
     ).order_by("-shows_product_colour", "position")
     on_the_page = [
         (photo, item)

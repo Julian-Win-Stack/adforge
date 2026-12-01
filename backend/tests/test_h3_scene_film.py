@@ -47,7 +47,7 @@ def h3_agent_ready(
     job = Job.objects.get()
     # Scripted starting records: a checked plan and its portrait, with no voice file.
     Scene.objects.filter(job=job).update(fact_checked=True)
-    photo = job.photos.first()
+    photo = job.product.photos.first()
     assert photo is not None
     ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.PORTRAIT, file=photo.file)
     return job

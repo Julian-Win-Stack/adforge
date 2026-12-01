@@ -36,7 +36,7 @@ from jobs import (
 from jobs.models import ProducedItem, Scene
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
-from . import lifecycle, page_views
+from . import lifecycle, media, page_views
 from . import still_shot as stills
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
 from .film import render_try, starting_picture, submit_try
@@ -122,7 +122,7 @@ def scene_facts(scene: Scene) -> str:
         ]
     if scene.overlay:
         facts.append(f'  overlay: "{scene.overlay}" (code draws this on the finished ad)')
-    return "\n".join(facts)
+    return "\n".join([*facts, *media.reference_facts(scene)])
 
 
 def starts_on(scene: Scene) -> str:

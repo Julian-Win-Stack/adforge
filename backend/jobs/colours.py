@@ -36,14 +36,14 @@ def entries(colours: list[str]) -> list[str]:
 
 def answer(job: Job, *, none: bool, free: Any = str) -> Any:
     """The numbered colour choices a call answers with, stored using their names."""
-    if not job.colours:
+    if not job.product.colours:
         return free
-    return choice_numbers.answer(job.colours, other=NONE if none else None)
+    return choice_numbers.answer(job.product.colours, other=NONE if none else None)
 
 
 def instructions(job: Job, *, none: bool) -> str:
     """The colour references for jobs with a fixed list, or no added instructions."""
-    if not job.colours:
+    if not job.product.colours:
         return ""
-    listed = choice_numbers.listing(job.colours, other=NONE if none else None)
+    listed = choice_numbers.listing(job.product.colours, other=NONE if none else None)
     return f"\nAnswer colour fields with a number from this product's colour list:\n{listed}"

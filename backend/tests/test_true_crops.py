@@ -49,7 +49,7 @@ def held_photo(colour: str | None = None, *, face: bool = False) -> int:
     number."""
     job = Job.objects.get()
     colour = colour or ad_colour(job)
-    position = job.photos.count() + 1
+    position = job.product.photos.count() + 1
     file = file_store.save(
         f"jobs/{job.pk}/photo-{position}.png", photo(position, width=WIDE, height=HIGH)
     )
@@ -264,7 +264,7 @@ def test_an_other_colour_picks_crop_is_recoloured(
     draw(fake_model, steps, say, number)
     crop = crop_of(number)
     (recolour,) = handoffs("recolour_picture")
-    assert recolour["pictures"] == [crop.file, job.library.get(number=1).file]
+    assert recolour["pictures"] == [crop.file, job.product.library.get(number=1).file]
     painted = LibraryItem.objects.get(source__came_from="recoloured", source__of=crop.number)
     assert painted.file in handoffs("draw_scene_picture")[0]["pictures"]
     # A version of a crop is the crop's photo's too: never shown as an item to pick.

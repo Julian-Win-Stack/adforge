@@ -5,6 +5,7 @@ from dataclasses import replace
 from functools import cache
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from pydantic import create_model
@@ -179,38 +180,43 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
         )
 
 
-def _conversation(fixing: AgentFix) -> list[Happened]:
+def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happened]:
     step = fixing.step
     scene = step.scene
     scene.refresh_from_db()
     job = scene.job
-    product_card.ensure(job)
+    if ensure_card:
+        product_card.ensure(job)
     scenes = list(job.scenes.order_by("number"))
     silent = is_silent(scene)
     if silent and not scene.on_screen:
         return _silent_conversation(fixing, scenes)
-    clip_length: float
+    clip_length: float | None = None
+    clip_length_problem = ""
     if silent:
         clip_length = clip_seconds(scene)
     elif scene.sound == "music" and scene.seconds is not None:
         clip_length = scene.seconds
     else:
-        clip_length = h3_clip_seconds(len(scene.line.split()))
+        try:
+            clip_length = h3_clip_seconds(len(scene.line.split()))
+        except ValueError as error:
+            clip_length_problem = str(error)
     plan = "\n".join(
-        scene_facts(each)
-        if each.on_screen and is_silent(each)
-        else media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1)
+        scene_facts(each) if each.on_screen and is_silent(each) else media._scene_facts(each)
         for each in scenes
     )
     intro = "\n\n".join(
         [
-            f"The ad is for this product page: {job.product_url}",
+            f"The ad is for this product page: {job.product.product_url}",
             f"You own scene {scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_length:g} s. Describe the action without clock times.",
-            f"The page's words:\n{job.page_text}",
+            f"Clip length: {clip_length:g} s. Describe the action without clock times."
+            if clip_length is not None
+            else f"Clip length unavailable. {clip_length_problem}",
+            f"The page's words:\n{job.product.page_text}",
             *(
                 [
                     "Draw the product in the page video's colour: "
@@ -322,12 +328,12 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
     job = scene.job
     intro = "\n\n".join(
         [
-            f"The ad is for this product page: {job.product_url}",
+            f"The ad is for this product page: {job.product.product_url}",
             f"You own scene {scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             "The whole plan:\n" + "\n".join(scene_facts(each) for each in scenes),
-            f"The page's words:\n{job.page_text}",
+            f"The page's words:\n{job.product.page_text}",
         ]
     )
     return [
@@ -416,25 +422,45 @@ def run(step: SceneStep) -> ProducedItem | None:
             lifecycle._parked_by_the_pause(fixing)
             break
         window = current_run(fixing)
-        # change_scene saves its own copy of the scene: the rules follow its kind and place now.
+        turns = lifecycle._turns(fixing, window)
+        paid = lifecycle._paid_turns(window, turns)
+        # change_scene saves its own copy: the rules follow the scene's current kind and place.
         step.scene.refresh_from_db()
-        still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
-        with charged_to(lifecycle._turns(fixing, window)):
-            turn = loop.take_a_turn(
-                session=step.tool_call.session,
-                job=step.scene.job,
-                purpose=PURPOSE,
-                instructions=instructions_for(
-                    step.scene, still_shot=still_shot, owner_remake=lifecycle.owner_asked(window)
-                ),
-                conversation=_conversation(fixing),
-                tools=[
-                    presenter_words(step.scene.job.person_gender).tool(_tool_spec(tool))
-                    for tool in _tools_for(step.scene)
-                ],
-                since=fixing.created_at,
-                done=f"scene {step.scene.number}'s agent carried on",
+        tools = [
+            presenter_words(step.scene.job.person_gender).tool(_tool_spec(tool))
+            for tool in _tools_for(step.scene)
+        ]
+        if paid.count() >= settings.MAX_TOOL_CALLS_PER_MESSAGE:
+            last = paid.last()
+            turn = (
+                loop.replay_paid_turn(
+                    step.tool_call.session, last, _conversation(fixing, ensure_card=False), tools
+                )
+                if last is not None
+                else None
             )
+            if turn is None:
+                finish(fixing, "The scene agent reached its work limit.", expected=window)
+                continue
+        else:
+            still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(
+                fixing, window
+            )
+            with charged_to(turns):
+                turn = loop.take_a_turn(
+                    session=step.tool_call.session,
+                    job=step.scene.job,
+                    purpose=PURPOSE,
+                    instructions=instructions_for(
+                        step.scene,
+                        still_shot=still_shot,
+                        owner_remake=lifecycle.owner_asked(window),
+                    ),
+                    conversation=_conversation(fixing),
+                    tools=tools,
+                    since=fixing.created_at,
+                    done=f"scene {step.scene.number}'s agent carried on",
+                )
         with transaction.atomic():
             if turn.says or not turn.calls:
                 fixing.said = [

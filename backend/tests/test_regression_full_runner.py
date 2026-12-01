@@ -26,6 +26,7 @@ from gateway.gateway import running_tool
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney, ToolUse, Turn, TurnRequest
 from jobs.models import Job, ProducedItem
+from jobs.notices import warnings_for_ad
 
 from .conftest import NO_CHOICES, READABLE, facts_ok, keep_film_if_ready
 from .test_product_shots import SILENT_FILM, SILENT_PICTURE
@@ -184,7 +185,7 @@ def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_f
         assert picture.ruling["status"] == "passed"
     assert not job.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
     assert fake_model.broll_clips_asked == []
-    assert not any("gave_up" in warning["kind"] for warning in job.warnings)
+    assert not any("gave_up" in warning["kind"] for warning in warnings_for_ad(job))
     assert store.scenario_done("pictures", scenario.key)
     exported = read_json(
         store.export_dir("pictures", scenario.key) / scenario.key / "regression.json"
@@ -467,7 +468,9 @@ def test_a_startup_notice_is_counted_even_without_a_question_mark(
     assert result.job_id is not None
     assert result.session_id is not None
     job = Job.objects.get(pk=result.job_id)
-    expected = [w["text"] for w in job.warnings if w["kind"] == notices.PAGE_UNREADABLE.name]
+    expected = [
+        w["text"] for w in warnings_for_ad(job) if w["kind"] == notices.PAGE_UNREADABLE.name
+    ]
     assert expected and all("?" not in text for text in expected)
     assert result.owner_questions == expected
     assert all(

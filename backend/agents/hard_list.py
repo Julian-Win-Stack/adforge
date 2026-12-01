@@ -66,21 +66,23 @@ def refuse_another_product(job: Job, link: str) -> None:
     page is never replaced by another product's. A link is this ad's product when it is,
     or its page says it is (where it answers from, or the address it names as its own), the
     link first given, where that page answered from, or the address it named as its own."""
-    known = [job.product_url, job.page_final_url, job.page_canonical_url]
+    known = [job.product.product_url, job.product.page_final_url, job.product.page_canonical_url]
     if _among(link, known):
         return
     try:
         theirs = work.page_addresses(link)
     except (page.PageUnreadable, OutsideServiceDown) as error:
         raise Refused(
-            f"this ad's page, {job.product_url}, has already been read, and {link} couldn't be "
+            f"this ad's page, {job.product.product_url}, has already been read, and {link} "
+            "couldn't be "
             f"opened to tell whether it is the same product ({error}). Keep this ad on its "
             "first product and tell the shop owner; an ad is for one product."
         ) from error
     if any(_among(address, known) for address in theirs):
         return
     raise Refused(
-        f"this ad is for the product at {job.product_url}, whose page has already been read, "
+        f"this ad is for the product at {job.product.product_url}, whose page has already "
+        "been read, "
         f"and {link} is another product's page. One ad is for one product: tell the shop "
         f'owner "{ANOTHER_PRODUCT}" in plain words, with the chat\'s "{NEW_AD_BUTTON}" '
         "button, and go on with this ad."

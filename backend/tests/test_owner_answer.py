@@ -11,7 +11,6 @@ from adforge.retry import OutsideServiceDown
 from agents import tasks
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import owner_answers
 from jobs.library import LookFrame, OwnerPhoto, library_of
 from jobs.models import Job, ProductVideo, SceneStep
 from jobs.reference_photos import clean_photo_of
@@ -96,21 +95,31 @@ def test_owner_photo_is_cleaned_for_the_question_and_reaches_the_scene_chat_once
     assert ModelCall.objects.filter(purpose="make_reference_photo_picture").count() == 1
 
 
-def test_words_alone_close_the_old_question_without_opening_a_worker_or_changing_the_library(
+def test_a_words_only_change_reaches_the_scene_with_a_media_question_outstanding(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
+    say: Callable[..., None],
     session_id: str,
 ) -> None:
     question = historical_question(session_id)
     before = library_of(Job.objects.get())
-    assert owner_answers.answer(question, words="I don't have that view.").kind == "nothing"
-    with pytest.raises(owner_answers.NotWaiting):
-        owner_answers.answer(question, words="Another answer.")
-    assert not steps.held and not handoffs("scene_agent")
+    words = "Have the handle face the camera."
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                ("pass_note", {"scenes": [{"scene": 2, "instruction": words, "quotes": [words]}]})
+            ]
+        ),
+        turn(says="I'll pass that along."),
+    )
+    say(words)
+    finish(fake_model, steps)
+    assert words in json.dumps(handoffs("scene_agent")[-1])
     assert library_of(Job.objects.get()) == before
     question.refresh_from_db()
-    assert question.answered_at is not None
+    assert question.answered_at is None
 
 
 def test_a_photo_that_cannot_be_cleaned_is_reported_and_the_scene_continues_without_it(

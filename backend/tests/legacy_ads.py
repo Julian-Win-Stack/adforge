@@ -156,8 +156,8 @@ def the_library_and_its_video_are_ready() -> None:
     """The job's library, filled up to LIBRARY_SIZE after the page's photos, and its watched
     page video, made while the producer works."""
     job = Job.objects.get()
-    front = job.photos.get(position=1).file
-    for _ in range(job.library.count() + 1, LIBRARY_SIZE + 1):
+    front = job.product.photos.get(position=1).file
+    for _ in range(job.product.library.count() + 1, LIBRARY_SIZE + 1):
         add_to_library(
             job,
             front,

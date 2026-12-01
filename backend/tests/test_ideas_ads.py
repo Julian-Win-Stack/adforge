@@ -77,6 +77,8 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     assert answered.status_code == 201, answered.json()
     owner = Session.objects.get(pk=session_id)
     ads = list(owner.jobs.order_by("number"))
+    assert {ad.product_id for ad in ads} == {owner.product.pk}
+    assert owner.product.product_url == product_page_url
     assert [ad.person_looks for ad in ads] == looks
     assert [ad.person_voice for ad in ads] == voices
     assert [ad.music_mood for ad in ads] == moods
@@ -117,7 +119,15 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
 
     script_scene_agents(fake_model)
     producer.woken(("assemble_ad", {"ad": 1}), "Here is ad 1.")
-    assert ads[0].produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+    other_finished = ads[0].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert other_finished.file != finished.file
+    files = [
+        item["url"]
+        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
+        for item in message["attachments"]
+        if item["kind"] == "video"
+    ]
+    assert all(any(ad.file in url for url in files) for ad in (finished, other_finished))
     assert ("agent", "Here is ad 3.") in chat(api, session_id)
     assert ("agent", "Here is ad 1.") in chat(api, session_id)
 
@@ -164,7 +174,9 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
         session.tool_calls.filter(tool="write_plan").order_by("pk").values_list("answer", flat=True)
     ) == ["cant", "made", "cant", "cant", "made"]
     assert any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in second.ad_warnings)
-    assert not any(w["kind"] == notices.AD_BLOCKED_BY_FILTER.name for w in first.warnings)
+    assert not any(
+        w["kind"] == notices.AD_BLOCKED_BY_FILTER.name for w in notices.warnings_for_ad(first)
+    )
     assert not any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in third.ad_warnings)
 
     blocked = False

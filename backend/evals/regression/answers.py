@@ -34,7 +34,9 @@ def _counted(verdict: code_tests.Verdict, item: str) -> Answer:
 def page_photos_this_product(job: Job, labels: Mapping[str, str]) -> Answer:
     from adforge import file_store
 
-    photos = {photo.number: photo for photo in job.library.filter(number__in=job.product_photos)}
+    photos = {
+        photo.number: photo for photo in job.product.library.filter(number__in=job.product_photos)
+    }
     missing = set(job.product_photos) - photos.keys()
     if missing:
         raise ValueError(f"Product library photos are missing: {sorted(missing)}")
@@ -54,8 +56,8 @@ def plan_has_demo(job: Job) -> Answer:
             code_tests.Scene(scene.number, scene.kind, scene.talking_style, None)
             for scene in job.scenes.all()
         ],
-        brand=job.brand,
-        product_name=job.product_name,
+        brand=job.product.brand,
+        product_name=job.product.product_name,
         end_card_seconds=None,
         end_card_photo=False,
     )
@@ -64,7 +66,9 @@ def plan_has_demo(job: Job) -> Answer:
 
 def plan_names_brand(job: Job) -> Answer:
     script = " ".join(job.scenes.values_list("line", flat=True))
-    names = [name for name in (job.brand, job.product_name) if code_tests.words(name)]
+    names = [
+        name for name in (job.product.brand, job.product.product_name) if code_tests.words(name)
+    ]
     said = next((name for name in names if code_tests.heard_in(name, script)), None)
     return rules.counted(
         said is not None,

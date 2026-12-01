@@ -21,9 +21,10 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import plan_edits, stale
+from jobs import plan_edits
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
 from jobs.models import Job, ProducedItem, Product, Scene
+from jobs.notices import warnings_for_ad
 from jobs.reference_photos import clean_photo_of
 
 from .conftest import (
@@ -94,7 +95,7 @@ def told(tool: str) -> list[dict[str, Any]]:
 
 def level_of(said: str) -> list[str]:
     """How each notice saying `said` was shown: "problem" (red) or "info" (grey)."""
-    return [each["level"] for each in Job.objects.get().warnings if each["text"] == said]
+    return [each["level"] for each in warnings_for_ad(Job.objects.get()) if each["text"] == said]
 
 
 def ads() -> list[ProducedItem]:
@@ -190,7 +191,7 @@ def newest_clip(scene: int) -> ProducedItem:
 # --- "Make every scene B-roll" -----------------------------------------------------------------
 
 
-def test_make_every_scene_broll_keeps_the_default_opening_but_changes_the_last(
+def test_make_every_legacy_scene_broll_accepts_the_opening_and_the_end(
     fake_model: FakeModel,
     producer: ScriptedProducer,
     archived_broll_checked: None,  # noqa: F811
@@ -201,8 +202,7 @@ def test_make_every_scene_broll_keeps_the_default_opening_but_changes_the_last(
 ) -> None:
     assemble_through_the_chat(fake_model, steps, say)
     watched = Watched(fake_model, api, session_id)
-    # Without the owner-steering flag the opening lock stays; the ending is freely chosen.
-    said = "The opening stays talking; the last scene can be a product shot."
+    said = "The opening and the last scene will show the product."
     producer.told(
         "Make every scene B-roll.",
         [
@@ -219,27 +219,20 @@ def test_make_every_scene_broll_keeps_the_default_opening_but_changes_the_last(
         ],
         said,
     )
-    # The opening edit is refused; changing the last scene goes through.
     assert [(asked["scene"], asked["shows"]) for asked in told("edit_scene")] == [
         (1, SHOWS_1),
         (3, SHOWS_3),
     ]
     first, third = [" ".join(call.result.split()) for call in calls_of("edit_scene")]
-    assert "first scene must stay talking" in first.lower()
+    assert "Refused:" not in first
     assert "Refused:" not in third
     assert list(Scene.objects.order_by("number").values_list("kind", flat=True)) == [
-        "talking",
+        "broll",
         "broll",
         "broll",
     ]
-    assert Scene.objects.get(number=1).shows != SHOWS_1
+    assert Scene.objects.get(number=1).shows == SHOWS_1
     assert Scene.objects.get(number=3).shows == SHOWS_3
-    # Only the changed ending is stale; nothing is made or paid for.
-    assert [stale.stale_steps(scene) for scene in Scene.objects.order_by("number")] == [
-        [],
-        [],
-        ["starting_picture", "clip"],
-    ]
     assert watched.broll_sent() == []
     assert watched.talking_sent() == []
     assert watched.paid_for() == []
@@ -387,7 +380,7 @@ def test_another_product_is_answered_start_a_new_ad_for_that(
     assert call.answer == "cant"
     assert "start a new ad for that" in call.result
     assert watched.owner_saw() == [("agent", ANOTHER_AD)]
-    assert Job.objects.get().product_url == page_read
+    assert Job.objects.get().product.product_url == page_read
     assert watched.paid_for() == []
     assert (watched.broll_sent(), watched.talking_sent()) == ([], [])
     assert ads()[-1] == watched.ad
@@ -507,10 +500,10 @@ def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
     )
     # The picture tool was told the prompt and the references, and stored item 3 with the
     # producer's label, drawn from items 1 and 2.
-    made = Job.objects.get().library.get(number=3)
+    made = Job.objects.get().product.library.get(number=3)
     assert answer_of("make_picture").startswith("Made library item 3")
     assert made.label == MADE_LABEL
-    front, other = (Job.objects.get().library.get(number=n).file for n in (1, 2))
+    front, other = (Job.objects.get().product.library.get(number=n).file for n in (1, 2))
     assert handoffs("make_picture")[-1] == {"prompt": MADE_PROMPT, "pictures": [front, other]}
     producer.woken(("assemble_ad", {}), "Scene 2 ends on the mug full of tea now.")
 
@@ -781,7 +774,7 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     assert handoffs("label_photo")[-1]["shows"] == LID_ON
     # Its clean picture was checked as keeping only what it shows.
     assert LID_ON in [each["keep"] for each in handoffs("check_cut_out")]
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert entries[frame_number].source == LookFrame(video=video.position, second=1.0)
     answer = answer_of("add_to_library")
     assert f"Owner photo 1: their photo is library item {photo_number}" in answer
@@ -846,7 +839,7 @@ def test_a_video_watched_with_no_look_frame_is_added_for_its_moments(
     sending(api, session_id, "How the lid goes on.", videos=[piece(2.0), piece(3.0)])
 
     # Only the video named was kept: the second one sent.
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert file_store.read(video.file) == piece(3.0)
     call = calls_of("add_to_library")[-1]
     assert call.answer == "made"
@@ -886,7 +879,7 @@ def test_a_video_that_cant_be_read_is_said_in_red_and_nothing_is_added(
     assert ("notice", unreadable) in watched.owner_saw()
     assert level_of(unreadable) == ["info"]
     assert len(library_of(Job.objects.get())) == before
-    assert not Job.objects.get().videos.exists()
+    assert not Job.objects.get().product.videos.exists()
     assert watched.paid_for() == []
 
 
@@ -1011,18 +1004,39 @@ def test_an_attachment_asked_for_wrongly_is_refused_and_nothing_is_added(
     assert watched.paid_for() == []
 
 
-def test_an_attachment_before_the_plan_is_refused_pointing_to_use_photos(
+def test_an_attachment_can_join_the_product_library_before_any_ad_is_planned(
     producer: ScriptedProducer, page_read: str
 ) -> None:
     producer.told(
         "Use this one too.",
         ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": []}),
-        "I'll use it as a product photo.",
+        "It's saved for the ad.",
         photos=[("lid.png", photo(7))],
     )
 
-    assert answer_of("add_to_library") == (
-        "Refused: the ad isn't planned yet: before the plan, the shop owner's product photos go "
-        "in with use_photos. Nothing was done."
+    assert not answer_of("add_to_library").startswith("Refused:")
+    assert Job.objects.get().product.library.filter(source__came_from="owner_photo").exists()
+    assert not Scene.objects.exists()
+    assert "make_broll_clip" not in paid_for()
+
+
+def test_the_owner_can_add_one_selected_product_photo_to_a_planned_ad(
+    producer: ScriptedProducer, watched: Watched
+) -> None:
+    job = Job.objects.get()
+    prior = list(job.product.photos.values_list("file", flat=True))
+    first_cuts = list(watched.ad.cuts)
+
+    producer.told(
+        "Add only the second picture as a new product photo.",
+        ("use_photos", {"photos": [{"photo": 2, "shows": "the product"}]}),
+        "The selected product photo is in your library.",
+        photos=[("other.png", photo(6)), ("product.png", photo(7))],
     )
-    assert not Job.objects.get().library.filter(source__came_from="owner_photo").exists()
+
+    assert "Added 1" in answer_of("use_photos")
+    added = list(job.product.photos.exclude(file__in=prior))
+    assert len(added) == 1 and file_store.read(added[0].file) == photo(7)
+    assert set(prior).issubset(job.product.photos.values_list("file", flat=True))
+    watched.ad.refresh_from_db()
+    assert watched.ad.cuts == first_cuts

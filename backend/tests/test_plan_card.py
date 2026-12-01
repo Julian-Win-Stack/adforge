@@ -12,6 +12,7 @@ from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
 from jobs.models import Job, PlanCard
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     LABELLED,
@@ -154,7 +155,7 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
 
 
 def _kinds(*names: str) -> list[str]:
-    return [w["kind"] for w in Job.objects.get().warnings if w.get("kind") in names]
+    return [w["kind"] for w in warnings_for_ad(Job.objects.get()) if w.get("kind") in names]
 
 
 def test_planning_tools_are_not_locked_by_an_unanswered_card(
@@ -798,10 +799,12 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
     assert option_field["type"] == "string" and "enum" not in option_field
 
     job = Job.objects.get()
-    assert list(job.photos.order_by("position").values_list("option", "colour")) == [
+    assert list(job.product.photos.order_by("position").values_list("option", "colour")) == [
         (option, '"amber"') for option in ["", *options]
     ]
-    assert list(job.library.order_by("number").values_list("label", "option", "colour")) == [
+    assert list(
+        job.product.library.order_by("number").values_list("label", "option", "colour")
+    ) == [
         ("Photo 8.", "", '"amber"'),
         *(
             (f"Labelled photo {photo}.", option, '"amber"')
@@ -829,9 +832,9 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
 
     assert "The page sells these product options: Jade; Rose quartz." in results_of("read_page")[0]
     job = Job.objects.get()
-    assert job.product_options == ["Jade", "Rose quartz"]
+    assert job.product.product_options == ["Jade", "Rose quartz"]
     # Each photo records the option it shows; one of both stones shows no single one.
-    assert sorted(job.library.values_list("label", "option")) == [
+    assert sorted(job.product.library.values_list("label", "option")) == [
         ("Both pendants side by side.", ""),
         ("The jade pendant from the front.", "Jade"),
         ("The rose quartz pendant from the back.", "Rose quartz"),

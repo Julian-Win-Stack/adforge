@@ -11,7 +11,7 @@ from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, Product
-from jobs.notices import post_notice
+from jobs.notices import post_notice, warnings_for_ad
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
@@ -58,7 +58,9 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
         (4, "notice", "info"),
     ]
     job.refresh_from_db()
-    assert [(warning["kind"], warning["level"], warning["text"]) for warning in job.warnings] == [
+    assert [
+        (warning["kind"], warning["level"], warning["text"]) for warning in warnings_for_ad(job)
+    ] == [
         ("no_firecrawl", "problem", NO_FIRECRAWL),
         ("labelled_for_the_picker", "info", labelled_by_the_call(2)),
         ("shop_logo_missing", *MISSING_SHOP_LOGO),
@@ -66,8 +68,8 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
         ("no_product_photo", "problem", ASKED),
         ("reply", "info", THANKS),
     ]
-    assert all(warning["at"] for warning in job.warnings)
-    assert api.get(f"/api/sessions/{session_id}/warnings/").json() == job.warnings
+    assert all(warning["at"] for warning in warnings_for_ad(job))
+    assert api.get(f"/api/sessions/{session_id}/warnings/").json() == warnings_for_ad(job)
 
 
 def test_the_session_returns_a_shared_notice_once_along_with_each_ads_notice(
@@ -79,7 +81,7 @@ def test_the_session_returns_a_shared_notice_once_along_with_each_ads_notice(
     answers = {"url": "https://shop.example/mug", "files": {"marked": "marked.json"}}
     first.product.firecrawl = answers
     post_notice(first, notices.FIRECRAWL_FAILED, FELL_BACK, Message.Level.PROBLEM)
-    assert first.firecrawl == answers
+    assert first.product.firecrawl == answers
     post_notice(first, notices.REPLY, "First ad", Message.Level.INFO)
     post_notice(second, notices.REPLY, "Second ad", Message.Level.INFO)
 
@@ -115,7 +117,7 @@ def test_a_job_with_no_session_keeps_the_notice_without_a_chat_to_post_in() -> N
     post_notice(job, notices.NO_PRODUCT_PHOTO, ASKED, Message.Level.PROBLEM)
 
     job.refresh_from_db()
-    assert [warning["text"] for warning in job.warnings] == [ASKED]
+    assert [warning["text"] for warning in warnings_for_ad(job)] == [ASKED]
     assert not Message.objects.exists()
 
 
@@ -129,5 +131,5 @@ def test_notices_posted_through_two_copies_of_the_same_job_are_both_kept() -> No
     post_notice(second, notices.PHOTO_PICKER, NORMAL, Message.Level.INFO)
 
     stored = Job.objects.get(pk=first.pk)
-    assert [warning["text"] for warning in stored.warnings] == [FELL_BACK, NORMAL]
-    assert second.warnings == stored.warnings
+    assert [warning["text"] for warning in warnings_for_ad(stored)] == [FELL_BACK, NORMAL]
+    assert warnings_for_ad(second) == warnings_for_ad(stored)

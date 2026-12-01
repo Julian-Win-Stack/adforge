@@ -59,6 +59,7 @@ from gateway.types import (
 )
 from jobs import page
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 
 from .conftest import openai_turn, picture
 
@@ -1723,7 +1724,9 @@ def test_music_fal_refuses_for_money_is_not_asked_again_and_the_developer_is_tol
     assert len(httpserver.log) == 2
     assert slept == []
     job.refresh_from_db()
-    told = [warning for warning in job.warnings if warning["kind"] == "service_out_of_money"]
+    told = [
+        warning for warning in warnings_for_ad(job) if warning["kind"] == "service_out_of_money"
+    ]
     assert len(told) == 1
     assert "fal" in told[0]["text"]
 

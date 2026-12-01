@@ -247,7 +247,7 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     from gateway.gateway import charged_to
     from jobs import library, product_only
 
-    photo = job.library.first()
+    photo = job.product.library.first()
     assert photo is not None
     photo.alone = "no"
     photo.save(update_fields=["alone"])
@@ -258,7 +258,7 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     assert draw is not None
     with charged_to(draw):
         product_only.for_clip(job, library.entry(photo))
-    assert job.library.count() > len(prefix["library"])
+    assert job.product.library.count() > len(prefix["library"])
     dump_database(
         url_for_database(connection.settings_dict["NAME"]),
         store.dump_path("baseline", scenario.key),

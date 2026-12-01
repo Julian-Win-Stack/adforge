@@ -1,6 +1,6 @@
-"""Who sees a notice (spec #272, Parts 1 and 3): the shop owner's chat shows only what they
-can act on; every other fallback and failure leaves the chat, but is kept in job.warnings and
-sent to Sentry, grouped by its kind and tagged with what the work was on."""
+"""The shop owner's chat shows only what they can act on (spec #272, Parts 1 and 3).
+Other failures and fallbacks are available via warnings_for_ad and sent to Sentry,
+grouped by kind and marked with the work they relate to."""
 
 from typing import Any
 
@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from chat.models import Message, Session
 from jobs import notices
 from jobs.models import Job
-from jobs.notices import post_notice
+from jobs.notices import post_notice, warnings_for_ad
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import chat
@@ -70,7 +70,7 @@ def test_each_kind_lands_in_the_chat_or_the_developer_record_never_both_never_ne
 
     shown = list(session.messages.values_list("text", flat=True))
     job.refresh_from_db()
-    assert [warning["kind"] for warning in job.warnings] == [kind.name]
+    assert [warning["kind"] for warning in warnings_for_ad(job)] == [kind.name]
     if kind.name in FOR_THE_OWNER:
         assert shown == ["What happened."]
     else:
@@ -91,7 +91,7 @@ def test_a_fallback_leaves_the_owners_chat_but_is_kept_and_sent_to_sentry_by_kin
     assert [role for role, _ in shown] == ["user", "agent"]
     job = Job.objects.get()
     assert (notices.NO_FIRECRAWL.name, "problem", NO_FIRECRAWL) in [
-        (warning["kind"], warning["level"], warning["text"]) for warning in job.warnings
+        (warning["kind"], warning["level"], warning["text"]) for warning in warnings_for_ad(job)
     ]
     [event] = [e for e in sentry_events if e["fingerprint"] == ["notice", "no_firecrawl"]]
     assert event["level"] == "warning"

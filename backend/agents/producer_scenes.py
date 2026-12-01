@@ -20,6 +20,7 @@ from jobs import (
     stale,
     work,
 )
+from jobs.ad_photos import photos_for_ad
 from jobs.library import ScenePicture, library_of
 from jobs.models import (
     Job,
@@ -31,7 +32,6 @@ from jobs.models import (
 from jobs.notices import post_notice
 from jobs.plan_form import SavedPerson, ScenePlan
 from jobs.scene_details import (
-    BrollKind,
     Part,
     PersonShown,
     ProductState,
@@ -42,7 +42,6 @@ from jobs.scene_details import (
     piece_missing,
 )
 from jobs.scene_paths import describe_planned_scene, is_silent, legacy_silent_plan
-from jobs.scene_rules import NO_FACE_RULE
 from jobs.work import (
     latest,
     moments_by_video,
@@ -276,8 +275,6 @@ def _hand_the_answer_back(
         "it starts a new run in the same chat."
         if handed.kind == "new_fix"
         else "the answer reaches its next turn while it keeps working."
-        if handed.kind == "running"
-        else "the question is closed; no media was sent."
     )
 
 
@@ -303,12 +300,11 @@ class _SceneFields(_OwnerChange):
     )
     kind: Literal["talking", "broll"] | None = Field(
         default=None,
-        description=f"Talking on camera, or B-roll. {NO_FACE_RULE} Null keeps it.",
+        description="Talking on camera or B-roll. Null keeps it.",
     )
     kind_why: str | None = Field(
         default=None,
-        description="For B-roll, why her hands cannot show the line at arm's length. "
-        "Null keeps it.",
+        description="An optional reason for the scene's filming choice. Null keeps it.",
     )
     line: str | None = Field(
         default=None,
@@ -316,13 +312,12 @@ class _SceneFields(_OwnerChange):
     )
     shows: str | None = Field(
         default=None,
-        description="The scene's one product action while its line is said. "
-        "Both kinds need an action. Null keeps it.",
+        description="What the scene shows while its line is said. Null keeps it.",
     )
-    broll_kind: BrollKind | None = Field(
+    broll_kind: str | None = Field(
         default=None,
-        description='For a scene that shows the product: "does a job", "shows the problem" '
-        'or "showcase". Null keeps it.',
+        max_length=Scene._meta.get_field("broll_kind").max_length,
+        description="A short legacy scene label, if any. Null keeps it.",
     )
     person_shown: PersonShown | None = Field(
         default=None,
@@ -336,8 +331,7 @@ class _SceneFields(_OwnerChange):
     )
     result: str | None = Field(
         default=None,
-        description='For a "does a job" scene: the result you can see at its end; an empty '
-        "string for the other kinds. Null keeps it.",
+        description="The result visible in the scene, if any. Null keeps it.",
     )
     part: Part | None = Field(
         default=None, description="The part of the script the scene plays. Null keeps it."
@@ -467,7 +461,6 @@ class EditScene(_SceneFields):
             edited = plan_edits.edit_scene(
                 scene,
                 fields,
-                owner_asked=self.owner_asked,
                 line_change_reason=self.line_change_reason,
             )
         except plan_edits.CantEdit as cant:
@@ -575,11 +568,9 @@ class RemoveScene(_OwnerChange):
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if scene.on_screen:
-            return _run_form_edit(
-                call, scene.job, lambda: plan_edits.remove_scene(scene, through=call.read_up_to)
-            )
+            return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
         try:
-            edited = plan_edits.remove_scene(scene, owner_asked=self.owner_asked)
+            edited = plan_edits.remove_scene(scene)
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
         return _plan_edited(scene.job, edited)
@@ -598,11 +589,9 @@ class ReorderScenes(_OwnerChange):
     def run(self, call: ToolCall) -> str:
         job = _a_planned_job(call, ad=self.ad)
         if job.scenes.exclude(on_screen="").exists():
-            return _run_form_edit(
-                call, job, lambda: plan_edits.reorder(job, self.order, through=call.read_up_to)
-            )
+            return _run_form_edit(call, job, lambda: plan_edits.reorder(job, self.order))
         try:
-            edited = plan_edits.reorder(job, self.order, owner_asked=self.owner_asked)
+            edited = plan_edits.reorder(job, self.order)
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
         return _plan_edited(job, edited)
@@ -621,7 +610,6 @@ def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
         )
         + "."
     ]
-    said += edited.also
     said += edited.stale or ["Nothing made for the ad is stale."]
     if edited.to_check:
         said.append(f"Run the planning checks to review the claims in {_scenes(edited.to_check)}.")
@@ -632,18 +620,16 @@ def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
 
 
 class SetReferences(AdTool):
-    """Choose a watched video moment for any scene, talking or B-roll, or remove it with
-    no_piece. The scene agent chooses its photos: leave pictures null. Keep owner
-    exclusions in exclude for scenes that show the product. Changes make dependent work
-    stale; pass_note gives the agent the owner's checked direction and it looks at the
-    moment before filming."""
+    """Choose a scene's drawing references and watched video moment. Keep owner exclusions
+    in exclude and remove a video moment with no_piece. Changes make dependent work stale.
+    Pass an owner's checked direction to the scene agent with pass_note."""
 
     name = "set_references"
 
     scene: int = Field(description="The number of the scene.")
     pictures: list[ScenePicture] | None = Field(
         default=None,
-        description="Leave null: the scene agent chooses its photos.",
+        description="Library photos to use as drawing references. Empty clears; null keeps them.",
     )
     piece: ScenePiece | None = Field(
         default=None,
@@ -665,12 +651,7 @@ class SetReferences(AdTool):
                 f"scene {scene.number} is said to camera: its clip is sent no pictures from "
                 "the library."
             )
-        if self.pictures is not None:
-            raise Refused(
-                "the scene agent picks its photos; pass_note gives it the owner's direction. "
-                "set_references keeps owner exclusions and the scene's video moment."
-            )
-        _no_clip_being_made(scene, then="set its exclusions then")
+        _no_clip_being_made(scene, then="set its references then")
         pictures = (
             [ScenePicture.model_validate(picture) for picture in scene.scene_pictures]
             if self.pictures is None
@@ -686,7 +667,7 @@ class SetReferences(AdTool):
             else ScenePiece.model_validate(scene.piece)
         )
         exclude = list(scene.excluded) if self.exclude is None else self.exclude
-        _refuse_unknown_references(scene, [], piece, exclude)
+        _refuse_unknown_references(scene, pictures, piece, exclude)
         hard_list.refuse_part_picture_elsewhere(scene, [picture.number for picture in pictures])
         wanted = {
             "scene_pictures": [picture.model_dump(by_alias=True) for picture in pictures],
@@ -702,7 +683,6 @@ class SetReferences(AdTool):
         excluded_words = listed_numbers(sorted(set(exclude))) if exclude else "none"
         told = [
             f"Scene {scene.number}'s owner exclusions are {excluded_words}; "
-            "its scene agent chooses every other photo. "
             + (
                 f"Video moment: video {piece.video}, moment {piece.moment}."
                 if piece
@@ -717,8 +697,7 @@ class SetReferences(AdTool):
         told.append(
             "The video model receives only the scene's starting picture"
             + (" as Image 1 plus the chosen video piece." if piece else ".")
-            + " The scene agent chooses photos for drawing that picture; those photos "
-            "are not sent to the video model."
+            + " Drawing references are used for the picture."
         )
         return " ".join(told)
 
@@ -882,7 +861,9 @@ def _start_step(
 def _the_plan(job: Job) -> str:
     """The plan as the producer is told it: the scenes and why, and what shows the product
     and presents it."""
-    colour_photos = job.photos.filter(shows_product_colour=True).values_list("position", flat=True)
+    colour_photos = (
+        photos_for_ad(job).filter(shows_product_colour=True).values_list("position", flat=True)
+    )
     return "\n".join(
         [
             f"Planned {job.scenes.count()} scenes.",

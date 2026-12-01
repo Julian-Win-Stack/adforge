@@ -24,6 +24,7 @@ from gateway.fake import FakeModel, turn
 from jobs import product_videos, work
 from jobs.library import PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.models import Job, ProductVideo
+from jobs.notices import warnings_for_ad
 from jobs.work import PageRead, Picked
 
 from .conftest import (
@@ -103,7 +104,7 @@ def read(fake_model: FakeModel, say: Callable[..., None], link: str, *, times: i
 
 def warnings() -> list[str]:
     """What the job's notices said, oldest first."""
-    return [warning["text"] for warning in Job.objects.get().warnings]
+    return [warning["text"] for warning in warnings_for_ad(Job.objects.get())]
 
 
 def is_jpeg_picture(key: str) -> bool:
@@ -130,7 +131,7 @@ def test_a_picked_gallery_video_is_kept_with_its_first_frame_four_frames_and_len
     read(fake_model, say, shampoo_page_url)
 
     assert "Kept 1 product photo." in results_of("read_page")[0]
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.position, video.source_url, video.kind) == (1, src, "video")
     assert file_store.read(video.file) == tiny_mp4
     assert video.duration == pytest.approx(2.0, abs=0.1)
@@ -170,9 +171,13 @@ def test_a_second_ad_reuses_the_page_photos_videos_and_library_already_read(
     assert (first.number, second.number) == (1, 2)
     assert first.target_seconds is None and second.target_seconds == 30
     assert first.product == second.product == first.session.product
-    assert second.page_text == first.page_text != ""
-    assert list(second.photos.values_list("pk", flat=True)) == [first.photos.get().pk]
-    assert list(second.videos.values_list("pk", flat=True)) == [first.videos.get().pk]
+    assert second.product.page_text == first.product.page_text != ""
+    assert list(second.product.photos.values_list("pk", flat=True)) == [
+        first.product.photos.get().pk
+    ]
+    assert list(second.product.videos.values_list("pk", flat=True)) == [
+        first.product.videos.get().pk
+    ]
     original = library_of(first)[0]
     added = add_to_library(
         second,
@@ -223,7 +228,7 @@ def test_videos_with_no_file_to_keep_are_kept_as_links_with_a_first_frame_when_o
 
     read(fake_model, say, shampoo_page_url)
 
-    videos = list(Job.objects.get().videos.all())
+    videos = list(Job.objects.get().product.videos.all())
     assert [(video.position, video.source_url) for video in videos] == [
         (1, youtube),
         (2, f"{shop}/cdn/videos/big.mp4"),
@@ -272,12 +277,12 @@ def test_a_page_read_again_keeps_its_videos_once(
     link = httpserver.url_for("/products/detox-shampoo")
 
     read(fake_model, say, link)
-    (first,) = Job.objects.get().videos.values_list("pk", flat=True)
+    (first,) = Job.objects.get().product.videos.values_list("pk", flat=True)
     read(fake_model, say, link)
 
     assert len(results_of("read_page")) == 2
     # Only what the job doesn't have is added: the video kept the first time stays as it is.
-    (again,) = Job.objects.get().videos.all()
+    (again,) = Job.objects.get().product.videos.all()
     assert again.pk == first
     assert file_store.read(again.file) == tiny_mp4
 
@@ -298,7 +303,7 @@ def test_a_file_that_isnt_a_video_is_kept_as_a_link(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.file, video.first_frame, video.frames, video.duration) == ("", "", [], None)
     broken = f"{firecrawl.shop}/cdn/videos/broken.mp4"
     assert [text for text in warnings() if "video" in text] == [
@@ -373,7 +378,7 @@ def test_a_video_that_takes_too_long_to_fetch_is_left_out_and_the_owner_is_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (live, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({live}) couldn't be fetched whole, so it is left out of the ad: "
@@ -406,7 +411,7 @@ def test_a_pages_videos_are_fetched_at_the_same_time(
 
     read(fake_model, say, shampoo_page_url)
 
-    videos = Job.objects.get().videos.order_by("position")
+    videos = Job.objects.get().product.videos.order_by("position")
     # Fetched one after the other, neither would come and both would be kept as links.
     assert [bool(video.file) for video in videos] == [True, True]
     assert [file_store.read(video.file) for video in videos] == [tiny_mp4, tiny_mp4]
@@ -519,7 +524,7 @@ def test_an_embedded_player_is_downloaded_unless_it_is_youtube_or_wont_download(
 
     read(fake_model, say, shampoo_page_url)
 
-    one, two, three = Job.objects.get().videos.order_by("position")
+    one, two, three = Job.objects.get().product.videos.order_by("position")
     # Vimeo: a normal page video, kept with its file, length and frames, and watched.
     assert (one.kind, one.source_url, bool(one.file)) == ("iframe", vimeo, True)
     assert file_store.read(one.file) == tiny_mp4
@@ -587,7 +592,7 @@ def test_a_player_that_takes_too_long_to_download_is_kept_as_its_link_and_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (live, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({live}) couldn't be downloaded from its player, so it is kept "
@@ -616,7 +621,7 @@ def test_a_player_at_a_private_address_is_never_downloaded(
     read(fake_model, say, shampoo_page_url)
 
     assert fake.asked == []
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (inside, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({inside}) couldn't be downloaded from its player, so it is kept "
@@ -645,7 +650,7 @@ def test_a_player_too_big_to_download_is_kept_as_its_link_and_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (big, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({big}) couldn't be downloaded from its player, so it is kept "
@@ -672,7 +677,7 @@ def test_a_player_that_yt_dlp_gives_no_file_for_is_kept_as_its_link_and_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (skipped, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({skipped}) couldn't be downloaded from its player, so it is "
@@ -698,7 +703,7 @@ def test_a_downloaded_file_that_isnt_a_video_is_kept_as_its_link_and_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file, video.frames) == (broken, "", [])
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({broken}) was fetched, but it isn't a video that can be read, so "
@@ -728,7 +733,7 @@ def test_a_live_player_is_never_downloaded_and_is_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (live, "")
     assert [text for text in warnings() if "video" in text] == [
         f"Your page's video 1 ({live}) couldn't be downloaded from its player, so it is kept "
@@ -755,7 +760,7 @@ def test_an_embedded_player_with_no_link_is_kept_quietly(
     read(fake_model, say, shampoo_page_url)
 
     assert fake.asked == []
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == ("", "")
     assert [text for text in warnings() if "video" in text] == []
 
@@ -827,7 +832,7 @@ def test_a_players_file_that_isnt_an_mp4_is_kept_as_one(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert video.file.endswith(".mp4")
     assert file_store.read(video.file)[4:8] == b"ftyp"
     assert video.duration == pytest.approx(2.0, abs=0.2)
@@ -869,7 +874,7 @@ def test_a_player_whose_stream_misses_a_piece_is_kept_as_its_link_and_told(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (video.source_url, video.file) == (src, "")
     (told,) = [text for text in warnings() if "video" in text]
     assert told.startswith(
@@ -912,6 +917,6 @@ def test_a_player_whose_stream_piece_fails_once_is_downloaded_whole(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert video.duration == pytest.approx(6.0, abs=0.3)
     assert [text for text in warnings() if "video" in text] == []

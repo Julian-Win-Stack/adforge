@@ -6,7 +6,8 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
-from jobs.models import Job, ProducedItem, Scene
+from jobs import scene_pictures
+from jobs.models import Job, ProducedItem, Product, Scene
 
 from .conftest import HeldSteps, handoffs, paid_for, plan_for_scenes
 from .test_producer_broll import BROLL_PLAN, calling, check_broll_plan, checked, run  # noqa: F401
@@ -433,6 +434,29 @@ def test_incomplete_edit_chain_keeps_found_photos_and_records_a_developer_notice
     assert "only the evidence photos found in the edit chain were kept" in warning["text"]
     assert ("problem", warning["text"]) in recorded(api, session_id)
     assert warning["text"] not in [text for _, text in chat(api, session_id)]
+
+
+def test_a_cyclic_edit_chain_does_not_match_the_current_scene() -> None:
+    job = Job.objects.create(product=Product.objects.create())
+    scene = job.scenes.create(number=1)
+    original = scene.produced.create(
+        job=job, kind=ProducedItem.Kind.STARTING_PICTURE, file="original.png"
+    )
+    edited = scene.produced.create(
+        job=job,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        version=2,
+        file="edit.png",
+        sent={"edited_from": original.pk},
+    )
+    assert scene_pictures.matches(edited, scene)
+
+    original.sent = {"edited_from": edited.pk}
+    original.save(update_fields=["sent"])
+    assert not scene_pictures.matches(edited, scene)
+
+    original.delete()
+    assert not scene_pictures.matches(edited, scene)
 
 
 def test_sixteen_picks_are_refused_before_any_picture_is_paid_for(

@@ -65,7 +65,7 @@ def test_a_back_view_the_agent_never_picked_reaches_the_image_model_and_the_chec
     _start_scene_two(fake_model, say)
     run(fake_model, steps)
 
-    back_file = job.library.get(number=back).file
+    back_file = job.product.library.get(number=back).file
     [draw] = handoffs("draw_scene_picture")
     assert back_file in draw["pictures"]
     assert (
@@ -103,7 +103,7 @@ def test_a_view_in_another_colour_goes_as_shape_only_and_the_pick_gets_the_page_
     run(fake_model, steps)
 
     [draw] = handoffs("draw_scene_picture")
-    assert job.library.get(number=back).file in draw["pictures"]
+    assert job.product.library.get(number=back).file in draw["pictures"]
     assert (
         "(side: back). Take only its shape, parts and sides from it, never its colour. "
         f"{shape_only}" in draw["prompt"]
@@ -112,7 +112,7 @@ def test_a_view_in_another_colour_goes_as_shape_only_and_the_pick_gets_the_page_
     [check] = _checks()
     pick, *rest = check.handoff["photos"]
     assert f"Extra view, page photo {back}: {BACK_WORDS[:-1]} (side: back). {shape_only}" in rest
-    first = job.library.get(number=1)
+    first = job.product.library.get(number=1)
     assert pick == (
         f"Image 1: Copy the shape and glaze. (The page photo shows: {first.label.rstrip('.')}, "
         f"side: {first.side}.)"
@@ -140,7 +140,7 @@ def test_an_edit_and_the_end_picture_each_get_the_views_once(
     job = Job.objects.get()
     colour = cut_and_send.planned_colour(job.scenes.get(number=2))
     back = page_photo(job, label("side", "back", colour, BACK_WORDS))
-    back_file = job.library.get(number=back).file
+    back_file = job.product.library.get(number=back).file
     view_line = f"Extra view, page photo {back}: {BACK_WORDS[:-1]} (side: back)."
     fake_model.respond(
         "scene_agent",
@@ -177,7 +177,7 @@ def test_a_view_the_owner_excludes_never_goes_again_even_through_an_edit(
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
-    back_file = job.library.get(number=back).file
+    back_file = job.product.library.get(number=back).file
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
@@ -227,7 +227,7 @@ def test_a_view_that_changes_on_the_page_never_makes_the_picture_out_of_date(
     assert picture.sent is not None
     assert back in [p.get("library_number") for p in picture.sent["photos"]]
     # The page's back photo is taken again: the view no longer matches the picture's copy.
-    job.photos.filter(position=job.library.get(number=back).source["photo"]).update(
+    job.product.photos.filter(position=job.product.library.get(number=back).source["photo"]).update(
         file="jobs/retaken-back.png"
     )
 
@@ -273,7 +273,7 @@ def test_views_past_the_image_models_room_are_left_out_with_a_notice(
     # 14 picks and the room leave room for one view of the three (photo 2, back, side).
     [draw] = handoffs("draw_scene_picture")
     assert len(draw["pictures"]) == 16
-    assert draw["pictures"][-2] == job.library.get(number=back).file
+    assert draw["pictures"][-2] == job.product.library.get(number=back).file
     left_out = [text for _, text in recorded(api, session_id) if "left out" in text]
     assert left_out == [
         f"Scene 2's starting picture: the page's views 2, {side} were left out, as the image "
@@ -292,7 +292,7 @@ def test_a_view_whose_file_is_gone_is_left_out_with_a_notice(
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
-    job.library.filter(number=back).update(file="jobs/never-saved.png")
+    job.product.library.filter(number=back).update(file="jobs/never-saved.png")
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
@@ -335,7 +335,7 @@ def test_a_view_with_no_side_and_a_pick_gone_from_the_library_are_told_in_notice
         f"Extra view, page photo {sideless}: The mug, its side unclear (side: not given)."
         in check.handoff["photos"]
     )
-    job.library.filter(number=grip).delete()
+    job.product.library.filter(number=grip).delete()
 
     fake_model.respond(
         "scene_agent",

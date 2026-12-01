@@ -1,7 +1,7 @@
 """Check whether the Producer's plan can be made and report all problems together."""
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,7 +66,6 @@ def check_plan(
     owner_option: object = None,
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
-    exact_owner_lines: Collection[str] = (),
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
     by_number = {item.number: item for item in library}
@@ -129,7 +128,6 @@ def check_plan(
             by_number,
             option,
             ad_colour,
-            owner_exact=scene.line in exact_owner_lines,
         )
         if isinstance(path, str):
             scene_problems.append(path)
@@ -177,8 +175,6 @@ def _scene_problems(
     library: Mapping[int, LibraryEntry],
     option: str,
     ad_colour: str,
-    *,
-    owner_exact: bool,
 ) -> list[str]:
     problems: list[str] = []
     if scene.seconds is None:
@@ -210,7 +206,7 @@ def _scene_problems(
                 problems.extend(_photo_problems(scene.start_photo, library, option))
         return problems
     if scene.sound != "music" and scene.line:
-        if problem := speech_problem(scene.line, scene.seconds, owner_exact=owner_exact):
+        if problem := speech_problem(scene.line, scene.seconds):
             problems.append(problem)
     if scene.starts_from == "real_photo" and scene.start_photo is None:
         problems.append("Give the library number of the shop photo this shot starts from.")
@@ -229,9 +225,9 @@ def _scene_problems(
     return problems
 
 
-def speech_problem(line: str, seconds: float | None, *, owner_exact: bool) -> str:
+def speech_problem(line: str, seconds: float | None) -> str:
     """Check a spoken line against the model's clip limit and the scene's planned length."""
-    return h3_line_problem(len(line.split()), owner_exact=owner_exact, cut_seconds=seconds)
+    return h3_line_problem(len(line.split()), cut_seconds=seconds)
 
 
 def _photo_problems(

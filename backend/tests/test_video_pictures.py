@@ -84,7 +84,7 @@ def test_two_kept_moments_become_two_product_photos_after_the_page_photos(
     gallery_video: ProductVideo, fake_model: FakeModel
 ) -> None:
     job = gallery_video.product.jobs.get()
-    (page_photo,) = job.photos.all()
+    (page_photo,) = job.product.photos.all()
     # The second picture shows a face: it is noted by a call of its own, as a page photo
     # the picker never saw is.
     fake_model.respond("note_face", {"has_face": False}, {"has_face": True})
@@ -96,7 +96,7 @@ def test_two_kept_moments_become_two_product_photos_after_the_page_photos(
         frames((0.4, OPENED), (1.0, frame_picture(3)), (1.6, IN_USE)),
     )
 
-    photos = list(job.photos.all())
+    photos = list(job.product.photos.all())
     assert photos[0] == page_photo
     assert saved == photos[1:]
     assert [
@@ -117,7 +117,7 @@ def test_a_kept_moment_that_copies_a_page_photo_or_has_no_picked_frame_is_not_ke
     gallery_video: ProductVideo, fake_model: FakeModel
 ) -> None:
     job = gallery_video.product.jobs.get()
-    (page_photo,) = job.photos.all()
+    (page_photo,) = job.product.photos.all()
     fake_model.respond("note_face", {"has_face": False})
 
     saved = save_video_pictures(
@@ -136,7 +136,7 @@ def test_a_kept_moment_that_copies_a_page_photo_or_has_no_picked_frame_is_not_ke
     )
 
     assert [(photo.position, photo.at_second) for photo in saved] == [(2, 0.8)]
-    assert job.photos.count() == 2
+    assert job.product.photos.count() == 2
 
 
 def test_a_video_picture_is_never_a_reference_photo(
@@ -176,11 +176,11 @@ def test_a_page_read_again_keeps_its_video_and_its_video_pictures(
 
     # A read only adds what the job doesn't have: the video and its pictures stay, numbers
     # and all.
-    (again,) = job.videos.all()
+    (again,) = job.product.videos.all()
     assert again.pk == gallery_video.pk
-    assert [(photo.pk, photo.position) for photo in job.photos.exclude(from_video=None)] == [
-        (picture.pk, picture.position) for picture in pictures
-    ]
+    assert [
+        (photo.pk, photo.position) for photo in job.product.photos.exclude(from_video=None)
+    ] == [(picture.pk, picture.position) for picture in pictures]
 
 
 def test_videos_kept_again_keep_their_video_pictures(
@@ -192,8 +192,8 @@ def test_videos_kept_again_keep_their_video_pictures(
         job, gallery_video, [kept(0.4, "The bottle opened.")], frames((0.4, OPENED))
     )
 
-    save_videos(job, [], page_url=job.product_url)
+    save_videos(job, [], page_url=job.product.product_url)
 
-    assert job.videos.get() == gallery_video
-    assert job.photos.exclude(from_video=None).count() == 1
-    assert job.photos.count() == 2
+    assert job.product.videos.get() == gallery_video
+    assert job.product.photos.exclude(from_video=None).count() == 1
+    assert job.product.photos.count() == 2

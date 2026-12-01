@@ -81,9 +81,9 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
         MISSING_SHOP_LOGO[1],
     ]
     job = Job.objects.get(session_id=session_id)
-    assert (job.product_url, job.target_seconds) == (product_page_url, 15)
-    assert "Stoneware Mug" in job.page_text
-    assert job.photos.count() == 2
+    assert (job.product.product_url, job.target_seconds) == (product_page_url, 15)
+    assert "Stoneware Mug" in job.product.page_text
+    assert job.product.photos.count() == 2
     # The checkpoint: who called which tool, with what, what it produced, and what it cost.
     checkpoint = ToolCall.objects.get()
     assert checkpoint.agent == "producer"
@@ -186,7 +186,7 @@ def test_a_photo_in_a_format_models_cant_read_but_pillow_can_is_kept_as_a_png(
     say(f"Make an ad for {page_url}")
 
     assert "Kept 2 product photos." in given_to_the_producer(2)[-1]["result"]
-    kept = Job.objects.get().photos.get(source_url=avif_url)
+    kept = Job.objects.get().product.photos.get(source_url=avif_url)
     assert kept.file.endswith(".png")
     content = file_store.read(kept.file)
     with PIL.Image.open(io.BytesIO(content)) as image:
@@ -522,7 +522,7 @@ def test_the_users_photos_are_added_to_the_job_after_the_pages(
     say("Use my photo too", ("mine.png", own))
 
     job = Job.objects.get()
-    photos = list(job.photos.all())
+    photos = list(job.product.photos.all())
     assert [(photo.position, photo.source_url) for photo in photos] == [
         (1, product_page_url.replace("/products/mug", "/cdn/mug-front.png")),
         (2, product_page_url.replace("/products/mug", "/cdn/mug-side.png")),

@@ -22,6 +22,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
 from jobs.models import Job, Product, ProductPhoto
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     MUG_FRONT,
@@ -46,7 +47,7 @@ NO_FACE = {"has_face": False}
 
 def faces() -> list[bool]:
     """Each of the job's photos' Face note, in order."""
-    return list(Job.objects.get().photos.values_list("has_face", flat=True))
+    return list(Job.objects.get().product.photos.values_list("has_face", flat=True))
 
 
 # --- The picker's photos ------------------------------------------------------------------
@@ -111,7 +112,7 @@ def test_when_picking_fails_each_declared_photo_gets_its_own_face_note(
 
     assert faces() == [True, False]
     # Each call was shown its own photo, as kept, and named it by its link on the page.
-    photos = list(Job.objects.get().photos.all())
+    photos = list(Job.objects.get().product.photos.all())
     calls = list(ModelCall.objects.filter(purpose="note_face").order_by("created_at"))
     assert [call.handoff["photo"] for call in calls] == [photo.source_url for photo in photos]
     assert [[image["key"] for image in call.images] for call in calls] == [
@@ -199,7 +200,7 @@ def test_a_failed_face_note_is_the_safe_side_and_doesnt_stop_the_job(
         "what the ad needs."
     ]
     assert [level for level, text in recorded(api, session_id) if text == said[0]] == ["problem"]
-    assert said[0] in [warning["text"] for warning in Job.objects.get().warnings]
+    assert said[0] in [warning["text"] for warning in warnings_for_ad(Job.objects.get())]
     # The server log says why.
     why = "has_face" if isinstance(fails, dict) else str(fails)
     assert any(why in record.message for record in caplog.records if record.levelname == "WARNING")
@@ -258,7 +259,7 @@ def test_a_page_read_again_after_a_restart_pays_for_no_face_note_twice(
     restart_dead_producers()
 
     # The photos are kept again under new keys, and their notes are the ones paid for.
-    photos = Job.objects.get().photos.all()
+    photos = Job.objects.get().product.photos.all()
     assert [(file_store.read(photo.file), photo.has_face) for photo in photos] == [
         (MUG_FRONT, True),
         (MUG_SIDE, False),

@@ -27,6 +27,7 @@ from gateway.fake import DEFAULT_WHY, FakeModel, Outcome, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, Product
+from jobs.notices import warnings_for_ad
 from jobs.page import DECLARED_DATA_HEADING
 from jobs.page_text import MAX_REVIEW_CHARS, MAX_REVIEWS, PRICES_HEADING
 from jobs.work import NO_FIRECRAWL, keep_photo
@@ -301,24 +302,26 @@ def test_the_page_text_and_the_html_exactly_as_served_are_kept(
     say(f"Make an ad for {product_page_url}")
 
     job = Job.objects.get()
-    assert "Stoneware Mug" in job.page_text_full
-    assert "$24.00" in job.page_text_full
-    assert "Hand-thrown, holds 350 ml, dishwasher safe." in job.page_text_full
-    assert "tracking code" not in job.page_text_full
+    assert "Stoneware Mug" in job.product.page_text_full
+    assert "$24.00" in job.product.page_text_full
+    assert "Hand-thrown, holds 350 ml, dishwasher safe." in job.product.page_text_full
+    assert "tracking code" not in job.product.page_text_full
     # Stock is only in the page's structured data, never in the words a visitor sees.
-    assert "InStock" in job.page_text_full
+    assert "InStock" in job.product.page_text_full
     check = ModelCall.objects.get(purpose="check_page")
-    assert check.handoff["page_text"] == job.page_text_full
+    assert check.handoff["page_text"] == job.product.page_text_full
     # The copy model copied every line here; "$24.00" is too short to be a sentence. With no
     # record of the product the price is the one the page declares, under the prices heading:
     # the declared data keeps its stock, not its price.
-    assert job.page_text.startswith("Stoneware Mug\nHand-thrown, holds 350 ml, dishwasher safe.")
-    words, _, declared = job.page_text.partition(DECLARED_DATA_HEADING)
+    assert job.product.page_text.startswith(
+        "Stoneware Mug\nHand-thrown, holds 350 ml, dishwasher safe."
+    )
+    words, _, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
     assert words.endswith(f"{PRICES_HEADING}24.00 USD")
     assert "24.00" not in declared and "priceCurrency" not in declared
-    assert '"availability": "https://schema.org/InStock"' in job.page_text
+    assert '"availability": "https://schema.org/InStock"' in job.product.page_text
     served = PRODUCT_PAGE.format(side=httpserver.url_for("/cdn/mug-side.png")).encode()
-    assert file_store.read(job.page_html_key) == served
+    assert file_store.read(job.product.page_html_key) == served
 
 
 def test_a_long_page_still_hands_the_models_its_product_data(
@@ -343,7 +346,7 @@ def test_a_long_page_still_hands_the_models_its_product_data(
 
     say(f"Make an ad for {link}")
 
-    assert len(Job.objects.get().page_text_full) > 200_000
+    assert len(Job.objects.get().product.page_text_full) > 200_000
     sent = ModelCall.objects.get(purpose="check_page").handoff["page_text"]
     assert len(sent) <= 200_000
     assert sent.startswith("Stoneware Mug | Kiln & Co\nStoneware Mug\n$24.00")
@@ -757,7 +760,9 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     job = Job.objects.get()
     # Gallery first, each at its biggest size, the copy kept once, and not the conditioner.
     shop = firecrawl.shop
-    assert [(photo.source_url, file_store.read(photo.file)) for photo in job.photos.all()] == [
+    assert [
+        (photo.source_url, file_store.read(photo.file)) for photo in job.product.photos.all()
+    ] == [
         (f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478", SHAMPOO_PHOTO),
         (f"{shop}{SPLASH_PATH}?v=1782764654", SPLASH),
         (f"{shop}{LATHER_PATH}?v=1782764664", LATHER),
@@ -782,7 +787,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     # The sentence on the page is kept, the reworded one is kept as the page wrote it, and
     # the made-up one is dropped. The prices follow, each option's from the shop's record,
     # then the declared data.
-    words, heading, declared = job.page_text.partition(DECLARED_DATA_HEADING)
+    words, heading, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
     assert words == (
         f"{ON_THE_PAGE}\n{PAGE_WROTE}{PRICES_HEADING}"
         "34.00 USD: Full Size (10 fl oz)\n16.00 USD: Travel Size (3 fl oz)"
@@ -790,17 +795,20 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     # The declared data keeps all but its price: only the record's prices count.
     assert heading and '"brand"' in declared and "price" not in declared.casefold()
     # The product the page says pairs well with this one is on the page, and not in its text.
-    assert "Fine Hair Conditioner" in job.page_text_full
-    assert "Fine Hair Conditioner" not in job.page_text
+    assert "Fine Hair Conditioner" in job.product.page_text_full
+    assert "Fine Hair Conditioner" not in job.product.page_text
     # The full page text, kept for debugging, keeps the declared price.
-    assert '"price": 34.0' in job.page_text_full.partition(DECLARED_DATA_HEADING)[2]
+    assert '"price": 34.0' in job.product.page_text_full.partition(DECLARED_DATA_HEADING)[2]
     # Firecrawl read the page, so the shop itself was only asked for the photos.
     assert firecrawl.asked("page") == [
         {"url": shampoo_page_url, "formats": ["markdown", "rawHtml"], "timeout": 300_000}
     ]
     assert "/products/detox-shampoo" not in [request.path for request, _ in httpserver.log]
     assert len(firecrawl.asked("marked")) == len(firecrawl.asked("product")) == 1
-    assert file_store.read(job.page_html_key) == firecrawl.page_read["data"]["rawHtml"].encode()
+    assert (
+        file_store.read(job.product.page_html_key)
+        == firecrawl.page_read["data"]["rawHtml"].encode()
+    )
     # The copy model is given the page with no image links, and each link cut to its path.
     (given,) = handoffs("copy_page_text")
     assert given["product"] == "Detox Clarifying Hair Shampoo"
@@ -810,7 +818,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in given["page_text"]
     assert sorted(paid_for(including_card=False)) == ["check_page", "copy_page_text", "pick_photos"]
     assert notices(api, session_id) == []
-    assert [warning["kind"] for warning in job.warnings] == ["shop_logo_missing"]
+    assert [warning["kind"] for warning in warnings_for_ad(job)] == ["shop_logo_missing"]
 
 
 def _firecrawl_is_down(firecrawl: FakeFirecrawl, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -864,8 +872,8 @@ def test_firecrawl_being_down_reads_the_page_plainly_and_says_so(
     job = Job.objects.get()
     # The words a visitor sees, from the plain download, the record's prices, and the
     # declared data without its price.
-    assert f"{ON_THE_PAGE}\n" in job.page_text
-    words, heading, declared = job.page_text.partition(DECLARED_DATA_HEADING)
+    assert f"{ON_THE_PAGE}\n" in job.product.page_text
+    words, heading, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
     assert f"{PRICES_HEADING}34.00 USD: Full Size (10 fl oz)" in words
     assert heading and "price" not in declared.casefold()
     # Only recorded for the developer: the shop owner's chat doesn't show it.
@@ -910,7 +918,7 @@ def test_a_record_with_no_price_takes_the_one_price_the_page_declares(
     given = ToolCall.objects.get(tool="read_page").result
     assert "Stock:\nFull Size (10 fl oz): out of stock\nTravel Size (3 fl oz): in stock" in given
     assert "Gift pack: out of stock" in given
-    words, heading, declared = Job.objects.get().page_text.partition(DECLARED_DATA_HEADING)
+    words, heading, declared = Job.objects.get().product.page_text.partition(DECLARED_DATA_HEADING)
     # Under the record's prices heading, where the planner reads a price from, once.
     assert words.endswith(f"{PRICES_HEADING}24.99 USD")
     assert heading and "24.99" not in declared
@@ -933,7 +941,7 @@ def test_without_a_firecrawl_key_the_page_is_read_plainly_and_says_so(
 
     assert firecrawl.requests == []
     assert read_page_result().endswith("Kept 2 product photos.")
-    assert f"{ON_THE_PAGE}\n" in Job.objects.get().page_text
+    assert f"{ON_THE_PAGE}\n" in Job.objects.get().product.page_text
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [
@@ -992,8 +1000,12 @@ def test_a_failed_copy_call_leaves_the_page_unread_and_says_so(
     assert copy_failed["tool"] == "read_page"
     assert copy_failed["result"] == read_page_result()
     job = Job.objects.get()
-    assert (job.page_text, job.page_text_full, job.page_html_key) == ("", "", "")
-    assert not job.photos.exists()
+    assert (job.product.page_text, job.product.page_text_full, job.product.page_html_key) == (
+        "",
+        "",
+        "",
+    )
+    assert not job.product.photos.exists()
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [
@@ -1010,7 +1022,7 @@ def test_a_failed_copy_call_leaves_the_page_unread_and_says_so(
     say("Try again")
 
     assert "Kept 1 product photo." in results_of("read_page")[1]
-    assert Job.objects.get().page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
+    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
     # Each of Firecrawl's three calls was made once.
     assert len(firecrawl.requests) == 3
     assert paid_for().count("check_page") == paid_for().count("pick_photos") == 1
@@ -1103,7 +1115,7 @@ def test_a_failed_screenshot_falls_back_to_the_declared_photos(
 
     # The page declares the shampoo's photo twice: at full size, and 1,920 px wide.
     assert "Kept 2 product photos." in read_page_result()
-    assert Job.objects.get().page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
+    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
     assert "pick_photos" not in paid_for()
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
@@ -1183,7 +1195,9 @@ def test_a_page_with_no_product_record_is_picked_without_one(
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [notice, MISSING_SHOP_LOGO]
     # With no record the price is the one the page declares.
-    assert f"{PRICES_HEADING}34.00 USD{DECLARED_DATA_HEADING}" in Job.objects.get().page_text
+    assert (
+        f"{PRICES_HEADING}34.00 USD{DECLARED_DATA_HEADING}" in Job.objects.get().product.page_text
+    )
 
 
 @pytest.mark.parametrize(
@@ -1232,7 +1246,7 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
 
     assert "Kept 2 product photos." in read_page_result()
     shop = firecrawl.shop
-    assert [photo.source_url for photo in Job.objects.get().photos.all()] == [
+    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920",
         f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
     ]
@@ -1291,7 +1305,7 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
 
     assert kept in read_page_result()
     shop = firecrawl.shop
-    assert [photo.source_url for photo in Job.objects.get().photos.all()] == [
+    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{path}" for path in kept_paths
     ]
     splash, lather = f"{shop}{SPLASH_PATH}?v=1782764654", f"{shop}{LATHER_PATH}?v=1782764664"
@@ -1365,7 +1379,7 @@ def test_more_than_50_picked_photos_keeps_the_first_50(
     say(f"Make an ad for {shampoo_page_url}")
 
     assert read_page_result().endswith("Kept 50 product photos.")
-    kept = [photo.source_url for photo in Job.objects.get().photos.all()]
+    kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
     assert kept == [f"{firecrawl.shop}/cdn/many/{n}.png" for n in [*gallery, *more][:50]]
 
 
@@ -1409,7 +1423,7 @@ def test_a_picture_under_100_px_on_a_side_is_never_offered_to_the_picker(
     (picker,) = ModelCall.objects.filter(purpose="pick_photos")
     assert "I200:" not in picker.handoff["numbered_pictures"]
     assert "I201:" in picker.handoff["numbered_pictures"]
-    kept = [photo.source_url for photo in Job.objects.get().photos.all()]
+    kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
     assert kept == [f"{firecrawl.shop}/cdn/sized/201.png"]
 
 
@@ -1461,11 +1475,11 @@ def test_a_picture_of_unknown_size_is_measured_and_never_offered_to_the_picker_i
     assert "I301:" in picker.handoff["numbered_pictures"]
     # I302 can't be fetched at either link: of unknown size still, it is listed, as before.
     assert "I302:" in picker.handoff["numbered_pictures"]
-    kept = [photo.source_url for photo in Job.objects.get().photos.all()]
+    kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
     assert kept == [f"{firecrawl.shop}/cdn/shop/files/unsized-301.png"]
     # Nothing is said too small after the download.
     job = Job.objects.get()
-    assert not [w for w in job.warnings if "too small" in w["text"]]
+    assert not [w for w in warnings_for_ad(job) if "too small" in w["text"]]
 
 
 # Firecrawl's answer when more than a minute's worth of requests were asked for.
@@ -1528,7 +1542,7 @@ def test_firecrawl_saying_too_many_requests_is_tried_again_after_the_wait_it_say
     assert "Kept 1 product photo." in read_page_result()
     assert len(firecrawl.asked("page")) == times + 1
     assert waits == waited
-    assert Job.objects.get().page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
+    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
     assert notices(api, session_id) == []
 
 
@@ -1678,7 +1692,7 @@ def test_a_photo_that_cant_be_used_is_skipped_with_its_reason_and_the_rest_are_k
         f"Kept 1 product photo.\nSkipped 1 photo:\n- {bad_url}: {why_skipped.format(url=bad_url)}"
         in read_page_result()
     )
-    photos = Job.objects.get().photos.all()
+    photos = Job.objects.get().product.photos.all()
     assert [(photo.source_url, file_store.read(photo.file)) for photo in photos] == [
         (good_url, good_photo)
     ]
@@ -1739,7 +1753,7 @@ def test_a_photo_link_to_a_private_network_address_is_never_fetched(
         f"- {photo_url}: {photo_url} leads to a private network address, which is never fetched."
     ) in read_page_result()
     assert [request.path for request, _ in httpserver.log] == ["/products/mug"]
-    assert not Job.objects.get().photos.exists()
+    assert not Job.objects.get().product.photos.exists()
 
 
 def _a_page_and_a_message(
@@ -1763,12 +1777,9 @@ def _a_page_and_a_message(
     )
 
 
-def test_a_photo_of_something_else_than_the_product_isnt_added_before_the_plan(
+def test_a_kitchen_reference_is_not_added_as_product_evidence(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
-    # Before the plan every photo is a product photo, so their own kitchen would be planned
-    # as the product: it is sent with a note once the first version is made (Julian 17:55;
-    # the owner photos test, C9).
     _a_page_and_a_message(
         fake_model,
         httpserver,
@@ -1788,17 +1799,12 @@ def test_a_photo_of_something_else_than_the_product_isnt_added_before_the_plan(
         ),
     )
 
-    assert results_of("use_photos") == [
-        "Added 1 of the shop owner's photos. The job now has 1 product photo. Owner photo 2 "
-        "shows something else than the product, so it wasn't added: tell the shop owner it "
-        "can't be used yet, and to send it with a note on a scene once the first version is "
-        "made."
-    ]
-    (kept,) = Job.objects.get().photos.all()
+    assert "Added 1" in results_of("use_photos")[-1]
+    (kept,) = Job.objects.get().product.photos.all()
     assert kept.file == Attachment.objects.order_by("position").first().file  # type: ignore[union-attr]
 
 
-def test_a_photo_already_added_as_a_product_photo_says_it_cant_be_taken_out(
+def test_classifying_an_attachment_keeps_existing_product_photo_records(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
     both = [{"photo": 1, "shows": "the product"}, {"photo": 2, "shows": "the product"}]
@@ -1827,8 +1833,7 @@ def test_a_photo_already_added_as_a_product_photo_says_it_cant_be_taken_out(
 
     assert results_of("use_photos")[-1] == (
         "Added 0 of the shop owner's photos. The job now has 2 product photos. Owner photo 2 "
-        "was already added as a product photo before, and can't be taken out now: tell the "
-        "shop owner so."
+        "was already saved in the Product photos."
     )
 
 
@@ -1861,7 +1866,7 @@ def test_an_early_presenter_photo_needs_no_resend_and_stays_out_of_the_product_l
         ("presenter.png", MUG_SIDE),
     )
     job = Job.objects.get()
-    [product] = job.photos.all()
+    [product] = job.product.photos.all()
     portrait = job.produced.get(kind="portrait")
     assert file_store.read(product.file) == MUG_FRONT
     assert file_store.read(portrait.file) == MUG_SIDE
@@ -1873,16 +1878,12 @@ def test_an_early_presenter_photo_needs_no_resend_and_stays_out_of_the_product_l
     ("photos", "refused"),
     [
         (
-            [{"photo": 1, "shows": "the product"}],
-            "say what each of the shop owner's photos shows: you left out owner photo 2.",
-        ),
-        (
             [
                 {"photo": 1, "shows": "the product"},
                 {"photo": 2, "shows": "the product"},
                 {"photo": 3, "shows": "the product"},
             ],
-            "the chat has owner photos 1 to 2: say what each shows, once, by its number.",
+            "the chat has owner photos 1 to 2: name the selected photos once, by number.",
         ),
         (
             [
@@ -1890,12 +1891,12 @@ def test_an_early_presenter_photo_needs_no_resend_and_stays_out_of_the_product_l
                 {"photo": 1, "shows": "something else"},
                 {"photo": 2, "shows": "the product"},
             ],
-            "the chat has owner photos 1 to 2: say what each shows, once, by its number.",
+            "the chat has owner photos 1 to 2: name the selected photos once, by number.",
         ),
     ],
-    ids=["one left out", "no such photo", "one said twice"],
+    ids=["no such photo", "one said twice"],
 )
-def test_every_photo_must_be_said_once_before_any_is_added(
+def test_product_photos_must_be_named_once_from_the_owner_attachments(
     fake_model: FakeModel,
     httpserver: HTTPServer,
     say: Callable[..., None],
@@ -1907,7 +1908,7 @@ def test_every_photo_must_be_said_once_before_any_is_added(
     )
 
     assert results_of("use_photos") == [f"Refused: {refused} Nothing was done."]
-    assert not Job.objects.get().photos.exists()
+    assert not Job.objects.get().product.photos.exists()
 
 
 def test_photos_the_user_attaches_are_kept_from_position_1_with_no_source_link(
@@ -1944,7 +1945,7 @@ def test_photos_the_user_attaches_are_kept_from_position_1_with_no_source_link(
     assert results_of("use_photos") == [
         "Added 2 of the shop owner's photos. The job now has 2 product photos."
     ]
-    photos = list(Job.objects.get().photos.all())
+    photos = list(Job.objects.get().product.photos.all())
     assert [(photo.position, photo.source_url) for photo in photos] == [(1, ""), (2, "")]
     # The photos are the ones the user attached, kept where the chat stored them.
     attached = Attachment.objects.order_by("position").values_list("file", flat=True)
@@ -2048,7 +2049,7 @@ def test_an_openai_reply_that_cant_be_used_is_handed_back_and_keeps_no_photo(
         "Failed: a model's answer couldn't be used (gpt-5-mini gave no usable answer for "
         "check_page)."
     )
-    assert not Job.objects.get().photos.exists()
+    assert not Job.objects.get().product.photos.exists()
 
 
 # --- When the tool itself fails -----------------------------------------------------------

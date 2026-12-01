@@ -237,7 +237,7 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
     music_scene = job.scenes.get(number=2)
     music_clip = music_scene.produced.get(kind=ProducedItem.Kind.CLIP)
     assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
-    extra = job.library.get(number=2).file
+    extra = job.product.library.get(number=2).file
     (drawing,) = handoffs("draw_scene_picture")
     assert extra in drawing["pictures"]
     assert "swap_face" not in paid_for()

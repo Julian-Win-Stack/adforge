@@ -28,6 +28,7 @@ from jobs import cut_out
 from jobs.library import Made, OwnerPart, PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.library_items import library_text
 from jobs.models import Job, LibraryItem, Scene
+from jobs.notices import warnings_for_ad
 
 from .conftest import LABELLED, HeldSteps, handoffs, photo
 from .test_picker_labels import LABELS, labelled_page  # noqa: F401 (a fixture)
@@ -451,7 +452,7 @@ def test_a_made_side_is_sent_only_when_the_scene_agent_picks_it(
 def holding_the_part(job: Job, number: int, part: int) -> Scene:
     """Scene `number`, holding the owner part pictured in library item `part`."""
     scene = a_scene(job, number)
-    item = job.library.get(number=part)
+    item = job.product.library.get(number=part)
     scene.owner_part = {"what": "the pump's spare nozzle", "source": "invented", "looks": "Flat."}
     scene.owner_part_picture = item
     from django.utils import timezone
@@ -573,7 +574,7 @@ def test_a_made_picture_that_fails_its_check_is_a_cant_with_the_reason_and_never
     assert Message.objects.filter(session__jobs=library).count() == messages_before + 2
     # The developer is told, in the warnings report.
     library.refresh_from_db()
-    [made] = [each for each in library.warnings if each["kind"] == "made_picture_failed"]
+    [made] = [each for each in warnings_for_ad(library) if each["kind"] == "made_picture_failed"]
     assert made["level"] == "problem"
     assert "The back's label is printed backwards." in made["text"]
 
@@ -681,7 +682,7 @@ def test_a_made_picture_whose_check_gives_no_answer_is_a_cant_and_never_stored(
     assert "check couldn't be made" in call.result
     assert [item.number for item in library_of(library)] == [1, 2]
     library.refresh_from_db()
-    assert [each["kind"] for each in library.warnings].count("made_picture_failed") == 1
+    assert [each["kind"] for each in warnings_for_ad(library)].count("made_picture_failed") == 1
 
 
 def test_a_picture_with_no_references_is_drawn_from_the_prompt_alone(

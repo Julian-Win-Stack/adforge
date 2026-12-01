@@ -10,6 +10,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.notices import warnings_for_ad
 from jobs.work import music_prompt
 
 from .conftest import ScriptedProducer, handoffs, loudness, recorded, video
@@ -197,5 +198,5 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     rendered = file_store.read(ad.file)
     assert loudness(rendered, "music", between=(11.08, 11.18)) > -30
     job.refresh_from_db()
-    assert any(warning["kind"] == "music_repeated_for_ad" for warning in job.warnings)
+    assert any(warning["kind"] == "music_repeated_for_ad" for warning in warnings_for_ad(job))
     assert not handoffs("make_music")

@@ -17,6 +17,7 @@ from evals.regression.scenarios import Scenario
 from evals.regression.store import Store, read_json, write_json
 from gateway.fake import FakeModel, turn
 from gateway.types import RefusedForMoney
+from jobs.notices import warnings_for_ad
 
 from .test_regression_full_runner import script_render
 from .test_regression_runner import saved_scenario  # noqa: F401
@@ -244,7 +245,7 @@ def test_a_source_with_no_finished_ad_or_a_busy_chat_stops_before_copying(
     ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD).delete()
     assert attempt("no-ad") == f"source {SOURCE} has no finished ad"
     job = original.jobs.get()
-    assert [w["kind"] for w in job.warnings][-2:] == ["regression_scenario_failed"] * 2
+    assert [w["kind"] for w in warnings_for_ad(job)][-2:] == ["regression_scenario_failed"] * 2
 
 
 @pytest.mark.django_db(transaction=True)

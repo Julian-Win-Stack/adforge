@@ -58,19 +58,18 @@ from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
 from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
-from jobs.plan_rules import ProductState as ProductState
-from jobs.plan_rules import TalkingStyle as TalkingStyle
 from jobs.product_videos import save_videos as save_videos
 from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusable
 from jobs.scene_details import BrollKind as BrollKind
 from jobs.scene_details import Part as Part
 from jobs.scene_details import PersonGender as PersonGender
 from jobs.scene_details import PersonShown as PersonShown
+from jobs.scene_details import ProductState as ProductState
 from jobs.scene_details import ScenePiece as ScenePiece
+from jobs.scene_details import TalkingStyle as TalkingStyle
 from jobs.scene_details import packaging_photo_number as packaging_photo_number
 from jobs.scene_details import pictures_missing as pictures_missing
 from jobs.scene_details import piece_missing as piece_missing
-from jobs.scene_rules import NO_FACE_RULE as NO_FACE_RULE
 from jobs.watcher import watch_videos as watch_videos
 from jobs.work import DECLARED_INSTEAD as DECLARED_INSTEAD
 from jobs.work import NoPlaceYet as NoPlaceYet
@@ -389,9 +388,10 @@ call correct_product_card for that line before starting work that uses the corre
 DRAWN_PART_RULES = """\
 A scene may show a part of the product that no photo shows, drawn from the owner's words
 or an ordinary description. Its own checked picture shows that
-part and is shown in the chat as information. Film it without waiting for approval.
+part and is shown in the chat. Use it in already approved shots. Ask when a question about
+the part must be settled before a shot can proceed.
 When the owner corrects its looks with words or a photo, call correct_owner_part to redraw
-and carry on filming with the correction.
+it. Use the corrected picture in every shot that shows the part.
 """
 
 SEE_RULES = """\

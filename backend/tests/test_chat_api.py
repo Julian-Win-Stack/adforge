@@ -27,6 +27,7 @@ from jobs import library
 from jobs.cards import CARD_PICTURE_SIDE, card_key
 from jobs.library import SentList
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     MUG_FRONT,
@@ -678,7 +679,8 @@ def test_a_picture_that_cant_be_made_card_size_is_shown_whole_and_said_in_red(
     (shown_clip,) = polled
     assert shown_clip["role"] == "agent"
     assert [
-        (warning["level"], warning["text"]) for warning in Job.objects.get(pk=clip.job_id).warnings
+        (warning["level"], warning["text"])
+        for warning in warnings_for_ad(Job.objects.get(pk=clip.job_id))
     ] == [
         (
             "problem",

@@ -154,7 +154,7 @@ def test_a_page_video_watched_after_the_read_shows_its_line_without_an_agent_rep
         return watched()
 
     fake_model.respond("watch_video", observe)
-    watch_videos(job, job.page_text, only=kept)
+    watch_videos(job, job.product.page_text, only=kept)
 
     assert seen == ["Watching the page's videos"]
     assert _line(api, session_id) is None

@@ -205,10 +205,6 @@ def _product_job(call: ToolCall) -> Job | None:
     return _keep_job(call, call.session.jobs.order_by("number").first())
 
 
-def _product_has_plan(job: Job) -> bool:
-    return Scene.objects.filter(job__product_id=job.product_id).exists()
-
-
 def _keep_job(call: ToolCall, job: Job | None) -> Job | None:
     if job is not None and call.job_id != job.pk:
         call.job = job
@@ -219,14 +215,14 @@ def _keep_job(call: ToolCall, job: Job | None) -> Job | None:
 def _page_checked(job: Job) -> bool:
     """Whether the job's page has been read and found to show its product. Only such a page
     is stored with the job."""
-    return bool(job.page_html_key)
+    return bool(job.product.page_html_key)
 
 
 def _page_read(job: Job) -> bool:
     """Whether the job's page has been read successfully: it was found to show its product,
     and the job has a product photo, from the page or from the shop owner (a picture cut
     from its video isn't enough on its own)."""
-    return _page_checked(job) and job.photos.filter(from_video=None).exists()
+    return _page_checked(job) and job.product.photos.filter(from_video=None).exists()
 
 
 def _with_its_page(call: ToolCall, needs_it: str, *, ad: int | None) -> Job:

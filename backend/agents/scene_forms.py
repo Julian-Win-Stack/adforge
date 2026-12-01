@@ -10,8 +10,6 @@ from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.presenter_words import presenter_words
 
 PRODUCT_DESIGN_LINE = "Do not alter the product design."
-HOOK_PART = "part: hook"
-LAST_PART = "part: call to action, the last scene"
 LIP_SYNC_LINE = "Her mouth moves in sync with every word."
 REFERENCE_START = "The clip starts exactly like Image 1."
 REFERENCE_END = "Image 1 is the first frame and Image 2 is the last frame."

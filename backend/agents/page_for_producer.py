@@ -77,7 +77,7 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
 def page_video_view(job: Job) -> tuple[list[str], list[Image]]:
     """The new evidence from the page's videos for the Producer's next conversation."""
     positions = set(
-        job.videos.exclude(source_url="")
+        job.product.videos.exclude(source_url="")
         .filter(watched__isnull=False)
         .values_list("position", flat=True)
     )
@@ -104,7 +104,7 @@ def _video_words(job: Job, *, positions: set[int] | None = None) -> list[str]:
     moments = library_sheets.moments_text(job, positions=positions)
     if moments:
         parts += ["Moments in the product videos:", moments]
-    videos = job.videos.exclude(transcript__in=("", MUSIC_ONLY))
+    videos = job.product.videos.exclude(transcript__in=("", MUSIC_ONLY))
     if positions is not None:
         videos = videos.filter(position__in=positions)
     said = [

@@ -1,4 +1,4 @@
-"""Scene edits and filming refuse underlength speech before new model charges."""
+"""Scene edits and filming refuse overlength speech before new model charges."""
 
 from collections.abc import Callable
 from typing import Any
@@ -15,7 +15,7 @@ from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
-SHORT = "This mug holds hot tea."
+LONG = " ".join(["word"] * 40)
 
 
 def start(fake: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
@@ -31,7 +31,7 @@ def start(fake: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
 
 
 @pytest.mark.parametrize("kind", ["talking", "broll"])
-def test_an_underlength_replacement_is_refused_before_fact_checking(
+def test_an_overlength_replacement_is_refused_before_fact_checking(
     scene_agent_ready: None,  # noqa: F811
     fake_model: FakeModel,
     steps: HeldSteps,
@@ -39,6 +39,7 @@ def test_an_underlength_replacement_is_refused_before_fact_checking(
     kind: str,
 ) -> None:
     Scene.objects.filter(number=2).update(
+        on_screen="",
         kind=kind,
         broll_kind="showcase",
         usage="",
@@ -56,40 +57,39 @@ def test_an_underlength_replacement_is_refused_before_fact_checking(
     fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("change_scene", {**fields, "line": SHORT})]),
-        turn(calls=[("give_up", {"reason": "The owner needs to supply a longer line."})]),
+        turn(calls=[("change_scene", {**fields, "line": LONG})]),
+        turn(calls=[("give_up", {"reason": "The line exceeds the clip."})]),
     )
 
     start(fake_model, steps, say)
 
-    assert "at least 12 words" in results_of("change_scene")[-1]
+    assert "takes more than 14 seconds" in results_of("change_scene")[-1]
     scene.refresh_from_db()
     assert (scene.kind, scene.line, scene.shows) == original
     assert not {"fact_check", "make_broll_clip"} & set(paid_for()[len(before) :])
 
 
-def test_an_underlength_checkpoint_cannot_buy_a_new_clip(
+def test_an_overlength_checkpoint_cannot_buy_a_new_clip(
     scene_agent_ready: None,  # noqa: F811
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    def draw_for_the_saved_short_line() -> Any:
-        # A checkpoint left by an earlier worker can contain a short historical line.
-        Scene.objects.filter(number=2).update(line=SHORT)
-        return turn(calls=[("draw_starting_picture", PICTURE_FORM)])
+    def film_the_saved_long_line() -> Any:
+        # An older worker can store a long historical line while this agent is running.
+        Scene.objects.filter(number=2).update(line=LONG)
+        return turn(calls=[("film", FILM)])
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond("transcribe_line", {"text": SHORT})
     fake_model.respond(
         "scene_agent",
-        draw_for_the_saved_short_line,
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The owner needs to supply a longer line."})]),
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        film_the_saved_long_line,
+        turn(calls=[("give_up", {"reason": "The line exceeds the clip."})]),
     )
 
     start(fake_model, steps, say)
 
-    assert "at least 12 words" in results_of("film")[-1]
+    assert "takes more than 14 seconds" in results_of("film")[-1]
     assert "make_broll_clip" not in paid_for()
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).exists()

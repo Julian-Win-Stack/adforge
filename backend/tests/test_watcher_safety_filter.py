@@ -21,6 +21,7 @@ from gateway.models import ModelCall
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 from jobs.work import _video_transcripts
 
 from .conftest import (
@@ -233,7 +234,7 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
         assert any(wav.readframes(4000))
 
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     watches = [
         request for request in watcher_requests(fake_model) if request.purpose == "watch_video"
     ]
@@ -272,7 +273,9 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
         "(reason: pictures), so seconds 10.4-11.2 of it are dropped and the rest was watched."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
+    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
+        told
+    ]
     probes = f"{seen.refused.probes} probes"
     assert probes not in immediate
     assert probes in ask_about_watch(fake_model, say)
@@ -304,7 +307,7 @@ def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
     read(fake_model, say, shampoo_page_url)
 
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert watcher_calls() == ["watch_video"] * 3
     requests = watcher_requests(fake_model)
     assert [request.handoff.model_dump()["transcript"] for request in requests] == [
@@ -327,7 +330,9 @@ def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
         "Its pictures were watched, and the refused words were left out."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
+    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
+        told
+    ]
 
 
 def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
@@ -362,7 +367,7 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     ]
     assert probed == [(0.0, 1.6), (0.0, 0.8), (1.6, 2.0), (0.8, 1.6)]
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert video.watched is None
     # The record is kept with the video it threw out.
     assert video.thrown_out == (
@@ -376,7 +381,9 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
         "seconds 0-2 of it are dropped and the ad is planned without it."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
+    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
+        told
+    ]
     assert "4 probes" not in immediate
     assert producer_turns() == 4  # Two owner requests, each with a tool call and reply.
     assert "4 probes" in watch_evidence(3)
@@ -422,7 +429,7 @@ def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
     immediate = read_then_watch()
 
     job = Job.objects.get()
-    seen = watch_of(job.videos.get())
+    seen = watch_of(job.product.videos.get())
     assert seen is not None
     assert seen.look_frames == [41.8]
     (frame,) = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
@@ -464,7 +471,7 @@ def test_the_search_stops_at_16_probes_and_drops_the_parts_not_probed(
 
     assert watcher_calls() == ["watch_video"] * 2 + ["probe_video"] * 16 + ["watch_video"] * 3
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     seen = watch_of(video)
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0.2, 0.6)]
@@ -509,7 +516,7 @@ def test_both_halves_passing_are_both_watched_and_nothing_is_dropped(
     read(fake_model, say, shampoo_page_url)
 
     assert watcher_calls().count("watch_video") == 4
-    seen = watch_of(Job.objects.get().videos.get())
+    seen = watch_of(Job.objects.get().product.videos.get())
     assert seen is not None
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [
         (0.0, 12.0, "Step from 0 s."),
@@ -548,7 +555,7 @@ def test_a_group_refusal_checks_smaller_groups_within_the_probe_cap(
 
     read(fake_model, say, shampoo_page_url)
 
-    seen = watch_of(Job.objects.get().videos.get())
+    seen = watch_of(Job.objects.get().product.videos.get())
     assert seen is not None and seen.refused is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0, 2.4), (2.4, 4), (4, 6.4), (6.4, 8)]
     assert seen.refused.dropped == []
@@ -578,7 +585,7 @@ def test_a_refusal_the_second_ask_gets_past_is_still_told_in_red(
     read(fake_model, say, shampoo_page_url)
 
     assert watcher_calls() == ["watch_video"] * 2
-    seen = watch_of(Job.objects.get().videos.get())
+    seen = watch_of(Job.objects.get().product.videos.get())
     assert seen is not None
     assert seen.transcript == "Open it."
     assert seen.refused is not None
@@ -621,7 +628,7 @@ def test_a_rate_limit_or_a_timeout_is_never_a_refusal(
     read(fake_model, say, shampoo_page_url)
 
     assert watcher_calls() == ["watch_video"] * calls
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert (watch_of(video) is not None) == kept
     assert not video.thrown_out
     told = video_notices(api, session_id)
@@ -667,7 +674,7 @@ def test_a_part_refused_when_watched_is_dropped_and_a_probe_answer_that_cant_be_
     read(fake_model, say, shampoo_page_url)
 
     assert watcher_calls().count("watch_video") == 4
-    seen = watch_of(Job.objects.get().videos.get())
+    seen = watch_of(Job.objects.get().product.videos.get())
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(12.0, 17.0)]
     assert seen.refused is not None
@@ -718,7 +725,7 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
 
     read(fake_model, say, shampoo_page_url)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     seen = watch_of(video)
     assert seen is not None
     assert not video.thrown_out
@@ -752,7 +759,7 @@ def test_refused_seconds_cover_the_whole_sheets_the_filter_left_out(
         for request in watcher_requests(fake_model)
         if request.purpose == "probe_video"
     )
-    seen = watch_of(Job.objects.get().videos.get())
+    seen = watch_of(Job.objects.get().product.videos.get())
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0.0, 3.0), (7.2, 10.2)]
     assert seen.refused is not None

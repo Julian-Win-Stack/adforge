@@ -28,36 +28,14 @@ def test_the_film_schema_offers_camera_directions_without_a_required_use() -> No
     assert options["enum"] == ["not a still shot", "pull back", "push in"]
 
 
-def test_only_the_first_scene_is_told_it_is_the_hook() -> None:
-    # Adding a scene at the top or reordering keeps each scene's stored part, so the old hook
-    # can play second still marked "hook".
+def test_a_legacy_scene_keeps_its_actual_part_wherever_it_plays() -> None:
     from agents.scene_agent.media import _scene_facts
-    from agents.scene_forms import HOOK_PART
     from jobs.models import Scene
 
     def facts(number: int, part: str) -> str:
         return _scene_facts(Scene(number=number, line="A line.", kind="talking", part=part))
 
-    assert HOOK_PART in facts(1, "problem")
-    assert HOOK_PART in facts(1, "")
-    assert HOOK_PART not in facts(2, "hook")
-    assert "part: problem" in facts(2, "problem")
-
-
-def test_only_the_last_scene_is_marked_as_the_call_to_action() -> None:
-    # Julian (Nov 8 2026, "Design emotional after in ads"). A scene added, removed or moved
-    # keeps its stored part, so the old last scene can play earlier still marked "call to
-    # action": only the scene playing last is told it.
-    from agents.scene_agent.media import _scene_facts
-    from agents.scene_forms import LAST_PART
-    from jobs.models import Scene
-
-    def facts(number: int, part: str, *, last: bool) -> str:
-        return _scene_facts(
-            Scene(number=number, line="A line.", kind="talking", part=part), last=last
-        )
-
-    assert LAST_PART in facts(3, "result", last=True)
-    assert LAST_PART not in facts(2, "call to action", last=False)
-    assert "part: call to action" not in facts(2, "call to action", last=False)
-    assert "part: result" in facts(2, "result", last=False)
+    assert "problem" in facts(1, "problem")
+    assert "hook" not in facts(1, "")
+    assert "hook" in facts(2, "hook")
+    assert "call to action" in facts(2, "call to action")

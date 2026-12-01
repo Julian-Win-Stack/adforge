@@ -90,7 +90,7 @@ def _settled(attachment: Attachment) -> bool:
     job = scene.job
     if is_photo:
         return _first_handoff(job, attachment, finished=True) is not None
-    video = job.videos.filter(file=attachment.file).first()
+    video = job.product.videos.filter(file=attachment.file).first()
     if video is None:
         return False
     if video.thrown_out:
@@ -125,7 +125,7 @@ def _first_handoff(
     if not originals:
         return None
     added_at = dict(
-        job.library.filter(number__in=[item.number for item in originals]).values_list(
+        job.product.library.filter(number__in=[item.number for item in originals]).values_list(
             "number", "created_at"
         )
     )
@@ -216,8 +216,7 @@ def _reminder(waiting: list[Attachment], *, numbered_ads: bool) -> str:
     return (
         f"{unused} Put {about} in the library with add_to_library, {handoff} "
         "If a file can't be used, call cant_use_owner_files naming it "
-        "with a plain reason for the shop owner. With a vague note, choose its likeliest "
-        "reading and say what you chose. Your turn can't end before."
+        "with a plain reason for the shop owner. If you need clarification, ask the shop owner."
     )
 
 

@@ -518,7 +518,12 @@ def test_a_chat_export_keeps_every_plan_scene_and_its_own_model_inputs(
     export_job(
         job,
         base,
-        scenario={"key": "mug", "kind": "picture", "link": job.product_url, "situation": "A demo"},
+        scenario={
+            "key": "mug",
+            "kind": "picture",
+            "link": job.product.product_url,
+            "situation": "A demo",
+        },
     )
     shutil.copytree(settings.MEDIA_ROOT, store.media_dir("new", "mug"))
     meta = json.loads((base / "regression.json").read_text())

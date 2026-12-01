@@ -49,7 +49,8 @@ def test_doubtful_photos_plan_at_once_without_an_owner_question(
     from jobs.models import Job
 
     job = Job.objects.get()
-    assert job.photo_worry and job.photo_worry in results_of("read_page")[0]
+    worry = job.product.photo_worry
+    assert worry and worry in results_of("read_page")[0]
     assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert not any("?" in text for role, text in chat(api, session_id) if role != "user")
 
@@ -63,7 +64,7 @@ def test_no_clear_product_photo_still_stops_before_keeping_a_plan(
 ) -> None:
     from jobs.models import Job
 
-    Job.objects.get().library.update(kind="chart")
+    Job.objects.get().product.library.update(kind="chart")
     fake_model.respond("produce", turn(calls=[("write_plan", checked_plan())]), turn(says=""))
     say("Plan the ad")
 

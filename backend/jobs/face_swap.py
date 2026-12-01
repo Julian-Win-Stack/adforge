@@ -27,6 +27,7 @@ from gateway.types import (
     Image,
     UnusableReply,
 )
+from jobs.notices import warnings_for_ad
 
 from . import notices
 from .checked_pictures import made_and_checked, tried_before
@@ -230,12 +231,12 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
     product photo shows a stranger's face, or a true crop of one; None for any other item."""
     match item.source:
         case TrueCrop(of=of):
-            row = job.library.filter(number=of).first()
+            row = job.product.library.filter(number=of).first()
             return None if row is None else _photo_with_a_face(job, entry(row))
         case PagePhoto(photo=position):
-            photos, what = job.photos.filter(position=position), PAGE_PHOTO
+            photos, what = job.product.photos.filter(position=position), PAGE_PHOTO
         case OwnerPhoto(original=original) if item.file == original:
-            photos, what = job.photos.filter(file=original), OWNER_PHOTO
+            photos, what = job.product.photos.filter(file=original), OWNER_PHOTO
         case _:
             return None
     return what if photos.filter(has_face=True).exists() else None
@@ -243,7 +244,7 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
 
 def _made_before(job: Job, source: FaceSwapped) -> LibraryEntry | None:
     """The item of `job`'s library made from `source`'s photo and portrait, if any."""
-    row = job.library.filter(source=source.model_dump()).order_by("number").first()
+    row = job.product.library.filter(source=source.model_dump()).order_by("number").first()
     return None if row is None else entry(row)
 
 
@@ -364,7 +365,7 @@ def _say_once(job: Job, kind: notices.Kind, scene: int, opening: str, text: str)
     the job was told something starting with `opening`: a later scene asking for the same
     photo isn't told again."""
     job.refresh_from_db(fields=["ad_warnings", "product"])
-    if any(warning["text"].startswith(opening) for warning in job.warnings):
+    if any(warning["text"].startswith(opening) for warning in warnings_for_ad(job)):
         return
     logger.warning("Job %s: %s", job.pk, text)
     post_notice(job, kind, text, Message.Level.PROBLEM, scene=scene)

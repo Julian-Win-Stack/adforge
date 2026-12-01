@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn
 from jobs.models import Job, ProducedItem
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     FACTS_OK,
@@ -125,7 +126,7 @@ def test_a_fact_check_refused_even_without_photos_never_passes(
     job = Job.objects.get()
     assert job.status == Job.Status.READY_TO_RENDER
     assert not job.scenes.filter(fact_checked=True).exists()
-    assert any(warning["kind"] == "tool_failed" for warning in job.warnings)
+    assert any(warning["kind"] == "tool_failed" for warning in warnings_for_ad(job))
 
 
 def test_a_filmed_scene_can_change_after_a_fact_check_photo_is_left_out(

@@ -6,7 +6,6 @@ from gateway.catalog import (
 from jobs.picture_check import (
     ASKS,
     FAILS_TO_FAIL,
-    MOST_REDRAWS,
     PICTURES_SHOWN,
     STARTING_PICTURE_CHECK,
 )
@@ -53,8 +52,6 @@ def test_the_start_picture_judge_is_unchanged_from_the_one_tested() -> None:
 def test_the_start_picture_judge_runs_as_tested() -> None:
     assert MODEL_FOR_PURPOSE["check_starting_picture"] == "gpt-6.2-sol"
     assert (ASKS, FAILS_TO_FAIL) == (3, 2)
-    # Julian 2026-10-10 21:48: two redraws, then the run stops.
-    assert MOST_REDRAWS == 2
 
 
 # #350 retires the three motion questions with Julian's approval. PRODUCT's question,

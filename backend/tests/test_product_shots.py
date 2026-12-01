@@ -17,7 +17,7 @@ from agents.scene_forms import SilentVideoForm, silent_video_prompt
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
-from jobs import assembly, real_photo, work
+from jobs import assembly, work
 from jobs.models import Job, ProducedItem, Product, Scene
 from jobs.pace import END_CARD_SECONDS
 
@@ -736,38 +736,24 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
     assert action in sent["prompt"]
 
 
-def test_a_real_photo_that_cant_be_fitted_is_reported_without_changing_the_plan(
+def test_the_planned_small_photo_can_remain_the_real_starting_frame(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    api: APIClient,
-    session_id: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The front photo is 400 pixels wide: under this bar, too small to fill the frame.
-    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 500)
     one_scene_started(
         producer,
         fake_model,
         product_page_url,
         {**REAL_PHOTO_SCENE, "photo": 1},
-        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("use_real_photo", {})]),
-        turn(calls=[("give_up", {"reason": "The shop's photo could not be fitted."})]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
     )
-    producer.woken("Scene 1 could not start on that photo.")
+    producer.woken("Scene 1 is filmed.")
 
-    (draw,) = results_of("draw_silent_picture")
-    assert draw.startswith("Refused") and "use_real_photo" in draw
-    (photo,) = results_of("use_real_photo")
-    assert photo.startswith("Refused") and "can't start the scene" in photo
-    scene = Scene.objects.get(number=1)
-    assert scene.silent is not None and scene.silent["start"] == "real photo"
-    assert not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
-    assert any(
-        "Scene 1" in text and "can't start the scene" in text
-        for _, text in recorded(api, session_id)
-    )
+    assert not results_of("use_real_photo")[-1].startswith("Refused")
+    assert not results_of("draw_silent_picture")
+    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
 
 
 def test_a_real_photo_with_a_blocked_background_is_reported_and_stays_in_the_plan(
@@ -931,7 +917,9 @@ def test_a_presenter_left_from_a_person_talking_plan_is_not_swapped_onto_the_mod
     # The chat planned a person-talking ad first and made its presenter.
     job = Job.objects.get()
     ProducedItem.objects.create(
-        job=job, kind=ProducedItem.Kind.PORTRAIT, file=job.photos.order_by("position")[0].file
+        job=job,
+        kind=ProducedItem.Kind.PORTRAIT,
+        file=job.product.photos.order_by("position")[0].file,
     )
     fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -996,9 +984,9 @@ def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str
     producer.finished_meanwhile()
     producer.woken("Every scene is filmed.")
     job = Job.objects.get()
-    side = job.library.get(number=2).source["photo"]
-    job.photos.update(has_face=False)
-    job.photos.filter(position=side).update(has_face=True)
+    side = job.product.library.get(number=2).source["photo"]
+    job.product.photos.update(has_face=False)
+    job.product.photos.filter(position=side).update(has_face=True)
     return job
 
 
@@ -1006,11 +994,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    monkeypatch: pytest.MonkeyPatch,
-    api: APIClient,
 ) -> None:
-    # The fake face swap answers with a 72-pixel-wide picture.
-    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     job = model_and_mood_filmed(producer, fake_model, product_page_url)
     assert "swap_face" not in paid_for()
@@ -1019,7 +1003,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     job.save(update_fields=["made_up_person"])
     portrait = job.produced.create(
         kind=ProducedItem.Kind.PORTRAIT,
-        file=job.photos.get(position=1).file,
+        file=job.product.photos.get(position=1).file,
     )
     producer.told("Keep the made-up model", "I'll keep that model.")
 
@@ -1060,7 +1044,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     assert newest is not None
     (used,) = (newest.sent or {})["photos"]
     assert used["library_number"] == 2 and used["file"] != used["original_file"]
-    swapped = job.library.get(file=used["file"])
+    swapped = job.product.library.get(file=used["file"])
     assert swapped.source["portrait"] == portrait.file
     clips = {
         scene.number: scene.produced.filter(kind=ProducedItem.Kind.CLIP).count()

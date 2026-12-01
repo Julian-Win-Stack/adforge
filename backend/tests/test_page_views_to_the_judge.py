@@ -79,10 +79,10 @@ def test_the_judge_gets_the_views_the_picture_was_drawn_with_and_the_colour_rule
     run(fake_model, steps)
 
     ad = cut_and_send.planned_colour(Scene.objects.get(number=number))
-    first = job.library.get(number=1)
-    back_file = job.library.get(number=back).file
+    first = job.product.library.get(number=1)
+    back_file = job.product.library.get(number=back).file
     shown = {image["key"]: image["label"] for image in _judged().images}
-    assert job.library.get(number=side).file not in shown
+    assert job.product.library.get(number=side).file not in shown
     assert shown[back_file].endswith(
         "Real product photo 2, an extra view from the page, sent to the picture model, not "
         "the video model. It shows: the product alone. This "
@@ -139,8 +139,8 @@ def test_a_clip_from_an_edited_picture_gets_the_views_the_edit_was_drawn_with_on
     clip = ProducedItem.objects.get(kind="clip", scene__number=2)
     assert clip.picture == edit and edit.sent is not None
     keys = [image["key"] for image in _judged().images]
-    assert keys.count(job.library.get(number=back).file) == 1
-    assert keys.count(job.library.get(number=1).file) == 1
+    assert keys.count(job.product.library.get(number=back).file) == 1
+    assert keys.count(job.product.library.get(number=1).file) == 1
     views = [p["file"] for p in edit.sent["photos"] if p.get("page_view")]
     assert set(views) <= set(keys)
 
@@ -156,8 +156,8 @@ def test_without_views_the_judges_instructions_are_unchanged(
     job = Job.objects.get()
     every_side = [
         number
-        for number in job.library.values_list("number", flat=True)
-        if job.library.get(number=number).alone == "yes"
+        for number in job.product.library.values_list("number", flat=True)
+        if job.product.library.get(number=number).alone == "yes"
     ]
     picks = [{"item": number, "take": "Copy the shape."} for number in every_side]
     _scene(
@@ -188,7 +188,7 @@ def test_a_view_the_library_no_longer_holds_is_left_out_of_the_judge_with_a_noti
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
-    back_file = job.library.get(number=back).file
+    back_file = job.product.library.get(number=back).file
     _scene(
         fake_model,
         say,
@@ -196,7 +196,7 @@ def test_a_view_the_library_no_longer_holds_is_left_out_of_the_judge_with_a_noti
         ("give_up", {"reason": "Wait for the owner."}),
     )
     run(fake_model, steps)
-    job.library.filter(number=back).delete()
+    job.product.library.filter(number=back).delete()
     _scene(fake_model, say, ("film", FILM), ("give_up", {"reason": "Enough for this test."}))
     run(fake_model, steps)
 
