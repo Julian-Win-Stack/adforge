@@ -62,6 +62,11 @@ class Session(models.Model):
         help_text="The producer's heartbeat. A producer that is running but hasn't been seen "
         "for PRODUCER_DEAD_AFTER_SECONDS has died.",
     )
+    producer_read_up_to = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text="The last message number included when the producer's conversation was built.",
+    )
     # Written only by the producer copy that is working, never as one is sent: a copy waiting
     # in a full queue isn't working, so it mustn't look alive or dead by these.
     producer_copy = models.UUIDField(

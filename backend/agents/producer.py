@@ -632,6 +632,7 @@ PRODUCER = Agent(
     # What code tells it of a pasted page, of the shop owner's pause and of a photo sent with
     # a scene's note it went to end its turn without using.
     reads_system_notes=True,
+    keeps_read_mark=True,
     asks_why=True,
     pausable=True,
     folds=True,

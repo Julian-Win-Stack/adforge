@@ -280,15 +280,19 @@ export async function removeFolder(folderId: string): Promise<void> {
   if (!response.ok) await refused(response);
 }
 
-/** What a poll brings: the messages numbered above `after`, so a poll never repeats or
- * skips one, and whether the owner's pause holds now. */
-export type Polled = { messages: Message[]; paused: boolean };
+/** What a poll brings: new messages, whether the owner's pause holds, and the last
+ * message number the Producer read. The read mark can change even without new messages. */
+export type Polled = { messages: Message[]; paused: boolean; producerReadUpTo: number | null };
 
 export async function getMessagesSince(sessionId: string, after: number): Promise<Polled> {
   const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}`);
   const messages = await readJson<Message[]>(response);
-  // As chat/api.py's PAUSED_HEADER says it.
-  return { messages, paused: response.headers.get("X-Session-Paused") === "true" };
+  const readUpTo = response.headers.get("X-Producer-Read-Up-To");
+  return {
+    messages,
+    paused: response.headers.get("X-Session-Paused") === "true",
+    producerReadUpTo: readUpTo === null ? null : Number(readUpTo),
+  };
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos

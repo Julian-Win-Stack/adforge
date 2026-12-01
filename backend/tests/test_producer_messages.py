@@ -66,6 +66,44 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     assert chat(api, session_id)[-1] == ("agent", "Got it: a 10 second ad.")
 
 
+def test_an_interrupt_stops_waiting_when_the_producer_starts_its_next_turn(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    messages_url = f"/api/sessions/{session_id}/messages/"
+    polls: list[tuple[list[int], str | None]] = []
+
+    def poll(after: int) -> None:
+        response = api.get(messages_url, {"after": after})
+        polls.append(
+            (
+                [message["seq"] for message in response.json()],
+                response.headers.get("X-Producer-Read-Up-To"),
+            )
+        )
+
+    def send_while_the_producer_reads_the_first_message() -> None:
+        poll(after=0)
+        say("Keep it to ten seconds.")
+        poll(after=1)
+        poll(after=0)
+
+    fake_model.respond(
+        "produce",
+        meanwhile(send_while_the_producer_reads_the_first_message, turn()),
+        meanwhile(lambda: poll(after=2), turn(says="Ten seconds it is.")),
+    )
+
+    say("Make an ad for my mug.")
+
+    assert polls == [([1], "1"), ([2], "1"), ([1, 2], "1"), ([], "2")]
+    assert what_the_user_said(given_to_the_producer(2)) == [
+        "Make an ad for my mug.",
+        "Keep it to ten seconds.",
+    ]
+    poll(after=0)
+    assert polls[-1] == ([1, 2, 3], "2")
+
+
 def test_once_the_producer_has_replied_the_next_message_starts_it_again(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:
