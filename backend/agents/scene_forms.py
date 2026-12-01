@@ -486,21 +486,17 @@ def video_prompt(
     return " ".join(filter(None, parts))
 
 
-# A silent scene's camera move (product-shots ads, #770): between its starting picture and a
-# crop of it, so the product can't drift.
-CameraMove = Literal["push in", "pull back"]
+# Which end to pin for a silent scene. An action only uses its drawn starting frame.
+SilentMove = Literal["push in", "pull back", "action"]
 
 
 class SilentPictureForm(BaseModel):
     """A silent scene's AI-made starting picture, box by box. Code puts each picked photo's
-    job first, joins your boxes in this order and adds the fixed ending; the picture is drawn
-    tall. Write "not needed here" for a box that doesn't apply."""
+    job first, then joins your boxes in this order. The picture is drawn tall.
+    Write "not needed here" for a box that doesn't apply."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    setting: str = Field(
-        description="Where the product is and what is around it, matching the product's "
-        'style. A made-up example: "on smooth pale stone beside a sunlit window".'
-    )
+    setting: str = Field(description="Where the product is and what is around it.")
     product: str = Field(
         description="How the product sits in the frame: whole, large, which side to camera, "
         "held or worn if the plan says so."
@@ -510,69 +506,59 @@ class SilentPictureForm(BaseModel):
     anything_else: str = Field(description='Anything else the picture needs, or "not needed here".')
 
 
-SILENT_PICTURE_OPENING = "A tall vertical product photograph for a premium ad, with no presenter."
-SILENT_PICTURE_ENDING = (
-    f"Draw the product exactly as the photos show it. {PRODUCT_DESIGN_LINE} No text, no logo, "
-    "no watermark."
-)
-
-
 def silent_picture_prompt(form: SilentPictureForm, picture_jobs: Sequence[str]) -> str:
     """Jobs are already labelled in the same order as the pictures being sent."""
     boxes = (form.setting, form.product, form.light, form.framing, form.anything_else)
-    return " ".join(
-        [
-            SILENT_PICTURE_OPENING,
-            *filter(None, map(_box, picture_jobs)),
-            *filter(None, map(_box, boxes)),
-            SILENT_PICTURE_ENDING,
-        ]
-    )
+    return " ".join(filter(None, map(_box, (*picture_jobs, *boxes))))
 
 
 class SilentVideoForm(BaseModel):
-    """A silent scene's clip prompt, box by box. Code adds the speed, first-frame and camera
-    lines, keeps everything else still and asks for no sound."""
+    """A silent scene's clip prompt, box by box. Code adds speed, first-frame motion and
+    silence. For a drawn action it also adds the scene's planned action."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     frame_shows: str = Field(description="What the starting picture shows, in plain words.")
     product: str = Field(description="The product in one phrase: colour, material and shape.")
+    camera_move: str = Field(
+        default="",
+        description="The camera's movement across the whole shot, including the detail and "
+        "how the background shifts. Follow the chosen direction between pinned frames.",
+    )
     light: str = Field(
-        description="How light moves over the product during the move, such as a slow soft "
-        'sweep of light across the stone, or "not needed here".'
+        description="How the light travels across the product, named from this scene. "
+        'Write "not needed here" if there is no light movement.'
+    )
+    background: str = Field(
+        default="",
+        description="Natural movement of the background itself, based on what the frame "
+        'shows, or "not needed here". This is separate from the camera move.',
     )
     lock_line: str = Field(
-        description='Last: "The [product] keeps its exact shape, colour and details." After a '
-        "failed clip it grows: every part that must keep its shape."
+        description="Lock the product's shape, colour and details. In a pinned shot it also "
+        "holds its position. For a drawn action let the planned movement happen."
     )
 
 
-SILENT_CAMERA: dict[str, str] = {
-    "push in": "Only the camera moves: a slow, smooth push in from the whole frame to a close "
-    "view of the detail in the last frame.",
-    "pull back": "Only the camera moves: a slow, smooth pull back from a close view of the "
-    "product to the whole frame of the last frame.",
-}
-SILENT_STILL = (
-    "The product and everything around it stay exactly where they are; nothing turns, swings, "
-    "opens or lifts."
-)
 SILENT_SOUND = "Sound: none. No speech, no voices, no music."
+_CAMERA_FOR_SAVED_CALL = {
+    "push in": "Track smoothly from the whole product to the detail in the last frame.",
+    "pull back": "Track smoothly from the detail to the whole product in the last frame.",
+}
 
 
-def silent_video_prompt(form: SilentVideoForm, move: CameraMove) -> str:
+def silent_video_prompt(form: SilentVideoForm, move: SilentMove, *, action: str = "") -> str:
     return " ".join(
         filter(
             None,
             [
-                "Film this in real-time speed.",
-                "Movement starts from the very first frame, never a still opening.",
-                "Premium vertical product video, close-up.",
+                SPEED_LINE,
+                FIRST_FRAME_LINE,
                 _box(form.frame_shows),
                 _box(form.product),
-                SILENT_CAMERA[move],
+                _box(form.camera_move) or _CAMERA_FOR_SAVED_CALL.get(move, ""),
+                _box(action) if move == "action" else "",
                 _box(form.light),
-                SILENT_STILL,
+                _box(form.background),
                 _box(form.lock_line),
                 SILENT_SOUND,
             ],

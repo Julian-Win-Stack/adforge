@@ -8,12 +8,13 @@ from typing import Any
 import PIL.Image
 import PIL.ImageChops
 import pytest
+from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.file_store import read
 from agents import playbooks
 from agents.models import ToolCall
-from agents.scene_forms import SILENT_PICTURE_OPENING, SilentVideoForm, silent_video_prompt
+from agents.scene_forms import SilentVideoForm, silent_video_prompt
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -23,7 +24,9 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.planning import END_CARD_SECONDS
 
 from .conftest import (
+    MUG_FRONT,
     NO_CHOICES,
+    PRODUCT_PAGE,
     READABLE,
     ScriptedProducer,
     facts_ok,
@@ -92,7 +95,7 @@ def plan(scenes: list[dict[str, Any]] = THREE_SCENES, **changes: Any) -> dict[st
     }
 
 
-SILENT_PICTURE = {
+SILENT_PICTURE: dict[str, Any] = {
     "picks": [{"item": 1, "take": "the mug's exact shape, glaze and handle"}],
     "form": {
         "setting": "on smooth pale stone beside a sunlit window",
@@ -192,7 +195,7 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     assert [sent["prompt"] for sent in handoffs("make_broll_clip")] == [filmed] * 3
     # Each starting picture is drawn by the B-roll path from the photos alone, no shared place.
     for drawn in handoffs("draw_scene_picture"):
-        assert drawn["prompt"].startswith(SILENT_PICTURE_OPENING)
+        assert SILENT_PICTURE["form"]["setting"].casefold() in drawn["prompt"].casefold()
     # Each clip is filmed between its starting picture and a crop of it: both ends pinned.
     for clip in job.produced.filter(kind=ProducedItem.Kind.CLIP):
         assert clip.sent is not None and clip.sent["end_picture"] is not None
@@ -733,13 +736,14 @@ def opened(key: str) -> PIL.Image.Image:
         return picture.convert("RGB")
 
 
-@pytest.mark.parametrize("passed", [True, False])
+@pytest.mark.parametrize(("move", "passed"), [("push in", True), ("pull back", False)])
 def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over_them(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
+    move: str,
     passed: bool,
 ) -> None:
     from .conftest import recorded
@@ -749,13 +753,20 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         "check_scene_picture",
         {**PICTURE_PASSES, "physics": {"passes": passed, "says": "The mug's shadow is off."}},
     )
+    form = {
+        **SILENT_FILM["form"],
+        "camera_move": f"{move}: track between the mug and its rim with background parallax",
+        "light": "sunlight slowly travels across the glaze",
+        "background": "the curtain ripples independently behind the mug",
+        "lock_line": "The mug holds its position and keeps its exact shape",
+    }
     one_scene_started(
         producer,
         fake_model,
         product_page_url,
-        REAL_PHOTO_SCENE,
+        {**REAL_PHOTO_SCENE, "move": move},
         turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("film_silent", {"move": move, "form": form, "crop_x": 30, "crop_y": 60})]),
     )
     producer.woken("Scene 1 is filmed.")
 
@@ -772,11 +783,6 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
     assert start.getpixel((10, assembly.FRAME_HEIGHT - 10)) != (236, 229, 206)
     assert paid_for().count("extend_real_photo") == 1
     assert "draw_scene_picture" not in paid_for()
-    # Filmed between the picture and a crop of it.
-    clip = scene.produced.get(kind=ProducedItem.Kind.CLIP)
-    sent = clip.sent or {}
-    assert sent["starting_picture"]["file"] == picture.file
-    assert sent["end_picture"]["file"] != picture.file
     assert (
         any(
             f"filmed starting picture {picture.pk} despite its failed check" in text
@@ -784,6 +790,77 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         )
         is not passed
     )
+    # The crop keeps 432 x 768 pixels around (30%, 60%) of the tall frame.
+    (sent,) = handoffs("make_broll_clip")
+    first, last = sent["starting_picture"], sent["end_picture"]
+    whole, detail = (first, last) if move == "push in" else (last, first)
+    assert whole == picture.file
+    expected = start.crop((108, 768, 540, 1536)).resize(start.size, PIL.Image.Resampling.LANCZOS)
+    assert PIL.ImageChops.difference(opened(detail), expected).getbbox() is None
+    for field in ("camera_move", "light", "background", "lock_line"):
+        assert form[field].casefold() in sent["prompt"].casefold()
+
+
+def test_a_large_real_photo_keeps_its_native_detail_in_the_close_frame(
+    producer: ScriptedProducer, fake_model: FakeModel, httpserver: HTTPServer
+) -> None:
+    row = PIL.Image.new("RGB", (2160, 1))
+    row.putdata([(0, 0, 0) if x % 4 < 2 else (255, 255, 255) for x in range(row.width)])
+    photo = row.resize((2160, 2160), PIL.Image.Resampling.NEAREST)
+    upload = io.BytesIO()
+    photo.save(upload, format="PNG")
+    httpserver.expect_request("/products/mug").respond_with_data(
+        PRODUCT_PAGE.format(side=httpserver.url_for("/cdn/mug-side.png")),
+        content_type="text/html; charset=utf-8",
+    )
+    httpserver.expect_request("/cdn/mug-front.png").respond_with_data(
+        MUG_FRONT, content_type="image/png"
+    )
+    httpserver.expect_request("/cdn/mug-side.png").respond_with_data(
+        upload.getvalue(), content_type="image/png"
+    )
+    one_scene_started(
+        producer,
+        fake_model,
+        httpserver.url_for("/products/mug"),
+        REAL_PHOTO_SCENE,
+        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    (sent,) = handoffs("make_broll_clip")
+    first, close = opened(sent["starting_picture"]), opened(sent["end_picture"])
+    # The square photo occupies rows 420..1499 of the tall frame at half resolution.
+    # Its centred 432 x 768 close frame therefore reads the original pixels below.
+    source_box = (648, 312, 1512, 1848)
+    expected = photo.crop(source_box).resize(first.size, PIL.Image.Resampling.LANCZOS)
+    assert PIL.ImageChops.difference(close, expected).getbbox() is None
+    fitted_close = first.crop((324, 576, 756, 1344)).resize(
+        first.size, PIL.Image.Resampling.LANCZOS
+    )
+    assert PIL.ImageChops.difference(close, fitted_close).getbbox() is not None
+
+
+def test_a_drawn_product_action_films_with_only_the_starting_frame(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    action = "The mug tips and water pours out of it."
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        {**THREE_SCENES[0], "shows": action, "move": "action"},
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("film_silent", {**SILENT_FILM, "move": "action"})]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    (sent,) = handoffs("make_broll_clip")
+    starting = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert sent["starting_picture"] == starting.file
+    assert sent.get("end_picture") is None
+    assert action in sent["prompt"]
 
 
 def test_a_real_photo_that_cant_be_fitted_is_drawn_instead_and_the_owner_is_told(

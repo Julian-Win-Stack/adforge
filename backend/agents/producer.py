@@ -249,8 +249,8 @@ the listing's most unusual selling point, and write every overlay in the page's 
 owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
 see: the exact product, its size beside something known, the product worn in the shop's \
 photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
-create_music in the plan's mood, and start_scene_agent for every scene together. No person \
-is created for product shots: a photo of the shop's own model is used as it is. Only when the \
+create_music in the plan's mood, and start_scene_agent for every scene together. A photo \
+of the shop's own model is used as it is. Only when the \
 owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
 it names. The rules below about the person, lines, talking and B-roll \
 scenes are for person-talking ads."""
