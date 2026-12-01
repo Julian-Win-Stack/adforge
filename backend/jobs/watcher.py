@@ -456,7 +456,7 @@ def _asked(job: Job, key: str, handoff: WatcherHandoff) -> WatcherAnswer:
             return watch_video(
                 job=job,
                 purpose=PURPOSE,
-                instructions=INSTRUCTIONS,
+                instructions=INSTRUCTIONS + colours.instructions(job, none=True),
                 handoff=handoff,
                 video_key=key,
                 output=_answer_for(handoff.seconds, colours.answer(job, none=True, free=Colour)),

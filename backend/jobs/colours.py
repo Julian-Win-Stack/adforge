@@ -9,8 +9,9 @@ A job the picker gave no list (its photos fell back to the page's declared ones,
 read before the list) has an empty one: the calls then name colours in their own words, each
 kept as an entry (`entry`), compared exactly as today."""
 
-from typing import Any, Literal
+from typing import Any
 
+from . import choice_numbers
 from .models import Job
 
 # A picture or video where the product's own body isn't seen: what it holds, a result on
@@ -34,9 +35,15 @@ def entries(colours: list[str]) -> list[str]:
 
 
 def answer(job: Job, *, none: bool, free: Any = str) -> Any:
-    """The type a call's colour answer for `job` is held to: one entry of its list, or
-    `NONE` too when `none`; `free`, the call's own, when the list is empty."""
-    listed = list(job.colours)
-    if not listed:
+    """The numbered colour choices a call answers with, stored using their names."""
+    if not job.colours:
         return free
-    return Literal[tuple(listed + ([NONE] if none else []))]
+    return choice_numbers.answer(job.colours, other=NONE if none else None)
+
+
+def instructions(job: Job, *, none: bool) -> str:
+    """The colour references for jobs with a fixed list, or no added instructions."""
+    if not job.colours:
+        return ""
+    listed = choice_numbers.listing(job.colours, other=NONE if none else None)
+    return f"\nAnswer colour fields with a number from this product's colour list:\n{listed}"

@@ -11,10 +11,11 @@ What it doesn't stop: a look frame from a page video records no option, so it st
 for every option, and a picture the producer makes from its own words has none either."""
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any
 
 from django.db.models import Q, QuerySet
 
+from . import choice_numbers
 from .library import PictureLabel
 from .models import Job, ProductPhoto
 
@@ -48,8 +49,12 @@ def kept_as(answered: str, options: Sequence[str]) -> str:
 
 
 def answer(job: Job) -> Any:
-    """The type a call's option answer for `job` is held to: one of its options or `ALL`."""
-    return Literal[tuple([*job.product_options, ALL])]
+    """The numbered option choices a call answers with, stored using their names."""
+    return choice_numbers.answer(job.product_options, other=ALL)
+
+
+def listing(job: Job) -> str:
+    return choice_numbers.listing(job.product_options, other=ALL)
 
 
 def offered(job: Job) -> bool:

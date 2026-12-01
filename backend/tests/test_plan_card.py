@@ -10,11 +10,14 @@ from rest_framework.test import APIClient
 from agents import plan_card
 from agents.models import SystemNote
 from gateway.fake import turn
+from gateway.types import ModelRequest
 from jobs.models import Job, ProducedItem
 
 from .conftest import (
+    LABELLED,
     PLAN,
     READABLE,
+    FakeFirecrawl,
     ScriptedProducer,
     chat,
     given_to_the_producer,
@@ -23,6 +26,7 @@ from .conftest import (
     shampoo_picked,
 )
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
+from .test_producer_page_media import mark, marks_of
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.plan_card]
 
@@ -436,6 +440,99 @@ def _read_with_options(
 
 def _numbers(items: list[Any]) -> list[str]:
     return [item.label for item in items]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ['16" Snake Chain', '18" Snake Chain', '20" Snake Chain'],
+        ['Double "quote"', "Single 'quote' ✨", r"Back\slash/Forward"],
+    ],
+    ids=["inch marks", "punctuation and emoji"],
+)
+def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_card(
+    options: list[str],
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    firecrawl: FakeFirecrawl,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    marks = marks_of(firecrawl)
+    thumbnails = {100 + number: number for number in range(1, len(options) + 1)}
+    for photo in marks["imgs"]:
+        if photo["n"] in thumbnails:
+            photo.update(shown=True, w=55, h=55)
+    mark(firecrawl, marks)
+    gallery = [8, *thumbnails]
+    producer.fake_model.respond("check_page", READABLE)
+    producer.fake_model.respond(
+        "pick_photos",
+        {
+            **shampoo_picked({"gallery_images": gallery}),
+            "options": options,
+            "colours": ['"Amber"'],
+            "pictures": [
+                {
+                    **label(
+                        f"I{photo}",
+                        index + 1,
+                        "side",
+                        "front",
+                        f"Photo {photo}.",
+                        colour='"amber"',
+                    ),
+                    "option": options[index - 1] if index else "all",
+                }
+                for index, photo in enumerate(gallery)
+            ],
+        },
+    )
+
+    def labelled(request: ModelRequest[Any]) -> dict[str, Any]:
+        photo = int(request.handoff.model_dump()["photo"].rsplit("/", 1)[-1].split(".")[0])
+        return {
+            **LABELLED,
+            "label": f"Labelled photo {photo}.",
+            "colour": 1,
+            "option": thumbnails[photo],
+        }
+
+    producer.fake_model.answer_unscripted("label_photo", labelled)
+    which = {"asks": "Which option?", "options": options, "all_of_them": "All versions", "pick": 1}
+    producer.told(
+        f"Make an ad for {labelled_page}",
+        ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
+        turn(calls=[("show_plan_card", {**_option_card(which), "why": "Read."})]),
+    )
+
+    requests = producer.fake_model.asked
+    labelling = [request for request in requests if request.purpose == "label_photo"]
+    assert len(labelling) == len(options)
+    for request in labelling:
+        schema = request.output.model_json_schema()["properties"]
+        assert schema["option"]["enum"] == [*range(1, len(options) + 1), 0]
+        assert schema["colour"]["enum"] == [1, 0]
+        assert all(option in request.instructions for option in options)
+
+    (picking,) = [request for request in requests if request.purpose == "pick_photos"]
+    option_field = picking.output.model_json_schema()["$defs"]["PickedPicture"]["properties"][
+        "option"
+    ]
+    assert option_field["type"] == "string" and "enum" not in option_field
+
+    job = Job.objects.get()
+    assert list(job.photos.order_by("position").values_list("option", "colour")) == [
+        (option, '"amber"') for option in ["", *options]
+    ]
+    assert list(job.library.order_by("number").values_list("label", "option", "colour")) == [
+        ("Photo 8.", "", '"amber"'),
+        *(
+            (f"Labelled photo {photo}.", option, '"amber"')
+            for photo, option in zip(thumbnails, options, strict=True)
+        ),
+    ]
+    assert _the_card(api, session_id)["questions"][0]["choices"] == [*options, "All versions"]
 
 
 def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_options_photos(

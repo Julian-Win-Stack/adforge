@@ -49,8 +49,7 @@ from them; empty for every other kind.
 it: the product, its state, what else is in it. For a before/after, say which part is before \
 and which is after."""
 
-# The picture's product option (#780): the picker's own field, and the labelling call's when
-# the page sells more than one option.
+# The picker's product option (#780): it finds the options and names one in the same answer.
 OPTION_FIELD = """\
 - option: which of the product's options the picture shows, as the answer lists them; all \
 when it shows no single one: packaging, a size chart, a how-to, or several options together."""
@@ -249,7 +248,8 @@ class PickedPicture(BaseModel):
         "other kind."
     )
     label: str = Field(description="One sentence saying what the picture shows.")
-    # Last, after every field the picker was tested with (#780).
+    # The picker discovers the names in this same call. label_of checks its option against
+    # the list it returned.
     option: str = Field(
         default=product_options.ALL,
         description='The product option it shows: one entry of options, or "all" when it '
@@ -398,8 +398,8 @@ COLOUR_ANSWERED = (
 
 # The labelling call's option, held to the product's options (#780).
 OPTION_ANSWERED = (
-    'The product option the photo shows: one of the product\'s options, or "all" when it shows '
-    "no single one."
+    "The number of the product option the photo shows, or 0 when it shows no single one: "
+    "packaging, a size chart, a how-to, or several options together."
 )
 
 
@@ -416,12 +416,11 @@ def photo_label_for(job: Job) -> type[PhotoLabel]:
 
 
 def label_instructions(job: Job) -> str:
-    """The labelling call's instructions for a photo of `job`'s product: the option field
-    too when the page sells two or more options."""
+    """The labelling call's instructions and the names of the numbered choices."""
+    instructions = LABEL_INSTRUCTIONS + colours.instructions(job, none=True)
     if not product_options.offered(job):
-        return LABEL_INSTRUCTIONS
-    listed = ", ".join(job.product_options)
-    return f"{LABEL_INSTRUCTIONS}\n{OPTION_FIELD} The product's options: {listed}."
+        return instructions
+    return f"{instructions}\n{OPTION_ANSWERED}\n{product_options.listing(job)}"
 
 
 def handoff(

@@ -118,8 +118,8 @@ THREE_COLOURS = {
 }
 
 
-def colours_allowed(output: type[BaseModel], *path: str) -> list[str]:
-    """The colours a call's answer may name at `path` in its schema."""
+def colours_allowed(output: type[BaseModel], *path: str) -> list[int]:
+    """The colour numbers a call's answer accepts at `path` in its schema."""
     schema = output.model_json_schema()
     at: dict[str, Any] = schema
     for step in path:
@@ -183,7 +183,21 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
     steps: HeldSteps,
     page_with_a_video: str,  # noqa: F811 (the fixture)
 ) -> None:
-    fake_model.answer_unscripted("watch_video", lambda _: watched("amber", PRESSED))
+    seen = watched("amber", PRESSED)
+    fake_model.answer_unscripted(
+        "watch_video",
+        lambda _: {
+            **seen,
+            "colour": 1,
+            "look_frames": [{**frame, "colour": 1} for frame in seen["look_frames"]],
+        },
+    )
+
+    def numbered_plan(job: Job) -> dict[str, Any]:
+        plan = a_plan(item_of(job, "I104"), 1)
+        plan["plan"]["product_colour"] = 1
+        return plan
+
     # The picker names the green top view's colour in words not on its own list, so that
     # picture loses its fields and the labelling call labels it.
     unlisted = {
@@ -198,22 +212,26 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
         say,
         steps,
         page_with_a_video,
-        lambda job: a_plan(item_of(job, "I104"), 1),
+        numbered_plan,
         unlisted,
     )
 
-    listed = ["amber", "black", "green"]
+    listed = [1, 2, 3]
     labelled = [asked for asked in fake_model.asked if asked.purpose == "label_photo"]
     assert len(labelled) == 1
-    assert colours_allowed(labelled[0].output, "colour") == [*listed, "none"]
+    assert colours_allowed(labelled[0].output, "colour") == [0, *listed]
     (watched_video,) = fake_model.videos_watched
-    assert colours_allowed(watched_video.output, "colour") == [*listed, "none"]
+    assert colours_allowed(watched_video.output, "colour") == [0, *listed]
     assert colours_allowed(watched_video.output, "look_frames", "[]", "colour") == [
+        0,
         *listed,
-        "none",
     ]
     (planned,) = [asked for asked in fake_model.asked if asked.purpose == "plan_ad"]
     assert colours_allowed(planned.output, "plan", "product_colour") == listed
+    job = Job.objects.get()
+    assert job.product_colour == "amber"
+    saved_watch = job.videos.get().watched
+    assert saved_watch is not None and saved_watch["colour"] == "amber"
 
 
 @pytest.mark.without_end_card_rules

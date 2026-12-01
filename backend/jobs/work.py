@@ -1233,7 +1233,8 @@ def plan(job: Job) -> ProducerDecision:
         lambda images: call_model(
             job=job,
             purpose="plan_ad",
-            instructions=presenter_words(job.person_gender).render(PLAN_INSTRUCTIONS),
+            instructions=presenter_words(job.person_gender).render(PLAN_INSTRUCTIONS)
+            + colours.instructions(job, none=False),
             handoff=plan_handoff(job, job.page_text, sheets),
             output=presenter_words(job.person_gender).form(
                 producer_decision_for(
