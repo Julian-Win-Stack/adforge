@@ -242,8 +242,7 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     from .test_producer_plan_edits import answer_of
 
     original = " ".join(["Our mug holds your tea"] * 12) + "."
-    replacement = "This mug costs nineteen dollars and holds your favourite morning tea."
-    corrected = "This mug costs twenty four dollars and holds your favourite morning tea."
+    replacement = "This mug costs nineteen dollars and holds your favourite tea every morning."
     reason = "your script is longer than the video model can speak in one 15-second clip."
     owner_says(
         fake_model,
@@ -266,20 +265,12 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
     visible = " ".join(text for _, text in chat(api, session_id))
     assert replacement in visible and reason in visible
-    fake_model.respond(
-        "fact_check", failing(2, "The generated price contradicts the page."), facts_ok(2)
-    )
-    fake_model.respond(
-        "rewrite_line",
-        {
-            "line": corrected,
-            "shows": Scene.objects.get(number=2).shows,
-            "broll_kind": "showcase",
-            "person_shown": "no face",
-        },
-    )
+    problem = "The generated price contradicts the page."
+    fake_model.respond("fact_check", failing(2, problem))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
-    assert original in handoffs("rewrite_line")[-1]["owner_words"]
+    assert problem in results_of("run_planning_checks")[-1]
+    assert Scene.objects.get(number=2).line == replacement
+    assert handoffs("fact_check")[-1]["lines"][0]["line"] == replacement
 
 
 def test_a_checked_new_owner_script_replaces_the_old_script_without_a_rewrite_notice(

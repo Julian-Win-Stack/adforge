@@ -997,7 +997,6 @@ def test_a_rewrite_of_the_last_line_must_keep_saying_the_brand() -> None:
     from jobs.checks import (
         LineToCheck,
         rewritten_line_for,
-        rewritten_scene_for,
         shortened_script_for,
     )
 
@@ -1010,12 +1009,6 @@ def test_a_rewrite_of_the_last_line_must_keep_saying_the_brand() -> None:
     assert rewritten_line_for("Kiln & Co").model_validate(kept).line == kept["line"]
     # Any other scene, or an ad with no brand, has none to keep.
     assert rewritten_line_for("").model_validate(dropped).line == dropped["line"]
-
-    talking = rewritten_scene_for(
-        3, shows_something=True, library=[1], kind="talking", brand="Kiln & Co"
-    )
-    with pytest.raises(ValidationError, match=re.escape(said)):
-        talking.model_validate({**dropped, "shows": "She holds the mug up."})
 
     script = [
         LineToCheck(scene=number, line="A line.", shows=None, usage=None, result=None)

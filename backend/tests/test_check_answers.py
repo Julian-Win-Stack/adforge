@@ -7,10 +7,10 @@ from typing import Any
 import pydantic
 import pytest
 
-from jobs.checks import LineToCheck, fact_check_for, rewritten_scene_for, shortened_script_for
+from jobs.checks import LineToCheck, fact_check_for, shortened_script_for
 
 from .conftest import FACTS_OK, facts_ok
-from .test_producer_checks import DOES_A_JOB, POUR, SAID_OVER, shows_wrong
+from .test_producer_checks import POUR, SAID_OVER, shows_wrong
 
 # The mug's script with scene 2 showing the pour.
 SCRIPT = [
@@ -106,48 +106,3 @@ def test_a_fact_check_that_doesnt_say_which_part_is_wrong_cant_be_read(
     # The mug's three scenes, all said to camera.
     with pytest.raises(pydantic.ValidationError, match=told):
         fact_check_for([1, 2, 3], showing=[]).model_validate(verdict)
-
-
-def test_a_rewritten_scene_that_keeps_the_rules_is_read() -> None:
-    rewrite = rewritten_scene_for(2, shows_something=True, library=(1, 2))
-    assert rewrite.model_validate(DOES_A_JOB).shows == POUR
-
-
-def test_a_rewrite_keeps_photo_evidence_needs_beyond_the_old_video_reference_cap() -> None:
-    needs = [{"what": f"detail {n}", "photos": [2]} for n in range(1, 5)]
-    rewrite = rewritten_scene_for(2, shows_something=True, library=(1, 2)).model_validate(
-        {**DOES_A_JOB, "person_shown": "has face", "needs": needs}
-    )
-    assert [need.model_dump() for need in rewrite.needs] == needs
-
-
-@pytest.mark.parametrize(
-    ("rewrite", "told"),
-    [
-        pytest.param(
-            {**DOES_A_JOB, "result": None},
-            'A "does a job" scene needs its result: what you can see at its end.',
-            id="a job without its result",
-        ),
-    ],
-)
-def test_a_rewritten_scene_that_breaks_the_broll_rules_cant_be_read(
-    rewrite: dict[str, Any], told: str
-) -> None:
-    with pytest.raises(pydantic.ValidationError, match=told):
-        rewritten_scene_for(2, shows_something=True, library=(1, 2)).model_validate(rewrite)
-
-
-def test_a_rewritten_overlay_too_long_for_one_band_cant_be_read() -> None:
-    with pytest.raises(pydantic.ValidationError, match="An overlay is a few words"):
-        rewritten_scene_for(2, shows_something=True, library=(1, 2)).model_validate(
-            {**DOES_A_JOB, "overlay": "Hand-thrown, holds 350 ml, and dishwasher safe"}
-        )
-
-
-def test_only_the_last_scenes_rewrite_gives_back_the_end_card() -> None:
-    with_end_card = {**DOES_A_JOB, "end_card_price": "$24.00"}
-    with pytest.raises(pydantic.ValidationError, match="Only the last scene has the end card"):
-        rewritten_scene_for(2, shows_something=True, library=(1, 2)).model_validate(with_end_card)
-    last = rewritten_scene_for(2, shows_something=True, library=(1, 2), last=True)
-    assert last.model_validate(with_end_card).end_card_price == "$24.00"

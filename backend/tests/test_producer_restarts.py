@@ -19,7 +19,7 @@ from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs.models import Job, ProducedItem, ProductPhoto
+from jobs.models import Job, ProducedItem, ProductPhoto, Scene
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
@@ -30,7 +30,6 @@ from .conftest import (
     READABLE,
     a_producer_last_beat,
     chat,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     labelled_by_the_call,
@@ -270,13 +269,15 @@ def test_the_portrait_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     )
 
 
-def test_a_line_being_rewritten_when_the_worker_stopped_is_rewritten_without_checking_it_again(
+def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
     fake_model: FakeModel, page_read: str, session_id: str, say: Callable[..., None]
 ) -> None:
     from .test_h3_planning import h3_plan
     from .test_producer_checks import failing
 
     plan = h3_plan()
+    line = plan["plan"]["scenes"][2]["line"]
+    problem = "The price is wrong."
     fake_model.respond(
         "produce",
         turn(calls=[("plan_ad", {})]),
@@ -284,28 +285,24 @@ def test_a_line_being_rewritten_when_the_worker_stopped_is_rewritten_without_che
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
     )
     fake_model.respond("plan_ad", plan)
-    fake_model.respond("fact_check", failing(2, "The price is wrong.", passing=(1, 3)))
-    fake_model.respond("rewrite_line", WorkerStopped())
-    with pytest.raises(WorkerStopped):
+    fake_model.respond("fact_check", failing(3, problem, passing=(1, 2)))
+    with (
+        the_worker_stops(
+            post_save, Scene, when=lambda scene: scene.number == 2 and scene.fact_checked
+        ),
+        pytest.raises(WorkerStopped),
+    ):
         say("Plan it and check it")
+
+    assert not Scene.objects.filter(fact_checked=True).exists()
+    assert times_paid_for("fact_check") == 1
     the_producer_died(session_id)
-    line = "Enjoy the mug with your favourite drink at home today and every day."
-    fake_model.respond(
-        "rewrite_line",
-        {
-            "line": line,
-            "shows": plan["plan"]["scenes"][1]["shows"],
-            "broll_kind": "showcase",
-            "person_shown": "no face",
-            "usage": None,
-            "result": None,
-            "needs": [],
-        },
-    )
-    fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond("produce", turn(says="Every line checks out."))
+    fake_model.respond("produce", turn(says="The last scene's price needs a change."))
     restart_dead_producers()
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    assert Job.objects.get().scenes.get(number=2).line == line
-    assert [len(sent["lines"]) for sent in handoffs("fact_check")] == [3, 1]
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
+
+    (finding,) = results_of("run_planning_checks")
+    assert f"Scene 3: {problem}" in finding
+    assert Job.objects.get().scenes.get(number=3).line == line
+    assert set(Scene.objects.filter(fact_checked=True).values_list("number", flat=True)) == {1, 2}
+    (checked,) = handoffs("fact_check")
+    assert [given["scene"] for given in checked["lines"]] == [1, 2, 3]

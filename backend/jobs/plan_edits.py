@@ -71,7 +71,17 @@ EDITABLE = (
     *QUALITY_FIELDS,
 )
 # What the planning checks check: a change to any of them has the scene checked again.
-CHECKED = ("kind", "kind_why", "line", "shows", "broll_kind", "person_shown", "usage", "result")
+CHECKED = (
+    "kind",
+    "kind_why",
+    "line",
+    "shows",
+    "broll_kind",
+    "person_shown",
+    "usage",
+    "result",
+    "overlay",
+)
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -88,6 +98,7 @@ _SAVED = [
     "second_state",
     "status",
     "fact_checked",
+    "fact_check_input",
     "fact_problems",
 ]
 
@@ -514,10 +525,9 @@ def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:
         # turned into B-roll keeps none of its talking ones.
         scene.clear_talking_fields()
     changed = [name for name in EDITABLE if getattr(scene, name) != before[name]]
-    # An overlay is checked with the line, but only a scene still failing the fact check
-    # has it checked again on its own: its failure may be the overlay's.
-    if any(name in CHECKED for name in changed) or ("overlay" in changed and scene.fact_problems):
+    if any(name in CHECKED for name in changed):
         scene.fact_checked = False
+        scene.fact_check_input = ""
         scene.fact_problems = []
     return changed
 

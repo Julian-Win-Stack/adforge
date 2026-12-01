@@ -436,6 +436,26 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
     assert job.words_page["redrawn"]["text"] == ["$900.00"]
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
 
+    original = job.scenes.get(number=1).line
+    fake_model.respond(
+        "fact_check", failing(1, "The hook has an unsupported claim.", passing=(2, 3))
+    )
+    producer.told(
+        "Check the spoken script too.",
+        ("run_planning_checks", {"ad": 1}),
+        "The check found a claim the shop page does not back.",
+    )
+    checked_scene = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
+    assert isinstance(checked_scene.handoff, FactCheckHandoff)
+    assert checked_scene.handoff.lines[0].line == original
+    assert all(
+        line.overlay is None and line.end_card_line is None and line.end_card_price is None
+        for line in checked_scene.handoff.lines
+    )
+    assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
+    assert job.scenes.get(number=1).line == original
+    assert "rewrite_line" not in paid_for()
+
 
 def test_drawing_failures_and_recovered_media_are_reported_to_developers(
     producer: ScriptedProducer,

@@ -489,7 +489,7 @@ def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_qu
         ),
         "I need to shorten that line first.",
     )
-    assert "shorter line" in results_of("start_scene_agent")[-1]
+    assert "more than 14 seconds to say" in results_of("start_scene_agent")[-1]
     assert paid_for() == before
 
 

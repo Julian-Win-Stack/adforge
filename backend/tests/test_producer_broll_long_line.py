@@ -76,21 +76,15 @@ def test_a_shortening_does_not_skip_the_fact_check(
     plan["plan"]["scenes"][1]["line"] = LONG
     script_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("shorten_line", {"line": SHORT})
-    fake_model.respond(
-        "fact_check", facts_ok(1, 2, 3), failing(2, "The page gives no such claim."), facts_ok(2)
-    )
-    action = plan["plan"]["scenes"][1]["shows"]
-    fake_model.respond(
-        "rewrite_line",
-        {"line": SHORT, "shows": action, "broll_kind": "showcase", "person_shown": "no face"},
-    )
+    fake_model.respond("fact_check", facts_ok(1, 2, 3), failing(2, "The page gives no such claim."))
 
     say(product_page_url)
 
-    assert paid_for().count("fact_check") == 3
-    assert paid_for().count("rewrite_line") == 1
+    assert paid_for().count("fact_check") == 2
+    assert "rewrite_line" not in paid_for()
     assert "make_broll_clip" not in paid_for()
-    assert Job.objects.get().scenes.get(number=2).fact_checked
+    assert Job.objects.get().scenes.get(number=2).line == SHORT
+    assert "The page gives no such claim." in results_of("run_planning_checks")[-1]
 
 
 def test_a_shortened_line_survives_a_worker_restart_without_another_paid_shortening(

@@ -178,17 +178,13 @@ def _parts_drawn(job: Job) -> str:
 
 
 class RunPlanningChecks(AdTool):
-    """Check every scene against the page and its clip limit, then shorten toward the
-    target length. Remaining fact or line-length failures are yours to fix: rewrite,
-    split or remove scenes with the scene tools and run these checks again. Never ask the
-    shop owner to referee a failed check or supply a shorter line, except for their own exact
-    line too long for one clip, which they choose to split or shorten. If the ad still exceeds
-    its target after shortening, it continues longer and code tells the owner its length.
-    Set words_page to true to report findings in a saved words page's visible text.
-    """
+    """Report unsupported facts in the scenes and the end card against the page and
+    what the owner said. The fact check reports findings without changing the plan.
+    Review any findings and fix the claims or tell the owner. Scene work can continue
+    if the fact check cannot give an answer. Legacy line and target length checks still run.
+    Set words_page to true to check the visible text of a saved words page."""
 
     name = "run_planning_checks"
-    stops_ad_when_filter_blocks = True
 
     words_page: bool = Field(
         default=False, description="Check the saved words page and report its facts as written."
@@ -200,24 +196,27 @@ class RunPlanningChecks(AdTool):
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
         if self.words_page:
             return _check_words_page(job)
-        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
+        if (
+            job.words_page is None
+            and product_shots.is_product_shots(job)
+            and not job.scenes.exclude(on_screen="").exists()
+        ):
             return _overlays_checked(job)
         try:
-            problem = run_checks(job)
+            problems = run_checks(job)
         except LineTooShort as short:
             post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, str(short), Message.Level.PROBLEM)
             raise Refused(str(short)) from short
-        if problem is None:
+        if not problems:
             return "\n".join(
                 [
                     f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
                     _script(job),
                 ]
             )
-        fix = {
-            "line": "Rewrite or remove the claim with the scene tools, using what the page "
-            "or the owner states; the owner’s correction wins over the page. "
-            "Then run the planning checks again. Do not ask the shop owner.",
+        fixes = {
+            "line": "Fix the claim using the page or the owner's own words, or tell the owner "
+            "what the source could not confirm.",
             "line_length": "Split the scene or rewrite its line with the scene tools, then run "
             "the planning checks again. The clip limit applies to every scene, including "
             "talking scenes. Do not ask the shop owner.",
@@ -231,16 +230,23 @@ class RunPlanningChecks(AdTool):
             "it for each other piece, owner_asked true. If they choose shorten: "
             "shorten_owner_line. If they send a new line instead, use it as their new line. "
             "Then run the planning checks again.",
-        }[problem.about]
-        text = f"{problem.detail} Why: {problem.reason} {fix}"
-        post_notice(
-            job,
-            notices.PLANNING_CHECK_HANDED_BACK,
-            text,
-            Message.Level.PROBLEM,
-            scene=problem.scene.number if problem.scene else None,
-        )
-        return "\n".join([text, _script(job)])
+        }
+        report = []
+        for problem in problems:
+            finding = f"{problem.detail} {problem.reason}"
+            if problem.about != "line":
+                finding = f"{problem.detail} Why: {problem.reason} {fixes[problem.about]}"
+            post_notice(
+                job,
+                notices.PLANNING_CHECK_HANDED_BACK,
+                finding,
+                Message.Level.PROBLEM,
+                scene=problem.scene.number if problem.scene else None,
+            )
+            report.append(finding)
+        if any(problem.about == "line" for problem in problems):
+            report.append(fixes["line"])
+        return "\n".join([*report, _script(job)])
 
 
 def _check_words_page(job: Job) -> str:
@@ -282,9 +288,8 @@ def _overlays_checked(job: Job) -> str:
         )
     post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, failed, Message.Level.PROBLEM)
     return (
-        f"{failed} Plan the ad again with plan_product_shots, the overlay or end card in the "
-        "page's or the shop owner's own words (nothing is made yet), then run the planning "
-        "checks again. Do not ask the shop owner."
+        f"{failed} Fix the unsupported words using the page or the owner's own words, "
+        "or tell the owner what the source could not confirm."
     )
 
 
@@ -606,14 +611,13 @@ def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
     if not changed:
         return f"Scene {scene.number} already is as asked, so nothing was changed."
     refilm = (
-        " Its starting picture and clip are out of date: once the checks pass, send its agent "
-        "the change with pass_note."
+        " Its starting picture and clip are out of date. Send its agent the change with pass_note."
         if "shows" in changed
         else " The overlay is drawn when the ad is put together, so nothing is filmed again."
     )
     return (
         f"Scene {scene.number}'s {' and '.join(changed)} changed. Run the planning checks "
-        f"before making anything.{refilm}"
+        f"to review the claims.{refilm}"
     )
 
 
@@ -638,7 +642,7 @@ def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edite
 class AddScene(_SceneFields):
     """Add a scene to the plan at the number you give, the scenes from there on moved one
     later. Use scene_plan for the plan form and the individual fields for a legacy plan.
-    Run the fact checks on the new scene before making its steps."""
+    Use the planning checks to review the new scene’s claims."""
 
     name = "add_scene"
 
@@ -730,10 +734,7 @@ def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
     said += edited.also
     said += edited.stale or ["Nothing made for the ad is stale."]
     if edited.to_check:
-        said.append(
-            f"The planning checks haven't checked {_scenes(edited.to_check)} against the page: "
-            "run them before making anything for it."
-        )
+        said.append(f"Run the planning checks to review the claims in {_scenes(edited.to_check)}.")
     said.append(
         "Make again what you decide the change needs with the scene tools, then assemble the ad."
     )

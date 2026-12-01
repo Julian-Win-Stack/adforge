@@ -560,53 +560,6 @@ def test_shortening_a_target_script_keeps_the_kinds_and_reasons_with_their_actio
     assert handoffs("shorten_script")[0]["most_words"] == 24
 
 
-def test_a_fact_rewrite_keeps_a_talking_scenes_product_action_and_kind(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    from jobs.planning import NOT_A_CLAIM, SPOKEN_LINE_RULE
-
-    from .test_producer_checks import failing
-
-    script_plan(fake_model, product_page_url, h3_plan(), checks=True)
-    both_wrong = failing(1, "The line and action claim too much.", passing=(2, 3))
-    both_wrong["lines"][-1]["wrong"] = "both"
-    fake_model.respond("fact_check", both_wrong, facts_ok(1))
-    line = (
-        "Meet the Stoneware Mug, hand thrown for your cup of tea and made for your "
-        "favourite drink at home today."
-    )
-    fake_model.respond(
-        "rewrite_line",
-        {
-            "line": line,
-            "shows": "the presenter holds the mug up to the lens",
-            "shows_to_lens": True,
-        },
-    )
-
-    say(product_page_url)
-
-    rewrite = next(asked for asked in fake_model.asked if asked.purpose == "rewrite_line")
-    assert SPOKEN_LINE_RULE in rewrite.instructions
-    assert NOT_A_CLAIM in rewrite.instructions
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    scene = Job.objects.get().scenes.get(number=1)
-    assert (scene.kind, scene.line, scene.shows) == (
-        "talking",
-        line,
-        "the presenter holds the mug up to the lens",
-    )
-    # What the rewrite gives is kept; what it leaves out stays as planned.
-    assert (scene.shows_to_lens, scene.talking_style, scene.product_state) == (
-        True,
-        "selfie",
-        "out of the box",
-    )
-
-
 def test_a_line_still_under_four_seconds_after_lengthenings_is_refused(
     fake_model: FakeModel,
     product_page_url: str,
@@ -630,35 +583,20 @@ def test_a_line_still_under_four_seconds_after_lengthenings_is_refused(
     assert [sent["fewest_words"] for sent in handoffs("lengthen_line")] == [12, 12]
 
 
-def test_a_no_face_scene_may_show_her_feet_through_a_plan_and_its_fact_rewrite(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
+def test_a_no_face_scene_may_show_her_feet(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
-    """Round 12 Crocs scene 2: the rewrite, told "hands and product only", swapped feet
-    walking in the clogs for a hand holding them. Any of her body but her face is no face."""
-    from jobs.planning import NO_FACE_RULE
-
-    from .test_producer_checks import failing
-
     plan = h3_plan()
-    plan["plan"]["scenes"][1]["shows"] = "her feet walk forward in the mugs as slippers"
+    action = "Her feet walk across the kitchen floor beside the mug on a low stool."
+    plan["plan"]["scenes"][1]["shows"] = action
     script_plan(fake_model, product_page_url, plan, checks=True)
-    shows_wrong = failing(2, "The page doesn't say that.", passing=(1, 3))
-    shows_wrong["lines"][-1]["wrong"] = "shows"
-    fake_model.respond("fact_check", shows_wrong, facts_ok(2))
-    walking = "her feet walk across the kitchen floor beside the mug on a low stool"
-    fake_model.respond("rewrite_line", {**plan["plan"]["scenes"][1], "shows": walking})
+    fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
 
-    (rewrite,) = [asked for asked in fake_model.asked if asked.purpose == "rewrite_line"]
-    told = " ".join(rewrite.instructions.split())
-    assert NO_FACE_RULE in told
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "no face", walking)
+    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "no face", action)
 
 
 @pytest.mark.parametrize("words", [15, 25])
