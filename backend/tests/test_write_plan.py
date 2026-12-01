@@ -154,7 +154,14 @@ def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
     producer.told(
         "Check the plan and revise scene three.",
         ("run_planning_checks", NO_CHOICES),
-        ("edit_scene", {"scene": 3, "shows": shows, "overlay": "Hand-thrown"}),
+        (
+            "edit_scene",
+            {
+                "scene": 3,
+                "scene_plan": {**MIXED_SCENES[2], "shows": shows},
+                "overlay": "Hand-thrown",
+            },
+        ),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {}),
         "The plan is ready.",
