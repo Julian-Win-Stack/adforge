@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
+from jobs.notices import warnings_for_ad
 from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
@@ -317,7 +318,7 @@ def test_the_opening_can_show_a_result_without_an_action_or_a_fixed_broll_kind(
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
-def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid(
+def test_only_the_owner_can_switch_a_scene_and_its_archived_second_state_stays(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -326,7 +327,8 @@ def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid
 ) -> None:
     from jobs.models import Scene
 
-    # The planned B-roll pair ends in scene 3. A switch must come from the owner.
+    Scene.objects.update(on_screen="")
+    # The archived B-roll pair ends in scene 3. A switch must come from the owner.
     Scene.objects.filter(number=3).update(
         kind=Scene.Kind.BROLL,
         kind_why="The mug's inside needs a close view away from her face.",
@@ -366,7 +368,7 @@ def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid
 
     scene.refresh_from_db()
     assert scene.kind == Scene.Kind.TALKING
-    assert not Scene.objects.get(number=3).second_state
+    assert Scene.objects.get(number=3).second_state
 
 
 def test_a_talking_scene_gets_its_plan_facts_and_the_draw_adds_the_box_reference(
@@ -463,6 +465,8 @@ def test_the_scene_agent_can_turn_the_last_scene_into_broll(
     say: Callable[..., None],
 ) -> None:
     last = Scene.objects.get(number=3)
+    last.talking_style = "propped"
+    last.save(update_fields=["talking_style"])
     to_the_table = "A hand sets the mug down on the table."
     as_broll = change(
         line=last.line,
@@ -473,7 +477,7 @@ def test_the_scene_agent_can_turn_the_last_scene_into_broll(
 
     def kept_broll() -> Any:
         scene = Scene.objects.get(number=3)
-        assert (scene.kind, scene.talking_style) == ("broll", "")
+        assert (scene.kind, scene.talking_style) == ("broll", "propped")
         return turn(calls=[("give_up", {"reason": "Another view is needed."})])
 
     fake_model.respond("fact_check", facts_ok(3))
@@ -648,7 +652,7 @@ def test_a_middle_scene_can_show_the_product_to_the_lens(
     assert result_of(1).startswith("The scene row changed:")
     assert all(
         warning["kind"] != notices.PLAN_RULE_LET_THROUGH.name
-        for warning in Job.objects.get().warnings
+        for warning in warnings_for_ad(Job.objects.get())
     )
 
 
@@ -731,7 +735,6 @@ def test_a_talking_scene_changed_to_the_previous_ones_style_or_state_is_kept(
     changed: dict[str, Any],
 ) -> None:
     Scene.objects.filter(number=1).update(talking_style="selfie", product_state="out of the box")
-    # Told, never refused (Julian, Nov 8 2026): scene 1 is a selfie, out of the box.
     last = Scene.objects.get(number=3)
     fake_model.respond(
         "scene_agent",

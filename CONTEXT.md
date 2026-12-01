@@ -456,7 +456,7 @@ The video model's mode for a B-roll scene with a planned page-video moment: the 
 _Avoid_: Reference picture mode, way 3
 
 **Owner part**:
-A part of the product no photo shows, from the owner's words or historically drawn from a description of its ordinary appearance. Its own library picture is drawn, checked and shown in chat, then used to film without waiting for approval. An owner note can correct its looks with words or a photo; the app redraws it and carries on.
+A part of the product no photo shows, described by the owner or in the plan. Its library picture is drawn, checked and shown in chat. The Producer decides when to use it. An owner note can correct its looks with words or a photo, and the app redraws it.
 _Avoid_: Invented part, described part, part approval
 
 ### Evals

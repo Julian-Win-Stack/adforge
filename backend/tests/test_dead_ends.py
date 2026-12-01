@@ -19,6 +19,7 @@ from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import plan_edits, work
+from jobs.ad_photos import photos_for_ad
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import (
     AgentFix,
@@ -29,6 +30,7 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
+from jobs.notices import warnings_for_ad
 from jobs.product_videos import save_videos
 
 from .conftest import (
@@ -294,7 +296,7 @@ def test_a_step_whose_fixing_cant_be_ended_is_still_failed_with_a_red_notice(
     assert any(
         warning["level"] == "problem"
         and warning["text"].startswith("Scene 1's clip stopped partway, and the fixing agent")
-        for warning in Job.objects.get().warnings
+        for warning in warnings_for_ad(Job.objects.get())
     )
 
 
@@ -484,18 +486,22 @@ def test_a_page_read_again_after_the_plan_keeps_every_photo_and_its_colour_mark(
     archived_planned: None,  # noqa: F811
 ) -> None:
     job = Job.objects.get()
-    before = list(job.photos.order_by("position").values_list("pk", "position", "source_url"))
-    marked = list(job.photos.filter(shows_product_colour=True).values_list("pk", flat=True))
+    before = list(
+        job.product.photos.order_by("position").values_list("pk", "position", "source_url")
+    )
+    marked = list(photos_for_ad(job).filter(shows_product_colour=True).values_list("pk", flat=True))
     assert marked
 
     # A second read of the same page, as a slow read and a producer started again did.
     work.save_photos(job, [url for _pk, _position, url in before], faces=frozenset())
 
-    after = list(job.photos.order_by("position").values_list("pk", "position", "source_url"))
-    assert after == before
-    assert list(job.photos.filter(shows_product_colour=True).values_list("pk", flat=True)) == (
-        marked
+    after = list(
+        job.product.photos.order_by("position").values_list("pk", "position", "source_url")
     )
+    assert after == before
+    assert list(
+        photos_for_ad(job).filter(shows_product_colour=True).values_list("pk", flat=True)
+    ) == (marked)
 
 
 def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
@@ -503,7 +509,7 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
     httpserver: HTTPServer,
 ) -> None:
     job = Job.objects.get()
-    kept = list(job.photos.order_by("position").values_list("source_url", flat=True))
+    kept = list(job.product.photos.order_by("position").values_list("source_url", flat=True))
     # The page now also has a copy of its front photo under another name, and a new photo.
     httpserver.expect_request("/cdn/mug-front-copy.png").respond_with_data(
         MUG_FRONT, content_type="image/png"
@@ -524,7 +530,7 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
         faces=frozenset(),
     )
 
-    assert list(job.photos.order_by("position").values_list("source_url", flat=True)) == [
+    assert list(job.product.photos.order_by("position").values_list("source_url", flat=True)) == [
         *kept,
         new,
     ]
@@ -544,11 +550,11 @@ def test_a_video_with_no_link_is_kept_once_when_the_page_is_read_again(
         save_videos(
             job,
             [player, {**player, "poster": "https://example.com/p.jpg"}],
-            page_url=job.product_url,
+            page_url=job.product.product_url,
         )
         == []
     )
-    assert job.videos.count() == 1
+    assert job.product.videos.count() == 1
 
 
 def test_a_colour_photo_beyond_the_old_models_photo_limit_can_be_picked_explicitly(
@@ -562,7 +568,7 @@ def test_a_colour_photo_beyond_the_old_models_photo_limit_can_be_picked_explicit
     # the ad's colour last.
     job.colour_photo_positions = [55]
     job.save(update_fields=["colour_photo_positions"])
-    front = job.photos.get(position=1)
+    front = job.product.photos.get(position=1)
     for position in range(3, 56):
         ProductPhoto.objects.create(
             product=job.product,
@@ -604,7 +610,7 @@ def test_a_starting_picture_is_made_with_no_photo_marked_in_the_ads_colour(
     made = ProducedItem.objects.get(kind="starting_picture", scene__number=1)
     assert made.sent is not None
     assert made.sent["photos"][0]["library_number"] == 2
-    assert made.sent["photos"][0]["file"] == job.photos.get(position=2).file
+    assert made.sent["photos"][0]["file"] == job.product.photos.get(position=2).file
     assert (
         ModelCall.objects.get(purpose="check_scene_picture").handoff["product_colour"]
         == job.product_colour

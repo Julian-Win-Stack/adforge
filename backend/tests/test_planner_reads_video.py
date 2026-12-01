@@ -246,10 +246,10 @@ def test_a_moment_only_the_gallery_video_shows_is_planned_as_a_scene_and_passes_
     # What the page read keeps of the video: what it says, and the one moment its reader
     # kept, cut from the frame at that second.
     job = Job.objects.get()
-    (gallery,) = job.videos.all()
+    (gallery,) = job.product.videos.all()
     gallery.transcript = "Two pumps lather through even the thickest hair."
     gallery.save(update_fields=["transcript"])
-    page_photos = job.photos.count()
+    page_photos = job.product.photos.count()
     kept = ProductPhoto.objects.create(
         product=job.product,
         position=page_photos + 1,

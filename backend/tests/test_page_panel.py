@@ -133,11 +133,11 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert (checked["product_url"], checked["page_url"]) == (unreadable, unreadable)
     assert (checked["page_text"], checked["photo_count"]) == (PASTE, 2)
     job = Job.objects.get()
-    assert job.page_text == PASTE
-    assert job.page_text_full == PASTE
-    assert job.page_html_key
+    assert job.product.page_text == PASTE
+    assert job.product.page_text_full == PASTE
+    assert job.product.page_html_key
     # The owner's photos are the product photos, kept where the chat stored them.
-    photos = list(job.photos.all())
+    photos = list(job.product.photos.all())
     attached = Attachment.objects.order_by("position").values_list("file", flat=True)
     assert [(photo.position, photo.file) for photo in photos] == list(enumerate(attached, 1))
     assert [photo.has_face for photo in photos] == [False, False]
@@ -188,8 +188,8 @@ def test_the_pasted_page_reaches_the_active_ad_and_is_shared_with_the_first_ad(
     first.refresh_from_db()
     active.refresh_from_db()
     assert active.status == Job.Status.PAGE_READ
-    assert first.page_text == active.page_text == PASTE
-    assert first.photos.count() == active.photos.count() == 2
+    assert first.product.page_text == active.product.page_text == PASTE
+    assert first.product.photos.count() == active.product.photos.count() == 2
 
 
 def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_good_one(
@@ -205,7 +205,11 @@ def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_g
 
     assert sent.status_code == 201, sent.json()
     job = Job.objects.get()
-    assert (job.page_text, job.page_html_key, job.photos.count()) == ("", "", 0)
+    assert (job.product.page_text, job.product.page_html_key, job.product.photos.count()) == (
+        "",
+        "",
+        0,
+    )
     failed = [
         each
         for each in messages(api, session_id)
@@ -228,7 +232,7 @@ def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_g
 
     assert again.status_code == 201, again.json()
     job.refresh_from_db()
-    assert (job.page_text, job.photos.count()) == (PASTE, 2)
+    assert (job.product.page_text, job.product.photos.count()) == (PASTE, 2)
     assert producer_turns() == 3
 
 
@@ -282,7 +286,7 @@ def test_a_pasted_page_that_cant_be_checked_keeps_nothing_and_says_so_once(
         "after 3 tries: 503 from the provider), so nothing was kept; they are asked to send it "
         "again.",
     ) in recorded(api, session_id)
-    assert Job.objects.get().page_html_key == ""
+    assert Job.objects.get().product.page_html_key == ""
     assert producer_turns() == 2
 
 
@@ -352,7 +356,7 @@ def test_a_page_pasted_while_the_producer_answers_a_question_is_kept_without_ano
 
     say("Where do I paste my page?")
 
-    assert Job.objects.get().page_text == PASTE
+    assert Job.objects.get().product.page_text == PASTE
     assert the_paste(api, session_id)["pasted_page_result"] == "accepted"
 
 
@@ -438,7 +442,7 @@ def test_the_same_photo_attached_twice_with_a_pasted_page_is_kept_once(
 
     paste(PASTE, ("front.png", FRONT), ("front-copy.png", FRONT))
 
-    assert Job.objects.get().photos.count() == 1
+    assert Job.objects.get().product.photos.count() == 1
     assert "Got it: I'm using your text as the page and this photo as the product photo." in [
         each["text"] for each in messages(api, session_id)
     ]

@@ -16,6 +16,7 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.library import PictureLabel, Recoloured, add_to_library, library_of
 from jobs.models import Job, Scene
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     LABELLED,
@@ -413,7 +414,7 @@ def test_a_photo_still_unused_after_two_reminders_is_told_to_the_owner_and_the_t
     assert len(reminders()) == 2
     assert ("notice", UNUSED) in watched.owner_saw()
     job = Job.objects.get()
-    assert UNUSED in str(job.warnings)
+    assert UNUSED in str(warnings_for_ad(job))
     (attachment,) = Attachment.objects.filter(message__role="user")
     attachment.refresh_from_db()
     assert attachment.settled_at is not None

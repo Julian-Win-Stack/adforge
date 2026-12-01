@@ -1,6 +1,6 @@
 """Product options (#780): the versions a page sells under one listing (two stones, four
 colours, three sizes), in the page's own names, as the photo picker names them
-(`Job.product_options`). Each library item and product photo records the option it shows, or
+(`Product.product_options`). Each library item and product photo records the option it shows, or
 none ("") when it shows no single one (packaging, a size chart, every option together), which
 is usable for every option. Once the shop owner picks an option for the ad
 (`Job.chosen_plan["product_option"]`), everything that picks product photos is offered only
@@ -50,16 +50,16 @@ def kept_as(answered: str, options: Sequence[str]) -> str:
 
 def answer(job: Job) -> Any:
     """The numbered option choices a call answers with, stored using their names."""
-    return choice_numbers.answer(job.product_options, other=ALL)
+    return choice_numbers.answer(job.product.product_options, other=ALL)
 
 
 def listing(job: Job) -> str:
-    return choice_numbers.listing(job.product_options, other=ALL)
+    return choice_numbers.listing(job.product.product_options, other=ALL)
 
 
 def offered(job: Job) -> bool:
     """Whether the page sells more than one option."""
-    return len(job.product_options) > 1
+    return len(job.product.product_options) > 1
 
 
 def chosen(job: Job) -> str:
@@ -70,7 +70,7 @@ def chosen(job: Job) -> str:
 def named(job: Job, said: object) -> str:
     """The option of `job` that `said` names, ignoring case, as the job names it; "" for
     anything else, such as "all" of them or nothing."""
-    return named_in(job.product_options, said)
+    return named_in(job.product.product_options, said)
 
 
 def named_in(options: Sequence[str], said: object) -> str:
@@ -96,9 +96,15 @@ def usable_photos(job: Job, photos: QuerySet[PhotoInAd]) -> QuerySet[PhotoInAd]:
 
 def shown_in(job: Job, option: str) -> bool:
     """Whether any product photo of `job` shows `option` itself: one labelled with it."""
-    return job.library.filter(option=option).exists() or job.photos.filter(option=option).exists()
+    return (
+        job.product.library.filter(option=option).exists()
+        or job.product.photos.filter(option=option).exists()
+    )
 
 
 def any_labelled(job: Job) -> bool:
     """Whether any product photo of `job` shows a single option: one labelled with one."""
-    return job.library.exclude(option="").exists() or job.photos.exclude(option="").exists()
+    return (
+        job.product.library.exclude(option="").exists()
+        or job.product.photos.exclude(option="").exists()
+    )

@@ -154,6 +154,52 @@ def test_an_owner_who_chooses_shorten_gets_the_line_shortened_and_is_told(
     assert LONG_OWNER_LINE in visible and shorter in visible
 
 
+@pytest.mark.parametrize("still_too_long", [False, True], ids=["fits", "split-after-three"])
+def test_owner_approved_shortening_can_drop_its_earlier_brand_and_price(
+    fake_model: FakeModel,
+    shown: ProducedItem,  # noqa: F811
+    say: Callable[..., None],
+    api: Any,
+    session_id: str,
+    still_too_long: bool,
+) -> None:
+    from jobs.checks import SHORTEN_LINE_INSTRUCTIONS
+
+    from .conftest import chat
+
+    scene = Scene.objects.get(number=3)
+    product = scene.job.product
+    product.brand = "Kiln & Co"
+    product.save(update_fields=["brand"])
+    old_line = f"From Kiln & Co for $24.00. {LONG_OWNER_LINE}"
+    scene.line = old_line
+    scene.owner_words = []
+    scene.save(update_fields=["line", "owner_words"])
+    fake_model.respond("produce", turn(says="I have your exact line."))
+    say(old_line)
+    shorter = (
+        " ".join(["Our mug holds tea"] * 10) + "."
+        if still_too_long
+        else "Our mug holds your favourite morning tea."
+    )
+    fake_model.answer_unscripted("shorten_line", lambda _: {"line": shorter})
+    assert "shorten_line" not in paid_for()
+
+    owner_says(fake_model, say, "Shorten it.", ("shorten_owner_line", {"scene": 3}))
+
+    scene.refresh_from_db()
+    assert scene.line == shorter, answer_of("shorten_owner_line")
+    assert old_line in scene.owner_words
+    assert paid_for().count("shorten_line") == (3 if still_too_long else 1)
+    for request in fake_model.asked:
+        if request.purpose == "shorten_line":
+            assert request.instructions == SHORTEN_LINE_INSTRUCTIONS
+    if still_too_long:
+        assert "split it" in answer_of("shorten_owner_line")
+    visible = " ".join(text for _, text in chat(api, session_id))
+    assert old_line in visible and shorter in visible
+
+
 def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
@@ -320,15 +366,13 @@ def test_owner_steering_keeps_the_picture_evidence_checks(
     assert Scene.objects.get(number=1).packaging_photo != 400
 
 
-def test_an_owner_reorder_records_waived_defaults_for_the_developer(
+def test_a_legacy_reorder_can_move_a_talking_scene_to_the_middle(
     fake_model: FakeModel,
     archived_shown: ProducedItem,
     say: Callable[..., None],
-    api: Any,
-    session_id: str,
 ) -> None:
-    from .conftest import chat, recorded
-
+    Scene.objects.update(on_screen="")
+    before = list(Scene.objects.order_by("number").values_list("pk", flat=True))
     owner_says(
         fake_model,
         say,
@@ -336,9 +380,11 @@ def test_an_owner_reorder_records_waived_defaults_for_the_developer(
         ("reorder_scenes", {"order": [2, 1, 3], "owner_asked": True}),
     )
     assert not answer_of("reorder_scenes").startswith("Refused:")
-    detail = "Scene 2 is a middle scene talking in another style."
-    assert any(detail in text for _, text in recorded(api, session_id))
-    assert not any(detail in text for _, text in chat(api, session_id))
+    assert list(Scene.objects.order_by("number").values_list("pk", flat=True)) == [
+        before[1],
+        before[0],
+        before[2],
+    ]
 
 
 def test_a_target_finding_preserves_the_owners_scene_and_paid_history(

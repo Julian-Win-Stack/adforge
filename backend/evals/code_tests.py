@@ -2,7 +2,7 @@
 Nov 8). They catch a change that quietly drops something without him watching every ad.
 
 - **Demo floor:** the ad has at least one demo scene: a B-roll scene, or a talking scene in the
-  style "talking while doing it" (`jobs.plan_rules.DOING_IT`). Any other talking scene counts
+  style "talking while doing it". Any other talking scene counts
   as talking, even one that shows the result. An ad planned before talking styles (ADR 0013)
   has none, so only its B-roll scenes count.
 - **The ending:** the end card's product photo stays on screen at least 1.5 s at the end of the
@@ -33,10 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jobs.plan_rules import DOING_IT
-
 if TYPE_CHECKING:
     from jobs.models import Job
+
+# Historical reports use the saved talking style as a reference label.
+DOING_IT = "talking while doing it"
 
 END_CARD_AT_LEAST = 1.5
 
@@ -169,8 +170,8 @@ def shipped(key: str, job: Job) -> Shipped | None:
     return Shipped(
         key=key,
         scenes=scenes,
-        brand=job.brand,
-        product_name=job.product_name,
+        brand=job.product.brand,
+        product_name=job.product.product_name,
         end_card_seconds=seconds,
         end_card_photo=bool((ad.end_card or {}).get("file")),
     )

@@ -23,7 +23,7 @@ from gateway.fake import turn
 from gateway.types import BlockedBySafetyFilter, Turn
 from jobs import notices
 from jobs.models import Job, Scene, SceneStep
-from jobs.notices import post_notice
+from jobs.notices import post_notice, warnings_for_ad
 
 from .conftest import READABLE, ScriptedProducer, chat, checked_plan, given_to_the_producer
 
@@ -76,7 +76,7 @@ def _nudges(session_id: str) -> list[str]:
 
 def _kinds(*names: str) -> list[str]:
     job = Job.objects.get()
-    return [warning["kind"] for warning in job.warnings if warning.get("kind") in names]
+    return [warning["kind"] for warning in warnings_for_ad(job) if warning.get("kind") in names]
 
 
 def test_a_producer_that_stops_with_the_ad_unfinished_is_nudged_and_carries_on(

@@ -11,6 +11,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jobs.notices import warnings_for_ad
+
 from .store import atomic_write_text, read_json, write_json
 
 if TYPE_CHECKING:
@@ -153,7 +155,7 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
 
     notes = [
         str(warning.get("text", ""))
-        for warning in job.warnings or []
+        for warning in warnings_for_ad(job) or []
         if isinstance(warning, dict) and warning.get("kind") in PAGE_NOTICES
     ]
     dropped_text: list[dict[str, str]] = []
@@ -161,7 +163,7 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
     if copy is not None:
         given = str(copy.handoff.get("page_text", ""))
         on_the_page = page_text.markdown_to_text(given)
-        kept = page_text.norm(job.page_text)
+        kept = page_text.norm(job.product.page_text)
 
         def is_kept(normal: str) -> bool:
             # Whole words only: a dropped "Size." isn't kept because "oversized" was.
@@ -182,10 +184,10 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
                 seen.add(normal)
                 dropped_text.append({"text": sentence, "why": NOT_ON_PAGE})
     record: dict[str, Any] = {
-        "text": {"kept": job.page_text, "dropped": dropped_text},
+        "text": {"kept": job.product.page_text, "dropped": dropped_text},
         # Media keys of the page's photos the read kept, in the job's order.
         "kept_photos": list(
-            job.photos.exclude(source_url="")
+            job.product.photos.exclude(source_url="")
             .filter(from_video=None)
             .order_by("position")
             .values_list("file", flat=True)
@@ -195,7 +197,7 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
         "notes": notes,
     }
     pick = _last(calls, "pick_photos")
-    marked_file = (job.firecrawl or {}).get("files", {}).get("marked")
+    marked_file = (job.product.firecrawl or {}).get("files", {}).get("marked")
     if pick is None or not marked_file:
         return record
     try:
@@ -215,11 +217,11 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
     picked = [*picked_answer.get("gallery_images", []), *picked_answer.get("more_images", [])]
     kept_keys = {
         photos.same_key(link)
-        for photo in job.photos.exclude(source_url="")
+        for photo in job.product.photos.exclude(source_url="")
         for link in [photo.source_url, *(photo.copy_links or [])]
     }
     skipped: dict[str, str] = {}
-    for warning in job.warnings or []:
+    for warning in warnings_for_ad(job) or []:
         if isinstance(warning, dict) and warning.get("kind") == "page_photos_not_kept":
             for line in str(warning.get("text", "")).splitlines():
                 if line.startswith("- ") and ": " in line:
@@ -317,10 +319,10 @@ def export_job(
         return relative
 
     page_files = []
-    if job.page_text:
-        atomic_write_text(base / "page.txt", job.page_text)
+    if job.product.page_text:
+        atomic_write_text(base / "page.txt", job.product.page_text)
         page_files.append("page.txt")
-    for photo in job.library.filter(number__in=job.product_photos).order_by("number"):
+    for photo in job.product.library.filter(number__in=job.product_photos).order_by("number"):
         if photo.file:
             page_files.append(
                 keep(photo.file, f"page-photo-{photo.number}{Path(photo.file).suffix}")
@@ -331,7 +333,7 @@ def export_job(
     identity = scenario or {
         "key": base.name,
         "kind": "full",
-        "link": job.product_url,
+        "link": job.product.product_url,
         "situation": "",
     }
     for scene in job.scenes.order_by("number"):
@@ -425,18 +427,18 @@ def export_job(
         costs[call.purpose] += float(call.cost_usd or 0)
     rich = {
         "session": str(job.session_id or ""),
-        "url": job.product_url,
-        "product": job.product_name,
+        "url": job.product.product_url,
+        "product": job.product.product_name,
         "product_colour": job.product_colour,
-        "behaviour": job.product_behaviour,
-        "page_text": job.page_text,
+        "behaviour": job.product.product_behaviour,
+        "page_text": job.product.page_text,
         "scenes": rich_scenes,
         "costs": dict(costs),
-        "warnings": job.warnings,
+        "warnings": warnings_for_ad(job),
         "messages": list(job.session.messages.values("seq", "role", "text")) if job.session else [],
         "shared": list(job.produced.filter(scene__isnull=True).values("kind", "file", "version")),
-        "library": list(job.library.order_by("number").values()),
-        "videos": list(job.videos.order_by("position").values()),
+        "library": list(job.product.library.order_by("number").values()),
+        "videos": list(job.product.videos.order_by("position").values()),
         "producer": [_call(t, said) for t in tools if t.agent != "scene_agent"],
         "trace": (
             os.environ["LANGFUSE_SESSIONS_URL"].rstrip("/") + "/" + str(job.session_id)

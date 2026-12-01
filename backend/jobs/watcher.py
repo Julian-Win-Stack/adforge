@@ -254,7 +254,7 @@ def watch_page_videos(
         watch.product.session, step_lines.WATCHING_PAGE_VIDEOS, page_video_watch=watch
     ):
         save_videos(job, players, page_url=page_url)
-        gallery = list(job.videos.exclude(source_url=""))
+        gallery = list(job.product.videos.exclude(source_url=""))
         return _watch_videos(job, page_text, _unwatched_videos(job, gallery))
 
 
@@ -275,7 +275,7 @@ def _unwatched_videos(job: Job, only: Sequence[ProductVideo] | None = None) -> l
     chosen = None if only is None else {video.pk for video in only}
     return [
         video
-        for video in job.videos.exclude(file="").order_by("position")
+        for video in job.product.videos.exclude(file="").order_by("position")
         if video.watched is None and not video.thrown_out and (chosen is None or video.pk in chosen)
     ]
 
@@ -507,7 +507,7 @@ def _watch_from_frames(job: Job, video: ProductVideo, page_text: str, folder: Pa
             purpose=PURPOSE,
             instructions=INSTRUCTIONS + colour_instructions,
             handoff=WatcherHandoff(
-                product_url=job.product_url,
+                product_url=job.product.product_url,
                 page_text=for_model,
                 seconds=sent,
                 part=None if span.start == 0 and span.end == seconds else _part(span, seconds),

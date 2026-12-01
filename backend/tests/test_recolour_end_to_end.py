@@ -14,6 +14,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs.library import Recolour, library_of
 from jobs.library_items import library_text
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 from jobs.recolour import recolour
 
 from .test_library_build import OWNER_ALONE, first_message
@@ -67,7 +68,7 @@ def test_a_paint_refused_twice_sends_the_original_and_tells_the_developer_not_th
     # The shop owner can do nothing about it: their chat doesn't show it.
     assert notices(api, session_id) == before
     job.refresh_from_db()
-    warning = job.warnings[-1]
+    warning = warnings_for_ad(job)[-1]
     assert (warning["kind"], warning["level"]) == ("recolour_failed", "problem")
     assert "Picture 1" in warning["text"] and "in its own colour, amber" in warning["text"]
     [event] = [e for e in sentry_events if e["fingerprint"] == ["notice", "recolour_failed"]]

@@ -78,8 +78,8 @@ def test_the_product_page_keeps_the_shops_logo_and_colours_apart_from_its_photos
     assert file_store.whole_picture(file_store.read(product.shop_logo))
     assert product.brand_colours == ["#21529e", "#f4a261"]
     assert product.shop_logo not in [item.file for item in library_of(job)]
-    assert job.photos.count() == 1
-    assert all("shop-mark" not in photo.source_url for photo in job.photos.all())
+    assert job.product.photos.count() == 1
+    assert all("shop-mark" not in photo.source_url for photo in job.product.photos.all())
     (read,) = [
         answer
         for answer in given_to_the_producer(producer_turns())
@@ -189,7 +189,7 @@ def test_page_read_returns_before_branding_and_old_work_cant_overwrite_the_curre
     assert job.status == Job.Status.PAGE_READ
     assert job.product.page_branding_queued_at is not None
     (work,) = dispatched
-    assert work[:2] == (str(job.pk), job.page_html_key)
+    assert work[:2] == (str(job.pk), job.product.page_html_key)
     assert all(request.path != "/late-logo.png" for request, _ in httpserver.log)
 
     def replace_page(_: Any) -> Response:
@@ -240,7 +240,7 @@ def test_lost_branding_dispatch_is_recovered_once_and_uses_the_accepted_page(
     recover_page_branding()
     recover_page_branding()
     original, retried = dispatched
-    assert original[:2] == retried[:2] == (str(job.pk), job.page_html_key)
+    assert original[:2] == retried[:2] == (str(job.pk), job.product.page_html_key)
     assert original[-1] != retried[-1]
     keep_page_branding(*original)
     assert all(request.path != "/shop-logo.png" for request, _ in httpserver.log)

@@ -13,6 +13,7 @@ from gateway.gateway import use_model
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn, TurnRequest
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     FACTS_OK,
@@ -328,7 +329,9 @@ def test_one_scenes_refused_turn_does_not_change_another_scenes_provider(
     assert all(call.provider == "openai" and call.outcome == "failed" for call in first[2:])
     assert [(call.provider, call.outcome) for call in second] == [("azure-openai", "succeeded")]
     notices = [
-        warning for warning in Job.objects.get().warnings if warning["kind"] == "text_on_openai"
+        warning
+        for warning in warnings_for_ad(Job.objects.get())
+        if warning["kind"] == "text_on_openai"
     ]
     assert len(notices) == 1
     assert "scene 1" in notices[0]["text"]

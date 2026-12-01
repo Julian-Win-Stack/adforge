@@ -151,7 +151,7 @@ def test_a_clip_in_one_of_three_colours_is_sent_its_top_view_and_nothing_is_pain
     )
 
     job = Job.objects.get()
-    assert job.colours == ["amber", "black", "green"]
+    assert job.product.colours == ["amber", "black", "green"]
     (clip,) = job.produced.filter(kind="clip", scene__number=2)
     sent = sent_list_of(clip)
     assert sent is not None
@@ -228,7 +228,7 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
     ]
     job = Job.objects.get()
     assert job.product_colour == "amber"
-    saved_watch = job.videos.get().watched
+    saved_watch = job.product.videos.get().watched
     assert saved_watch is not None and saved_watch["colour"] == "amber"
 
 

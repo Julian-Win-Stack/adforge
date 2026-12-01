@@ -74,13 +74,13 @@ def _take(message: Message) -> None:
     job = message.session.jobs.select_related("product").first()
     if job is None:
         raise Job.DoesNotExist("No ad is waiting for this pasted page.")
-    if job.page_html_key:
+    if job.product.page_html_key:
         _refuse(job, message, ALREADY_KEPT, read=True)
         return
     attached = list(message.attachments.filter(kind=Attachment.Kind.PICTURE))
     # The pasted text stands in for the page at the shop's link, with its photos.
     download = page.Download(
-        final_url=job.product_url,
+        final_url=job.product.product_url,
         content=message.text.encode(),
         content_type="text/plain",
         charset="utf-8",

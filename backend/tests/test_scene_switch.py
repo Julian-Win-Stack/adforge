@@ -31,7 +31,7 @@ def test_retired_clip_and_picture_tools_cannot_start_work(
     assert results_of("make_starting_picture")[-1].startswith("Failed:")
 
 
-def test_producer_keeps_owner_exclusions_but_the_scene_agent_picks_the_photos(
+def test_producer_keeps_owner_exclusions_when_replacing_drawing_references(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -47,8 +47,8 @@ def test_producer_keeps_owner_exclusions_but_the_scene_agent_picks_the_photos(
         say,
         ("set_references", {"scene": 2, "pictures": [{"number": 1, "for": "state"}]}),
     )
-    assert "scene agent" in str(results_of("set_references"))
-    calling(fake_model, say, ("set_references", {"scene": 2, "exclude": [1]}))
+    assert not results_of("set_references")[-1].startswith("Refused:")
+    calling(fake_model, say, ("set_references", {"scene": 2, "pictures": [], "exclude": [1]}))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),

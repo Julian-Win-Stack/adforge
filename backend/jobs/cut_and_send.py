@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from chat.models import Message
 from gateway.types import ReferenceVideo
+from jobs.ad_photos import photos_for_ad
+from jobs.notices import warnings_for_ad
 
 from . import (
     library_sheets,
@@ -49,7 +51,7 @@ def planned_colour(scene: Scene) -> str:
     if scene.piece is None:
         return ad
     piece = ScenePiece.model_validate(scene.piece)
-    video = scene.job.videos.filter(position=piece.video).first()
+    video = scene.job.product.videos.filter(position=piece.video).first()
     watch = watch_of(video) if video is not None else None
     if watch is None:
         return ad
@@ -62,7 +64,7 @@ def planned_piece_seconds(scene: Scene) -> float:
     if scene.piece is None:
         return 0.0
     piece = ScenePiece.model_validate(scene.piece)
-    video = scene.job.videos.filter(position=piece.video).first()
+    video = scene.job.product.videos.filter(position=piece.video).first()
     watch = watch_of(video) if video is not None else None
     if watch is None or not 1 <= piece.moment <= len(watch.moments):
         return 0.0
@@ -130,7 +132,9 @@ def colour_reference(
 def _colour_photos(job: Job, originals: Sequence[LibraryEntry]) -> list[LibraryEntry]:
     """Start with archived colour references, then use matching checked plan selections."""
     positions = library_sheets.photo_positions(job)
-    marked = set(job.photos.filter(shows_product_colour=True).values_list("position", flat=True))
+    marked = set(
+        photos_for_ad(job).filter(shows_product_colour=True).values_list("position", flat=True)
+    )
     saved = [item for item in originals if positions.get(item.number) in marked]
     if saved:
         return saved
@@ -148,7 +152,7 @@ def _pieces(
     job = scene.job
     named = []
     for piece in pieces:
-        video = job.videos.filter(position=piece.video).first()
+        video = job.product.videos.filter(position=piece.video).first()
         if video is None:
             raise ValueError(f"the ad has no video {piece.video}")
         watch = watch_of(video)
@@ -197,7 +201,7 @@ def _say(job: Job, kind: notices.Kind, scene: Scene, text: str) -> None:
     """Record `text`, a notice of `kind` about `scene`, in red, unless the job was told
     exactly that already: a step run again, as after a worker stopped, tells nothing twice."""
     job.refresh_from_db(fields=["ad_warnings", "product"])
-    if any(warning["text"] == text for warning in job.warnings):
+    if any(warning["text"] == text for warning in warnings_for_ad(job)):
         return
     logger.warning("Job %s: %s", job.pk, text)
     post_notice(job, kind, text, Message.Level.PROBLEM, scene=scene.number)

@@ -72,14 +72,14 @@ def test_a_blocked_reader_plans_with_the_pages_declared_photos(
 
     job = Job.objects.get()
     # The page's declared photos were kept instead: the shampoo's page declares 2.
-    assert job.photos.count() == 2
-    assert all("Thumbnail_Hover" not in photo.source_url for photo in job.photos.all())
+    assert job.product.photos.count() == 2
+    assert all("Thumbnail_Hover" not in photo.source_url for photo in job.product.photos.all())
     assert ("problem", BLOCKED_NOTICE) in recorded(api, session_id)
     # Only recorded for the developer: the shop owner sees the photos and the producer's ask.
     assert ("problem", BLOCKED_NOTICE) not in notices(api, session_id)
     assert shown_photos(api, session_id) == []
     read, planning = results_of("read_page")[0], results_of("write_plan")[0]
-    assert "blocked" in read and job.photo_worry in read
+    assert "blocked" in read and job.product.photo_worry in read
     assert "Call plan_ad now" not in read
     assert planning.startswith("Saved 3 scenes")
     assert job.scenes.count() == 3

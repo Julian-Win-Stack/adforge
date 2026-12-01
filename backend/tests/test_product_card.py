@@ -74,18 +74,24 @@ def test_the_page_read_replies_before_its_card_is_ready(
         say(f"Make an ad for {product_page_url}")
         assert started.wait(5)
         assert ("agent", "Done.") in chat(api, session_id)
-        assert not Job.objects.get().product_name
+        assert not Job.objects.get().product.product_name
     finally:
         release.set()
 
     job = _written()
-    assert (job.product_name, job.brand, job.real_size, job.real_size_estimated) == (
+    product = job.product
+    assert (
+        product.product_name,
+        product.brand,
+        product.real_size,
+        product.real_size_estimated,
+    ) == (
         "Stoneware Mug",
         "North Ceramics",
         "350 ml, about 10 cm tall",
         True,
     )
-    assert job.product_behaviour == MUG_CARD["behaviour"]
+    assert product.product_behaviour == MUG_CARD["behaviour"]
     assert not job.scenes.exists()
     assert job.session is not None
     other = Job.start(job.session)
@@ -132,7 +138,7 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
                     },
                 ),
             )
-            assert not Job.objects.get().product_name
+            assert not Job.objects.get().product.product_name
             producer.steps_run()
         finally:
             release.set()
@@ -417,9 +423,9 @@ def test_the_card_reader_gets_the_checked_pages_screenshot(
 
     job = _written()
     read = ModelCall.objects.get(purpose=product_card.PURPOSE)
-    assert job.product_name == "Detox Clarifying Hair Shampoo"
+    assert job.product.product_name == "Detox Clarifying Hair Shampoo"
     assert (read.job_id, read.session_id, read.tool_call_id) == (job.pk, job.session_id, None)
-    assert [image["key"] for image in read.images] == [job.firecrawl["files"]["screenshot"]]
+    assert [image["key"] for image in read.images] == [job.product.firecrawl["files"]["screenshot"]]
 
 
 def test_a_failed_card_leaves_the_page_read_and_tells_the_producer_about_the_missing_size(
@@ -438,7 +444,7 @@ def test_a_failed_card_leaves_the_page_read_and_tells_the_producer_about_the_mis
     say(product_page_url)
 
     job = _written()
-    assert job.page_html_key and not job.real_size
+    assert job.product.page_html_key and not job.product.real_size
     assert any(product_card.NO_KNOWN_SIZE in text for _, text in recorded(api, session_id))
     assert ("agent", "Done.") in chat(api, session_id)
     assert job.session is not None
@@ -472,7 +478,7 @@ def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
     assert accepted.status_code == 201
 
     job = _written()
-    assert (job.product_url, job.product_name) == (unreadable, MUG_CARD["name"])
+    assert (job.product.product_url, job.product.product_name) == (unreadable, MUG_CARD["name"])
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 2
 
 
@@ -536,7 +542,7 @@ def test_the_accepted_page_reuses_the_answer_prepared_during_its_read(
 ) -> None:
     def copy_after_the_card(request: ModelRequest[Any]) -> dict[str, Any]:
         _wait_for(lambda: ModelCall.objects.filter(purpose=product_card.PURPOSE).exists())
-        assert not Job.objects.get().product_name
+        assert not Job.objects.get().product.product_name
         return copy_every_line(request)
 
     fake_model.respond("check_page", READABLE)
@@ -546,7 +552,7 @@ def test_the_accepted_page_reuses_the_answer_prepared_during_its_read(
 
     say(product_page_url)
 
-    assert _written().product_name == MUG_CARD["name"]
+    assert _written().product.product_name == MUG_CARD["name"]
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
@@ -568,7 +574,7 @@ def test_a_card_interrupted_during_its_model_call_isnt_paid_for_again(
     try:
         say(product_page_url)
         assert started.wait(15)
-        assert Job.objects.get().page_html_key
+        assert Job.objects.get().product.page_html_key
     finally:
         release.set()
 

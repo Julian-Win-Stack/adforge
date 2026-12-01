@@ -32,6 +32,7 @@ from jobs.library import (
 )
 from jobs.library_items import originals, version_of
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 from jobs.product_only import Unusable, for_clip, to_send
 
 from .conftest import CUT_OUT_OK, LABELLED, READABLE, SHAMPOO_PICKED, photo, recorded
@@ -202,10 +203,12 @@ def test_a_cut_out_that_keeps_failing_cant_be_had_and_another_picture_step_sends
     )
     assert problems(api, session_id) == [said]
     job.refresh_from_db()
-    assert [warning["text"] for warning in job.warnings if warning["level"] == "problem"] == [said]
+    assert [
+        warning["text"] for warning in warnings_for_ad(job) if warning["level"] == "problem"
+    ] == [said]
     # Nothing is tried again, and nothing asks the owner for another photo.
     assert len(asked("make_product_only")) == 3
-    assert not job.photos.filter(source_url="").exists()
+    assert not job.product.photos.filter(source_url="").exists()
 
 
 def test_a_picture_model_refusal_is_retried_once(

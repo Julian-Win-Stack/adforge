@@ -54,7 +54,7 @@ def resetting_page(job: Job, *, replace_gallery: bool) -> Iterator[None]:
         _retire_notes(job)
         if replace_gallery:
             # Keep uploads. Only the old link's videos and pictures are being replaced.
-            videos = job.videos.all()
+            videos = job.product.videos.all()
             if job.product.session_id is not None:
                 owner_uploads = Attachment.objects.filter(
                     message__session_id=job.product.session_id,
@@ -62,7 +62,7 @@ def resetting_page(job: Job, *, replace_gallery: bool) -> Iterator[None]:
                     kind=Attachment.Kind.VIDEO,
                 ).values("file")
                 videos = videos.exclude(file__in=owner_uploads)
-            job.library.filter(
+            job.product.library.filter(
                 source__came_from="look_frame",
                 source__video__in=list(videos.values_list("position", flat=True)),
             ).delete()
@@ -200,7 +200,7 @@ def _finished(watch: PageVideoWatch, told: list[str]) -> None:
                 pictures=[{"label": image.label, "key": image.key} for image in pictures],
             )
         unfinished = (
-            watch.job.videos.exclude(source_url="")
+            watch.job.product.videos.exclude(source_url="")
             .exclude(file="")
             .filter(watched__isnull=True, thrown_out="")
             .exists()

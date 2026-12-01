@@ -1,13 +1,14 @@
 """Film scenes from the one plan form at the chat and model boundaries."""
 
 import pytest
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import playbooks
 from agents.scene_forms import LIP_SYNC_LINE
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import Said, ToolUse
-from jobs import colours, real_photo
+from gateway.types import Said, ToolUse, Turn
+from jobs import colours
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
@@ -40,6 +41,42 @@ MIXED_PLAN = [
     },
     MIXED_SCENES[2],
 ]
+
+
+def test_repeated_scene_library_reads_stop_at_the_work_limit(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=MIXED_PLAN))
+    fake_model.respond("fact_check", facts_ok(1, 2, 3))
+    producer.told(
+        "Go ahead and film scene 2.",
+        ("run_planning_checks", NO_CHOICES),
+        (
+            "start_scene_agent",
+            {"scene": 2, "instruction": "Film scene 2.", "quotes": ["film scene 2"]},
+        ),
+        "I'll make scene 2.",
+    )
+    settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
+
+    def read_again(_request: object) -> Turn:
+        if len(results_of("look_at_library")) == 2:
+            return turn(calls=[("give_up", {"reason": "Asked to look a third time."})])
+        return turn(calls=[("look_at_library", {"item": 1, "video": None, "moment": None})])
+
+    fake_model.answer_unscripted("scene_agent", read_again)
+    producer.steps_run("Scene 2 is still planned.")
+
+    assert paid_for().count("scene_agent") == 2
+    assert len(results_of("look_at_library")) == 2
+    assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
+    assert any(
+        "Scene 2 couldn't be filmed" in text for _, text in recorded(api, producer.session_id)
+    )
 
 
 def test_a_checked_music_only_scene_can_be_filmed_without_a_product_colour(
@@ -155,9 +192,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     clip = scenes[2].produced.get(kind=ProducedItem.Kind.CLIP)
     assert clip.sent and clip.sent["starting_picture"]["file"] == picture.file
     assert opened(picture.file).getpixel((540, 960)) == (236, 229, 206)
-    assert scenes[2].job.photos.get(position=2).has_face
+    assert scenes[2].job.product.photos.get(position=2).has_face
     [swap] = handoffs("swap_face")
-    assert swap["pictures"][0] == scenes[0].job.photos.get(position=1).file
+    assert swap["pictures"][0] == scenes[0].job.product.photos.get(position=1).file
 
 
 @pytest.mark.parametrize("saved_person", [False, True], ids=["people-from-plan", "saved-person"])
@@ -210,7 +247,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     producer.steps_run("The scene is filmed.")
 
     job = Job.objects.get()
-    assert job.photos.get(position=1).has_face
+    assert job.product.photos.get(position=1).has_face
     clip = job.produced.get(kind=ProducedItem.Kind.CLIP)
     [first, _, _] = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
     intro = first.handoff.conversation[0]
@@ -229,13 +266,13 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
         portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
         assert [pic.key for item in shared for pic in item.pictures] == [portrait.file]
         [swap] = handoffs("swap_face")
-        assert swap["pictures"] == [job.photos.get(position=1).file, portrait.file]
+        assert swap["pictures"] == [job.product.photos.get(position=1).file, portrait.file]
         assert drawing["pictures"][0] != swap["pictures"][0]
     else:
         assert shared == []
         assert not job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
         assert handoffs("swap_face") == []
-        assert drawing["pictures"][0] == job.photos.get(position=1).file
+        assert drawing["pictures"][0] == job.product.photos.get(position=1).file
 
 
 def test_a_scene_agent_cannot_switch_a_plan_form_scene_off_its_approved_path(
@@ -289,12 +326,8 @@ def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
-    monkeypatch: pytest.MonkeyPatch,
     problem: str | None,
 ) -> None:
-    # The fake edit service emits 72px-wide swaps, unlike the full-size real adapter.
-    if problem is None:
-        monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
     scene = {**MIXED_PLAN[2], "saved_person_in_shot": True}
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": problem != "no face"})
     fake_model.answer_unscripted(

@@ -96,7 +96,7 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
     labelled_for_the_page = 0
     relabelled: list[int] = []
     with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
-        for photo in job.photos.filter(from_video=None).order_by("position"):
+        for photo in job.product.photos.filter(from_video=None).order_by("position"):
             on_the_page = _on_the_page(photo)
             source: Source = (
                 PagePhoto(photo=photo.position) if on_the_page else OwnerPhoto(original=photo.file)
@@ -219,7 +219,7 @@ def _labelling_call(
         handoff=photos.LabelPhotoHandoff(
             photo=source,
             shows=shows,
-            product_text=(job.page_text if product_text is None else product_text)[
+            product_text=(job.product.page_text if product_text is None else product_text)[
                 :MOST_PRODUCT_TEXT
             ],
         ),
@@ -227,7 +227,7 @@ def _labelling_call(
         images=[Image("Photo", key)],
         pay_once=True,
         images_may_move=True,
-    ).label_of(job.product_options)
+    ).label_of(job.product.product_options)
 
 
 def _why(error: Exception) -> str:
@@ -412,7 +412,7 @@ def _picked_as(photo: ProductPhoto) -> PictureLabel | None:
 
 def in_the_library(job: Job, source: Source, file: str | None = None) -> LibraryEntry | None:
     """The item of `job`'s library that came from `source` (and is `file`, when given)."""
-    rows = job.library.filter(source=source.model_dump())
+    rows = job.product.library.filter(source=source.model_dump())
     if file is not None:
         rows = rows.filter(file=file)
     row = rows.order_by("number").first()

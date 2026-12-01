@@ -16,8 +16,6 @@ from .pace import (
     h3_clip_seconds,
 )
 from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
-from .scene_rules import NOT_A_CLAIM, SPOKEN_LINE_RULE
-from .script_words import brand_missing
 
 
 def h3_script_seconds(lines: list[str]) -> int:
@@ -41,12 +39,14 @@ def target_length_fit(lines: list[str], target_seconds: int) -> LengthFit:
     return LengthFit(seconds=seconds, fits=seconds <= target_seconds + LENGTH_ALLOWANCE_SECONDS)
 
 
-# An explicit owner-approved rewrite sees the whole script.
-KEEPS_ITS_PLACE = (
-    "A rewritten line keeps its scene's place in the script: it follows on from the scenes "
-    "before it and leads into the ones after, and never says again what another scene's line "
-    "already says. When the line says what kind of thing the product is, or tells the "
-    "page's story as the product's story, the rewrite still does. "
+NOT_A_CLAIM = (
+    "The viewer's problem in everyday words, such as a phone dying halfway through the day, "
+    'and the person\'s own opinion or excitement, such as "you need this" or "I\'m '
+    'obsessed", are not product claims and need no source. Only facts about the product '
+    "need the page or the shop owner: what it is, does or contains, what it costs and the "
+    "results it gives, including that it solves the problem. A performance promise or an "
+    'absolute, such as "instantly", "guaranteed" or "the world\'s number one", is a fact '
+    "about the product and needs them too."
 )
 
 FACT_CHECK_INSTRUCTIONS = (
@@ -118,24 +118,11 @@ PLAN_FORM_FACT_RULES = (
     "flag a line presenting it as real."
 )
 
-SHORTEN_LINE_INSTRUCTIONS = (
-    """\
-You are the producer of a short vertical video ad. A person speaks to camera, one line \
-per scene. One scene's line takes too long to say: a scene can last only so long. You \
-get the page's text, the conversation with the shop owner so far, labelled "user" for \
-them and "producer" for you, the colour the ad shows the product in, the whole script, \
-the scene whose line is too long, what that scene shows while the line is said if it \
-doesn't show the person talking, and the most words that fit at the speed the chosen \
-voice speaks.
-Rewrite that one line to fit: stay within the most words, and keep what the line is for in the \
-ad. """
-    + KEEPS_ITS_PLACE
-    + SPOKEN_LINE_RULE
-    + """\
-If it says the price, it must still say the price. Every claim must be stated by the page \
-or by the shop owner's own words: your own messages only show what was asked. Never infer or \
-guess."""
-)
+SHORTEN_LINE_INSTRUCTIONS = """\
+Shorten the owner's line to the supplied word limit. Keep the meaning that matters to
+their request. Use the scene action and the rest of the script for context. Ground claims
+in the product page or the owner's words. Return only the revised line.
+"""
 
 
 def count_words(text: str) -> int:
@@ -232,23 +219,6 @@ class RewrittenLine(BaseModel):
         if not line.strip():
             raise ValueError("The line can't be empty.")
         return line
-
-
-def rewritten_line_for(brand: str = "") -> type[RewrittenLine]:
-    """A rewrite of one scene's line. For the last scene of an ad with a `brand`, the new
-    line still says the brand, as the planner's was made to (script_words.brand_missing)."""
-    if not brand.strip():
-        return RewrittenLine
-
-    class RewrittenLastLine(RewrittenLine):
-        @model_validator(mode="after")
-        def _says_the_brand(self) -> Self:
-            missing = brand_missing(self.line, brand)
-            if missing is not None:
-                raise ValueError(missing)
-            return self
-
-    return RewrittenLastLine
 
 
 class ShortenLineHandoff(Handoff):

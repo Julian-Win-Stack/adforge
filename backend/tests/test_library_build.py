@@ -24,6 +24,7 @@ from jobs import work
 from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto, library_of
 from jobs.library_items import MOST_PRODUCT_TEXT, add_kept_photos, add_owner_photo
 from jobs.models import Job, Product, ProductPhoto, ReferencePhoto, Scene
+from jobs.notices import warnings_for_ad
 from jobs.photos import PICK_INSTRUCTIONS
 from jobs.product_only import to_send
 from jobs.threads import closing_its_connection
@@ -103,7 +104,7 @@ def test_the_first_message_builds_a_library_of_every_page_photo_and_the_owners_p
         # it is first sent (#273 point 5).
         (6, "owner_photo", "state", "The amber bottle on a bathroom shelf, cap off."),
     ]
-    photos = list(job.photos.order_by("position"))
+    photos = list(job.product.photos.order_by("position"))
     items = library_of(job)
     assert [item.source for item in items[:5]] == [
         PagePhoto(photo=photo.position) for photo in photos[:5]
@@ -139,7 +140,7 @@ def test_a_thing_from_the_owners_photo_cut_out_already_is_cut_out_on_its_own_for
     scene = Scene.objects.create(job=job, number=1, line="It dries fast.", shows="It dries.")
     row = ReferencePhoto.objects.create(
         scene=scene,
-        file=job.photos.get(position=6).file,
+        file=job.product.photos.get(position=6).file,
         thing="the towel",
         use=ReferencePhoto.Use.PICTURE,
     )
@@ -160,7 +161,7 @@ def test_the_clean_picture_of_an_owners_thing_is_checked_as_that_thing_beside_th
     scene = Scene.objects.create(job=job, number=1, line="It dries fast.", shows="It dries.")
     row = ReferencePhoto.objects.create(
         scene=scene,
-        file=job.photos.get(position=6).file,
+        file=job.product.photos.get(position=6).file,
         thing="towel",
         use=ReferencePhoto.Use.PICTURE,
     )
@@ -178,7 +179,7 @@ def test_the_clean_picture_of_an_owners_thing_is_checked_as_that_thing_beside_th
         "level": "problem",
         "text": "The AI model's safety filter refused to look at the shop owner's photo of "
         "their towel, so the clean picture of the shop owner's towel was checked without it.",
-    }.items() <= {**job.warnings[-1]}.items()
+    }.items() <= {**warnings_for_ad(job)[-1]}.items()
 
 
 def test_the_labelling_call_is_given_the_pickers_label_rules_and_the_photo(
@@ -205,11 +206,11 @@ def test_the_labelling_call_is_given_the_pickers_label_rules_and_the_photo(
     )
     assert len(rules) == 6
     assert all(rule.strip() in request.instructions for rule in rules)
-    owners = Job.objects.get().photos.get(source_url="")
+    owners = Job.objects.get().product.photos.get(source_url="")
     assert request.handoff.model_dump() == {
         "photo": owners.file,
         "shows": "the product the advert is for",
-        "product_text": Job.objects.get().page_text,
+        "product_text": Job.objects.get().product.page_text,
     }
     assert [image.key for image in request.images] == [owners.file]
 
@@ -249,7 +250,7 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
     asked = "I couldn't use a photo you sent, so I'm going on without it. Could you send it again?"
     assert [level for level, _ in notices(api, session_id)].count("problem") == 0
     assert ("info", asked) in notices(api, session_id)
-    assert [warning["kind"] for warning in Job.objects.get().warnings] == [
+    assert [warning["kind"] for warning in warnings_for_ad(Job.objects.get())] == [
         "shop_logo_missing",
         "photo_not_labelled",
         "owner_file_unusable",
@@ -326,7 +327,7 @@ def test_an_owner_photo_added_later_joins_at_the_next_number_and_the_others_keep
     after = library_of(Job.objects.get())
     assert after[:6] == before
     (seventh,) = after[6:]
-    newest = Job.objects.get().photos.order_by("position").last()
+    newest = Job.objects.get().product.photos.order_by("position").last()
     assert newest is not None
     assert (seventh.number, seventh.source, seventh.file) == (
         7,
@@ -357,14 +358,14 @@ def test_a_page_photo_the_picker_gave_no_fields_is_labelled_by_the_call_and_said
     say(f"Make an ad for {labelled_page}")
 
     job = Job.objects.get()
-    side = job.photos.get(source_url__endswith="102.png")
+    side = job.product.photos.get(source_url__endswith="102.png")
     assert listed(job)[2] == (3, "page_photo", "side", LABELLED["label"])
     assert library_of(job)[2].source == PagePhoto(photo=side.position)
     (labelling,) = ModelCall.objects.filter(purpose="label_photo")
     assert labelling.handoff["photo"] == side.source_url
     # Labelled while the page is read, before its text is kept, it is still given that text.
-    assert job.page_text
-    assert labelling.handoff["product_text"] == job.page_text[:MOST_PRODUCT_TEXT]
+    assert job.product.page_text
+    assert labelling.handoff["product_text"] == job.product.page_text[:MOST_PRODUCT_TEXT]
     told = (
         "The photo picker didn't say what 1 of the page's photo shows, so a call of its own "
         "looked at it and labelled it for the ad's picture library, as the picker labels the "
@@ -372,7 +373,7 @@ def test_a_page_photo_the_picker_gave_no_fields_is_labelled_by_the_call_and_said
     )
     assert ("info", told) in recorded(api, session_id)
     assert ("info", told) not in notices(api, session_id)
-    assert told in [warning["text"] for warning in job.warnings]
+    assert told in [warning["text"] for warning in warnings_for_ad(job)]
 
 
 def test_a_page_read_again_puts_a_photo_its_labelling_left_out_into_the_library(
@@ -398,7 +399,7 @@ def test_a_page_read_again_puts_a_photo_its_labelling_left_out_into_the_library(
     say("Read my page again")
 
     job = Job.objects.get()
-    side = job.photos.get(source_url__endswith="102.png")
+    side = job.product.photos.get(source_url__endswith="102.png")
     assert [item.number for item in library_of(job)] == [1, 2, 3, 4, 5]
     assert library_of(job)[4].source == PagePhoto(photo=side.position)
     assert paid_for().count("pick_photos") == 1

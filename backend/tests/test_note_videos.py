@@ -144,7 +144,7 @@ def test_a_watcher_rejected_note_video_is_settled_after_the_owner_is_told(
 
     send_note_video(api, session_id, "Scene 2: copy this hand movement.", tiny_mp4)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert video.thrown_out
     assert any(role == "notice" and "video" in text for role, text in chat(api, session_id))
     assert reminders() == []
@@ -232,7 +232,7 @@ def test_a_note_video_is_settled_when_its_scene_has_its_watched_moment(
     assert handoffs("watch_video")[-1]["owner_note"] == words
     assert handoffs("watch_video")[-1]["owner_scene"] == scene
     assert handoffs("watch_video")[-1]["transcript"] == "Turn it."
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     watch = watch_of(video)
     assert watch is not None and watch.transcript == video.transcript == "Turn it."
     assert not video.thrown_out

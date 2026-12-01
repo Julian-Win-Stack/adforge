@@ -116,7 +116,7 @@ def for_clip(job: Job, item: LibraryEntry) -> LibraryEntry | Unusable:
     with one_at_a_time(PRODUCT_ONLY_LOCK, f"{job.product_id}:{item.number}"):
         if (made := version_of(job, item)) is not item:
             return made
-        row = job.library.get(number=item.number)
+        row = job.product.library.get(number=item.number)
         kept: dict[str, Any] = row.cut_out or {}
         try:
             return _cut(job, item, row, kept)

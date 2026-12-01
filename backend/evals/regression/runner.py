@@ -171,7 +171,7 @@ class PlansBoundary:
             return
         job = call.session.jobs.first()
         if call.tool == "read_page":
-            if job is None or not job.page_html_key:
+            if job is None or not job.product.page_html_key:
                 raise ScenarioStopped(
                     "saved page read failed; see the scenario's developer notices"
                 )
@@ -254,7 +254,7 @@ class RenderBoundary(PlansBoundary):
     def after_tool(self, agent: Agent, call: ToolCall) -> None:
         if agent.name == "producer" and call.tool == "read_page" and not self.page_saved:
             job = call.session.jobs.first()
-            if job is None or not job.page_html_key:
+            if job is None or not job.product.page_html_key:
                 raise ScenarioStopped(
                     "saved page read failed; see the scenario's developer notices"
                 )
@@ -321,8 +321,8 @@ class RenderBoundary(PlansBoundary):
             session_id,
             prefix_state=_json_fields(
                 {
-                    "job": {**_fields(job), "side_photos": job.side_photos},
-                    "library": list(job.library.order_by("number").values()),
+                    "job": {**_fields(job), "side_photos": job.product.side_photos},
+                    "library": list(job.product.library.order_by("number").values()),
                     "produced_ids": list(job.produced.values_list("pk", flat=True)),
                 }
             ),
@@ -489,6 +489,7 @@ def _owner_questions(question_starts: dict[str, datetime]) -> list[str]:
     from chat.models import Message
     from jobs import notices
     from jobs.models import Job
+    from jobs.notices import warnings_for_ad
 
     asking = {kind.name for kind in notices.KINDS if kind.for_owner and kind.asks}
     questions: list[tuple[datetime, str]] = []
@@ -496,7 +497,7 @@ def _owner_questions(question_starts: dict[str, datetime]) -> list[str]:
         for job in Job.objects.filter(session_id=session_id):
             questions.extend(
                 (datetime.fromisoformat(warning["at"]), warning["text"])
-                for warning in job.warnings
+                for warning in warnings_for_ad(job)
                 if warning.get("kind") in asking and datetime.fromisoformat(warning["at"]) >= since
             )
         questions.extend(

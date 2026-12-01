@@ -91,7 +91,7 @@ def test_an_unmeasurable_owner_photo_keeps_its_ordinary_label_and_notifies_the_d
     )
 
     job = Job.objects.get()
-    owner = job.photos.get(source_url="")
+    owner = job.product.photos.get(source_url="")
     labelled = next(item for item in library_of(job) if item.file == owner.file)
     assert labelled.label
     assert labelled.display_label == labelled.label and owner.pixel_note == ""

@@ -15,6 +15,7 @@ from gateway.models import ModelCall
 from jobs import work
 from jobs.library import PictureLabel
 from jobs.models import Job, ProductPhoto
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     MISSING_SHOP_LOGO,
@@ -152,7 +153,7 @@ def kept(job: Job) -> list[dict[str, Any]]:
             "target": photo.target,
             "label": photo.label,
         }
-        for photo in job.photos.exclude(source_url="").filter(from_video=None)
+        for photo in job.product.photos.exclude(source_url="").filter(from_video=None)
     ]
 
 
@@ -244,7 +245,9 @@ def test_every_kept_page_photo_carries_the_pickers_fixed_fields_and_one_label(
     for fields in kept(Job.objects.get()):
         PictureLabel.model_validate({key: fields[key] for key in fields if key != "from"})
     assert notices(api, session_id) == []
-    assert [warning["kind"] for warning in Job.objects.get().warnings] == ["shop_logo_missing"]
+    assert [warning["kind"] for warning in warnings_for_ad(Job.objects.get())] == [
+        "shop_logo_missing"
+    ]
 
 
 def test_a_picker_answer_with_a_value_outside_the_fixed_fields_is_refused(
@@ -329,7 +332,7 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
-    assert [warning["text"] for warning in Job.objects.get().warnings] == [
+    assert [warning["text"] for warning in warnings_for_ad(Job.objects.get())] == [
         text,
         labelled_by_the_call(1),
         MISSING_SHOP_LOGO[1],
@@ -345,7 +348,9 @@ def test_a_colour_of_several_words_is_kept_as_one_joined_by_hyphens(
 
     say(f"Make an ad for {labelled_page}")
 
-    assert Job.objects.get().photos.get(source_url__endswith="102.png").colour == "rose-gold"
+    assert (
+        Job.objects.get().product.photos.get(source_url__endswith="102.png").colour == "rose-gold"
+    )
 
 
 def test_a_line_ups_long_target_is_kept_whole(
@@ -363,7 +368,7 @@ def test_a_line_ups_long_target_is_kept_whole(
 
     job = Job.objects.get()
     assert job.status == Job.Status.PAGE_READ
-    assert job.photos.get(source_url__endswith="105.png").target == target
+    assert job.product.photos.get(source_url__endswith="105.png").target == target
 
 
 def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
@@ -401,7 +406,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
-    assert [warning["text"] for warning in Job.objects.get().warnings] == [
+    assert [warning["text"] for warning in warnings_for_ad(Job.objects.get())] == [
         text,
         labelled_by_the_call(2),
         MISSING_SHOP_LOGO[1],
@@ -437,7 +442,7 @@ def test_a_page_read_again_keeps_each_copy_group_once_without_comparing_the_phot
     fake_model.respond("check_page", READABLE, READABLE)
     fake_model.respond("pick_photos", PICKED)
     say(f"Make an ad for {labelled_page}")
-    first = [(photo.pk, photo.source_url) for photo in Job.objects.get().photos.all()]
+    first = [(photo.pk, photo.source_url) for photo in Job.objects.get().product.photos.all()]
 
     say("Try again")
 
@@ -445,7 +450,7 @@ def test_a_page_read_again_keeps_each_copy_group_once_without_comparing_the_phot
     assert job.status == Job.Status.PAGE_READ
     # The same photos, each kept once: the back's other copy (I106), whose link the first
     # read never kept, isn't added now, and the black front stays beside the amber one.
-    assert [(photo.pk, photo.source_url) for photo in job.photos.all()] == first
+    assert [(photo.pk, photo.source_url) for photo in job.product.photos.all()] == first
     assert "106.png" not in " ".join(url for _pk, url in first)
     assert "107.png" in " ".join(url for _pk, url in first)
     assert paid_for().count("pick_photos") == 1
@@ -465,7 +470,7 @@ def test_a_copy_marked_with_a_face_gives_the_photo_kept_for_its_group_the_face(
 
     faces = {
         photo.source_url.rsplit("/", 1)[-1]: photo.has_face
-        for photo in Job.objects.get().photos.exclude(source_url__contains="Detox")
+        for photo in Job.objects.get().product.photos.exclude(source_url__contains="Detox")
     }
     assert faces == {
         "101.png": True,
@@ -485,11 +490,11 @@ def test_a_later_read_never_keeps_a_copy_the_first_read_grouped_with_a_kept_phot
     fake_model.respond("pick_photos", PICKED)
     say(f"Make an ad for {labelled_page}")
     job = Job.objects.get()
-    before = list(job.photos.values_list("pk", flat=True))
-    back = job.photos.get(source_url__endswith="101.png").source_url
+    before = list(job.product.photos.values_list("pk", flat=True))
+    back = job.product.photos.get(source_url__endswith="101.png").source_url
     copy = back.replace("101.png", "106.png")
 
     # The page read again shows only the back's other copy, in a group of its own.
     work.save_photos(job, [copy], copies={copy: (copy,)}, faces=frozenset())
 
-    assert list(job.photos.values_list("pk", flat=True)) == before
+    assert list(job.product.photos.values_list("pk", flat=True)) == before

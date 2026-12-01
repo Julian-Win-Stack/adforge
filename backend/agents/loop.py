@@ -760,7 +760,8 @@ def _say_it_broke_a_rule_again(call: ToolCall, broke: AnswerBrokeItsRules) -> No
     source = call.job if call.job is not None else notices.product_for(call.session)
     # Recorded once while the last warning in red is this same one: the agent may call again
     # and break the same rule, and a different rule is recorded too.
-    if not (source.warnings and source.warnings[-1]["text"] == text):
+    warnings = notices.warnings_for_ad(source) if isinstance(source, Job) else source.warnings
+    if not warnings or warnings[-1]["text"] != text:
         post_notice(source, notices.ANSWER_BROKE_A_RULE, text, Message.Level.PROBLEM)
 
 

@@ -81,7 +81,7 @@ def make_picture(
         chat_pictures=[number for number, _ in chat_pictures],
     )
     with one_job_at_a_time(LIBRARY_LOCK, job):
-        stored = job.library.filter(source=source.model_dump(), file=file).first()
+        stored = job.product.library.filter(source=source.model_dump(), file=file).first()
         if stored is not None:
             return MadePicture(file, entry(stored))
         item = add_to_library(job, file, fields.model_copy(update={"label": label}), source)

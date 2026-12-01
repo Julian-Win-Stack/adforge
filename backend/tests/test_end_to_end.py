@@ -405,7 +405,7 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
     assert [cut["scene"] for cut in ad.cuts] == [1, 2, 3]
     # The fallback card uses the shared Product name, link and photo after the last scene.
     last = ad.cuts[-1]["end"]
-    photo = job.photos.get(position=1).file
+    photo = job.product.photos.get(position=1).file
     assert ad.end_card == {
         "start": last,
         "end": last + END_CARD_SECONDS,

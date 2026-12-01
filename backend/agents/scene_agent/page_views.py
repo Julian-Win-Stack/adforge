@@ -309,7 +309,7 @@ def drawn_with(picture: ProducedItem) -> list[SelectedPhoto]:
         for photo in map(SelectedPhoto.model_validate, (picture.sent or {}).get("photos", []))
         if photo.page_view
     ]
-    held = set(picture.scene.job.library.values_list("number", flat=True))
+    held = set(picture.scene.job.product.library.values_list("number", flat=True))
     gone = sorted(
         number
         for number in (photo.library_number for photo in views)

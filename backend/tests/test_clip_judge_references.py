@@ -110,7 +110,7 @@ def test_the_judge_is_shown_what_the_clip_was_sent_then_the_clip_and_told_how_it
 
     assert clip.sent is not None
     kept = SentList.model_validate(clip.sent)
-    behaviour = Job.objects.get().product_behaviour
+    behaviour = Job.objects.get().product.product_behaviour
     assert behaviour
     step = SceneStep.objects.get(kind="clip", scene__number=2)
     # The first question, then the product check; a first clip isn't described (#673).
@@ -134,7 +134,7 @@ def test_the_judge_is_shown_what_the_clip_was_sent_then_the_clip_and_told_how_it
         # Never more pictures than a model takes: the clip's frames are joined to fit.
         assert len(shown) <= clip_judge.MOST_PICTURES
         [handed] = handoffs(purpose)
-        assert (handed["ask"], handed["product"]) == (1, Job.objects.get().product_name)
+        assert (handed["ask"], handed["product"]) == (1, Job.objects.get().product.product_name)
         assert handed["clip_seconds"] == clip.seconds
         assert handed.get("order") == (None if purpose == "check_clip_product" else step.shows)
         assert handed["how_this_product_behaves"] == behaviour
@@ -191,7 +191,7 @@ def test_when_the_references_dont_show_the_product_only_pass_through_runs_and_th
     # What it was asked, said and told is kept as on any ruling.
     assert judged["answers"]["references"] == CANNOT_TELL
     assert judged["wording"] == clip_judge.wording_version()
-    assert judged["behaviour"] == Job.objects.get().product_behaviour
+    assert judged["behaviour"] == Job.objects.get().product.product_behaviour
     assert set(judged["models"]) == {"references", "product", "pass_through"}
     line = (
         "Please watch scene 2's clip: I couldn't check whether it's right, as your photos "

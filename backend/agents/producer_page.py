@@ -47,7 +47,6 @@ from .models import ToolCall
 from .producer_common import (
     _owner_photos,
     _page_read,
-    _product_has_plan,
     _product_job,
     _with_product_page,
     listed_numbers,
@@ -242,7 +241,7 @@ class ReadPage(Tool):
                 )
             return (
                 f"{self.link} was already read for this ad, so it was not read again. The ad has "
-                f"{_photos(job.photos.filter(from_video=None).count())}."
+                f"{_photos(job.product.photos.filter(from_video=None).count())}."
             )
         if existing_ad:
             # The page before wasn't read successfully, so nothing has been made from it: the
@@ -360,7 +359,7 @@ class ReadPage(Tool):
                     as_given=picked.as_given,
                     seen_small=picked.seen_small,
                 )
-                if skipped and not job.photos.exclude(source_url="").exists():
+                if skipped and not job.product.photos.exclude(source_url="").exists():
                     post_notice(
                         job,
                         notices.PAGE_PHOTOS_NOT_KEPT,
@@ -393,7 +392,7 @@ class ReadPage(Tool):
                 wants_pasted_page=False,
             )
         # The pictures cut from its videos are the planner's, not news to the owner.
-        kept = job.photos.filter(from_video=None).count()
+        kept = job.product.photos.filter(from_video=None).count()
         if kept == 0:
             post_notice(
                 job,
@@ -407,7 +406,8 @@ class ReadPage(Tool):
             told.append(f"The link led to {download.final_url}, so that is the page read.")
         told.append(f"Kept {_photos(kept)}.")
         if product_options.offered(job):
-            told.append(f"The page sells these product options: {'; '.join(job.product_options)}.")
+            options = "; ".join(job.product.product_options)
+            told.append(f"The page sells these product options: {options}.")
         if skipped:
             told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
             told += [f"- {photo.url}: {photo.reason}" for photo in skipped]
@@ -418,8 +418,8 @@ class ReadPage(Tool):
             )
         job.product.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
         job.product.save(update_fields=["photo_worry"])
-        if job.photo_worry:
-            told.append(f"The photos are in doubt: {job.photo_worry}")
+        if job.product.photo_worry:
+            told.append(f"The photos are in doubt: {job.product.photo_worry}")
         return "\n".join(told)
 
 
@@ -432,48 +432,33 @@ class PhotoShows(BaseModel):
         description='The photo\'s number, as the chat gives it: "owner photo 3" is 3.'
     )
     shows: Literal["the product", "something else"] = Field(
-        description='"the product" when it shows the product the ad sells; "something else" '
-        "when they said it shows their presenter or something else for the ad, such as their "
-        "kitchen. If their words don't say, look at the photo, take the likeliest reading, "
-        "and tell them what you chose."
+        description='"the product" when the attachment shows the product the ad sells; '
+        '"something else" for any other reference, such as a person or place.'
     )
 
 
 class UsePhotos(Tool):
-    """Add the product photos the shop owner attached to their messages in this chat to the
-    job, after the page's own. Say what each of their photos shows: only those of the product
-    are added. Use it when the page had no usable photos or they want their own used."""
+    """Add selected owner attachments as Product photos, after the page's own photos.
+    Choose the owner photos that show this product."""
 
     name = "use_photos"
 
-    photos: list[PhotoShows] = Field(
-        description="Every photo the shop owner attached in this chat, each once."
-    )
+    photos: list[PhotoShows] = Field(description="The owner photos to consider, each named once.")
 
     def run(self, call: ToolCall) -> str | ToolResult:
         job = _with_product_page(call, "the photos belong to its ad")
-        if _product_has_plan(job):
-            raise Refused(
-                "the ad is already planned, so its product photos can't change now. A photo of "
-                "the shop owner's own thing goes with a note on a scene, once its clip is made."
-            )
         attached_photos = messages.owner_photos(call.session, through=call.read_up_to)
         said = {each.photo: each.shows for each in self.photos}
-        unsaid = [number for number in attached_photos if number not in said]
         if len(said) != len(self.photos) or set(said) - attached_photos.keys():
             raise Refused(
-                f"the chat has {_owner_photos(attached_photos)}: say what each shows, "
-                "once, by its number."
-            )
-        if unsaid:
-            raise Refused(
-                "say what each of the shop owner's photos shows: you left out owner photo"
-                f"{'s' if len(unsaid) > 1 else ''} {listed_numbers(unsaid)}."
+                f"the chat has {_owner_photos(attached_photos)}: name the selected photos "
+                "once, by number."
             )
         others = [number for number, shows in said.items() if shows == "something else"]
-        kept = set(job.photos.values_list("file", flat=True))
+        kept = set(job.product.photos.values_list("file", flat=True))
         added = 0
-        for number, attached in attached_photos.items():
+        for number in sorted(said):
+            attached = attached_photos[number]
             if attached.file in kept or number in others:
                 continue
             added += 1
@@ -483,10 +468,11 @@ class UsePhotos(Tool):
                 attached.file,
                 has_face=note_face(job, attached.file, attached.file),
             )
+            kept.add(attached.file)
         # Each joins the job's library at the next number, after the page's photos.
         add_kept_photos(job)
         page_video_watch.resume(job)
-        count = job.photos.filter(from_video=None).count()
+        count = job.product.photos.filter(from_video=None).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
         kept_before = [number for number in others if attached_photos[number].file in kept]
         presenter_files = ProducedItem.objects.filter(
@@ -502,17 +488,14 @@ class UsePhotos(Tool):
             told += (
                 f" Owner photo{'s' if len(kept_before) > 1 else ''} "
                 f"{listed_numbers(kept_before)} {'were' if len(kept_before) > 1 else 'was'} "
-                "already added as a product photo before, and can't be taken out now: tell "
-                "the shop owner so."
+                "already saved in the Product photos."
             )
         if others:
-            # Keep unrelated photos from being planned as the product (test C9).
             told += (
                 f" Owner photo{'s' if len(others) > 1 else ''} {listed_numbers(others)} "
                 f"show{'' if len(others) > 1 else 's'} something else than the product, so "
-                f"{'they weren' if len(others) > 1 else 'it wasn'}'t added: tell the shop owner "
-                "it can't be used yet, and to send it with a note on a scene once the first "
-                "version is made."
+                f"{'they weren' if len(others) > 1 else 'it wasn'}'t added as Product photos. "
+                "Use the existing owner attachments when the ad needs them."
             )
         return page_for_producer.with_the_page(job, told) if _page_read(job) else told
 

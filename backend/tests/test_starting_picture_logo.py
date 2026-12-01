@@ -51,9 +51,9 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
     job = Job.objects.get()
-    pick = job.library.get(number=1).file
+    pick = job.product.library.get(number=1).file
     view = file_store.save("marked-side.png", photo(7))
-    job.library.filter(number=2).update(file=view)
+    job.product.library.filter(number=2).update(file=view)
     fake_model.respond(PURPOSE, FOUND)
     # An agent can use the same words as the silent picture's old fixed ending.
     draw_form = {
@@ -87,7 +87,7 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
     assert crop not in [
         image["key"] for image in ModelCall.objects.get(purpose="check_scene_picture").images
     ]
-    assert not job.library.filter(file=crop).exists()
+    assert not job.product.library.filter(file=crop).exists()
 
     with PIL.Image.open(io.BytesIO(file_store.read(view))) as source:
         width, height = source.size
@@ -217,7 +217,7 @@ def test_talking_logo_uses_the_packaging_photo_and_excludes_the_portrait_and_roo
     [draw] = handoffs("draw_scene_picture")
     picture = ProducedItem.objects.get(kind="starting_picture")
     assert picture.sent is not None
-    assert vision.images[1].key == job.library.get(number=box).file
+    assert vision.images[1].key == job.product.library.get(number=box).file
     assert [i.key for i in vision.images] == draw["pictures"][:-3]  # portrait, room, crop
     assert picture.sent["logo"]["source_file"] == vision.images[1].key
 

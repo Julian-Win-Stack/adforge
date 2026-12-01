@@ -20,6 +20,7 @@ from gateway.types import BlockedBySafetyFilter, ToolUse, Turn, TurnRequest
 from jobs import notices
 from jobs.library import library_of
 from jobs.models import AgentFix, Job
+from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps
 from .test_agent_pictures import LOOKER, session  # noqa: F401 (a fixture)
@@ -82,7 +83,7 @@ def red_notices(chat: Session | None, sentry_events: list[dict[str, Any]]) -> li
         job.refresh_from_db()
         assert [
             each["text"]
-            for each in job.warnings
+            for each in warnings_for_ad(job)
             if each["kind"] == notices.LEFT_OUT_BY_THE_FILTER.name
             and each["level"] == Message.Level.PROBLEM
         ] == sent
@@ -93,7 +94,7 @@ def red_notices(chat: Session | None, sentry_events: list[dict[str, Any]]) -> li
 
 def warned(job: Job) -> list[str]:
     job.refresh_from_db()
-    return [each["text"] for each in job.warnings]
+    return [each["text"] for each in warnings_for_ad(job)]
 
 
 # --- The producer's loop --------------------------------------------------------------------

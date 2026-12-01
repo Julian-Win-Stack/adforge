@@ -35,6 +35,7 @@ from gateway.types import ModelRequest, Shown, StepFinished, Turn
 from jobs import product_videos, step_lines
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product
+from jobs.notices import warnings_for_ad
 from jobs.threads import closing_its_connection
 from jobs.work import _video_transcripts
 
@@ -233,7 +234,7 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
     assert not StepLine.objects.filter(page_video_watch=shared_watch).exists()
     shared = page_video_watch.wait_for_watch(second_ad)
     assert shared is not None and shared.pk == shared_watch.pk and shared.evidence_id is not None
-    assert second_ad.videos.count() == 1
+    assert second_ad.product.videos.count() == 1
     assert times_paid_for("watch_video") == 1
     the_producer_died(session_id)
     tasks.restart_dead_producers()
@@ -317,9 +318,8 @@ def test_an_owner_photo_can_be_kept_while_a_video_frames_face_is_noted(
         finally:
             release.set()
 
-    assert [
-        (photo.position, photo.from_video_id is None) for photo in Job.objects.get().photos.all()
-    ] == [
+    photos = Job.objects.get().product.photos.all()
+    assert [(photo.position, photo.from_video_id is None) for photo in photos] == [
         (1, True),
         (2, True),
         (3, False),
@@ -394,7 +394,7 @@ def test_a_same_link_reread_retires_the_old_watch_and_notes_together(
     tasks.run_page_video_watch(old_id)
     old = PageVideoWatch.objects.get()
     old_note = SystemNote.objects.get(kind=SystemNote.Kind.PAGE_VIDEOS)
-    video_id = Job.objects.get().videos.get().pk
+    video_id = Job.objects.get().product.videos.get().pk
 
     stop = the_worker_stops(
         post_save,
@@ -404,7 +404,7 @@ def test_a_same_link_reread_retires_the_old_watch_and_notes_together(
     with stop, pytest.raises(WorkerStopped):
         read(fake_model, say, link)
 
-    assert Job.objects.get().page_html_key == old.page_key
+    assert Job.objects.get().product.page_html_key == old.page_key
     assert PageVideoWatch.objects.filter(pk=old_id).exists()
     assert SystemNote.objects.filter(pk=old_note.pk).exists()
     the_producer_died(session_id)
@@ -412,12 +412,12 @@ def test_a_same_link_reread_retires_the_old_watch_and_notes_together(
 
     new = PageVideoWatch.objects.get()
     assert new.pk != old_id
-    assert new.page_key == Job.objects.get().page_html_key != old.page_key
+    assert new.page_key == Job.objects.get().product.page_html_key != old.page_key
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
     tasks.run_page_video_watch(old_id)
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
     tasks.run_page_video_watch(new.pk)
-    assert Job.objects.get().videos.get().pk == video_id
+    assert Job.objects.get().product.videos.get().pk == video_id
     assert SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).count() == 1
     assert times_paid_for("watch_video") == 1
 
@@ -588,7 +588,7 @@ def test_a_dead_watch_is_reported_and_a_read_again_can_finish_it(
     tasks.run_page_video_watch(watch_id)
 
     assert len(library_of(Job.objects.get())) == 2
-    assert Job.objects.get().videos.count() == 1
+    assert Job.objects.get().product.videos.count() == 1
     assert times_paid_for("watch_video") == 1
     assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.FINISHED
     assert producer_turns() == 4
@@ -655,7 +655,7 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     read(fake_model, say, shampoo_page_url)
 
     job = Job.objects.get()
-    demo, how_to = job.videos.order_by("position")
+    demo, how_to = job.product.videos.order_by("position")
     assert paid_for().count("watch_video") == 2
     assert "read_video" not in paid_for()
     transcription = ModelCall.objects.get(purpose="transcribe_product_video")
@@ -725,7 +725,7 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert transcripts == ["Twist the lid."]
     (page_shown,) = given_tool("read_page")
     assert "Twist the lid." in page_shown["result"]
-    pictures = job.photos.exclude(from_video=None).order_by("position")
+    pictures = job.product.photos.exclude(from_video=None).order_by("position")
     assert [(p.from_video_id, p.at_second, p.note) for p in pictures] == [
         (demo.pk, 0.5, "The bottle, lid off, pump showing."),
         (how_to.pk, 2.0, "The shampoo lathered in wet hair."),
@@ -786,7 +786,7 @@ def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_withou
         "After.",
     ]
     assert second.images[0].label == "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s, left to right"
-    see = watch_of(Job.objects.get().videos.get())
+    see = watch_of(Job.objects.get().product.videos.get())
     assert see is not None
     assert [(m.start, m.end) for m in see.moments] == [(0, 15), (15, 30), (30, 40), (40, 42)]
     assert see.look_frames == [40.4]
@@ -815,7 +815,7 @@ def test_a_video_without_a_transcript_is_still_watched(
 
     read(fake_model, say, shampoo_page_url)
 
-    video = Job.objects.get().videos.get()
+    video = Job.objects.get().product.videos.get()
     watch = watch_of(video)
     assert watch is not None and watch.transcript_words == []
     assert video.transcript == watch.transcript == ""
@@ -843,7 +843,7 @@ def test_the_watcher_is_handed_the_page_and_the_videos_length(
     read(fake_model, say, shampoo_page_url)
 
     (call,) = ModelCall.objects.filter(purpose="watch_video")
-    assert call.handoff["product_url"] == Job.objects.get().product_url
+    assert call.handoff["product_url"] == Job.objects.get().product.product_url
     assert "Detox" in call.handoff["page_text"]
     assert call.handoff["seconds"] == pytest.approx(2.0, abs=0.1)
     assert call.video == ""
@@ -882,7 +882,7 @@ def test_the_watcher_labels_delayed_frames_and_accepts_an_exactly_15_second_mome
 
     (request,) = [request for request in fake_model.asked if request.purpose == "watch_video"]
     assert request.images[0].label == "Frames at 2 s, 2.2 s, 2.4 s, 2.6 s, left to right"
-    see = watch_of(Job.objects.get().videos.get())
+    see = watch_of(Job.objects.get().product.videos.get())
     assert see is not None
     assert [(m.start, m.end) for m in see.moments] == [(2.1, 17.1)]
 
@@ -924,7 +924,7 @@ def test_an_answer_the_schema_refuses_is_asked_again_once(
     calls = list(ModelCall.objects.filter(purpose="watch_video").order_by("id"))
     assert [call.outcome for call in calls] == ["failed", "succeeded"]
     assert "AnswerBrokeItsRules" in calls[0].error
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     watch = watch_of(video)
     assert watch is not None
     assert [(m.start, m.end) for m in watch.moments] == [(0.0, 12.0), (12.0, 20.0)]
@@ -950,7 +950,7 @@ def test_a_video_the_watcher_cant_answer_for_twice_is_told_in_red_and_the_page_i
 
     assert paid_for().count("watch_video") == 2
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert video.watched is None
     assert video.transcript == ""
     # No look frame entered the library.
@@ -964,7 +964,7 @@ def test_a_video_the_watcher_cant_answer_for_twice_is_told_in_red_and_the_page_i
             "Your page's video 1 couldn't be watched, so the ad is planned without it.",
         )
     ]
-    assert any("video 1 couldn't be watched" in warning["text"] for warning in job.warnings)
+    assert any("video 1 couldn't be watched" in warning["text"] for warning in warnings_for_ad(job))
 
 
 def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
@@ -992,12 +992,12 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     read(fake_model, say, shampoo_page_url)
 
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert watch_of(video) is None
     assert video.thrown_out
     # No look frame entered the library.
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert not job.photos.exclude(from_video=None).exists()
+    assert not job.product.photos.exclude(from_video=None).exists()
     assert _video_transcripts(job) == []
     assert video_warnings(api, session_id) == [
         ("info", "Your page's video 1 doesn't show this product, so it is left out of the ad.")
@@ -1029,7 +1029,7 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
     read(fake_model, say, shampoo_page_url)
 
     assert paid_for().count("watch_video") == 1
-    short, long = Job.objects.get().videos.order_by("position")
+    short, long = Job.objects.get().product.videos.order_by("position")
     assert watch_of(short) is not None
     assert long.watched is None
     assert long.thrown_out
@@ -1082,9 +1082,9 @@ def test_a_page_read_again_reuses_its_videos_transcripts(
     assert paid_for().count("watch_video") == (3 if watch_fails else 2)
     assert paid_for().count("transcribe_product_video") == 1
     job = Job.objects.get()
-    assert job.videos.get(position=1).transcript == "Twist the lid."
-    assert job.library.count() == 1
-    assert job.photos.exclude(from_video=None).count() == 1
+    assert job.product.videos.get(position=1).transcript == "Twist the lid."
+    assert job.product.library.count() == 1
+    assert job.product.photos.exclude(from_video=None).count() == 1
 
 
 def test_replacing_a_page_without_a_photo_leaves_its_video_evidence_behind(
@@ -1104,18 +1104,18 @@ def test_replacing_a_page_without_a_photo_leaves_its_video_evidence_behind(
     first = httpserver.url_for("/products/detox-shampoo")
     read(fake_model, say, first)
     job = Job.objects.get()
-    assert not job.photos.filter(from_video=None).exists()
+    assert not job.product.photos.filter(from_video=None).exists()
     assert "The lid comes off." in watch_news()
-    assert job.library.exists()
+    assert job.product.library.exists()
 
     picks_videos.clear()
     other = httpserver.url_for("/products/replacement")
     read(fake_model, say, other)
     job.refresh_from_db()
 
-    assert job.product_url == other
-    assert not job.videos.exists()
-    assert not job.library.exists()
+    assert job.product.product_url == other
+    assert not job.product.videos.exists()
+    assert not job.product.library.exists()
     assert "The lid comes off." not in watch_news()
 
 
@@ -1144,7 +1144,7 @@ def test_a_look_frame_and_a_moment_at_the_videos_last_second_are_kept_at_its_end
 
     assert "Kept 1 product photo." in results_of("read_page")[0]
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     watch = watch_of(video)
     assert watch is not None
     duration = video.duration or 0
@@ -1177,12 +1177,12 @@ def test_a_watched_video_whose_keeping_fails_keeps_nothing_and_is_told_in_red(
 
     assert "Kept 1 product photo." in results_of("read_page")[0]
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     # Nothing kept, so the next read of the page watches it again.
     assert video.watched is None and video.transcript == ""
     # No look frame entered the library.
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert not job.photos.exclude(from_video=None).exists()
+    assert not job.product.photos.exclude(from_video=None).exists()
     assert (
         "problem",
         "Your page's video 1 couldn't be watched, so the ad is planned without it.",

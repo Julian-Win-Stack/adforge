@@ -90,7 +90,7 @@ def picker_images(product: str, record: dict[str, Any] | None, screenshot: bytes
 def run(product: str) -> dict[str, Any]:
     try:
         job = Job.objects.get(session__name__startswith=f"R2 {product} ")
-        answer, screenshot, record_answer = firecrawl_answers(product, job.product_url)
+        answer, screenshot, record_answer = firecrawl_answers(product, job.product.product_url)
         marks = firecrawl.marks_in(answer)
         record = firecrawl.record_in(record_answer)
         picked = call_model(

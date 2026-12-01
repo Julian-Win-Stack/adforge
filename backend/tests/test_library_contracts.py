@@ -165,7 +165,7 @@ def test_a_version_of_another_item_must_name_an_earlier_item_and_its_own_colour(
     with pytest.raises(ValueError):
         add_to_library(job, "jobs/x/item-2.jpg", FRONT, source)
 
-    assert job.library.count() == 1
+    assert job.product.library.count() == 1
 
 
 SQUEEZE = WatchedMoment(

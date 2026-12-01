@@ -48,7 +48,7 @@ def big_photo(
     """The job's next page photo, big, labelled `words`, showing a stranger's `face` or not:
     gives its library number."""
     job = Job.objects.get()
-    position = job.photos.count() + 1
+    position = job.product.photos.count() + 1
     file = file_store.save(
         f"jobs/{job.pk}/photo-{position}.png", photo(position, width=WIDE, height=HIGH)
     )
@@ -158,8 +158,8 @@ def test_each_ads_option_and_colour_can_use_the_shared_ranked_sides(
     ]
     blue = page_photo(first, label("side", "back", "blue", "The large blue mug."))
     red = page_photo(first, label("side", "back", "red", "The large red mug."))
-    first.library.filter(number__in=small).update(option="Small")
-    first.library.filter(number__in=[blue, red]).update(option="Large")
+    first.product.library.filter(number__in=small).update(option="Small")
+    first.product.library.filter(number__in=[blue, red]).update(option="Large")
     ranked = [*small, blue, red]
     whole = {"left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}
     fake_model.respond(
@@ -323,7 +323,7 @@ def test_a_page_photo_whose_file_is_gone_is_never_shown_to_the_picker_or_sent(
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", "The mug from the back."))
-    job.library.filter(number=back).update(file="jobs/never-saved.png")
+    job.product.library.filter(number=back).update(file="jobs/never-saved.png")
     scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
     run(fake_model, steps)
 

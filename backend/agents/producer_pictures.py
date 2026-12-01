@@ -34,7 +34,6 @@ from .producer_common import (
     _no_clip_being_made,
     _owner_photos,
     _page_checked,
-    _product_has_plan,
     _product_job,
     _with_product_page,
     listed_numbers,
@@ -79,7 +78,9 @@ class MakePicture(Tool):
             _check_standalone_request(call, self.standalone_request)
         standalone = job is None or self.standalone_request is not None
         library_job = (
-            job if job is not None and (_page_checked(job) or job.library.exists()) else None
+            job
+            if job is not None and (_page_checked(job) or job.product.library.exists())
+            else None
         )
         library = {item.number: item for item in library_of(library_job)} if library_job else {}
         missing = [number for number in self.references if number not in library]
@@ -221,12 +222,11 @@ class OwnerPhotoShows(BaseModel):
 
 
 class AddToLibrary(Tool):
-    """Add photos and videos the shop owner attached in the chat, once the ad is planned, to
-    the ad's library, so a scene's references can name them like any other item: each photo
+    """Add photos and videos the shop owner attached in this chat to the Product library,
+    so a scene's references can name them like any other item: each photo
     as a clean picture of only the thing its `shows` names, drawn from it (never the photo as
     sent), and labelled; each video watched into moments, its look frames added. Hands back
-    each new item's number and label, and each video's moments. Before the plan, their
-    product photos go in with use_photos."""
+    each new item's number and label, and each video's moments."""
 
     name = "add_to_library"
 
@@ -240,11 +240,6 @@ class AddToLibrary(Tool):
 
     def run(self, call: ToolCall) -> str:
         job = _with_product_page(call, "their files go into its library")
-        if not _product_has_plan(job):
-            raise Refused(
-                "the ad isn't planned yet: before the plan, the shop owner's product photos go "
-                "in with use_photos."
-            )
         photos = messages.owner_photos(call.session, through=call.read_up_to)
         videos = messages.owner_videos(call.session, through=call.read_up_to)
         numbers = [each.photo for each in self.photos]
@@ -302,8 +297,8 @@ class AddToLibrary(Tool):
         if not added and not watched:
             raise Failed(f"nothing was added to the library.\n{said}")
         return (
-            f"{said}\nPass any scene its note with pass_note; its agent picks photos "
-            "from the library, talking or B-roll. Call see on a library_item by its number "
+            f"{said}\nPass a scene its owner's direction with pass_note. "
+            "Call see on a library_item by its number "
             "when you need to know what it shows. For a file you can't use, call "
             "cant_use_owner_files with a plain reason. With a vague note, use the likeliest "
             "reading and say what you chose."
@@ -428,7 +423,7 @@ class CorrectOwnerPart(AdTool):
 
 
 def _part_drawn(scene: Scene, part: owner_parts.OwnerPart) -> str:
-    """Draw and show the part as information, without an approval gate."""
+    """Draw and show the part, returning its library picture or the reason it failed."""
     try:
         owner_parts.draw_part_picture(scene)
     except owner_parts.PartPictureFailed as failed:
@@ -438,7 +433,7 @@ def _part_drawn(scene: Scene, part: owner_parts.OwnerPart) -> str:
         )
     return (
         f"Scene {scene.number}'s picture of {part.what} was drawn "
-        f"({_library_picture(scene)}) and shown in the chat. Film it now without approval."
+        f"({_library_picture(scene)}) and shown in the chat."
     )
 
 

@@ -15,7 +15,7 @@ def label(kind: str, side: str, colour: str, words: str, alone: str = "yes") -> 
 
 def page_photo(job: Job, picture: PictureLabel, *, colour_photo: bool = False) -> int:
     """`picture` as the job's next page photo, in its library: gives its library number."""
-    position = job.photos.count() + 1
+    position = job.product.photos.count() + 1
     file = file_store.save(f"jobs/{job.pk}/photo-{position}.png", photo(position))
     ProductPhoto.objects.create(
         product=job.product,

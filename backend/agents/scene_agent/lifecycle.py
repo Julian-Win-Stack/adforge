@@ -339,11 +339,13 @@ def _drawn_as(own: ProducedItem) -> Literal["person_in_room", "room"]:
     return "person_in_room" if own.kind == ProducedItem.Kind.SCENE_PERSON_IN_ROOM else "room"
 
 
-def _validate_line(line: str, *, owner_exact: bool = False) -> None:
-    """Keep the speech maximum; apply the default minimum only to app-written lines."""
+def _validate_line(line: str) -> None:
+    """Require speech that the model can fit in one clip."""
     from jobs.pace import h3_line_problem
 
-    if problem := h3_line_problem(len(line.split()), owner_exact=owner_exact):
+    if not line.strip():
+        raise Refused("Give the scene its spoken line.")
+    if problem := h3_line_problem(len(line.split())):
         raise Refused(problem)
 
 

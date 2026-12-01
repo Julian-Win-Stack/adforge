@@ -17,8 +17,10 @@ from adforge.file_store import read, save
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import assembly, notices
+from jobs.ad_photos import photos_for_ad
 from jobs.card_parts import CardParts, Part, PartKind, Size
 from jobs.models import Job, LibraryItem, ProducedItem
+from jobs.notices import warnings_for_ad
 from jobs.pace import END_CARD_SECONDS
 from jobs.work import end_card_parts
 
@@ -532,7 +534,7 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
 
     (ad,) = ads()
     job = Job.objects.get()
-    photo = job.photos.get(shows_product_colour=True).file
+    photo = photos_for_ad(job).get(shows_product_colour=True).file
     # The card's parts, made from what the app knows: the photo, the product's name as the
     # headline, the plan's price and line, and the link's website as the shop line, in
     # near-black. The rest are empty until the owner or the planner fills them.
@@ -546,7 +548,7 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
                 PartKind.HEADLINE: {"text": "Stoneware Mug"},
                 PartKind.PRICE: {"text": "$24.00"},
                 PartKind.SMALL_LINE: {"text": "Hand-thrown, holds 350 ml, dishwasher safe."},
-                PartKind.SHOP_LINE: {"text": assembly.website_of(job.product_url)},
+                PartKind.SHOP_LINE: {"text": assembly.website_of(job.product.product_url)},
             }
         ).record(),
     }
@@ -702,7 +704,7 @@ def test_an_end_card_with_no_usable_photo_is_drawn_without_one_and_says_so(
     say: Callable[..., None],
 ) -> None:
     # Every photo shows a stranger's face, so none may go on the card.
-    Job.objects.get().photos.update(has_face=True)
+    Job.objects.get().product.photos.update(has_face=True)
 
     assemble(fake_model, say)
 
@@ -739,7 +741,7 @@ def every_photo_shows_a_face(*, side_picker_asked: bool) -> None:
     """Every page photo shows a stranger's face; the side picker's answer is kept for the ad
     when `side_picker_asked`, else it hasn't been asked yet."""
     job = Job.objects.get()
-    job.photos.update(has_face=True)
+    job.product.photos.update(has_face=True)
     job.product.side_photos = None
     # The scene pictures asked it while the scenes were made; as if they hadn't.
     ModelCall.objects.filter(purpose="pick_side_photos").delete()
@@ -789,7 +791,9 @@ def test_an_ad_whose_photos_all_show_a_face_ends_on_a_crop_of_one_around_the_pro
     (cropped,) = [text for text in texts if "cropped" in text]
     assert "product photo 2" in cropped
     assert "product photo 1" in cropped and "too small" in cropped
-    (kept,) = [w for w in Job.objects.get().warnings if w["kind"] == "end_card_photo_cropped"]
+    (kept,) = [
+        w for w in warnings_for_ad(Job.objects.get()) if w["kind"] == "end_card_photo_cropped"
+    ]
     assert kept["text"] == cropped
 
 

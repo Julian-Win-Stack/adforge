@@ -4,7 +4,6 @@ import json
 from typing import Any
 
 from agents.loop import Refused
-from agents.scene_forms import HOOK_PART, LAST_PART
 from chat.models import Message
 from gateway.types import (
     Happened,
@@ -33,6 +32,7 @@ from jobs.models import (
     ProductVideo,
     Scene,
 )
+from jobs.notices import warnings_for_ad
 from jobs.scene_paths import describe_choices
 from jobs.sent_labels import PIECE_LABEL
 
@@ -150,7 +150,7 @@ def _library_words(job: Job) -> str:
     moments = [
         f"Page video {video.position}, moment {moment.number}, {moment.start:g} s to "
         f"{moment.end:g} s: {moment.happens} On screen: {moment.on_screen}"
-        for video in job.videos.order_by("position")
+        for video in job.product.videos.order_by("position")
         if (watch := library.watch_of(video)) is not None
         for moment in watch.moments
     ]
@@ -208,9 +208,22 @@ def talking_facts(scene: Scene) -> list[str]:
     return facts
 
 
-def _scene_facts(scene: Scene, *, last: bool = False) -> str:
-    """The scene as the scene agent reads it in the whole plan; `last` for the last scene of
-    an ad of two or more."""
+def reference_facts(scene: Scene) -> list[str]:
+    facts = []
+    if scene.scene_pictures and (pictures := scene_references.tier_2(scene)):
+        facts.append(
+            "  its pictures: " + ", ".join(f"library item {p.number} ({p.for_})" for p in pictures)
+        )
+    if scene.excluded:
+        facts.append(
+            "  never sent for it (excluded): library item "
+            + ", ".join(str(number) for number in scene.excluded)
+        )
+    return facts
+
+
+def _scene_facts(scene: Scene) -> str:
+    """The scene as the scene agent reads it in the whole plan."""
     if scene.on_screen:
         facts = [
             f"Scene {scene.number}",
@@ -228,18 +241,12 @@ def _scene_facts(scene: Scene, *, last: bool = False) -> str:
             facts.append("  Owner’s checked words to keep: " + "\n".join(scene.owner_words))
         if scene.overlay:
             facts.append(f'  overlay: "{scene.overlay}" (code draws this on the finished ad)')
-        return "\n".join(facts)
+        return "\n".join([*facts, *reference_facts(scene)])
     facts = [f"Scene {scene.number}", f'  line: "{scene.line}"']
     facts.append(f"  scene kind: {scene.kind}")
     if scene.owner_words:
         facts.append("  Owner’s checked words to keep: " + "\n".join(scene.owner_words))
-    # Only the first scene is the hook and only the last the call to action: a scene added,
-    # removed or moved keeps its stored part, which may no longer be where it plays.
-    if scene.number == 1:
-        facts.append(f"  {HOOK_PART}")
-    elif last:
-        facts.append(f"  {LAST_PART}")
-    elif scene.part and scene.part not in ("hook", "call to action"):
+    if scene.part:
         facts.append(f"  part: {scene.part}")
     if scene.overlay:
         facts.append(f'  overlay: "{scene.overlay}" (code draws this on the finished ad)')
@@ -255,20 +262,9 @@ def _scene_facts(scene: Scene, *, last: bool = False) -> str:
             *([f"  how the product is used: {scene.usage}"] if scene.usage else []),
             *([f"  ends on: {scene.result}"] if scene.result else []),
         ]
-        pictures = scene_references.tier_2(scene)
-        if pictures:
-            facts.append(
-                "  its pictures: "
-                + ", ".join(f"library item {p.number} ({p.for_})" for p in pictures)
-            )
-        if scene.excluded:
-            facts.append(
-                "  never sent for it (excluded): library item "
-                + ", ".join(str(number) for number in scene.excluded)
-            )
     elif scene.kind == Scene.Kind.TALKING:
         facts.append("  the presenter says it to camera")
-    return "\n".join(facts)
+    return "\n".join([*facts, *reference_facts(scene)])
 
 
 def sent_list_words(sent: library.SentList, whose: str = "the failed clip") -> str:
@@ -450,7 +446,7 @@ def try_shown(label: str, clip: ProducedItem | None) -> tuple[str, list[Image]]:
 def _moment(job: Job, video: int, moment: int) -> tuple[ProductVideo, library.VideoWatch, Moment]:
     """Moment `moment` of page video `video`, with the video and what the watcher saw in it;
     refused when the library holds no such moment."""
-    found = job.videos.filter(position=video).first()
+    found = job.product.videos.filter(position=video).first()
     watch = library.watch_of(found) if found is not None and found.file else None
     if found is None or watch is None:
         raise Refused(f"there is no watched page video {video}.")
@@ -497,7 +493,9 @@ def how_to_shown(scene: Scene) -> ToolUse | None:
         f"Scene {scene.number}'s {len(items)} how-to photos take all {_library_room()} library "
         "pictures a turn may show: its agent can't open any other library picture."
     )
-    if len(items) >= _library_room() and told not in (w["text"] for w in scene.job.warnings):
+    if len(items) >= _library_room() and told not in (
+        w["text"] for w in warnings_for_ad(scene.job)
+    ):
         notices.post_notice(scene.job, notices.HOW_TO_FILL_THE_ROOM, told, Message.Level.INFO)
     return ToolUse(
         call_id=HOW_TO_CALL,

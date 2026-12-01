@@ -33,6 +33,7 @@ from gateway.types import RefusedForMoney, Turn
 from jobs import firecrawl as page_firecrawl
 from jobs import words_page
 from jobs.models import Job, ProducedItem, SceneStep
+from jobs.notices import warnings_for_ad
 from jobs.work import why_the_checks_havent_passed
 
 from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, plan_for_scenes, shampoo_picked
@@ -314,7 +315,7 @@ def test_an_export_failure_is_saved_explicitly_and_cannot_leave_a_done_marker(
     assert result.job_id is not None
     assert any(
         warning["kind"] == "regression_scenario_failed"
-        for warning in Job.objects.get(pk=result.job_id).warnings
+        for warning in warnings_for_ad(Job.objects.get(pk=result.job_id))
     )
 
 
@@ -529,6 +530,6 @@ def test_a_run_whose_producer_never_shows_a_plan_card_stops_with_a_notice(
 
     assert result.status == "stopped"  # type: ignore[attr-defined]
     assert "no Ideas card" in result.reason  # type: ignore[attr-defined]
-    kinds = [warning["kind"] for warning in Job.objects.get().warnings]
+    kinds = [warning["kind"] for warning in warnings_for_ad(Job.objects.get())]
     assert "no_plan_card" in kinds
     assert "no Ideas card" in (store.run_dir("first") / "spend.json").read_text()

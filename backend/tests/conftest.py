@@ -1571,10 +1571,10 @@ class ScriptedProducer:
         return self.fake_model.scripts_left()
 
     def _stops(self) -> list[str]:
+        session = Session.objects.get(pk=self.session_id)
         return [
             warning["text"]
-            for job in Job.objects.filter(session_id=self.session_id)
-            for warning in job.warnings
+            for warning in notices.warnings_for(session)
             if warning.get("kind") == notices.PRODUCER_GAVE_UP.name
         ]
 

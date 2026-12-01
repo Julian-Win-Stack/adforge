@@ -329,7 +329,7 @@ def test_chat_notices_are_kept_before_it_has_an_ad(
     )
     say(product_page_url)
     first = Job.objects.get()
-    assert first.product_url == product_page_url
+    assert first.product.product_url == product_page_url
     assert by_kind[notices.AD_BLOCKED_BY_FILTER.name] in [
         warning["text"] for warning in first.product.warnings
     ]

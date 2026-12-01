@@ -1,12 +1,10 @@
 import uuid
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from django.db import models, transaction
-from django.db.models import Case, Max, Q, Sum, Value, When
+from django.db.models import Max, Q, Sum
 from django.utils import timezone
-
-from .plan_rules import PlanScene
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -340,7 +338,7 @@ class Job(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.product_url} ({self.status})"
+        return f"{self.product.product_url} ({self.status})"
 
     @classmethod
     def start(
@@ -363,95 +361,6 @@ class Job(models.Model):
                 target_seconds=target_seconds,
                 status=cls.Status.PAGE_READ if product.page_html_key else cls.Status.QUEUED,
             )
-
-    # Expand-step reads. Writers save shared fields and media directly on the Product.
-    @property
-    def product_url(self) -> str:
-        return self.product.product_url
-
-    @property
-    def page_text(self) -> str:
-        return self.product.page_text
-
-    @property
-    def photo_worry(self) -> str:
-        return self.product.photo_worry
-
-    @property
-    def page_text_full(self) -> str:
-        return self.product.page_text_full
-
-    @property
-    def page_final_url(self) -> str:
-        return self.product.page_final_url
-
-    @property
-    def page_canonical_url(self) -> str:
-        return self.product.page_canonical_url
-
-    @property
-    def page_html_key(self) -> str:
-        return self.product.page_html_key
-
-    @property
-    def firecrawl(self) -> dict[str, Any]:
-        return cast(dict[str, Any], self.product.firecrawl)
-
-    @property
-    def product_options(self) -> list[str]:
-        return cast(list[str], self.product.product_options)
-
-    @property
-    def colours(self) -> list[str]:
-        return cast(list[str], self.product.colours)
-
-    @property
-    def side_photos(self) -> dict[str, Any] | None:
-        return self.product.side_photos
-
-    @property
-    def real_size(self) -> str:
-        return self.product.real_size
-
-    @property
-    def real_size_estimated(self) -> bool:
-        return self.product.real_size_estimated
-
-    @property
-    def product_behaviour(self) -> str:
-        return self.product.product_behaviour
-
-    @property
-    def brand(self) -> str:
-        return self.product.brand
-
-    @property
-    def product_name(self) -> str:
-        return self.product.product_name
-
-    @property
-    def photos(self) -> models.QuerySet[PhotoInAd]:
-        return self.product.photos.annotate(
-            shows_product_colour=Case(
-                When(position__in=self.colour_photo_positions, then=Value(True)),
-                default=Value(False),
-            )
-        )
-
-    @property
-    def videos(self) -> models.QuerySet[ProductVideo]:
-        return self.product.videos.all()
-
-    @property
-    def library(self) -> models.QuerySet[LibraryItem]:
-        return self.product.library.all()
-
-    @property
-    def warnings(self) -> list[dict[str, Any]]:
-        """Notices seen by this ad, including those shared by the session's ads."""
-        return sorted(
-            [*self.product.warnings, *self.ad_warnings], key=lambda warning: warning.get("at", "")
-        )
 
 
 class PageVideoWatch(models.Model):
@@ -1041,24 +950,6 @@ class Scene(models.Model):
         """The shop owner's photos the scene uses now, which go with its later steps: those no
         going back set aside."""
         return self.reference_photos.filter(set_aside_at__isnull=True)
-
-    def plan_scene(self) -> PlanScene:
-        """The scene as the whole-plan rules read it (jobs.plan_rules)."""
-        return PlanScene(
-            number=self.number,
-            broll=self.kind == self.Kind.BROLL,
-            style=self.talking_style or None,
-            state=self.product_state or None,
-            shows_to_lens=self.shows_to_lens,
-            packaging_photo=self.packaging_photo,
-        )
-
-    def clear_talking_fields(self) -> None:
-        """Clear what only a talking scene has: its talking style, product state and
-        packaging photo."""
-        self.talking_style = ""
-        self.product_state = ""
-        self.packaging_photo = None
 
     def change_line(
         self,

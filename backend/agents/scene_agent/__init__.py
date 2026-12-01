@@ -5,6 +5,7 @@ from dataclasses import replace
 from functools import cache
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from pydantic import create_model
@@ -15,6 +16,7 @@ from agents.owner_quotes import check_session_quotes
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
+from gateway.models import ModelCall
 from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
 from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -189,28 +191,32 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     silent = is_silent(scene)
     if silent and not scene.on_screen:
         return _silent_conversation(fixing, scenes)
-    clip_length: float
+    clip_length: float | None = None
+    clip_length_problem = ""
     if silent:
         clip_length = clip_seconds(scene)
     elif scene.sound == "music" and scene.seconds is not None:
         clip_length = scene.seconds
     else:
-        clip_length = h3_clip_seconds(len(scene.line.split()))
+        try:
+            clip_length = h3_clip_seconds(len(scene.line.split()))
+        except ValueError as error:
+            clip_length_problem = str(error)
     plan = "\n".join(
-        scene_facts(each)
-        if each.on_screen and is_silent(each)
-        else media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1)
+        scene_facts(each) if each.on_screen and is_silent(each) else media._scene_facts(each)
         for each in scenes
     )
     intro = "\n\n".join(
         [
-            f"The ad is for this product page: {job.product_url}",
+            f"The ad is for this product page: {job.product.product_url}",
             f"You own scene {scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_length:g} s. Describe the action without clock times.",
-            f"The page's words:\n{job.page_text}",
+            f"Clip length: {clip_length:g} s. Describe the action without clock times."
+            if clip_length is not None
+            else f"Clip length unavailable. {clip_length_problem}",
+            f"The page's words:\n{job.product.page_text}",
             *(
                 [
                     "Draw the product in the page video's colour: "
@@ -322,12 +328,12 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
     job = scene.job
     intro = "\n\n".join(
         [
-            f"The ad is for this product page: {job.product_url}",
+            f"The ad is for this product page: {job.product.product_url}",
             f"You own scene {scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             "The whole plan:\n" + "\n".join(scene_facts(each) for each in scenes),
-            f"The page's words:\n{job.page_text}",
+            f"The page's words:\n{job.product.page_text}",
         ]
     )
     return [
@@ -416,10 +422,17 @@ def run(step: SceneStep) -> ProducedItem | None:
             lifecycle._parked_by_the_pause(fixing)
             break
         window = current_run(fixing)
+        turns = lifecycle._turns(fixing, window)
+        if (
+            turns.model_calls.filter(purpose=PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED).count()
+            >= settings.MAX_TOOL_CALLS_PER_MESSAGE
+        ):
+            finish(fixing, "The scene agent reached its work limit.", expected=window)
+            continue
         # change_scene saves its own copy of the scene: the rules follow its kind and place now.
         step.scene.refresh_from_db()
         still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
-        with charged_to(lifecycle._turns(fixing, window)):
+        with charged_to(turns):
             turn = loop.take_a_turn(
                 session=step.tool_call.session,
                 job=step.scene.job,

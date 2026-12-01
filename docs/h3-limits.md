@@ -24,6 +24,9 @@ overlays. The edit playbook also gives tips on lettering. A scene agent can use
 `hand_back` to give the producer a reason and an alternative. Each call records a developer
 notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
 
+Planning checks tell the Producer when an app-written line leaves a long pause. A short
+line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.
+
 ## 1. It copies whatever is in the pictures
 
 - **What H3 does:** It copies more than the product's look: a leg, the background, props, another product, a stranger's face. Prompt words didn't stop it.

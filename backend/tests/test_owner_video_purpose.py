@@ -62,7 +62,7 @@ def test_an_owner_video_with_words_keeps_its_hand_only_movement_and_look_frame(
 
     assert handoffs("watch_video")[-1]["owner_note"] == words
     job = Job.objects.get()
-    (video,) = job.videos.all()
+    (video,) = job.product.videos.all()
     assert video.thrown_out == ""
     kept = watch_of(video)
     assert kept is not None
@@ -98,7 +98,7 @@ def test_an_owner_video_without_words_is_still_left_out_when_it_shows_no_product
     send_video(api, session_id, "", tiny_mp4)
 
     assert handoffs("watch_video")[-1]["owner_note"] == ""
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     assert watch_of(video) is None
     assert video.thrown_out == "The watcher said it doesn't show the product the page sells."
     shown = api.get(f"/api/sessions/{session_id}/messages/").json()
@@ -184,7 +184,7 @@ def test_an_owner_purpose_keeps_hand_only_parts_after_the_safety_filter_splits_t
 
     send_video(api, session_id, words, long_mp4)
 
-    (video,) = Job.objects.get().videos.all()
+    (video,) = Job.objects.get().product.videos.all()
     kept = watch_of(video)
     assert kept is not None
     assert [(m.start, m.end, m.happens) for m in kept.moments] == [

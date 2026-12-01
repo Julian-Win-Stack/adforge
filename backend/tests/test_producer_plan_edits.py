@@ -19,14 +19,8 @@ from agents.models import ToolCall
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import notices, plan_edits, stale
-from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
-from jobs.plan_rules import (
-    BOX_NEEDS_PACKAGING,
-    LENS_FIRST_OR_LAST,
-    MIDDLE_IS_BROLL,
-    STYLE_AND_STATE,
-)
+from jobs import plan_edits, stale
+from jobs.models import AgentFix, ProducedItem, Scene, SceneStep
 
 from .conftest import NO_CHOICES, HeldSteps, facts_ok, paid_for
 from .legacy_ads import archived_broll_checked as checked  # noqa: F401 (a fixture)
@@ -65,43 +59,28 @@ def owner_says(fake_model: FakeModel, say: Say, text: str, *calls: tuple[str, An
     say(text)
 
 
-def test_the_opening_scene_cannot_be_changed_to_broll_and_nothing_changes(
+def test_the_legacy_opening_can_show_the_product_without_refilming(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:
     scene = Scene.objects.get(number=1)
-    before = (
-        scene.kind,
-        scene.kind_why,
-        scene.line,
-        scene.shows,
-        scene.broll_kind,
-        scene.person_shown,
-        scene.fact_checked,
-        scene.status,
-    )
+    Scene.objects.filter(pk=scene.pk).update(on_screen="")
+    old_clip = scene.produced.get(kind=ProducedItem.Kind.CLIP)
     paid_before = paid_for()
+
     owner_says(
         fake_model,
         say,
         "Make the first scene show the mug instead of her.",
         ("edit_scene", {"scene": 1, "shows": SHOWS_1, **AS_BROLL}),
     )
-    assert answer_of("edit_scene").startswith("Refused:")
-    assert "first scene" in answer_of("edit_scene").lower()
+
+    assert not answer_of("edit_scene").startswith("Refused:")
     scene.refresh_from_db()
-    assert (
-        scene.kind,
-        scene.kind_why,
-        scene.line,
-        scene.shows,
-        scene.broll_kind,
-        scene.person_shown,
-        scene.fact_checked,
-        scene.status,
-    ) == before
+    assert (scene.kind, scene.shows) == (Scene.Kind.BROLL, SHOWS_1)
+    assert scene.produced.filter(pk=old_clip.pk, file=old_clip.file).exists()
     assert paid_for() == paid_before
     assert steps.held == []
 
@@ -117,7 +96,6 @@ def archived_shown(
 
 
 SHOWS_3 = "The mug beside its price tag on a shop shelf."
-# Both kinds need at least ten words at the fixed speaking speed.
 LINE_1 = "Meet the Stoneware Mug, hand-thrown by Kiln & Co at home every single day."
 LINE_2 = "Hand-thrown and holds 350 ml, it looks great on any shop shelf too."
 
@@ -189,7 +167,6 @@ def test_a_broll_scene_given_a_new_action_marks_only_its_clip_stale_and_makes_a_
     assert Attachment.objects.filter(file=ad.file).exists()
 
 
-# The last line keeps saying the brand (Julian, Nov 8 2026).
 SHORT_3 = "Get your Stoneware Mug from Kiln & Co for $24.00 today and enjoy."
 
 
@@ -296,78 +273,32 @@ def test_make_it_shorter_by_removing_a_scene_pays_for_nothing(
     assert "Assembled the ad" in answer_of("assemble_ad")
 
 
-@pytest.mark.parametrize(
-    ("tool", "arguments", "said"),
-    [
-        pytest.param(
-            "remove_scene",
-            {"scene": 3},
-            'The last scene\'s line must say the brand, "Kiln & Co", in its casual ask.',
-            id="removing the scene that says the brand",
-        ),
-        pytest.param(
-            "reorder_scenes",
-            {"order": [3, 1, 2]},
-            f"Scene 2 is a middle scene talking in another style. {MIDDLE_IS_BROLL}",
-            id="moving a talking selfie into the middle",
-        ),
-        pytest.param(
-            "edit_scene",
-            {"scene": 1, "product_state": "in its box", "packaging_photo": 40},
-            "scene 1 names picture 40 as its packaging photo: the library has no such picture.",
-            id="a packaging photo the library doesn't hold",
-        ),
-        pytest.param(
-            "edit_scene",
-            {"scene": 2, "kind": "talking", "talking_style": "talking while doing it"},
-            f"Scene 2 is a talking scene without a talking style or a product state from the "
-            f"lists. {STYLE_AND_STATE}",
-            id="a scene turned talking with no product state",
-        ),
-        pytest.param(
-            "edit_scene",
-            {"scene": 1, "product_state": "in its box"},
-            f'Scene 1 is "in its box" with no packaging photo. {BOX_NEEDS_PACKAGING}',
-            id="a box state with no packaging photo",
-        ),
-    ],
-)
-def test_a_plan_edit_that_breaks_a_broll_or_talking_rule_is_refused_and_changes_nothing(
+@pytest.mark.parametrize("kind", ["talking", "broll"])
+def test_a_missing_packaging_reference_is_still_refused(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
-    tool: str,
-    arguments: dict[str, Any],
-    said: str,
+    kind: str,
 ) -> None:
-    before = list(
-        Scene.objects.order_by("number").values_list(
-            "pk", "line", "kind", "talking_style", "product_state"
-        )
+    Scene.objects.filter(number=1).update(on_screen="")
+    owner_says(
+        fake_model,
+        say,
+        "Show the package.",
+        ("edit_scene", {"scene": 1, "kind": kind, "packaging_photo": 40}),
     )
-
-    owner_says(fake_model, say, "Change the plan.", (tool, arguments))
-
-    answer = " ".join(answer_of(tool).split())
+    answer = answer_of("edit_scene")
     assert answer.startswith("Refused: ")
-    assert said in answer
-    assert (
-        list(
-            Scene.objects.order_by("number").values_list(
-                "pk", "line", "kind", "talking_style", "product_state"
-            )
-        )
-        == before
-    )
+    assert "the library has no such picture" in answer
+    assert Scene.objects.get(number=1).packaging_photo != 40
 
 
-def test_an_edit_of_one_scene_breaking_a_whole_plan_rule_goes_ahead_with_a_developer_notice(
+def test_a_legacy_product_scene_may_show_the_product_to_the_lens(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
-    # A change to one scene isn't refused by the whole-plan rules it newly breaks (Julian,
-    # Nov 9 2026); the rules it breaks are recorded for the developer.
+    Scene.objects.filter(number=2).update(on_screen="")
     owner_says(
         fake_model,
         say,
@@ -377,13 +308,6 @@ def test_an_edit_of_one_scene_breaking_a_whole_plan_rule_goes_ahead_with_a_devel
 
     assert not answer_of("edit_scene").startswith("Refused: ")
     assert Scene.objects.get(number=2).shows_to_lens is True
-    [notice] = [
-        warning["text"]
-        for warning in Job.objects.get().warnings
-        if warning["kind"] == notices.PLAN_RULE_LET_THROUGH.name
-    ]
-    assert notice.startswith("The producer's edit_scene changed scene 2 and it went ahead")
-    assert f"Scene 2 only shows the product to the lens. {LENS_FIRST_OR_LAST}" in notice
 
 
 def test_the_last_scene_can_be_turned_into_broll(
@@ -412,7 +336,7 @@ def test_the_last_scene_can_be_turned_into_broll(
     assert Scene.objects.get(number=3).kind == Scene.Kind.BROLL
 
 
-def test_a_scene_turned_into_broll_keeps_no_talking_style_or_product_state() -> None:
+def test_a_kind_edit_keeps_the_archived_talking_metadata() -> None:
     scene = Scene(
         number=2,
         line="A line.",
@@ -434,9 +358,9 @@ def test_a_scene_turned_into_broll_keeps_no_talking_style_or_product_state() -> 
 
     assert (scene.kind, scene.talking_style, scene.product_state, scene.packaging_photo) == (
         Scene.Kind.BROLL,
-        "",
-        "",
-        None,
+        "selfie",
+        "in use",
+        2,
     )
 
 
@@ -451,25 +375,23 @@ def test_a_scene_turned_into_broll_keeps_no_talking_style_or_product_state() -> 
         pytest.param("reorder_scenes", {"order": [3, 2, 1]}, id="a scene moved to the end"),
     ],
 )
-def test_a_change_that_drops_the_brand_from_the_last_line_is_refused(
+def test_the_legacy_last_line_can_drop_the_brand(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
     tool: str,
     arguments: dict[str, Any],
 ) -> None:
-    # The casual ask says the brand, at planning and after every later change.
+    Scene.objects.update(on_screen="")
     Scene.objects.filter(number=1).update(
         line="Meet the Stoneware Mug, hand-thrown for your favourite tea every day."
     )
-    before = list(Scene.objects.order_by("number").values_list("pk", "line"))
 
     owner_says(fake_model, say, "Change the end.", (tool, arguments))
 
-    answer = " ".join(answer_of(tool).split())
-    assert answer.startswith("Refused: ")
-    assert 'The last scene\'s line must say the brand, "Kiln & Co", in its casual ask.' in answer
-    assert list(Scene.objects.order_by("number").values_list("pk", "line")) == before
+    assert not answer_of(tool).startswith("Refused: ")
+    last = Scene.objects.order_by("number").last()
+    assert last is not None and "Kiln & Co" not in last.line
 
 
 def test_scenes_moved_keep_what_was_made_for_them_and_their_chat_cards(
@@ -565,31 +487,40 @@ def test_an_added_scene_can_start_before_its_facts_are_checked(
     assert [ad.cuts[i]["clip"] for i in (0, 2, 3)] == [cut["clip"] for cut in archived_shown.cuts]
 
 
-def test_a_scene_that_would_break_the_plan_is_refused_with_why_and_nothing_changes(
+def test_a_legacy_broll_edit_needs_no_creative_justification(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
-    # A B-roll scene needs a reason it cannot be shown at arm's length.
-    before = Scene.objects.get(number=3)
+    Scene.objects.filter(number=3).update(on_screen="")
     owner_says(
         fake_model,
         say,
-        "Show the mug in scene 3.",
-        ("edit_scene", {"scene": 3, "kind": "broll", "kind_why": "", "shows": SHOWS_1}),
+        "Show the presenter and her mug in scene 3, with voice-over.",
+        (
+            "edit_scene",
+            {
+                "scene": 3,
+                "kind": "broll",
+                "kind_why": "",
+                "shows": "The presenter lifts the mug.",
+                "person_shown": "has face",
+                "broll_kind": "detail",
+                "result": "The rim is visible.",
+            },
+        ),
     )
 
     answer = answer_of("edit_scene")
-    assert answer.startswith("Refused: scene 3 wouldn't be a scene the plan can hold")
-    assert "B-roll" in answer
+    assert not answer.startswith("Refused:")
     scene = Scene.objects.get(number=3)
-    assert (scene.kind, scene.kind_why, scene.shows, scene.fact_checked, scene.status) == (
-        before.kind,
-        before.kind_why,
-        before.shows,
-        before.fact_checked,
-        before.status,
+    assert (scene.kind, scene.kind_why, scene.shows, scene.person_shown) == (
+        Scene.Kind.BROLL,
+        "",
+        "The presenter lifts the mug.",
+        Scene.PersonShown.HAS_FACE,
     )
+    assert (scene.broll_kind, scene.result) == ("detail", "The rim is visible.")
 
 
 def test_an_edit_taken_back_hands_back_what_was_made_and_pays_for_nothing(
@@ -613,7 +544,7 @@ def test_an_edit_taken_back_hands_back_what_was_made_and_pays_for_nothing(
 
     assert "Nothing made for the ad is stale." in answer_of("edit_scene")
     assert stale.stale_steps(Scene.objects.get(number=3)) == []
-    # The ad as it was is shown again, and nothing was made again: only its line was checked.
+    # The previous ad is shown again after checking its line.
     assert answer_of("assemble_ad").startswith("The ad was already assembled")
     assert paid_for()[paid_before:] == ["fact_check"]
 
@@ -774,13 +705,14 @@ def test_a_dead_step_offers_to_keep_the_scenes_clip_only_while_it_is_current(
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
-def test_a_talking_kind_edit_ends_the_broll_second_state_pair(
+def test_a_legacy_kind_edit_keeps_the_archived_second_state(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     say: Say,
     changed_scene: int,
 ) -> None:
-    # A planned pair has scene 2's first state followed by scene 3's second state.
+    Scene.objects.update(on_screen="")
+    # The archived plan labelled scene 3 as a second state.
     Scene.objects.filter(number=3).update(
         kind=Scene.Kind.BROLL,
         kind_why="The mug's inside needs a close view away from her face.",
@@ -810,4 +742,4 @@ def test_a_talking_kind_edit_ends_the_broll_second_state_pair(
 
     assert not answer_of("edit_scene").startswith("Refused:")
     assert Scene.objects.get(number=changed_scene).kind == Scene.Kind.TALKING
-    assert not Scene.objects.get(number=3).second_state
+    assert Scene.objects.get(number=3).second_state

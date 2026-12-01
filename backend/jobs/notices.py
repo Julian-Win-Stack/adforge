@@ -6,12 +6,13 @@ happened.
 Every notice is of a kind, and its kind decides who it is for (spec #272): the shop owner
 sees a notice only when they must do something or it answers something they just did; every
 other kind is for the developer only. Notices belong to the shared product or one ad,
-are all readable through `job.warnings`, and every
-failure is sent to Sentry, grouped by its kind (adforge/monitoring.py)."""
+are readable through `warnings_for_ad`, and every failure is sent to Sentry,
+grouped by its kind (adforge/monitoring.py)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from django.conf import settings
 from django.db import transaction
@@ -277,10 +278,11 @@ def product_for(session: Session) -> Product:
 
 
 def post_once(source: Job | Product, kind: Kind, text: str) -> None:
-    """Post `text` in red, unless the ad or Product was told exactly that."""
+    """Post `text` in red unless the ad or Product was told exactly that."""
     fields = ["ad_warnings", "product"] if isinstance(source, Job) else ["warnings"]
     source.refresh_from_db(fields=fields)
-    if all(warning["text"] != text for warning in source.warnings):
+    warnings = warnings_for_ad(source) if isinstance(source, Job) else source.warnings
+    if all(warning["text"] != text for warning in warnings):
         post_notice(source, kind, text, Message.Level.PROBLEM)
 
 
@@ -387,6 +389,13 @@ def record(
     post_notice(job if job is not None else product_for(session), kind, text, level, scene=scene)
 
 
+def warnings_for_ad(job: Job) -> list[dict[str, Any]]:
+    """Read the shared warnings and this ad's own warnings in chronological order."""
+    return sorted(
+        [*job.product.warnings, *job.ad_warnings], key=lambda warning: warning.get("at", "")
+    )
+
+
 def warnings_for(session: Session) -> list[dict[str, str]]:
     """The shared Product's warnings and each ad's own warnings, once each."""
     shared = (
@@ -422,7 +431,7 @@ def post_left_out_by_the_filter(job: Job, pictures: Sequence[str], done: str) ->
     same work made again past the same refusal, as on a redraw or a run again after a
     worker stopped, adds nothing."""
     text = left_out_by_the_filter(pictures, done)
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(job, LEFT_OUT_BY_THE_FILTER, text, Message.Level.PROBLEM)
 
 
@@ -437,7 +446,7 @@ def post_refused_by_the_filter(job: Job, what: str, then: str) -> None:
     """Record, with its warning line, that a model's safety filter refused to
     look at `what` (see refused_by_the_filter). Told once, as post_left_out_by_the_filter."""
     text = refused_by_the_filter(what, then)
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(job, REFUSED_BY_THE_FILTER, text, Message.Level.PROBLEM)
 
 

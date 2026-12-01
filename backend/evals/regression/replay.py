@@ -106,7 +106,7 @@ def prepare(source: ReplaySource, destination: Path, *, needs_ad: bool = False) 
             if str(prefix["job"]["id"]) != str(job.pk):
                 raise MissingPrefix("baseline plan prefix belongs to another job")
             produced = set(job.produced.values_list("pk", flat=True))
-            library = set(job.library.values_list("pk", flat=True))
+            library = set(job.product.library.values_list("pk", flat=True))
             if (
                 set(prefix["produced_ids"]) - produced
                 or {row["id"] for row in prefix["library"]} - library
@@ -146,12 +146,13 @@ def prepare(source: ReplaySource, destination: Path, *, needs_ad: bool = False) 
 
 def _validate_media(job: Job, media: Path) -> None:
     """Fail before resuming a tool if one of its retained inputs is unavailable."""
-    keys = {job.page_html_key}
-    keys.update(job.photos.values_list("file", flat=True))
-    keys.update(job.library.values_list("file", flat=True))
+
+    keys = {job.product.page_html_key}
+    keys.update(job.product.photos.values_list("file", flat=True))
+    keys.update(job.product.library.values_list("file", flat=True))
     keys.update(job.produced.values_list("file", flat=True))
-    keys.update(job.firecrawl.get("files", {}).values())
-    for video in job.videos.all():
+    keys.update(job.product.firecrawl.get("files", {}).values())
+    for video in job.product.videos.all():
         keys.update((video.file, video.first_frame, *video.frames))
     for key in sorted(keys - {""}):
         if not (media / key).is_file():
@@ -199,7 +200,7 @@ def _keep_plan(job: Job, prefix: dict[str, Any]) -> None:
     parts = set(
         job.scenes.exclude(owner_part_picture=None).values_list("owner_part_picture", flat=True)
     )
-    job.library.exclude(pk__in=ids | parts).delete()
+    job.product.library.exclude(pk__in=ids | parts).delete()
     for row in library:
         LibraryItem.objects.filter(pk=row["id"], product_id=job.product_id).update(
             **{

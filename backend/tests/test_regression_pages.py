@@ -22,6 +22,7 @@ from evals.regression.store import Store
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs.models import Job
+from jobs.notices import warnings_for_ad
 from jobs.page_source import use_page_source
 
 from .conftest import (
@@ -103,9 +104,11 @@ def test_save_pages_then_a_link_only_chat_reads_the_same_text_and_photos_offline
 
     live = start_chat(api, fake_model, shampoo_page_url)
     live_job = Job.objects.get(session_id=live)
-    assert live_job.page_text
+    assert live_job.product.page_text
     live_logo = file_store.read(live_job.product.shop_logo)
-    live_photos = [file_store.read(photo.file) for photo in live_job.photos.order_by("position")]
+    live_photos = [
+        file_store.read(photo.file) for photo in live_job.product.photos.order_by("position")
+    ]
     requests_before = len(firecrawl.requests)
     dns.lookups.clear()
     monkeypatch.setattr(httpx, "stream", no_network)
@@ -128,11 +131,13 @@ def test_save_pages_then_a_link_only_chat_reads_the_same_text_and_photos_offline
     assert any(warning["kind"] == "page_branding_failed" for warning in old_job.product.warnings)
     assert file_store.read(saved_job.product.shop_logo) == live_logo
     assert saved_job.product.brand_colours == ["#0b1621"]
-    assert saved_job.page_text == live_job.page_text
-    assert saved_job.page_text_full == live_job.page_text_full
-    assert file_store.read(saved_job.page_html_key) == file_store.read(live_job.page_html_key)
+    assert saved_job.product.page_text == live_job.product.page_text
+    assert saved_job.product.page_text_full == live_job.product.page_text_full
+    assert file_store.read(saved_job.product.page_html_key) == file_store.read(
+        live_job.product.page_html_key
+    )
     assert [
-        file_store.read(photo.file) for photo in saved_job.photos.order_by("position")
+        file_store.read(photo.file) for photo in saved_job.product.photos.order_by("position")
     ] == live_photos
     assert len(firecrawl.requests) == requests_before
     assert dns.lookups == []
@@ -181,7 +186,7 @@ def test_page_video_and_poster_are_replayed_from_saved_files(
         session_id = start_chat(api, fake_model, shampoo_page_url)
 
     job = Job.objects.get(session_id=session_id)
-    kept = job.videos.get()
+    kept = job.product.videos.get()
     assert file_store.read(kept.file) == content
     assert kept.duration == 1
     assert kept.first_frame
@@ -216,8 +221,10 @@ def test_a_missing_saved_input_fails_clearly_without_a_live_fallback(
         session_id = start_chat(api, fake_model, shampoo_page_url)
 
     job = Job.objects.get(session_id=session_id)
-    assert job.page_html_key == ""
-    warning = next(warning for warning in job.warnings if warning["kind"] == "saved_page_missing")
+    assert job.product.page_html_key == ""
+    warning = next(
+        warning for warning in warnings_for_ad(job) if warning["kind"] == "saved_page_missing"
+    )
     assert "missing" in warning["text"]
     assert str(folder) in warning["text"]
     assert len(firecrawl.requests) == 3

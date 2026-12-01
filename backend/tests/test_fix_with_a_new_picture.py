@@ -6,6 +6,7 @@ from collections.abc import Callable
 import pytest
 
 from gateway.fake import FakeModel, turn
+from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps, handoffs, results_of
 from .test_clip_judge import product
@@ -63,7 +64,7 @@ def test_filming_again_with_the_same_picture_posts_a_developer_notice(
     assert any(f"starting picture {first.picture_id}" in label for label in film_pictures()[0])
     [again] = [
         warning
-        for warning in Job.objects.get().warnings
+        for warning in warnings_for_ad(Job.objects.get())
         if warning.get("kind") == "same_picture_filmed_again"
     ]
     assert f"Scene 2: starting picture {first.picture_id} is filmed again" in again["text"]
@@ -96,5 +97,6 @@ def test_an_end_picture_on_the_same_start_is_filmed_after_a_judge_fail(
     clips = handoffs("make_broll_clip")
     assert len(clips) == 2
     assert not any(
-        warning.get("kind") == "same_picture_filmed_again" for warning in Job.objects.get().warnings
+        warning.get("kind") == "same_picture_filmed_again"
+        for warning in warnings_for_ad(Job.objects.get())
     )

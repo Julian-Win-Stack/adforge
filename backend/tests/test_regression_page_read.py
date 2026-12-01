@@ -60,17 +60,24 @@ def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps
     meta = export_job(
         job,
         base,
-        scenario={"key": "shampoo", "kind": "picture", "link": job.product_url, "situation": ""},
+        scenario={
+            "key": "shampoo",
+            "kind": "picture",
+            "link": job.product.product_url,
+            "situation": "",
+        },
     )
     shutil.copytree(settings.MEDIA_ROOT, store.media_dir("new", "shampoo"))
     read = meta["page_read"]
 
-    assert read["text"]["kept"] == job.page_text
+    assert read["text"]["kept"] == job.product.page_text
     reasons = {line["text"]: line["why"] for line in read["text"]["dropped"]}
     assert reasons[MADE_UP] == grading_records.NOT_ON_PAGE
     assert grading_records.NOT_COPIED in reasons.values()
     assert not any(
-        line in job.page_text for line in reasons if reasons[line] != grading_records.NOT_ON_PAGE
+        line in job.product.page_text
+        for line in reasons
+        if reasons[line] != grading_records.NOT_ON_PAGE
     )
     by_number = {photo["n"]: photo for photo in read["photos"]}
     assert by_number[8]["kept"] is True
@@ -99,7 +106,7 @@ def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps
         tab.goto(serve_page(path, httpserver) + "#shampoo")
         kept = tab.locator('[data-side="kept"]')
         dropped = tab.locator('[data-side="dropped"]')
-        assert kept.locator("pre").inner_text().strip() == job.page_text.strip()
+        assert kept.locator("pre").inner_text().strip() == job.product.page_text.strip()
         assert kept.locator("img").count() == 1
         assert dropped.get_by_text(MADE_UP, exact=True).count() == 1
         assert dropped.get_by_text(grading_records.NOT_ON_PAGE + " (1)", exact=True).count() == 1

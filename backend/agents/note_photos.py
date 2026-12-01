@@ -90,7 +90,7 @@ def _settled(attachment: Attachment) -> bool:
     job = scene.job
     if is_photo:
         return _first_handoff(job, attachment, finished=True) is not None
-    video = job.videos.filter(file=attachment.file).first()
+    video = job.product.videos.filter(file=attachment.file).first()
     if video is None:
         return False
     if video.thrown_out:
@@ -125,7 +125,7 @@ def _first_handoff(
     if not originals:
         return None
     added_at = dict(
-        job.library.filter(number__in=[item.number for item in originals]).values_list(
+        job.product.library.filter(number__in=[item.number for item in originals]).values_list(
             "number", "created_at"
         )
     )

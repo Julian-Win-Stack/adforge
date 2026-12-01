@@ -20,6 +20,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
 from jobs.models import Job, ProducedItem
+from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps, ScriptedProducer, chat, recorded
 from .test_producer_broll import calling, run
@@ -333,7 +334,7 @@ def test_the_scripted_producers_pictures_move_to_azure_once_openai_refuses_for_m
     # It was recorded once, in red, and the ad's warnings keep the same line.
     (told,) = [line for line in red_lines(api, session_id)[red_before:] if "out of money" in line]
     assert "out of money" in told and "Azure" in told
-    assert told in [warning["text"] for warning in Job.objects.get().warnings]
+    assert told in [warning["text"] for warning in warnings_for_ad(Job.objects.get())]
 
 
 def test_the_scripted_producers_picture_refused_for_safety_stays_on_openai_as_an_answer(

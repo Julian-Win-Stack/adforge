@@ -20,6 +20,7 @@ from adforge import file_store
 from chat.models import Message
 from gateway.gateway import past_the_safety_filter
 from gateway.types import Image
+from jobs.notices import warnings_for_ad
 
 from . import notices, picker_grids, product_options
 from .clip_judge import MOST_PICTURES
@@ -197,7 +198,7 @@ def _tell_once(
     job: Job, kind: notices.Kind, text: str, *, level: Message.Level = Message.Level.INFO
 ) -> None:
     """Post `text` for the developer, once for the same words."""
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(job, kind, text, level)
 
 
@@ -321,7 +322,7 @@ def tell_not_shown(job: Job, sheets: Sheets) -> None:
         f"{first - 1} the planner can be shown, so {sheets.not_shown} of them are not "
         f"shown: {which} left out when the ad is planned or a scene is rewritten."
     )
-    if all(warning["text"] != text for warning in job.warnings):
+    if all(warning["text"] != text for warning in warnings_for_ad(job)):
         post_notice(job, notices.PLANNER_NOT_SHOWN, text, Message.Level.PROBLEM)
 
 
@@ -330,7 +331,7 @@ def moments_text(job: Job, *, positions: set[int] | None = None) -> str:
     video, its number, its seconds, what happens and what is on screen. Empty when no video
     has any."""
     lines = []
-    videos = job.videos.filter(watched__isnull=False)
+    videos = job.product.videos.filter(watched__isnull=False)
     if positions is not None:
         videos = videos.filter(position__in=positions)
     for video in videos.order_by("position"):
@@ -353,7 +354,7 @@ def photo_positions(job: Job) -> dict[int, int]:
     position: a page photo's own, the photo the shop owner sent, the video picture kept for a
     look frame, and for a version of another picture that picture's. A picture with no product
     photo, such as an owner part's, isn't in it."""
-    photos = list(job.photos.select_related("from_video"))
+    photos = list(job.product.photos.select_related("from_video"))
     by_number: dict[int, int] = {}
     for item in library_of(job):
         position: int | None = None

@@ -27,6 +27,8 @@ class SceneSerializer(serializers.ModelSerializer[Scene]):
 
 
 class JobSerializer(serializers.ModelSerializer[Job]):
+    product_url = serializers.URLField(source="product.product_url", read_only=True)
+
     class Meta:
         model = Job
         fields = ["id", "product_url", "target_seconds", "status", "created_at"]
@@ -35,11 +37,11 @@ class JobSerializer(serializers.ModelSerializer[Job]):
 @api_view(["GET"])
 def get_job(request: Request, job_id: str) -> Response:
     """The job, with its photos and its scenes. Progress and questions are told in the chat."""
-    job = get_object_or_404(Job, pk=job_id)
+    job = get_object_or_404(Job.objects.select_related("product"), pk=job_id)
     return Response(
         {
             **JobSerializer(job).data,
-            "photos": ProductPhotoSerializer(job.photos.all(), many=True).data,
+            "photos": ProductPhotoSerializer(job.product.photos.all(), many=True).data,
             "scenes": SceneSerializer(job.scenes.all(), many=True).data,
         }
     )

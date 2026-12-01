@@ -160,11 +160,11 @@ def test_hidden_gallery_pictures_reach_the_picker_in_a_grid_and_a_picked_one_is_
     )
     assert read_page_result().endswith("Kept 2 product photos.")
     shop = firecrawl.shop
-    assert [photo.source_url for photo in Job.objects.get().photos.all()] == [
+    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
         f"{shop}/cdn/hidden/40.png",
     ]
-    kept = Job.objects.get().photos.last()
+    kept = Job.objects.get().product.photos.last()
     assert kept is not None and file_store.read(kept.file) == photo(140, 300, 400)
     assert paid_for().count("pick_photos") == 1
     # Nothing was refused, so no picture is said to be left out.
@@ -223,7 +223,7 @@ def test_every_record_photo_is_offered_and_a_picked_one_is_kept_once(
         f"R9: {firecrawl.shop}/cdn/record/9.png",
     ]
     shop = firecrawl.shop
-    assert [photo.source_url for photo in Job.objects.get().photos.all()] == [
+    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
         f"{shop}/cdn/record/7.png",
     ]
@@ -336,7 +336,7 @@ def test_video_players_reach_the_picker_by_their_first_frames_and_picked_ones_ar
     # The picked players are kept as the job's product videos. V3, a copy of V5 it wasn't
     # shown, and V9, which isn't on the page, are dropped.
     job = Job.objects.get()
-    assert [video.source_url for video in job.videos.order_by("position")] == [
+    assert [video.source_url for video in job.product.videos.order_by("position")] == [
         f"{shop}/cdn/videos/promo.mp4",
         f"{shop}{TINY_MP4_PATH}",
     ]
@@ -439,7 +439,7 @@ def test_a_page_read_before_the_grids_had_lines_is_shown_the_grids_afresh(
     say(f"Make an ad for {shampoo_page_url}")
     # As a job read before the picker's lines were kept with its pictures.
     job = Job.objects.get()
-    del job.firecrawl["picker_lines"]
+    del job.product.firecrawl["picker_lines"]
     job.product.save(update_fields=["firecrawl"])
     # The grids are drawn and stored again, so the picker is asked again.
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 40]}))
@@ -887,7 +887,7 @@ def test_a_picked_picture_whose_biggest_size_cant_be_had_is_kept_at_its_link_as_
 
     assert "I42 (hidden)" in picker_call().images[-1]["label"]
     assert read_page_result().endswith("Kept 2 product photos.")
-    kept = Job.objects.get().photos.last()
+    kept = Job.objects.get().product.photos.last()
     assert kept is not None and file_store.read(kept.file) == photo(242, 300, 400)
 
 
@@ -950,7 +950,7 @@ def test_photos_the_picker_saw_only_small_are_labelled_from_their_files_and_copi
     job = Job.objects.get()
     assert [
         photo.source_url.split("?")[0].rsplit("/", 1)[-1]
-        for photo in job.photos.order_by("position")
+        for photo in job.product.photos.order_by("position")
     ] == [
         SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1],
         "40.png",

@@ -25,6 +25,7 @@ from jobs.library import (
     library_of,
 )
 from jobs.models import Job, Product
+from jobs.notices import warnings_for_ad
 from jobs.recolour import recolour
 from jobs.threads import closing_its_connection
 
@@ -68,7 +69,7 @@ def paid(purpose: str) -> int:
 
 def warnings(job: Job) -> list[tuple[str, str]]:
     job.refresh_from_db()
-    return [(warning["level"], warning["text"]) for warning in job.warnings]
+    return [(warning["level"], warning["text"]) for warning in warnings_for_ad(job)]
 
 
 def test_a_paint_enters_the_library_unchecked_once_and_is_reused(fake_model: FakeModel) -> None:

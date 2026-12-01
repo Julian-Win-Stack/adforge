@@ -80,9 +80,9 @@ def save_videos(
 def _save_videos(
     job: Job, players: Sequence[dict[str, Any]], *, page_url: str
 ) -> list[ProductVideo]:
-    had = list(job.videos.values_list("source_url", flat=True))
+    had = list(job.product.videos.values_list("source_url", flat=True))
     seen: set[str] = {src for src in had if src}
-    position = max(job.videos.values_list("position", flat=True), default=0)
+    position = max(job.product.videos.values_list("position", flat=True), default=0)
     new: list[tuple[int, dict[str, Any]]] = []
     for player in players:
         src, poster = str(player.get("src") or ""), str(player.get("poster") or "")
@@ -165,7 +165,7 @@ def keep_owner_video(job: Job, file: str) -> ProductVideo | None:
 
 
 def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
-    kept = job.videos.filter(file=file).first()
+    kept = job.product.videos.filter(file=file).first()
     if kept is not None:
         return kept
     with tempfile.TemporaryDirectory() as folder:
@@ -174,7 +174,7 @@ def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
         looked = _look_at(copy)
     if looked is None:
         return None
-    position = max(job.videos.values_list("position", flat=True), default=0) + 1
+    position = max(job.product.videos.values_list("position", flat=True), default=0) + 1
     named = f"jobs/{job.pk}/videos/{position}"
     return ProductVideo.objects.create(
         product=job.product,

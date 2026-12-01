@@ -25,6 +25,7 @@ from gateway.models import ModelCall
 from gateway.types import Handoff, Picture, ToolUse, Transcription
 from jobs import firecrawl as firecrawl_api
 from jobs.models import Job, SceneStep
+from jobs.notices import warnings_for_ad
 from jobs.watcher import ProbeAnswer
 
 from .conftest import READABLE, FakeFirecrawl, HeldSteps, chat, recorded, shampoo_picked
@@ -133,8 +134,8 @@ def test_three_ads_get_full_page_reads_with_at_most_two_firecrawl_calls(
     assert max(starts) - min(starts) >= 0.7
     for session in sessions:
         job = Job.objects.get(session_id=session)
-        assert job.page_text_full
-        assert set(job.firecrawl["files"]) >= {"page", "marked", "product"}
+        assert job.product.page_text_full
+        assert set(job.product.firecrawl["files"]) >= {"page", "marked", "product"}
         assert not any(
             kind in text
             for _, text in recorded(APIClient(), session)
@@ -181,7 +182,7 @@ def test_a_long_picture_wait_records_one_developer_notice_and_keeps_going(
     waits = [text for _, text in recorded(api, session_id) if "still waiting" in text]
     assert len(waits) == 1
     job.refresh_from_db()
-    assert job.warnings[0]["kind"] == "service_limit_wait"
+    assert warnings_for_ad(job)[0]["kind"] == "service_limit_wait"
     assert not any("still waiting" in text for _, text in chat(api, session_id))
     assert ModelCall.objects.filter(outcome=ModelCall.Outcome.SUCCEEDED).count() == 2
 

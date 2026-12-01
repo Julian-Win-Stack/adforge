@@ -169,7 +169,7 @@ def test_a_short_spoken_line_does_not_block_music_or_a_silent_shot(
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan())
     # A stored plan can contain a short line from before the checked plan form.
-    Scene.objects.filter(number=1).update(line="For you.")
+    Scene.objects.filter(number=1).update(line="For you.", seconds=5)
     fake_model.respond("fact_check", FACTS_OK)
     request = "Check the ad and start its silent shot."
 
@@ -184,6 +184,33 @@ def test_a_short_spoken_line_does_not_block_music_or_a_silent_shot(
     assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
     assert results_of("create_music")[-1].startswith("Made the music")
     assert results_of("start_scene_agent")[-1].startswith("Started scene 3")
+
+
+def test_a_short_spoken_line_can_be_planned_and_filmed(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    from .scene_script import script_scene_agents
+
+    short = "For you."
+    scene = {**MIXED_SCENES[0], "line": short, "seconds": 5}
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene]))
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    fake_model.respond("fact_check", facts_ok(1))
+    script_scene_agents(fake_model)
+
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {}),
+        ("start_scene_agent", {"scene": 1, "instruction": "Make it.", "quotes": ["Go ahead"]}),
+        "The shot is on its way.",
+    )
+    producer.steps_run("The scene is filmed.")
+
+    assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
+    assert Scene.objects.get(number=1).line == short
+    assert Scene.objects.get(number=1).status == Scene.Status.FINISHED
+    assert "lengthen_line" not in paid_for() and "shorten_line" not in paid_for()
 
 
 @pytest.mark.parametrize("was_wrong", [False, True])
@@ -271,7 +298,7 @@ def test_the_producer_gets_speech_timing_and_library_problems_in_one_plan_reply(
 
     (result,) = results_of("write_plan")
     assert "Scene 1: The line takes more than 14 seconds to say." in result
-    assert "Scene 2: The line needs at least 12 words" in result
+    assert "Scene 2: This line makes a 5-second clip" in result
     assert "Scene 3: The spoken line cannot fit in 2 seconds" in result
     assert "Scene 4: The library has no picture 90." in result
     assert "The scenes and end card total 19.5 seconds" in result

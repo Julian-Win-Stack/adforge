@@ -521,11 +521,11 @@ def test_until_a_page_has_been_read_a_new_link_is_read_for_the_same_ad(
     say(f"Sorry, it's {product_page_url}")
 
     job = Job.objects.get()
-    assert (job.product_url, job.target_seconds) == (product_page_url, 15)
+    assert (job.product.product_url, job.target_seconds) == (product_page_url, 15)
     # What the ad is made from is the new page's, not the first one's.
-    assert "Stoneware Mug" in job.page_text
-    assert "12 products" not in job.page_text
-    assert job.photos.count() == 2
+    assert "Stoneware Mug" in job.product.page_text
+    assert "12 products" not in job.product.page_text
+    assert job.product.photos.count() == 2
     assert [call.job_id for call in ToolCall.objects.all()] == [job.pk, job.pk]
 
 
@@ -556,8 +556,8 @@ def test_a_page_without_a_usable_photo_isnt_read_yet_so_a_new_link_is_read_for_t
     say(f"Try {product_page_url}")
 
     job = Job.objects.get()
-    assert job.product_url == product_page_url
-    assert job.photos.count() == 2
+    assert job.product.product_url == product_page_url
+    assert job.product.photos.count() == 2
     assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
@@ -632,7 +632,7 @@ def test_another_link_to_the_same_page_after_a_read_that_kept_no_photo_is_checke
         "check_page",
         "copy_page_text",
     ]
-    assert Job.objects.get().product_url == second
+    assert Job.objects.get().product.product_url == second
 
 
 def test_a_new_link_that_cant_be_used_leaves_the_ad_without_a_page(
@@ -672,7 +672,7 @@ def test_a_new_link_that_cant_be_used_leaves_the_ad_without_a_page(
         "Refused: the product page hasn't been read yet, and the photos belong to its ad. "
         "Nothing was done."
     ]
-    assert not Job.objects.get().photos.exists()
+    assert not Job.objects.get().product.photos.exists()
 
 
 @pytest.mark.parametrize(
@@ -748,7 +748,7 @@ def test_once_a_page_has_been_read_a_link_to_another_page_is_refused(
         'shop owner "start a new ad for that" in plain words, with the chat\'s "New session" '
         "button, and go on with this ad. Nothing was done."
     )
-    assert Job.objects.get().product_url == page_read
+    assert Job.objects.get().product.product_url == page_read
     assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
@@ -783,7 +783,7 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
         "label_photo",
         "label_photo",
     ]
-    assert Job.objects.get().photos.count() == 2
+    assert Job.objects.get().product.photos.count() == 2
     assert ToolCall.objects.filter(tool="read_page").last().cost_usd() == 0  # type: ignore[union-attr]
 
 

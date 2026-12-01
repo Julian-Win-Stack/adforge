@@ -12,6 +12,7 @@ from gateway.fake import FakeModel, turn
 from jobs import owner_parts
 from jobs.library import LibraryEntry, OwnerPart, library_of
 from jobs.models import Job, Scene, SceneStep
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     NO_CHOICES,
@@ -321,7 +322,7 @@ def test_an_exhausted_part_drawing_is_recorded_without_asking_the_owner(
     start_part_scene(fake_model, steps, say)
     assert len(handoffs("make_part_picture")) == 3
     assert part_items() == []
-    warnings = Job.objects.get().warnings
+    warnings = warnings_for_ad(Job.objects.get())
     failures = [row for row in warnings if row["kind"] == "part_tried_again"]
     assert len(failures) == 1
     assert "all 3 tries failed" in failures[0]["text"]
@@ -350,7 +351,7 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
     # Tried again on its own, so only recorded for the developer, in red (spec #272).
     (red,) = [
         warning["text"]
-        for warning in Job.objects.get().warnings
+        for warning in warnings_for_ad(Job.objects.get())
         if warning["level"] == "problem" and "the lid" in warning["text"]
     ]
     assert "the AI service didn't answer" in red

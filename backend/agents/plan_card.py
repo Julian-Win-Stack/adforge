@@ -180,7 +180,7 @@ class ShowPlanCard(Tool):
 
 def page_read(job: Job) -> bool:
     """Whether the job has a read product page with a product photo."""
-    return bool(job.page_html_key) and job.photos.filter(from_video=None).exists()
+    return bool(job.product.page_html_key) and job.product.photos.filter(from_video=None).exists()
 
 
 def shown(card: PlanCard) -> dict[str, object]:

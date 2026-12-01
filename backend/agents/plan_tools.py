@@ -9,7 +9,7 @@ from chat.models import Message
 from jobs import colours, notices, plan_edits, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, Scene, SceneStep
-from jobs.owner_direction import is_saved_speech
+from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
 from jobs.plan_form import PlanForm, ScenePlan
@@ -17,7 +17,6 @@ from jobs.plan_form import PlanForm, ScenePlan
 from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .owner_quotes import checked_owner_lines
 from .producer_common import AdTool, _with_its_page
 
 
@@ -87,11 +86,10 @@ class WritePlan(AdTool, PlanForm):
             checked = check_plan(
                 self,
                 library,
-                listed_options=job.product_options,
+                listed_options=job.product.product_options,
                 owner_option=(job.chosen_plan or {}).get("product_option"),
-                listed_colours=job.colours,
+                listed_colours=job.product.colours,
                 target_seconds=target,
-                exact_owner_lines=self._exact_owner_lines(call),
             )
             kept = self._scenes_to_keep(job, old, checked, {item.number: item for item in library})
             if not checked.problems:
@@ -197,7 +195,6 @@ class WritePlan(AdTool, PlanForm):
             plan_edits.renumber(
                 job,
                 [by_position[number] for number in range(1, len(self.scenes) + 1)],
-                checked_form=True,
             )
             # The old rows keep their filming snapshots. The verified length can be saved
             # on its own, so the legacy length rewrite won't run on the checked new plan.
@@ -250,20 +247,6 @@ class WritePlan(AdTool, PlanForm):
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
         return result
-
-    def _exact_owner_lines(self, call: ToolCall) -> set[str]:
-        """Keep a saved replay line or a line the owner supplied verbatim."""
-        exact = checked_owner_lines(
-            call.session,
-            (scene.line for scene in self.scenes if scene.line),
-            through=call.read_up_to,
-        )
-        exact.update(
-            scene.line
-            for number, scene in enumerate(self.scenes, 1)
-            if scene.line and is_saved_speech(call.session_id, number, scene.line)
-        )
-        return exact
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:
@@ -328,7 +311,7 @@ def _ask_for_product_photo(call: ToolCall, job: Job) -> None:
         if any(
             warning.get("kind") == notices.NO_PRODUCT_PHOTO.name
             and datetime.fromisoformat(warning["at"]) >= since
-            for warning in locked.warnings
+            for warning in warnings_for_ad(locked)
         ):
             return
         notices.post_notice(
