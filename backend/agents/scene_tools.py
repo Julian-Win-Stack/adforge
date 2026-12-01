@@ -5,12 +5,13 @@ from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from agents import asked_changes
-from agents.loop import Refused, Tool
+from agents.loop import Refused
 from agents.models import AskedChangeFiling, SystemNote, ToolCall
-from agents.owner_quotes import QuoteNotFound, check_session_quotes
+from agents.owner_quotes import QuoteNotFound, check_quotes, check_session_quotes
+from agents.producer_common import AdTool, _a_checked_scene, _the_ad
 from chat.models import Message, Session
 from jobs import notices, product_shots, work
 from jobs.models import Job, OwnerQuestion, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -19,7 +20,7 @@ from jobs.pace import h3_clip_seconds
 logger = logging.getLogger(__name__)
 
 
-class StartSceneAgent(Tool):
+class StartSceneAgent(AdTool):
     """Start one scene's agent in the background, with the producer's instruction.
     A spoken line must fit a clip. A scene that shows the ad's saved person needs their picture."""
 
@@ -38,7 +39,7 @@ class StartSceneAgent(Tool):
             check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
-        scene = producer._a_checked_scene(call, self.scene)
+        scene = _a_checked_scene(call, self.scene, ad=self.ad)
         silent = product_shots.is_silent(scene)
         speaks = scene.sound != "music" if scene.sound else not silent
         if speaks:
@@ -83,6 +84,8 @@ class StartSceneAgent(Tool):
 
 
 class SceneNote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     scene: int
     instruction: str = Field(min_length=1)
     quotes: list[str] = Field(min_length=1)
@@ -100,7 +103,7 @@ class SceneNote(BaseModel):
     )
 
 
-class PassNote(Tool):
+class PassNote(AdTool):
     """Pass a separate instruction and checked owner quotes to each scene, even while busy.
     A note opens a fresh run in the scene's existing conversation."""
 
@@ -114,9 +117,10 @@ class PassNote(Tool):
             raise Refused("name each scene once, with all its instruction and quotes.")
         said = []
         related_changes: set[int] = set()
+        job = _the_ad(call, self.ad)
+        several_ads = job is not None and call.session.jobs.exclude(pk=job.pk).exists()
         with transaction.atomic():
             # Serialize every scene's window against the worker's finished-step handling.
-            job = producer._the_job(call)
             if job is not None:
                 Job.objects.select_for_update().get(pk=job.pk)
             for note in self.scenes:
@@ -126,7 +130,7 @@ class PassNote(Tool):
                     with transaction.atomic():
                         if not note.instruction.strip():
                             raise Refused("say what this scene must do in the instruction.")
-                        scene = producer._a_checked_scene(call, note.scene)
+                        scene = _a_checked_scene(call, note.scene, ad=self.ad)
                         earlier = (
                             asked_changes.filed_already(call, scene) if note.owner_asked else ""
                         )
@@ -140,9 +144,19 @@ class PassNote(Tool):
                             said.append(f"Scene {scene.number}'s note was handed on already.")
                             continue
                         try:
-                            verified = check_session_quotes(
-                                call.session, note.quotes, through=call.read_up_to
-                            )
+                            if several_ads:
+                                owner_messages = call.session.messages.filter(
+                                    created_at__lte=call.created_at
+                                )
+                                if call.read_up_to is not None:
+                                    owner_messages = owner_messages.filter(seq__lte=call.read_up_to)
+                                verified = check_quotes(
+                                    owner_messages.order_by("-seq"), note.quotes
+                                )
+                            else:
+                                verified = check_session_quotes(
+                                    call.session, note.quotes, through=call.read_up_to
+                                )
                         except QuoteNotFound as error:
                             raise Refused(
                                 f"the quote {error.quote!r} wasn't found in the owner's "
@@ -173,18 +187,20 @@ class PassNote(Tool):
                         question = OwnerQuestion.objects.filter(
                             scene=scene, answered_at__isnull=True, answer__isnull=True
                         ).first()
-                        if question is not None and producer._sent_files_since(call, question):
+                        if question is not None:
                             answer = producer._hand_the_answer_back(
                                 call,
                                 scene,
                                 question,
                                 note.instruction,
                                 checked_quotes=quotes,
+                                several_ads=several_ads,
                                 asked_filing=filing,
                             )
-                            answer_run = filing.runs.order_by("pk").last() if filing else None
-                            said.append(answer + asked_changes.filed_line(filing, answer_run))
-                            continue
+                            if answer is not None:
+                                answer_run = filing.runs.order_by("pk").last() if filing else None
+                                said.append(answer + asked_changes.filed_line(filing, answer_run))
+                                continue
                         opened = open_note(call, note, scene, quotes, asked_filing=filing)
                         if isinstance(opened, str):
                             said.append(asked_changes.note_could_not_start(filing, opened))
