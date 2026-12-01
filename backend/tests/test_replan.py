@@ -66,6 +66,7 @@ def _script_shots(fake_model: FakeModel, count: int) -> None:
             "scene_agent",
             turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
             turn(calls=[("film", FILM)]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         )
 
 
