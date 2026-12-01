@@ -557,7 +557,10 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
             step.tool_call.session,
             role=Message.Role.NOTICE,
             step=messages.StepSignal(
-                step.scene.number, Message.StepKind.CLIP, Message.StepState.MADE
+                step.scene.number,
+                Message.StepKind.CLIP,
+                Message.StepState.MADE,
+                ad=step.scene.job.number,
             ),
         )
     clip = made or fixing.passed or fixing.kept

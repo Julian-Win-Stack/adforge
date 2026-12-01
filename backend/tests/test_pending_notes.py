@@ -159,7 +159,7 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
         for message in api.get(f"/api/sessions/{session_id}/messages/").json()
         if message["step"] is not None
     ]
-    assert signals[-1] == {"scene": 2, "kind": "clip", "state": "made"}
+    assert signals[-1] == {"ad": 1, "scene": 2, "kind": "clip", "state": "made"}
     given = str(handoffs("produce")[-1]).lower()
     assert "scene 2" in given and "paused" in given
     assert "blue handle" in given

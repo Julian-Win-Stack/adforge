@@ -13,7 +13,7 @@ from celery import shared_task
 from celery.signals import worker_ready
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from adforge import monitoring, tracing
@@ -24,7 +24,7 @@ from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
 from jobs import notices, owner_answers, stale, step_lines
-from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
+from jobs.models import AgentFix, Job, ProducedItem, Product, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.reference_photos import ReferencePhotoUnusable
 from jobs.work import (
@@ -44,6 +44,7 @@ from .loop import (
 from .models import SystemNote
 from .money import dollars
 from .producer import PRODUCER, STEP_NAMES
+from .producer_common import _listed, listed_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -234,8 +235,11 @@ def _work_on(session: Session) -> loop.WorkEnd:
 
 def _woken_by(session: Session) -> list[str]:
     """The scene steps that finished since the producer last read them, by name."""
-    unread = loop.unread_steps(PRODUCER, session).select_related("scene")
-    return [_step_name(step) for step in unread.order_by("finished_at", "id")]
+    unread = loop.unread_steps(PRODUCER, session).select_related("scene__job")
+    numbered_ads = session.jobs.count() > 1
+    return [
+        _step_name(step, numbered_ads=numbered_ads) for step in unread.order_by("finished_at", "id")
+    ]
 
 
 def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: UUID) -> bool:
@@ -277,29 +281,27 @@ def _a_result_wakes_it(session: Session) -> bool:
     failed, or none of the ad's steps is still running (round 7, item 13). A finished one
     while another runs waits for the last to finish, which wakes it."""
     unread = loop.unread_steps(PRODUCER, session)
-    if not unread.exists():
-        return False
     if unread.exclude(status=SceneStep.Status.FINISHED).exists():
         return True
-    job = session.jobs.first()
-    return job is None or not _running(job.pk).exists()
+    active_for_its_ad = SceneStep.objects.filter(
+        scene__job_id=OuterRef("scene__job_id"), status=SceneStep.Status.RUNNING
+    )
+    return unread.filter(~Exists(active_for_its_ad)).exists()
 
 
 def _nudge(session: Session) -> bool:
     """Nudge the producer to carry on, with a system note naming what is left, when it is about
-    to stop with the ad unfinished and nothing will wake it (spec #272, 2a): no scene step is
-    running, nothing waits on the shop owner, and the run isn't paused or held. At most
+    to stop with an ad unfinished and no step or owner input pending for it (spec #272, 2a).
+    The chat isn't paused or held. At most
     PRODUCER_MOST_NUDGES times per message from the shop owner. A nudge after which it called
     no tool was answered (it told the shop owner why, or waits on them): it isn't nudged
     again. Past the last nudge, the shop owner is told plainly that it stopped, unless it said
     something itself. Each nudge and stop is recorded. Gives whether it was nudged; called
     under the session's lock."""
-    left = _whats_left(session)
-    if left is None:
-        return False
     spoke = session.messages.filter(role=Message.Role.USER).order_by("seq").last()
     since = spoke.created_at if spoke is not None else session.created_at
-    if _something_will_wake_it(session, since):
+    left = _whats_left(session, since)
+    if left is None or _chat_is_waiting(session, since):
         return False
     nudges = list(session.system_notes.filter(kind=SystemNote.Kind.NUDGE, created_at__gt=since))
     if (
@@ -335,8 +337,8 @@ def _nudge(session: Session) -> bool:
         kind=SystemNote.Kind.NUDGE,
         text=(
             f"{left.for_producer[:1].upper()}{left.for_producer[1:]} "
-            f"{'aren' if left.many else 'isn'}'t made yet, and nothing is running or waiting on "
-            "the shop owner. Carry on, or tell the shop owner in one short message why you "
+            f"{'aren' if left.many else 'isn'}'t made yet. That work is idle and needs no input "
+            "from the shop owner. Carry on, or tell the shop owner in one short message why you "
             "can't."
         ),
     )
@@ -359,58 +361,83 @@ class _Left(NamedTuple):
     many: bool
 
 
-def _whats_left(session: Session) -> _Left | None:
-    """What of the session's ad isn't made yet, or None when nothing is: no ad started (no
-    job, so nothing to carry on with), or every scene's clip made."""
-    job = session.jobs.first()
-    if job is None:
+def _whats_left(session: Session, since: datetime) -> _Left | None:
+    """Unmade work the Producer can start in each ad."""
+    jobs = list(session.jobs.only("number", "ad_warnings").order_by("number"))
+    if not jobs:
         return None
+    waiting = set(
+        SceneStep.objects.filter(
+            scene__job__session=session, status=SceneStep.Status.RUNNING
+        ).values_list("scene__job_id", flat=True)
+    )
+    last_reply = (
+        session.messages.filter(role=Message.Role.AGENT, text__gt="")
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    if last_reply is not None:
+        # Once the Producer has told the owner about an unfinished scene, let that ad
+        # wait for the owner's choice while other ads in the chat can still carry on.
+        waiting.update(
+            SceneStep.objects.filter(
+                scene__job__session=session,
+                scene__removed_at__isnull=True,
+                scene__status=Scene.Status.PLANNED,
+                kind=SceneStep.Kind.SCENE_AGENT,
+                finished_at__gt=since,
+                producer_read_at__lt=last_reply,
+                result__contains=scene_agent.NO_USABLE_CLIP,
+            ).values_list("scene__job_id", flat=True)
+        )
+    left = [
+        part
+        for job in jobs
+        if job.pk not in waiting
+        and not notices.asked_since(job.ad_warnings, since)
+        and (part := _left_for_ad(job, numbered_ads=len(jobs) > 1))
+    ]
+    if not left:
+        return None
+    if len(left) == 1:
+        return left[0]
+    return _Left(
+        _listed([part.for_producer for part in left]),
+        _listed([part.for_owner for part in left]),
+        many=True,
+    )
+
+
+def _left_for_ad(job: Job, *, numbered_ads: bool) -> _Left | None:
     scenes = list(job.scenes.order_by("number"))
+    ad = f"ad {job.number}" if numbered_ads else "the ad"
     if not scenes:
-        return _Left("the ad's plan", "the ad was planned", many=False)
+        return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
     if not unmade:
         return None
+    prefix = f"{ad}, " if numbered_ads else ""
     if len(unmade) == 1:
-        return _Left(f"scene {unmade[0]}'s clip", f"scene {unmade[0]} was made", many=False)
-    numbers = ", ".join(str(number) for number in unmade[:-1]) + f" and {unmade[-1]}"
-    return _Left(f"the clips of scenes {numbers}", f"scenes {numbers} were made", many=True)
+        scene = f"{prefix}scene {unmade[0]}"
+        return _Left(f"{scene}'s clip", f"{scene} was made", many=False)
+    named = f"{prefix}scenes {listed_numbers(unmade)}"
+    return _Left(f"the clips of {named}", f"{named} were made", many=True)
 
 
-def _something_will_wake_it(session: Session, since: datetime) -> bool:
-    """Whether running work, a missing page or product photo, an open plan card, pause or
-    an unresolved scene choice will keep the producer from needing a nudge."""
-    job = session.jobs.first()
-    assert job is not None
-    if SceneStep.objects.filter(scene__job=job, status=SceneStep.Status.RUNNING).exists():
-        return True
+def _chat_is_waiting(session: Session, since: datetime) -> bool:
+    """The shared conditions that can hold work in every ad."""
     if loop.paused(session) or loop.held_by_the_step_limit(session):
         return True
-    if notices.asked_since(job, since) or messages.page_panel_wanted(session):
+    if messages.page_panel_wanted(session) or plan_card.open_card(session) is not None:
         return True
-    if plan_card.open_card(session) is not None:
-        return True
-    if job.page_text and not job.photos.filter(from_video=None).exists():
-        return True
-    failed_scene = (
-        SceneStep.objects.filter(
-            scene__job=job,
-            scene__removed_at__isnull=True,
-            scene__status=Scene.Status.PLANNED,
-            kind=SceneStep.Kind.SCENE_AGENT,
-            finished_at__gt=since,
-            producer_read_at__isnull=False,
-            result__contains=scene_agent.NO_USABLE_CLIP,
+    product = Product.objects.filter(session=session).first()
+    return bool(
+        product
+        and (
+            notices.asked_since(product.warnings, since)
+            or (product.page_text and not product.photos.filter(from_video=None).exists())
         )
-        .order_by("-producer_read_at")
-        .first()
-    )
-    # A producer that acknowledged the failure can wait for the owner's choice.
-    return (
-        failed_scene is not None
-        and session.messages.filter(
-            role=Message.Role.AGENT, created_at__gt=failed_scene.producer_read_at, text__gt=""
-        ).exists()
     )
 
 
@@ -465,15 +492,12 @@ def wake_producer(session_id: str) -> None:
 def _filter_stop_waits_for_owner(session: Session) -> bool:
     """A scene finishing after an exhausted safety block can't start more producer work.
     The owner's next message clears this wait without any separate session lock (#628)."""
-    job = session.jobs.select_related("product").only("ad_warnings", "product__warnings").first()
-    if job is None:
-        return False
     last = session.messages.filter(role=Message.Role.USER).order_by("seq").last()
     since = last.created_at if last is not None else session.created_at
     return any(
         warning.get("kind") == notices.AD_BLOCKED_BY_FILTER.name
         and datetime.fromisoformat(warning["at"]) > since
-        for warning in job.warnings
+        for warning in notices.warnings_for(session)
     )
 
 
@@ -580,9 +604,10 @@ STEP_WORK = {
 }
 
 
-def _step_name(step: SceneStep) -> str:
+def _step_name(step: SceneStep, *, numbered_ads: bool = False) -> str:
     """Such as "scene 1's starting picture"."""
-    return f"scene {step.scene.number}'s {STEP_NAMES[SceneStep.Kind(step.kind)]}"
+    prefix = f"ad {step.scene.job.number}, " if numbered_ads else ""
+    return f"{prefix}scene {step.scene.number}'s {STEP_NAMES[SceneStep.Kind(step.kind)]}"
 
 
 def _scene_agent_children() -> QuerySet[SceneStep]:
@@ -912,7 +937,9 @@ def _end_keeping_the_clip(step: SceneStep, reason: str) -> None:
     )
     # For the developer (spec #272): the shop owner's ad is as it was. The scene's card is told
     # the step ended with its clip.
-    ended = messages.StepSignal(number, Message.StepKind.CLIP, Message.StepState.MADE)
+    ended = messages.StepSignal(
+        number, Message.StepKind.CLIP, Message.StepState.MADE, ad=step.scene.job.number
+    )
     post_notice(
         step.scene.job,
         notices.FIX_NOT_CARRIED_ON,

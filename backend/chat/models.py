@@ -175,6 +175,9 @@ class Message(models.Model):
         help_text="How a notice is shown. Blank for the user's and the agent's messages.",
     )
     text = models.TextField(blank=True, help_text="Blank when the message only carries files.")
+    step_ad = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="The number of the ad this work belongs to, if any."
+    )
     change = models.PositiveIntegerField(
         default=0, db_default=0, help_text="Monotone number of the latest edit or removal."
     )
@@ -323,6 +326,9 @@ class Attachment(models.Model):
     position = models.PositiveSmallIntegerField(help_text="1, 2, 3... in the order shown.")
     kind = models.CharField(max_length=10, choices=Kind.choices)
     file = models.CharField(max_length=500, help_text="Key in the file store.")
+    ad = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="The number of the ad this file belongs to, if any."
+    )
     scene = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
