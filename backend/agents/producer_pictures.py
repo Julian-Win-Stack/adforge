@@ -29,12 +29,14 @@ from . import (
 from .loop import Failed, Refused, Tool, post_notice_or_record
 from .models import ToolCall
 from .producer_common import (
+    AdTool,
     _a_checked_scene,
     _no_clip_being_made,
     _owner_photos,
     _page_checked,
-    _the_job,
-    _with_its_page,
+    _product_has_plan,
+    _product_job,
+    _with_product_page,
     listed_numbers,
     normalised_note,
     owner_file_names,
@@ -72,7 +74,7 @@ class MakePicture(Tool):
     def run(self, call: ToolCall) -> str:
         if not self.prompt.strip() or not self.label.strip():
             raise Refused("a picture needs a prompt and a label.")
-        job = _the_job(call)
+        job = _product_job(call)
         if self.standalone_request is not None:
             _check_standalone_request(call, self.standalone_request)
         standalone = job is None or self.standalone_request is not None
@@ -237,8 +239,8 @@ class AddToLibrary(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = _with_its_page(call, "their files go into its library")
-        if not job.scenes.exists():
+        job = _with_product_page(call, "their files go into its library")
+        if not _product_has_plan(job):
             raise Refused(
                 "the ad isn't planned yet: before the plan, the shop owner's product photos go "
                 "in with use_photos."
@@ -343,7 +345,7 @@ class CantUseOwnerFiles(Tool):
                 raise Refused(f"the chat has {owner_file_names(kind, owned)}: name one it has.")
             files.extend(owned[number] for number in numbers)
             named.extend(f"{kind} {number}" for number in numbers)
-        job = _the_job(call)
+        job = _product_job(call)
         if job is None:
             raise Refused("the ad hasn't started yet.")
         text = f"I can't use your {' and '.join(named)}. {reason}"
@@ -373,7 +375,7 @@ def _owner_videos(numbers: dict[int, Attachment]) -> str:
     return owner_file_names("video", numbers)
 
 
-class CorrectOwnerPart(Tool):
+class CorrectOwnerPart(AdTool):
     """Draw the picture of a part of the product a scene shows that no photo shows again,
     once the shop owner said what to change in it, or sent a photo of that part. The part
     is one thing for the whole ad: every scene showing it without a clip yet takes the
@@ -393,7 +395,7 @@ class CorrectOwnerPart(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_checked_scene(call, self.scene)
+        scene = _a_checked_scene(call, self.scene, ad=self.ad)
         part = owner_parts.owner_part(scene)
         if part is None:
             raise Refused(

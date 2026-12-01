@@ -12,20 +12,20 @@ from jobs.plan_checks import CheckedPlan, check_plan
 from jobs.plan_form import PlanForm, ScenePlan
 from jobs.scene_paths import ScenePath
 
-from .loop import Refused, Tool
+from .loop import Refused
 from .models import ToolCall
 from .owner_quotes import QuoteNotFound, check_quotes
-from .producer_common import _with_its_page
+from .producer_common import AdTool, _with_its_page
 
 
-class WritePlan(Tool, PlanForm):
+class WritePlan(AdTool, PlanForm):
     """Save a plan for this ad. Name the scenes and the ad's choices. If any part cannot
     be made, the tool returns all of the problems before saving anything."""
 
     name = "write_plan"
 
     def run(self, call: ToolCall) -> str:
-        job = _with_its_page(call, "the ad is planned from it")
+        job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         with transaction.atomic():
             job = Job.objects.select_for_update().get(pk=job.pk)
             if job.scenes.exists():

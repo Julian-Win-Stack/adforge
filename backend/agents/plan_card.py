@@ -17,6 +17,7 @@ from jobs.models import AdStyle, Job, PlanCard
 
 from .loop import Refused, Tool
 from .models import ToolCall
+from .producer_common import AdTool, _the_ad
 
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
@@ -445,7 +446,7 @@ class TypedAnswer(BaseModel):
     choice: int = Field(description="The number of the owner's choice for that question, from 1.")
 
 
-class TakeOwnersIdea(Tool):
+class TakeOwnersIdea(AdTool):
     """Keep what the owner approved in the chat. Use the card's pick for a plain go, or record
     the owner's own idea in their words. Acknowledge the choice and close an open Ideas card."""
 
@@ -472,7 +473,7 @@ class TakeOwnersIdea(Tool):
                 raise Refused(
                     "the owner already answered while you were working. Read their reply."
                 )
-            job = session.jobs.first()
+            job = _the_ad(call, self.ad)
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
             selected = job.chosen_plan or {}
