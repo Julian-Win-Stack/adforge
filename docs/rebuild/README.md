@@ -20,6 +20,8 @@ so in its `pick_why`, with his words and the time.
 `rules/<code file>.json`: the rules found in one code file, so a ticket that owns a file opens one
 list. A rule that lives in several files appears in each of them, with the same `id` and `pick`.
 `rules/_all-tips.json`: the 180 `advice` rules in one list.
+`rules/_planner-keep.json`: the 64 rules of the old planner call (ids `a1-...`) sorted `keep`, in one
+list. They become checks on the plan.
 
 Each rule:
 
