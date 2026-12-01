@@ -13,10 +13,13 @@ dependencies = [
     "langfuse>=4.15.6",
     "openai>=3.15.0",
     "pillow>=12.3.0",
+    # Pinned to the Chromium build cloud sessions have installed (/opt/pw-browsers, 1194).
+    "playwright==1.56.0",
     "psycopg[binary]>=3.3.5",
     "pydantic>=2.13.5",
     "redis>=8.1.0",
     "sentry-sdk>=2.0",
+    "tinycss2>=1.4.0",
     "yt-dlp==2026.10.26",
 ]
 
@@ -26,8 +29,6 @@ dev = [
     "django-stubs>=6.1.1",
     "djangorestframework-stubs>=3.18.1",
     "mypy>=2.3.1",
-    # Pinned to the Chromium build cloud sessions have installed (/opt/pw-browsers, 1194).
-    "playwright==1.56.0",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-django>=4.14.0",
@@ -77,9 +78,10 @@ testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
 markers = [
     "real_ffmpeg: run ffmpeg every time, never replaying an earlier run",
+    "real_words_page: draw a words page with Chromium and run ffmpeg without replay",
     "without_end_card_rules: plans aren't held to the brand and end card rules (jobs.planning.end_card_problem), for tests whose plans are about something else",
     "plan_card: the plan card's lock holds, as outside tests (agents/plan_card.py); every other test runs as if each card were answered",
-    "slow: commits to the database (set by conftest.py for every django_db(transaction=True) test); the fast run is -m \"not slow\"",
+    "slow: commits to the database or draws a words page; the fast run is -m \"not slow\"",
 ]
 # Langfuse's retry library, not our code.
 filterwarnings = ["ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:backoff"]

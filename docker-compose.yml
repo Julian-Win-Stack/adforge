@@ -51,6 +51,8 @@ services:
 
   worker:
     <<: *backend
+    security_opt:
+      - seccomp=${PWD}/backend/chromium-seccomp.json
     command: celery -A adforge worker --loglevel=info
 
   # Runs the tasks that repeat on a schedule, such as starting dead producers again.

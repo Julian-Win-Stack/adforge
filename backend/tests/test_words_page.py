@@ -1,0 +1,242 @@
+import io
+import subprocess
+from pathlib import Path
+
+import pytest
+from django.conf import settings
+from PIL import Image
+
+from jobs.words_page import Cut, draw_words_frame, draw_words_page, frame_count
+
+
+def test_frame_count_includes_every_frame_start_before_the_end() -> None:
+    assert frame_count(0.28, 25) == 7
+    assert frame_count(0.29, 25) == 8
+    with pytest.raises(ValueError, match="positive length"):
+        frame_count(0, 25)
+
+
+def _frame(video: Path, second: float) -> Image.Image:
+    png = subprocess.check_output(
+        [
+            settings.FFMPEG,
+            "-loglevel",
+            "error",
+            "-ss",
+            str(second),
+            "-i",
+            str(video),
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "pipe:1",
+        ],
+        timeout=20,
+    )
+    with Image.open(io.BytesIO(png)) as picture:
+        return picture.convert("RGBA")
+
+
+def _picture(png: bytes | None) -> Image.Image:
+    assert png is not None
+    with Image.open(io.BytesIO(png)) as picture:
+        return picture.convert("RGBA")
+
+
+@pytest.mark.real_words_page
+def test_the_words_only_cover_the_video_during_their_time(tmp_path: Path) -> None:
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page(
+        '<p data-start="1" data-end="3" style="font-size: 90px">Hello</p>',
+        seconds=4,
+        output=output,
+    )
+    assert not drawing.problems
+    assert drawing.value == output
+    frames = subprocess.check_output(
+        [
+            settings.FFPROBE,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_frames",
+            "-of",
+            "csv=p=0",
+            str(output),
+        ],
+        timeout=20,
+    )
+    assert frames.strip() == b"100"
+    assert _frame(output, 0.5).getbbox() is None
+    visible = _frame(output, 2)
+    assert visible.size == (1080, 1920)
+    text_bounds = visible.getbbox()
+    assert text_bounds is not None
+    assert _frame(output, 3.5).getbbox() is None
+
+    combined = tmp_path / "ad.mov"
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=lime:size=1080x1920:rate=25",
+            "-ss",
+            "2",
+            "-i",
+            str(output),
+            "-filter_complex",
+            "overlay=format=rgb",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            str(combined),
+        ],
+        check=True,
+        timeout=30,
+    )
+    movie = _frame(combined, 0)
+    assert movie.size == (1080, 1920)
+    assert movie.getpixel((1000, 1000)) in {(0, 254, 0, 255), (0, 255, 0, 255)}
+    # A fully opaque pixel from the text remains black over the green clip.
+    alpha = visible.getchannel("A")
+    left, top, right, bottom = text_bounds
+    solid = next(
+        (x, y)
+        for y in range(top, bottom)
+        for x in range(left, right)
+        if alpha.getpixel((x, y)) == 255
+    )
+    assert movie.getpixel(solid) == (0, 0, 0, 255)
+
+
+@pytest.mark.real_words_page
+def test_cut_timing_and_css_fades_follow_the_same_clock_in_each_draw(tmp_path: Path) -> None:
+    html = """
+        <style>
+          @keyframes fade { from {opacity:0} to {opacity:1} }
+          div { position:absolute; top:10px; width:100px; height:100px; background:red; }
+          .animated { left:10px; animation:fade .4s linear; }
+          .transitioned { left:120px; opacity:0; transition:opacity .4s linear; }
+          .transitioned[data-active] { opacity:1; }
+        </style>
+        <div class="animated" data-start="cut:2:start" data-end="cut:2:end"></div>
+        <div class="transitioned" data-start="cut:2:start" data-end="cut:2:end"></div>
+    """
+    cuts = (Cut(0, 0.2), Cut(0.2, 0.8), Cut(0.8, 1))
+    outputs = [tmp_path / f"draw-{index}.mov" for index in range(2)]
+    for output in outputs:
+        result = draw_words_page(html, seconds=1, cuts=cuts, frame_rate=5, output=output)
+        assert not result.problems
+        assert result.value == output
+    assert outputs[0].read_bytes() == outputs[1].read_bytes()
+    assert _frame(outputs[0], 0).getbbox() is None
+    assert _frame(outputs[0], 0.8).getbbox() is None
+    partly_in = _frame(outputs[0], 0.4)
+    alpha = partly_in.getchannel("A")
+    assert alpha.getpixel((15, 15)) in (127, 128)
+    assert alpha.getpixel((125, 15)) in (127, 128)
+    preview = draw_words_frame(html, seconds=1, cuts=cuts, at=0.4)
+    assert not preview.problems
+    assert _picture(preview.value).tobytes() == partly_in.tobytes()
+
+
+def test_scripts_and_requests_for_unlisted_resources_are_reported_together(tmp_path: Path) -> None:
+    html = """
+        <script>document.body.replaceChildren()</script>
+        <img src="missing.png" onerror="alert('error')">
+        <div style="width:40px;height:40px;background-image:url(https://shop.invalid/tile.png)"></div>
+        <img src="file:///an-unlisted-picture.png">
+        <img srcset="hidden-choice.png 3x" src="missing.png">
+        <style>
+          @font-face { font-family: unused; src: url('missing-font.woff2'); }
+          .not-selected { background-image: url(https://unused.invalid/graphic); }
+        </style>
+    """
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page(html, seconds=1, output=output)
+    problems = " ".join(drawing.problems)
+    assert "contains a script" in problems
+    assert "inline script or event handler" in problems
+    assert 'file that was not given ("missing.png")' in problems
+    assert "internet address (shop.invalid)" in problems
+    assert "resource using file:" in problems
+    assert 'file that was not given ("hidden-choice.png")' in problems
+    assert 'file that was not given ("missing-font.woff2")' in problems
+    assert "internet address (unused.invalid)" in problems
+    assert drawing.value is None
+    assert not output.exists()
+
+
+@pytest.mark.real_words_page
+def test_paint_before_and_after_a_timed_element_stays_transparent() -> None:
+    page = """
+        <div data-start="1" data-end="2" style="background:red;width:50px;height:50px;
+          visibility:visible!important;opacity:1!important;transition:all .4s ease-in">
+          <span style="visibility:visible!important">Words</span>
+        </div>
+    """
+    for at, expected in ((0.9, 0), (1.5, 255), (2.1, 0)):
+        drawing = draw_words_frame(page, seconds=3, at=at)
+        assert not drawing.problems
+        assert _picture(drawing.value).getchannel("A").getpixel((15, 24)) == expected
+
+
+def test_an_unwritable_output_path_returns_a_drawing_problem(tmp_path: Path) -> None:
+    drawing = draw_words_page("", seconds=1, output=tmp_path / "missing" / "words.mov")
+    assert drawing.value is None
+    assert drawing.problems == ("The words page could not be written to its output file.",)
+
+
+@pytest.mark.real_words_page
+def test_limited_disk_space_aborts_the_drawing_and_cleans_up(tmp_path: Path) -> None:
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page("<p>Words</p>", seconds=1, output=output, byte_limit=128_000)
+    assert drawing.value is None
+    assert drawing.problems == ("Drawing the words page would use too much disk space.",)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.real_words_page
+def test_a_frame_can_use_a_named_picture_and_shipped_fonts() -> None:
+    with io.BytesIO() as logo:
+        Image.new("RGB", (16, 16), (100, 30, 200)).save(logo, "PNG")
+        html = """
+            <img src="shop logo.png" style="position:absolute;top:10px;left:10px">
+            <span style="position:absolute;top:50px;font:100px 'Archivo Black'">AdForge</span>
+            <span style="position:absolute;top:190px;font:100px 'Cormorant Garamond'">AdForge</span>
+            <span style="position:absolute;top:330px;font:500 100px Inter">AdForge</span>
+        """
+        drawing = draw_words_frame(
+            html, seconds=20, at=7.52, files={"shop logo.png": logo.getvalue()}
+        )
+    assert not drawing.problems
+    frame = _picture(drawing.value)
+    assert frame.getpixel((15, 15)) == (100, 30, 200, 255)
+    display = frame.crop((0, 50, 600, 190)).getbbox()
+    serif = frame.crop((0, 190, 600, 330)).getbbox()
+    sans = frame.crop((0, 330, 600, 470)).getbbox()
+    assert display and serif and sans
+    assert display[2] > sans[2] > serif[2]
+
+
+@pytest.mark.real_words_page
+def test_a_drawing_that_exceeds_its_time_budget_leaves_no_output(tmp_path: Path) -> None:
+    output = tmp_path / "words.mov"
+    moving = """<style>
+      @keyframes move { to {transform:translateX(400px)} }
+      p { animation:move 40s linear; }
+    </style><p>Words</p>"""
+    drawing = draw_words_page(moving, seconds=40, output=output, time_limit=2)
+    assert drawing.value is None
+    assert drawing.problems == ("Drawing the words page took too long.",)
+    assert not list(tmp_path.iterdir())

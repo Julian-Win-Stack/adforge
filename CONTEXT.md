@@ -214,6 +214,9 @@ _Avoid_: Spoken script, finished prompt
 Every scene's clip joined in order with its own sound, captions, overlays and music, ending on its end card. Kept as a new version when any of these change.
 _Avoid_: Final video, render, output
 
+**Words page**:
+HTML and inline CSS drawn as a transparent layer over a finished ad. Its words and graphics follow the ad's clock and can span cuts.
+
 **End card**:
 The card a finished ad ends on after its last scene, drawn by our own edit and held 3 seconds: made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
 _Avoid_: CTA, outro, closing frame

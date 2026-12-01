@@ -64,10 +64,9 @@ def _commits(item: pytest.Item) -> bool:
 # First, so `-m "not slow"` sees the marks.
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Mark every test that commits to the database `slow`, and keep only this run's shard of
-    the tests when TEST_SHARD says one (see shards.py)."""
+    """Mark tests that commit or draw a words page `slow`, then keep this run's shard."""
     for item in items:
-        if _commits(item):
+        if _commits(item) or item.get_closest_marker("real_words_page") is not None:
             item.add_marker(pytest.mark.slow)
     shard = os.environ.get("TEST_SHARD")
     if not shard:
@@ -541,7 +540,9 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
 def _ffmpeg_replayed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """ffmpeg runs seen before with the same inputs are replayed (see ffmpeg_replay), but
     in the tests of ffmpeg and of assembly themselves, which run it every time."""
-    if request.node.get_closest_marker("real_ffmpeg") is None:
+    if all(
+        request.node.get_closest_marker(mark) is None for mark in ("real_ffmpeg", "real_words_page")
+    ):
         monkeypatch.setattr(subprocess, "run", ffmpeg_replay.run)
 
 
