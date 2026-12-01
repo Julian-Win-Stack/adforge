@@ -36,6 +36,7 @@ from .conftest import (
     SHAMPOO_PICKED,
     FakeFirecrawl,
     a_plan_with,
+    a_video,
     broll,
     facts_ok,
     picture,
@@ -45,7 +46,7 @@ from .conftest import (
 from .test_picker_labels import LABELS, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_checks import failing
 from .test_producer_page import notices
-from .test_product_videos import picks_videos, player, tiny_mp4  # noqa: F401 (fixtures)
+from .test_product_videos import picks_videos, player  # noqa: F401 (fixtures)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -59,7 +60,7 @@ SIX_PICKED = {
     "gallery_images": SIX,
     "pictures": [label for label in LABELS if label["picture"] in {f"I{n}" for n in SIX}],
 }
-# The page video, 2 s long: two moments and what is said.
+# The page video, 2 s long: two moments.
 WATCHED = {
     "shows_this_product": True,
     "moments": [
@@ -78,7 +79,6 @@ WATCHED = {
     ],
     "look_frames": [],
     "colour": "amber",
-    "transcript": "Twist, pump, lather.",
 }
 # A B-roll scene of the pump pressed, sent the in-use photo and the line-up's bottle, and the
 # video's second moment.
@@ -150,12 +150,12 @@ def test_the_planner_gets_the_moments_first_then_the_library_on_numbered_sheets(
     labelled_page: str,  # noqa: F811 (the fixture)
     say: Say,
     picks_videos: list[dict[str, Any]],  # noqa: F811 (a fixture)
-    tiny_mp4: bytes,  # noqa: F811 (a fixture)
 ) -> None:
     httpserver.expect_request("/cdn/videos/how-to.mp4").respond_with_data(
-        tiny_mp4, content_type="video/mp4"
+        a_video(64, 96, sound=True, seconds=2), content_type="video/mp4"
     )
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/how-to.mp4"))
+    fake_model.respond("transcribe_product_video", {"text": "Twist, pump, lather."})
 
     (request,) = planned_from_the_first_message(fake_model, say, labelled_page, PLANNED)
 
