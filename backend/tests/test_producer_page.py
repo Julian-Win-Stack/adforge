@@ -101,9 +101,11 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
 ) -> None:
     bundle = "Buy 2 get 1 free, $79.98"
     guarantee = "60-day money-back guarantee"
-    review = "I've used mine every morning since July."
+    review = "I use the L_Regular mug every morning."
     question = "Can you stack two mugs on a shelf?"
     answer = "I stack mine in pairs."
+    review_with_prefix = f"Verified buyer: {review}"
+    buyer_offer = f"Buyer’s offer: {answer}"
     invention = "Mine never breaks no matter how far it falls."
     other_product = "Frequently bought together: Mug and Saucer Kit, $45."
     copy = {
@@ -111,15 +113,17 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
         "passages": [
             "Hand-thrown, holds 350 ml, dishwasher safe.",
             "A mug costs $24 today.",
-            review,
+            review_with_prefix,
+            f"Question and answer: {question} {answer}",
         ],
-        "offers": [bundle, guarantee, "Free delivery in two hours."],
+        "offers": [bundle, guarantee, buyer_offer, "Free delivery in two hours."],
         "reviews": [review, f"{question} {answer}", invention],
     }
     html = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace(
         "</body>",
         f"<p>A mug costs $24 today.</p><p>{bundle}</p><p>{guarantee}</p>"
-        f"<p>{other_product}</p><p>{review}</p><p>{question}</p><p>{answer}</p></body>",
+        f"<p>{other_product}</p><p>{review_with_prefix}</p>"
+        f"<p>Question and answer: {question} {answer}</p><p>{buyer_offer}</p></body>",
     )
     html = html.replace(
         '"offers": {"@type": "Offer", "price": "24.00", "priceCurrency": "USD",\n'
@@ -130,7 +134,10 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
         ' {"@type": "Offer", "name": "Cream", "price": "24.00", "priceCurrency": "USD",'
         ' "availability": "https://schema.org/InStock"}],'
         ' "aggregateRating": {"ratingValue": "4.8", "reviewCount": 239},'
-        ' "review": [{"@type": "Review", "reviewBody": "The handle feels lovely."}]',
+        ' "review": [{"@type": "Review", "reviewBody": "The handle feels lovely."}],'
+        ' "subjectOf": [{"@type": "https://schema.org/Review", "description": "Testimonial."},'
+        ' {"@type": ["WebPage", "QAPage"], "mainEntity": {"text": "Shopper Q and A."}},'
+        ' {"@type": "WebPage", "description": "Care guide."}]',
     )
     link = _serve_mug(httpserver, html)
     reading(
@@ -155,14 +162,24 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     assert "Sale price ends:\nSage: 2027-01-03" in given
     assert f"Reviews (buyers' words, separate from the shop's claims):\n{review}" in given
     assert f"{question} {answer}" in given
-    for discarded in (other_product, invention, "Free delivery in two hours."):
+    for discarded in (other_product, invention, "Free delivery in two hours.", buyer_offer):
         assert discarded not in given
 
     (facts,) = handoffs("fact_check")
     for offer in (bundle, guarantee):
         assert offer in facts["page_text"]
-    for buyers_words in (review, question, invention, "The handle feels lovely."):
+    for buyers_words in (
+        review,
+        "L Regular",
+        question,
+        answer,
+        invention,
+        "The handle feels lovely.",
+        "Testimonial.",
+        "Shopper Q and A.",
+    ):
         assert buyers_words not in facts["page_text"]
+    assert "Care guide." in facts["page_text"]
     assert paid_for().count("copy_page_text") == 1
 
 
@@ -185,6 +202,60 @@ def test_a_page_with_no_selling_facts_shows_they_are_missing(
         assert f"{heading}:\nnot on the page" in given
     assert "Hand-thrown, holds 350 ml, dishwasher safe." in given
     assert "Prices in the shop's own record of the product:\n24.00 USD" in given
+
+
+def test_another_products_explicit_url_excludes_its_structured_selling_facts(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    html = (
+        PRODUCT_PAGE.format(side="/cdn/mug-side.png")
+        .replace(
+            '"name": "Stoneware Mug",',
+            '"name": "Stoneware Mug", "url": "/products/a-different-mug",'
+            ' "aggregateRating": {"ratingValue": "3.1", "reviewCount": 2},',
+        )
+        .replace(
+            '"availability": "https://schema.org/InStock"',
+            '"availability": "https://schema.org/InStock", "priceValidUntil": "2027-01-03"',
+        )
+    )
+    link = _serve_mug(httpserver, html)
+    reading(fake_model, link)
+    fake_model.respond("check_page", READABLE)
+
+    say(f"Make an ad for {link}")
+
+    given = ToolCall.objects.get(tool="read_page").result
+    for heading in ("Stock", "Rating", "Sale price ends"):
+        assert f"{heading}:\nnot on the page" in given
+    assert "3.1" not in given
+    assert "InStock" not in given
+
+
+def test_product_group_offers_name_a_single_sold_out_sku_without_changing_price_selection(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    html = (
+        PRODUCT_PAGE.format(side="/cdn/mug-side.png")
+        .replace(
+            '"@type": "Product", "name": "Stoneware Mug",',
+            '"@type": "ProductGroup", "name": "Stoneware Mug", "url": "/products/selling-facts",'
+            ' "hasVariant": [{"@type": "Product", "sku": "CREAM", "offers": {'
+            ' "@type": "Offer", "price": "45.00",'
+            ' "availability": "https://schema.org/OutOfStock"}}],',
+        )
+        .replace(',\n                  "availability": "https://schema.org/InStock"', "")
+    )
+    link = _serve_mug(httpserver, html)
+    reading(fake_model, link)
+    fake_model.respond("check_page", READABLE)
+
+    say(f"Make an ad for {link}")
+
+    given = ToolCall.objects.get(tool="read_page").result
+    assert "Stock:\nCREAM: out of stock" in given
+    assert "Prices in the shop's own record" not in given
+    assert "45.00" not in given
 
 
 def test_the_reviews_the_producer_gets_are_capped_after_matching_with_a_developer_notice(
@@ -820,12 +891,15 @@ def test_a_record_with_no_price_takes_the_one_price_the_page_declares(
     # one price, written as a range from it to itself.
     for variant in firecrawl.product["data"]["product"]["variants"]:
         del variant["price"]
-    full_size = firecrawl.product["data"]["product"]["variants"][0]
+    full_size, travel_size = firecrawl.product["data"]["product"]["variants"]
     full_size["availability"] = {"inStock": False, "text": "Out of stock"}
+    del travel_size["availability"]
     html = firecrawl.page_read["data"]["rawHtml"]
     single = (
         '"offers": {"@type": "AggregateOffer", "lowPrice": 24.99, "highPrice": "24.99", '
-        '"priceCurrency": "USD", "offerCount": 2}'
+        '"priceCurrency": "USD", "offerCount": 3, "offers": ['
+        '{"@type": "Offer", "sku": "FG-0793-B-00", "availability": "https://schema.org/InStock"},'
+        '{"@type": "Offer", "name": "Gift pack", "availability": "https://schema.org/OutOfStock"}]}'
     )
     firecrawl.page_read["data"]["rawHtml"] = re.sub(r'"offers": \[[^\]]*\]', single, html)
     reading(fake_model, shampoo_page_url)
@@ -835,6 +909,7 @@ def test_a_record_with_no_price_takes_the_one_price_the_page_declares(
 
     given = ToolCall.objects.get(tool="read_page").result
     assert "Stock:\nFull Size (10 fl oz): out of stock\nTravel Size (3 fl oz): in stock" in given
+    assert "Gift pack: out of stock" in given
     words, heading, declared = Job.objects.get().page_text.partition(DECLARED_DATA_HEADING)
     # Under the record's prices heading, where the planner reads a price from, once.
     assert words.endswith(f"{PRICES_HEADING}24.99 USD")

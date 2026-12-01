@@ -192,10 +192,29 @@ def verbatim_passages(passages: list[str], page: str) -> list[str]:
     unwrapped_page = " ".join(page.split())
     kept: dict[str, None] = {}
     for passage in passages:
-        words = " ".join(markdown_to_text(passage).split())
-        if words and words in unwrapped_page:
-            kept[words] = None
+        # Raw HTML text can contain literal Markdown punctuation, as in L_Regular.
+        for candidate in (passage, markdown_to_text(passage)):
+            words = " ".join(candidate.split())
+            if words and words in unwrapped_page:
+                kept[words] = None
+                break
     return list(kept)
+
+
+def without_buyers_words(passages: list[str], reviews: list[str]) -> list[str]:
+    """Exclude buyers' words even inside a combined, labelled or shortened passage."""
+    buyer_phrases = {
+        f" {words} "
+        for review in reviews
+        for piece in (review, *re.split(r"(?<=[.!?])\s+", review))
+        if (words := norm(piece))
+    }
+    kept: list[str] = []
+    for passage in passages:
+        words = f" {norm(passage)} "
+        if not any(phrase in words or words in phrase for phrase in buyer_phrases):
+            kept.append(passage)
+    return kept
 
 
 def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:
@@ -317,17 +336,23 @@ def _written(number: float, currency: Any) -> str:
     return f"{written} {currency}" if isinstance(currency, str) and currency else written
 
 
-def declared_claims(declared: str) -> str:
+def declared_claims(products: list[dict[str, Any]]) -> str:
     """The product data a page declares, DECLARED_DATA_HEADING and one JSON object a line,
     with its price fields and individual buyer reviews taken out; "" stays ""."""
-    if not declared:
-        return ""
-    listed = declared.removeprefix(DECLARED_DATA_HEADING)
-    products = [
-        json.dumps(_claim_fields(json.loads(line)), ensure_ascii=False)
-        for line in listed.split("\n")
+    lines = [
+        json.dumps(_claim_fields(product), ensure_ascii=False)
+        for product in products
+        if not _buyer_data(product)
     ]
-    return DECLARED_DATA_HEADING + "\n".join(products)
+    return DECLARED_DATA_HEADING + "\n".join(lines) if lines else ""
+
+
+def _buyer_data(value: Any) -> bool:
+    return isinstance(value, dict) and any(
+        isinstance(kind, str)
+        and kind.rsplit("/", 1)[-1] in {"Review", "UserReview", "CriticReview", "QAPage"}
+        for kind in schema_types(value)
+    )
 
 
 def _claim_fields(data: Any) -> Any:
@@ -337,7 +362,8 @@ def _claim_fields(data: Any) -> Any:
             for key, value in data.items()
             if "price" not in key.casefold()
             and key.casefold() not in {"review", "reviews", "reviewbody"}
+            and not _buyer_data(value)
         }
     if isinstance(data, list):
-        return [_claim_fields(item) for item in data]
+        return [_claim_fields(item) for item in data if not _buyer_data(item)]
     return data

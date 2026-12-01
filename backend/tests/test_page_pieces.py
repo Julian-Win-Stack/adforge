@@ -159,9 +159,7 @@ def test_declared_data_keeps_everything_but_its_prices_and_buyer_reviews() -> No
         ],
     }
     bowl = {"@type": "Product", "name": "Bowl", "offers": {"price": 30, "sku": "B1"}}
-    declared = DECLARED_DATA_HEADING + "\n".join(json.dumps(p) for p in (mug, bowl))
-
-    kept = declared_claims(declared)
+    kept = declared_claims([mug, bowl])
 
     heading, listed = kept[: len(DECLARED_DATA_HEADING)], kept[len(DECLARED_DATA_HEADING) :]
     assert heading == DECLARED_DATA_HEADING
@@ -279,7 +277,7 @@ def test_a_records_prices_win_over_the_ones_the_page_declares() -> None:
 
 
 def test_no_declared_data_stays_none() -> None:
-    assert declared_claims("") == ""
+    assert declared_claims([]) == ""
 
 
 CLOUDINARY = "https://res.cloudinary.com/shop/image/upload"

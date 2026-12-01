@@ -466,27 +466,30 @@ def copy_page_text(
     )
     shop_record = record if isinstance(record, dict) else None
     prices = page_text.prices(shop_record, product_page.declared)
-    offers = page_text.verbatim_passages(copied.offers, on_the_page)
+    declared = selling_facts.declared_for_page(product_page, download.final_url)
+    declared_claims = page_text.declared_claims(declared)
     reviews = page_text.verbatim_passages(copied.reviews, on_the_page)
-    separate = {
-        page_text.norm(sentence)
-        for passage in (*offers, *reviews)
-        for sentence in page_text.sentences(passage)
+    offers = page_text.without_buyers_words(
+        page_text.verbatim_passages(copied.offers, on_the_page), reviews
+    )
+    separate_offers = {
+        page_text.norm(sentence) for passage in offers for sentence in page_text.sentences(passage)
     }
     kept = [
         sentence
         for sentence in page_text.match_back(copied.passages, on_the_page)
-        if page_text.norm(sentence) not in separate
+        if page_text.norm(sentence) not in separate_offers
     ]
     # Each sentence of the page's own description is kept when it is in no other text the
     # planner gets: not on the page, where the copy kept only what it chose, nor in the
     # declared data.
-    elsewhere = [page_text.norm(text) for text in (on_the_page, product_page.declared)]
+    elsewhere = [page_text.norm(text) for text in (on_the_page, declared_claims)]
     kept += [
         sentence
         for sentence in page_text.sentences(product_page.own_description)
         if not any(page_text.norm(sentence) in text for text in elsewhere)
     ]
+    kept = page_text.without_buyers_words(kept, reviews)
     kept_reviews, omitted, shortened = page_text.cap_reviews(reviews)
     if omitted or shortened:
         post_notice(
@@ -500,9 +503,9 @@ def copy_page_text(
     if offers:
         text += "\n\n" + "\n".join([page_text.OFFERS_HEADING, *offers])
     return PageCopy(
-        text=text + page_text.declared_claims(product_page.declared),
+        text=text + declared_claims,
         reviews=kept_reviews,
-        selling_facts=selling_facts.read(shop_record, product_page, download.final_url),
+        selling_facts=selling_facts.read(shop_record, declared),
     )
 
 
