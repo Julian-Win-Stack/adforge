@@ -8,7 +8,6 @@ it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 from collections.abc import Sequence
 
-from django.db.models import Q
 from django.utils import timezone
 
 from chat.models import Attachment, Message, Session
