@@ -139,9 +139,9 @@ class MakePicture(Tool):
         if item is None:
             return shown
         return (
-            f"{shown}\nMade library item {item.number}, checked once and passed: "
+            f"Made library item {item.number}, checked once and passed: "
             f"{library_line(item)} Look at it (look, library_item {item.number}) before a "
-            "scene's references name it."
+            f"scene's references name it.\n{shown}"
         )
 
 
