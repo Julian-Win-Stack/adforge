@@ -13,7 +13,7 @@ from agents.models import SystemNote, ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
-from jobs.models import AdStyle, Job, ProducedItem, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import (
     NO_CHOICES,
@@ -436,7 +436,6 @@ def test_replanning_a_legacy_real_product_photo_keeps_the_scene(
     source = {**REAL_PHOTO_SCENE, "photo": 1}
     job = _read_page_for_legacy_plan(producer, fake_model, product_page_url, seconds=8)
     job.status = Job.Status.PLANNED
-    job.ad_style = AdStyle.PRODUCT_SHOTS
     job.product_colour = "green"
     job.product_photos = [1]
     job.save()

@@ -25,7 +25,7 @@ from jobs.assembly import website_of
 from jobs.card_parts import CardParts, PartKind
 from jobs.library import SentList
 from jobs.models import Job
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
     NO_CHOICES,
@@ -47,6 +47,7 @@ from .conftest import (
     shows_the_end_card,
     video,
 )
+from .legacy_ads import open_legacy_ad
 from .scene_script import script_scene_agents
 from .test_h3_planning import h3_plan
 from .test_producer_broll import BROLL_PLAN
@@ -144,20 +145,18 @@ def ad_made_through_the_chat(
     product_page_url: str,
     say: Callable[..., None],
     steps: HeldSteps,
-    historical_planning_tools: None,
 ) -> None:
-    """An older ad whose overlong draft is shortened by the legacy checks."""
+    """An older ad whose Producer addresses the fact and length findings before filming."""
 
     def chatting(message: str, *answer: Turn | Callable[[], Turn]) -> None:
         chat_and_run(fake_model, say, steps, message, *answer)
 
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLANNED)
     fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(1, 2, 3))
     chatting(
         product_page_url,
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 15})]),
-        turn(calls=[("plan_ad", {})]),
+        open_legacy_ad(PLANNED),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(

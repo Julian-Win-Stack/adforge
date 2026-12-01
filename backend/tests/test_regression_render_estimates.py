@@ -3,19 +3,14 @@
 from decimal import Decimal
 from pathlib import Path
 
-import pytest
-
 from evals.regression import runner
 from evals.regression.scenarios import load_scenarios
 from evals.regression.store import Store
-from gateway import catalog
 
 
 def test_fixed_set_estimates_grow_with_each_stage_and_count_every_scenario_video(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delitem(catalog.MODEL_FOR_PURPOSE, "plan_ad", raising=False)
     store = Store(tmp_path)
     scenarios = load_scenarios()
     plans = runner.estimate(store, scenarios, to="plans")

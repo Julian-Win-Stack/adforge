@@ -19,7 +19,7 @@ from gateway.models import ModelCall
 from jobs import assembly, notices
 from jobs.card_parts import CardParts, Part, PartKind, Size
 from jobs.models import Job, LibraryItem, ProducedItem
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 from jobs.work import end_card_parts
 
 from .conftest import (

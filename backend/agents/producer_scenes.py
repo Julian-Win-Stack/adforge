@@ -8,21 +8,19 @@ from pydantic import Field, StrictInt, field_validator
 
 from chat import waiting_messages
 from chat.models import Attachment, Message, Session
-from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     ad_words,
     assembly,
     notices,
     owner_answers,
-    owner_parts,
     plan_edits,
-    product_shots,
+    product_card,
     scene_references,
     stale,
     work,
 )
-from jobs.library import library_of
+from jobs.library import ScenePicture, library_of
 from jobs.models import (
     Job,
     OwnerQuestion,
@@ -32,23 +30,22 @@ from jobs.models import (
 )
 from jobs.notices import post_notice
 from jobs.plan_form import SavedPerson, ScenePlan
-from jobs.plan_rules import ProductState, TalkingStyle
-from jobs.planning import (
-    NO_FACE_RULE,
+from jobs.scene_details import (
     BrollKind,
     Part,
     PersonShown,
-    ScenePicture,
+    ProductState,
     ScenePiece,
+    TalkingStyle,
     packaging_photo_number,
     pictures_missing,
     piece_missing,
 )
-from jobs.scene_paths import describe_planned_scene
+from jobs.scene_paths import describe_planned_scene, is_silent, legacy_silent_plan
+from jobs.scene_rules import NO_FACE_RULE
 from jobs.work import (
     latest,
     moments_by_video,
-    plan,
     run_checks,
     why_the_checks_passed,
 )
@@ -61,7 +58,6 @@ from . import (
 )
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
-from .page_video_watch import wait_for_watch
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -73,110 +69,8 @@ from .producer_common import (
     _require_footage,
     _scenes,
     _the_ad,
-    _with_its_page,
     listed_numbers,
 )
-from .producer_pictures import _part_drawn
-
-
-class PlanAd(AdTool):
-    """Plan the ad from the product page, its photos and everything said in this chat: the
-    scenes and each one's line, the product's colour and the photos that show it, and the
-    person who presents it. Choose with the evidence available and report the choices."""
-
-    name = "plan_ad"
-    stops_ad_when_filter_blocks = True
-
-    def run(self, call: ToolCall) -> str:
-        job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
-        if product_shots.is_product_shots(job):
-            raise Refused(
-                'the ad\'s style is "Product shots": plan it with plan_product_shots, or '
-                'choose "person talking" with choose_ad_style first.'
-            )
-        if job.scenes.exists():
-            planned = job.model_calls.filter(
-                purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
-            ).last()
-            if planned is None:
-                raise Refused("the ad already has a plan. Read it with read_ad.")
-            return (
-                "The ad was already planned.\n"
-                f"{_the_plan(job, planned.reason)}"
-                + _tell_plan_choices(job, str((planned.output or {}).get("choices", "")))
-            )
-        if not job.photos.filter(from_video=None).exists():
-            post_notice(
-                job,
-                notices.NO_PRODUCT_PHOTO,
-                "I need a product photo to start the ad. Attach one and I'll make it.",
-                Message.Level.INFO,
-            )
-            raise Refused("the ad has no product photos; the chat asked for one.")
-        wait_for_watch(job)
-        decision = plan(job, call=call)
-        if not decision.has_product_photo:
-            post_notice(
-                job,
-                notices.NO_PRODUCT_PHOTO,
-                "None of the photos clearly shows the product. "
-                "Attach a product photo so I can start.",
-                Message.Level.INFO,
-            )
-            raise Refused("none of the photos clearly shows the product; the chat asked for one.")
-        return (
-            _the_plan(job, decision.reason)
-            + _tell_plan_choices(job, decision.choices)
-            + _parts_drawn(job)
-            + _plan_not_kept(job, decision.plan_not_kept)
-        )
-
-
-def _plan_not_kept(job: Job, why: str) -> str:
-    """What of the shop owner's chosen plan the plan of scenes couldn't keep, recorded for
-    the developer and handed to the producer to tell them; "" when it kept it all."""
-    why = " ".join(why.split())
-    if not why or job.chosen_plan is None:
-        return ""
-    post_notice(
-        job,
-        notices.PLAN_NOT_KEPT,
-        f"The plan of scenes couldn't keep the plan the owner picked: {why}",
-        Message.Level.PROBLEM,
-    )
-    return f"\nTell the shop owner in one short sentence: {why}"
-
-
-def _tell_plan_choices(job: Job, choices: str) -> str:
-    """Show the planner's choices once, including when a plan call resumes after a stop."""
-    chosen = " ".join(choices.split())
-    if not chosen:
-        return ""
-    assert job.session_id is not None
-    if not Message.objects.filter(
-        session_id=job.session_id, role=Message.Role.NOTICE, text=chosen
-    ).exists():
-        post_notice(job, notices.REPLY, chosen, Message.Level.INFO)
-    return f"\nThe owner was told these choices: {chosen} Do not repeat that notice."
-
-
-def _parts_drawn(job: Job) -> str:
-    """Draw the picture of each part of the product the plan shows that no photo shows, each
-    shown to the shop owner (spec #210 point 20), and say what the producer does next."""
-    from .execution_boundary import defer_owner_parts
-
-    if defer_owner_parts(job):
-        return ""
-    said = ""
-    tried: list[object] = []
-    for scene in job.scenes.filter(owner_part__isnull=False).order_by("number"):
-        part = owner_parts.owner_part(scene)
-        # One drawn, or tried, for an earlier scene holding the same part is this one's too.
-        if part is None or scene.owner_part in tried or owner_parts.picture_is_current(scene):
-            continue
-        tried.append(scene.owner_part)
-        said += "\n" + _part_drawn(scene, part)
-    return said
 
 
 class RunPlanningChecks(AdTool):
@@ -563,10 +457,10 @@ class EditScene(_SceneFields):
             raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
         _require_footage(scene)
         fields = self._fields()
-        if product_shots.is_silent(scene):
+        if is_silent(scene):
             if scene.sound != "voice_over" or self.line is None:
                 return _edit_silent_scene(scene, fields)
-            editable = {*product_shots.SILENT_EDITABLE, "line"}
+            editable = {*plan_edits.SILENT_EDITABLE, "line"}
             if any(value is not None and field not in editable for field, value in fields.items()):
                 raise Refused("a product voice-over edit can change its line, overlay or action.")
         try:
@@ -586,14 +480,14 @@ class EditScene(_SceneFields):
 def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
     """edit_scene on a silent scene: only its overlay and what it shows change."""
     changes = {field: value for field, value in fields.items() if value is not None}
-    others = sorted(set(changes) - set(product_shots.SILENT_EDITABLE))
+    others = sorted(set(changes) - set(plan_edits.SILENT_EDITABLE))
     if others:
         raise Refused(
             f"a silent scene's overlay and what it shows can change, not its {', '.join(others)}. "
-            "For anything else, plan the ad again with plan_product_shots."
+            "Use the checked scene form in a new ad for other changes."
         )
     try:
-        changed = product_shots.edit_silent_scene(scene, changes)
+        changed = plan_edits.edit_silent_scene(scene, changes)
     except plan_edits.CantEdit as cant:
         raise Refused(str(cant)) from None
     if not changed:
@@ -657,10 +551,8 @@ class AddScene(_SceneFields):
             )
         if self.scene_plan is not None or self.person is not None or self.voice is not None:
             raise Refused("this ad has a legacy plan. Add its scene using the individual fields.")
-        if product_shots.is_product_shots(job):
-            raise Refused(
-                "a product-shots ad gets a new scene by planning it again with plan_product_shots."
-            )
+        if legacy_silent_plan(job):
+            raise Refused("Use the checked scene form in a new ad to add silent scenes.")
         if not self.line:
             raise Refused("a new scene needs its line: what the person says in it.")
         try:
@@ -895,10 +787,7 @@ class ReadAd(AdTool):
                     f"the ad has no scene {self.scene}: its scenes are 1 to {job.scenes.count()}."
                 )
             return snapshot.scene_in_full(scene)
-        planned = job.model_calls.filter(
-            purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
-        ).last()
-        text = snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        text = snapshot.ad_in_full(job, _the_plan(job))
         if job.words_page is not None:
             text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
         return text
@@ -990,23 +879,22 @@ def _start_step(
     transaction.on_commit(lambda: run_scene_step.delay(step.pk))
 
 
-def _the_plan(job: Job, reason: str) -> str:
+def _the_plan(job: Job) -> str:
     """The plan as the producer is told it: the scenes and why, and what shows the product
     and presents it."""
     colour_photos = job.photos.filter(shows_product_colour=True).values_list("position", flat=True)
     return "\n".join(
         [
-            f"Planned {job.scenes.count()} scenes. {reason}",
+            f"Planned {job.scenes.count()} scenes.",
             _script(job),
             _overlays(job),
+            f"The product's name: {product_card.card_of(job).name}",
             f"The product's colour: {job.product_colour}, shown in "
             + (
                 f"photos {', '.join(str(number) for number in colour_photos)}."
                 if colour_photos
                 else "no photo clearly."
-            )
-            # A job planned before the plan said the size or the gender has neither.
-            + (f" Its size: {job.product_size}." if job.product_size else ""),
+            ),
             "The person: "
             + (f"a {job.person_gender}. " if job.person_gender else "")
             + f"{job.person_looks} Their voice: {job.person_voice}",
@@ -1033,6 +921,8 @@ def _kind_said(scene: Scene) -> str:
         return f"{scene.on_screen}, {sound.get(scene.sound, scene.sound)}"
     if scene.kind == Scene.Kind.SILENT:
         return "product shot, music only"
+    if is_silent(scene):
+        return "silent"
     if scene.kind == Scene.Kind.BROLL:
         return "B-roll"
     return (

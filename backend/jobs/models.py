@@ -21,14 +21,6 @@ class _AdPhotoFields(TypedDict):
 type PhotoInAd = WithAnnotations[ProductPhoto, _AdPhotoFields]
 
 
-class AdStyle(models.TextChoices):
-    """How a job's ad is made (Ad style, CONTEXT.md). The labels are what the shop owner
-    reads."""
-
-    PERSON_TALKING = "person_talking", "Person talking"
-    PRODUCT_SHOTS = "product_shots", "Product shots"
-
-
 class Product(models.Model):
     """The one product a session is about, shared by all ads made from its page."""
 
@@ -210,14 +202,6 @@ class Job(models.Model):
         SHORTEN = "shorten"
         KEEP_LONGER = "keep_longer"
 
-    class ProductSize(models.TextChoices):
-        """How big the product is, which decides the pose every talking scene is planned
-        around: the same values as the plan's product_size."""
-
-        TINY = "tiny"  # fits on a fingertip: earrings, earbuds, a ring
-        HANDHELD = "handheld"  # held in one or two hands: a bottle, a bag, a rolled mat
-        LARGE = "large"  # can't be held: a chair, a treadmill, a mattress
-
     class PersonGender(models.TextChoices):
         """What the person presents as, in the portrait and the voice alike: the same values
         as the plan's person_gender."""
@@ -266,14 +250,6 @@ class Job(models.Model):
         blank=True,
         help_text="The pack, size or other option the ad's plan sells. Blank for a legacy plan.",
     )
-    product_size = models.CharField(
-        max_length=20,
-        choices=ProductSize.choices,
-        blank=True,
-        help_text="How big the product is, from the plan. Code turns it into the pose every "
-        "talking scene's starting picture and clip are asked for. Blank for a job planned "
-        "before it was asked, which is posed as handheld, as every job was then.",
-    )
     product_photos = models.JSONField(
         default=list,
         blank=True,
@@ -303,13 +279,6 @@ class Job(models.Model):
     )
     music_mood = models.TextField(
         blank=True, help_text="The mood of the ad's instrumental music, from its plan."
-    )
-    script_format = models.CharField(
-        max_length=30,
-        blank=True,
-        help_text="The structure the ad's body plays in, between its hook and its call to "
-        'action, from the plan: such as "before and after" (jobs.planning.ScriptFormat). '
-        "Blank for an ad planned before it was given.",
     )
     end_card_line = models.TextField(
         blank=True,
@@ -350,33 +319,11 @@ class Job(models.Model):
         help_text="The ad's chosen Idea, any words of the owner's own idea, and their "
         "answers, including the picked product option (agents/plan_card.py).",
     )
-    ad_style = models.CharField(
-        max_length=20,
-        choices=AdStyle.choices,
-        default=AdStyle.PERSON_TALKING,
-        db_default=AdStyle.PERSON_TALKING,
-        help_text="How the ad is made (Ad style, CONTEXT.md): a person talking to camera, the "
-        "default, or product shots, silent scenes of the product with music and overlays.",
-    )
-    style_choice = models.JSONField(
-        default=dict,
-        db_default={},
-        blank=True,
-        help_text="How the producer chose the ad style (Buyer's doubt, CONTEXT.md), for the "
-        'developer, never the shop owner: {"doubts": [...], "chosen": ..., "style": ..., '
-        '"why": ..., "owner_asked": ...}. Empty until it chooses.',
-    )
-    shots_plan = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="A product-shots ad's plan beyond its scenes, as the producer wrote it: "
-        '{"story": ..., "built_on": ..., "music_mood": ...}. Empty for a person-talking ad.',
-    )
     made_up_person = models.BooleanField(
         default=False,
         db_default=False,
-        help_text="Whether the shop owner asked for a made-up person in place of the model in "
-        "their photos, in a product-shots ad (make_up_a_person): only then is a face swapped.",
+        help_text="Whether the owner of a legacy silent-scene ad asked to replace its photographed "
+        "model with a made-up person.",
     )
     ad_warnings = models.JSONField(
         default=list,
@@ -896,13 +843,13 @@ class Scene(models.Model):
     talking_style = models.CharField(
         max_length=30,
         blank=True,
-        help_text="For a talking scene, how the presenter is filmed (jobs.planning.TalkingStyle). "
+        help_text="How this talking scene is filmed (jobs.scene_details.TalkingStyle). "
         "Blank for B-roll, and for a scene planned before it was given.",
     )
     product_state = models.CharField(
         max_length=30,
         blank=True,
-        help_text="For a talking scene, where the product is (jobs.planning.ProductState). "
+        help_text="For a talking scene, where the product is (jobs.scene_details.ProductState). "
         "Blank for B-roll, and for a scene planned before it was given.",
     )
     # Unused since #437 dropped the written proof. Kept so a scene snapshot saved before then,

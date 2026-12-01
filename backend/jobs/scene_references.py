@@ -13,9 +13,8 @@ tier 2, exclusions applied."""
 
 from collections.abc import Iterable, Sequence
 
-from .library import LibraryEntry, Version, library_of
+from .library import LibraryEntry, ScenePicture, Version, library_of
 from .models import Job, Scene
-from .planning import ScenePicture
 
 
 def original_number(job: Job, number: int) -> int:

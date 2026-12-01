@@ -14,7 +14,6 @@ from jobs.work import latest, scene_place
 
 from .conftest import HeldSteps, handoffs
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
-from .test_planning import DECISION, as_planned, lens_opening, pouring, sipping_close
 from .test_producer_broll import calling, run
 from .test_producer_person_and_room import (  # noqa: F401 (fixtures)
     five_shown,
@@ -24,12 +23,6 @@ from .test_producer_person_and_room import (  # noqa: F401 (fixtures)
 from .test_scene_agent import scene_agent_ready  # noqa: F401 (a fixture)
 
 Say = Callable[..., None]
-
-
-def test_a_plan_with_neighbouring_talking_scenes_in_one_setup_still_goes_ahead() -> None:
-    reply = as_planned(lens_opening(), pouring(), sipping_close(talking_style="selfie"))
-
-    assert DECISION.model_validate(reply).plan is not None
 
 
 @pytest.mark.django_db(transaction=True)

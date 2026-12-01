@@ -1,11 +1,4 @@
-"""The whole-plan rules for B-roll and talking scenes (spec #401, ticket #403), as functions
-over the scenes, so the planner's prompt, its notice or refusal, and a plan edit hold a plan
-to the same rules in the same words.
-
-Each rule's words are written once here: `PLAN_INSTRUCTIONS` and the producer's instructions
-quote them. Only the rules in `REFUSED_AT_PLANNING` send a plan back (the #390 pattern); a plan
-breaking any other goes ahead with a developer notice. One rule, `DIFFERENT_STYLE_AND_STATE`, is
-only told, never checked."""
+"""Scene guidance and whole-plan rules for editing saved legacy scenes."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -82,15 +75,6 @@ STATE_LOOKS: dict[str, str] = {
 }
 
 
-def styles_said() -> str:
-    """Each talking style with what it looks like, for the planner."""
-    return "; ".join(f'"{style}": {looks}' for style, looks in STYLE_LOOKS.items())
-
-
-# Each rule as the planner is told it and as a plan breaking it is noticed or sent back.
-# The opening-kind rule, in the words the planner's prompt says it (jobs.planning); the plan's
-# own validators and check_opening_kind refuse a first scene that isn't talking.
-FIRST_IS_TALKING = "The first scene is always the person talking to camera."
 AT_LEAST_ONE_BROLL = (
     "Every ad of three or more scenes has at least one B-roll scene, centred on the product. "
     "When a real demo is hard, film before and after using it, the feature up close or the "
@@ -113,39 +97,11 @@ STYLE_AND_STATE = (
     f"Each talking scene names its talking style, {_quoted(TALKING_STYLES)}, and its "
     f"product state, {_quoted(PRODUCT_STATES)}. No mirrors."
 )
-# Told to the planner and the producer, never checked: it compared labels, not pictures, and it
-# refused 7 of round 12's 14 refused producer fixes, which then lost a price or a demo (Julian,
-# Nov 8 2026, thread "Stop rule drift after planning"). Telling the producer each talking
-# scene's style and state (agents/producer.py:_script) is how it keeps to it.
-DIFFERENT_STYLE_AND_STATE = (
-    "A talking scene's camera setup differs from the previous talking scene's setup (selfie "
-    f'or propped; "{DOING_IT}" is filmed propped), and its product state differs from the '
-    "previous talking scene's state, even with B-roll between them."
-)
 BOX_NEEDS_PACKAGING = (
     'The box states "in its box" and "beside its box" need a page photo that shows the '
     "packaging, given "
     'by its library number as packaging_photo; "out of the box" means the product alone, no '
     "box shown, and needs none."
-)
-# Told to the planner, never checked: the code can't tell which library photo shows
-# packaging, so the planner decides from the photos' labels.
-BOX_AND_PRODUCT = (
-    "When a library photo shows the product's packaging and the closing scene is talking, it "
-    'shows the box ("in its box" or "beside its box", with that photo as '
-    'packaging_photo), and another talking scene shows the product itself ("out of the box" '
-    'or "in use"). With no packaging photo, no talking scene is in a box state.'
-)
-
-# Every rule, in the order the planner is told them.
-RULES = (
-    AT_LEAST_ONE_BROLL,
-    MIDDLE_IS_BROLL,
-    LENS_FIRST_OR_LAST,
-    STYLE_AND_STATE,
-    DIFFERENT_STYLE_AND_STATE,
-    BOX_NEEDS_PACKAGING,
-    BOX_AND_PRODUCT,
 )
 
 
@@ -199,23 +155,6 @@ def rules_broken(scenes: Sequence[PlanScene]) -> list[Broken]:
         *_style_or_state_missing(scenes),
         *_box_with_no_packaging(scenes),
     ]
-
-
-# The whole-plan rules a new plan is still sent back for. Every other rule is only told: none
-# refused a plan in round 12, so it goes ahead and what it breaks is a developer notice (Julian,
-# Nov 9 2026, rules review: a check that never fired is deleted, its rule stays told).
-REFUSED_AT_PLANNING: tuple[str, ...] = ()
-
-
-def refused_at_planning(scenes: Sequence[PlanScene]) -> str | None:
-    """Why a new plan of `scenes` is sent back: every rule in REFUSED_AT_PLANNING it breaks,
-    or None."""
-    return said([each for each in rules_broken(scenes) if each.rule in REFUSED_AT_PLANNING])
-
-
-def told_rules_broken(scenes: Sequence[PlanScene]) -> str | None:
-    """Every whole-plan rule a new plan of `scenes` breaks that isn't sent back for, or None."""
-    return said([each for each in rules_broken(scenes) if each.rule not in REFUSED_AT_PLANNING])
 
 
 def newly_broken(before: Sequence[PlanScene], after: Sequence[PlanScene]) -> str | None:

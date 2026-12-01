@@ -15,7 +15,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import assembly
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import chat, loudness, results_of, video
 from .test_assembly import clip, music

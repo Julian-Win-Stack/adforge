@@ -46,7 +46,7 @@ from .library import (
 )
 from .models import Job, ProducedItem, Scene
 from .notices import post_notice
-from .product_shots import is_product_shots
+from .scene_paths import is_silent
 
 logger = logging.getLogger(__name__)
 
@@ -132,10 +132,9 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
     job = scene.job
     if scene.saved_person_in_shot is False:
         return item
-    if scene.saved_person_in_shot is None and is_product_shots(job) and not job.made_up_person:
-        # A product-shots ad shows the shop's own model as photographed; a made-up person
-        # is swapped in only once the owner asks for one (make_up_a_person, #775), never a
-        # presenter left from a person-talking plan.
+    if scene.saved_person_in_shot is None and is_silent(scene) and not job.made_up_person:
+        # A legacy silent scene keeps the photographed model unless the owner saved
+        # a request to swap in a made-up person.
         return item
     needs_swap = scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
     what = _photo_with_a_face(job, item)

@@ -30,6 +30,7 @@ from django.utils import timezone
 from adforge import file_store
 from adforge.retry import OutsideServiceDown, with_retries
 from chat import messages, waiting_messages
+from chat.messages import ChatMessage
 from chat.models import Attachment, Message
 from gateway import catalog, service_limits
 from gateway.gateway import (
@@ -69,7 +70,6 @@ from . import (
     assembly,
     auto_fix,
     clip_judge,
-    colours,
     cut_out,
     firecrawl,
     library,
@@ -90,7 +90,7 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import on_the_beat
+from .beats import music_beats, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     FACT_CHECK_INSTRUCTIONS,
@@ -132,6 +132,7 @@ from .owner_direction import (
     words_to_keep,
 )
 from .pace import (
+    END_CARD_SECONDS,
     FIXED_WORDS_PER_SECOND,
     LONGEST_BROLL_LINE_SECONDS,
     LONGEST_CLIP_SECONDS,
@@ -147,19 +148,12 @@ from .picture_check import (
     STARTING_PICTURE_CHECK,
     StartingPictureVerdict,
 )
-from .planning import (
-    END_CARD_SECONDS,
-    PLAN_INSTRUCTIONS,
-    ChatMessage,
-    Need,
-    PlanHandoff,
-    ProducerDecision,
-    brand_missing,
-    producer_decision_for,
-    rules_not_kept,
-)
 from .reference_photos import ReferencePhotoUnusable
-from .scene_rules import scene_rules_of
+from .scene_details import Need
+from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
+from .scene_rules import (
+    scene_rules_of,
+)
 from .scenes import (
     AD_ROOM_WORDS,
     BEFORE_PICTURE_INSTRUCTIONS,
@@ -173,6 +167,7 @@ from .scenes import (
     BeforePicturePlan,
     BrollSceneToDraw,
 )
+from .script_words import brand_missing
 from .threads import closing_its_connection as _closing_its_connection
 
 if TYPE_CHECKING:
@@ -1338,126 +1333,6 @@ FACE_NOT_NOTED = (
 )
 
 
-def plan(job: Job, *, call: ToolCall) -> ProducerDecision:
-    """Have the planner plan the ad from the video moments, the library's sheets, the page and
-    the conversation, and keep the plan."""
-
-    sheets = library_sheets.sheets_of(job, how_to=True)
-    library_sheets.tell_not_shown(job, sheets)
-    prior_attempt = call.model_calls.filter(purpose="plan_ad").first()
-    # A restarted checkpoint was planned from the conversation the planner already read.
-    # Use the same handoff so later chat messages don't trigger a new charge for this call.
-    handoff = (
-        PlanHandoff.model_validate(prior_attempt.handoff)
-        if prior_attempt is not None
-        else plan_handoff(job, job.page_text, sheets)
-    )
-    library, moments = _library_numbers(job), moments_by_video(job)
-    output = presenter_words(job.person_gender).form(
-        producer_decision_for(
-            library=library,
-            moments=moments,
-            colour=colours.answer(job, none=False),
-            target_seconds=handoff.target_seconds,
-        ),
-    )
-    decision, left_out = library_sheets.past_the_filter(
-        job,
-        sheets,
-        lambda images: call_model(
-            job=job,
-            purpose="plan_ad",
-            instructions=presenter_words(job.person_gender).render(PLAN_INSTRUCTIONS)
-            + colours.instructions(job, none=False),
-            handoff=handoff,
-            output=output,
-            images=images,
-            pay_once="tool",
-        ),
-    )
-    if left_out:
-        post_left_out_by_the_filter(job, library_sheets.named(left_out), "the ad was planned")
-    planned = decision.plan
-    if not decision.has_product_photo:
-        return decision
-    photos_of = _photos_of_pictures(job)
-    with transaction.atomic():
-        Scene.objects.bulk_create(
-            Scene(
-                job=job,
-                number=number,
-                line=scene.line,
-                kind=scene.kind or Scene.Kind.TALKING,
-                kind_why=scene.kind_why,
-                shows=scene.shows or "",
-                overlay=" ".join((scene.overlay or "").split()),
-                part=scene.part or "",
-                second_state=scene.second_state,
-                **{**scene.broll_details(), "needs": photos_of.needs(scene.needs)},
-                **scene.quality_fields(),
-                owner_part=scene.owner_part.model_dump() if scene.owner_part else None,
-                scene_pictures=[
-                    picture.model_dump(by_alias=True) for picture in scene.scene_pictures
-                ],
-                piece=scene.piece.model_dump() if scene.piece else None,
-            )
-            for number, scene in enumerate(planned.scenes, start=1)
-        )
-        job.product_colour = colours.entry(planned.product_colour)
-        job.product_size = planned.product_size
-        # A picture left out past the safety filter was never seen, so never marked.
-        unseen = sheets.numbers_on(left_out)
-        job.product_photos = [
-            number for number in dict.fromkeys(planned.product_photos) if number not in unseen
-        ]
-        job.person_gender = planned.person_gender
-        job.person_looks = planned.person_looks
-        job.person_voice = planned.person_voice
-        job.script_format = planned.script_format or ""
-        job.end_card_line = " ".join(planned.end_card_line.split())
-        job.end_card_price = planned.end_card_price.strip()
-        job.status = Job.Status.PLANNED
-        job.save(
-            update_fields=[
-                "product_colour",
-                "product_size",
-                "product_photos",
-                "person_gender",
-                "person_looks",
-                "person_voice",
-                "script_format",
-                "end_card_line",
-                "end_card_price",
-                "status",
-            ]
-        )
-        positions = photos_of.photos(
-            [number for number in planned.colour_photos if number not in unseen], "colour"
-        )
-        job.colour_photo_positions = list(dict.fromkeys([*job.colour_photo_positions, *positions]))
-        job.save(update_fields=["colour_photo_positions"])
-    photos_of.tell(job)
-    _tell_rules_not_kept(job, decision)
-    return decision
-
-
-def _tell_rules_not_kept(job: Job, decision: ProducerDecision) -> None:
-    """Record every told rule the kept plan breaks, which no check sends back: the plan goes
-    ahead as it is (Julian, Nov 9 2026, rules review)."""
-    assert decision.plan is not None
-    broken = [
-        rules_not_kept(decision.plan, job.page_text),
-    ]
-    said = " ".join(each for each in broken if each is not None)
-    if said:
-        post_notice(
-            job,
-            notices.PLAN_RULE_NOT_KEPT,
-            f"The plan was kept though it breaks a rule the planner is told: {said}",
-            Message.Level.PROBLEM,
-        )
-
-
 def _library_numbers(job: Job) -> set[int]:
     """The numbers of the pictures in `job`'s library, which a plan's scenes name."""
     return set(job.library.values_list("number", flat=True))
@@ -1470,42 +1345,6 @@ def moments_by_video(job: Job) -> dict[int, int]:
         for video in job.videos.filter(watched__isnull=False)
         if (watched := watch_of(video)) is not None
     }
-
-
-def plan_handoff(job: Job, page_text: str, sheets: library_sheets.Sheets) -> PlanHandoff:
-    """What the planner is handed about the ad beside the library's `sheets`, with the
-    product's own text from its page: the video moments first."""
-    return PlanHandoff(
-        moments=library_sheets.moments_text(job),
-        library_pictures=sheets.library_pictures,
-        pictures_not_shown=sheets.not_shown,
-        video_transcripts=_video_transcripts(job),
-        page_text=page.for_model(page_text),
-        product_url=job.product_url,
-        target_seconds=job.target_seconds,
-        conversation=_conversation(job),
-        photo_worry=f"The photos are in doubt: {job.photo_worry}" if job.photo_worry else "",
-        chosen_plan=_chosen_plan(job),
-    )
-
-
-def _chosen_plan(job: Job) -> str:
-    """The approved Idea or historical Plan as the planner is handed it."""
-    selection = job.chosen_plan or {}
-    idea = selection.get("idea")
-    plan = idea if isinstance(idea, dict) else selection.get("plan")
-    words = selection.get("owner_idea", idea)
-    owner = f" The owner's own words: {words}" if isinstance(words, str) and words else ""
-    answers = (
-        f" Other answers: {' '.join(selection['answers'])}" if selection.get("answers") else ""
-    )
-    if not plan:
-        return (owner + answers).strip()
-    reason = f" Kind: {plan['kind']}. Why it fits: {plan['why']}" if "kind" in plan else ""
-    return (
-        f"Title: {plan['title']}. Built on: {plan['built_on']} Opens: {plan['opens']} "
-        f"Length: {plan['seconds']} seconds.{reason}{owner}{answers}"
-    )
 
 
 @dataclass
@@ -1787,16 +1626,10 @@ class PlanReview:
 
 def run_checks(job: Job) -> PlanReview:
     """Review facts and report timing from the current plan, even if facts are unverified."""
-    from . import product_shots
 
-    old_product_shots = (
-        job.words_page is None
-        and product_shots.is_product_shots(job)
-        and not job.scenes.exclude(on_screen="").exists()
-    )
     fact_error = None
     try:
-        facts = fact_findings(job, overlays_only=old_product_shots)
+        facts = fact_findings(job, overlays_only=job.words_page is None and legacy_silent_plan(job))
     except (
         BlockedBySafetyFilter,
         UnusableReply,
@@ -2092,15 +1925,12 @@ def _kept_brand(job: Job, last_line: str) -> str:
 
 def _estimated_scene_seconds(scene: Scene) -> float | None:
     """Time the planned cut, or estimate a legacy scene from its words."""
-    from . import product_shots
 
     if scene.seconds is not None:
         return scene.seconds
-    if product_shots.is_silent(scene):
+    if is_silent(scene):
         return (
-            product_shots.planned_seconds(scene)
-            if (scene.silent or {}).get("seconds") is not None
-            else None
+            silent_scene_seconds(scene) if (scene.silent or {}).get("seconds") is not None else None
         )
     try:
         return h3_clip_seconds(count_words(scene.line))
@@ -2209,13 +2039,8 @@ def _new_line(scene: Scene, line: str) -> None:
 
 def why_the_checks_passed(job: Job) -> str:
     """Describe the checks that found no problems in this plan."""
-    from . import product_shots
 
-    if (
-        job.words_page is None
-        and product_shots.is_product_shots(job)
-        and not job.scenes.exclude(on_screen="").exists()
-    ):
+    if job.words_page is None and legacy_silent_plan(job):
         return "Every overlay and the end card match the page or what the shop owner said."
     facts = (
         "Every line matches the product page or what you told me."
@@ -4875,8 +4700,6 @@ def ad_timeline(
     Report the fallbacks with the timeline, so an ad assembled again from the same cuts
     need not record them twice.
     """
-    from . import product_shots
-
     job = job or scenes[0].scene.job
     page = job.words_page
 
@@ -4931,7 +4754,7 @@ def ad_timeline(
                 )
             timed.append(speech)
         else:
-            wanted = end - begin if window is not None else product_shots.planned_seconds(scene)
+            wanted = end - begin if window is not None else silent_scene_seconds(scene)
             lengths.append(min(wanted, held))
             if held < wanted:
                 warnings.append(
@@ -4959,7 +4782,7 @@ def ad_timeline(
     if music is not None and not any(sounded) and not all(no_footage):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
-        found = product_shots.music_beats(
+        found = music_beats(
             music, through=sum(held_lengths) + END_CARD_SECONDS if any(windows) else None
         )
         music_length = found.seconds

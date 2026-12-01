@@ -1,5 +1,7 @@
 # The producer sees the product photos
 
+The ad-style and separate planning decisions were superseded by [0022](0022-one-checked-plan-form.md).
+
 The photo cap and display in this decision were amended by [0018](0018-show-the-producer-the-product-library.md).
 
 Approved by Julian on Nov 26, 2026, in spec [#767](https://github.com/Julian-Win-Stack/adforge/issues/767) ([#769](https://github.com/Julian-Win-Stack/adforge/issues/769)). Extends [0010](0010-one-agent-after-the-first-clip.md).

@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import NO_CHOICES, HeldSteps, chat, paid_for, recorded, results_of
 from .test_h3_leading_words import only_scene

@@ -13,9 +13,10 @@ from agents.models import AskedChangeFiling, SystemNote, ToolCall
 from agents.owner_quotes import QuoteNotFound, check_quotes, check_session_quotes
 from agents.producer_common import AdTool, _a_checked_scene, _the_ad
 from chat.models import Message, Session
-from jobs import notices, product_shots, work
+from jobs import notices, work
 from jobs.models import Job, OwnerQuestion, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
+from jobs.scene_paths import is_silent
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ class StartSceneAgent(AdTool):
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
         scene = _a_checked_scene(call, self.scene, ad=self.ad)
-        silent = product_shots.is_silent(scene)
+        silent = is_silent(scene)
         speaks = scene.sound != "music" if scene.sound else not silent
         if speaks:
             try:

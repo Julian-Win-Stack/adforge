@@ -12,7 +12,7 @@ from chat.models import Message
 from gateway.types import Image
 from jobs import ad_words, assembly, notices, words_page, work
 from jobs.models import Job
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall

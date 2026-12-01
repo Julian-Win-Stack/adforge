@@ -16,7 +16,7 @@ from django.conf import settings
 from gateway.fake import FakeModel
 from jobs import assembly
 from jobs.card_parts import NEAR_BLACK, CardParts, PartKind, badge_colour, card_colour, rgb_of
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import loudness, picture
 

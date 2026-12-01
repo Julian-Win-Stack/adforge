@@ -14,7 +14,6 @@ from .test_h3_planning import h3_plan, script_historical_plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 FITS = "The mug holds your favourite hot drink at home today and every day."

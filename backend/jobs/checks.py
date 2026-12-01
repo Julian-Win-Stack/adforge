@@ -7,6 +7,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
+from chat.messages import ChatMessage
 from gateway.types import Handoff, Judgement
 
 from .owner_direction import OWNER_FACTS_RULE
@@ -15,12 +16,8 @@ from .pace import (
     h3_clip_seconds,
 )
 from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
-from .planning import (
-    NOT_A_CLAIM,
-    SPOKEN_LINE_RULE,
-    ChatMessage,
-    brand_missing,
-)
+from .scene_rules import NOT_A_CLAIM, SPOKEN_LINE_RULE
+from .script_words import brand_missing
 
 
 def h3_script_seconds(lines: list[str]) -> int:
@@ -239,7 +236,7 @@ class RewrittenLine(BaseModel):
 
 def rewritten_line_for(brand: str = "") -> type[RewrittenLine]:
     """A rewrite of one scene's line. For the last scene of an ad with a `brand`, the new
-    line still says the brand, as the planner's was made to (planning.brand_missing)."""
+    line still says the brand, as the planner's was made to (script_words.brand_missing)."""
     if not brand.strip():
         return RewrittenLine
 

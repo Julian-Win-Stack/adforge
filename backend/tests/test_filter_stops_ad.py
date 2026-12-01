@@ -26,56 +26,6 @@ KIND_MESSAGE = (
 )
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_a_blocked_plan_stops_before_another_tool_or_turn_and_a_message_wakes_it(
-    fake_model: FakeModel,
-    page_read: str,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-    sentry_events: list[dict[str, Any]],
-    settings: Settings,
-) -> None:
-    settings.PRODUCER_FILTER_RETRY_SECONDS = [0, 0]
-    fake_model.respond("produce", turn(calls=[("plan_ad", {}), ("read_ad", {"scene": None})]))
-
-    def blocked(_: object) -> dict[str, Any]:
-        raise BlockedBySafetyFilter("content_policy_violation")
-
-    fake_model.answer_unscripted("plan_ad", blocked)
-    calls_before = ModelCall.objects.count()
-    say("Plan it")
-
-    assert chat(api, session_id)[-1] == ("notice", KIND_MESSAGE)
-    # One producer turn, then planning with and without its library sheet. No retry of
-    # the producer and the next tool is refused from the same turn once the required step failed.
-    assert ModelCall.objects.count() == calls_before + 3
-    session = Session.objects.get(pk=session_id)
-    read = session.tool_calls.get(tool="read_ad")
-    assert read.answer == "cant"
-    assert read.result.startswith("Refused:")
-    assert read.finished_at is not None
-    assert not session.tool_calls.filter(finished_at__isnull=True).exists()
-    assert not session.producer_running
-    assert not session.system_notes.filter(kind="nudge").exists()
-    assert len([text for role, text in chat(api, session_id) if text == KIND_MESSAGE]) == 1
-    recorded_stop = [text for _, text in recorded(api, session_id) if "plan_ad" in text]
-    assert any("content_policy_violation" in text for text in recorded_stop)
-    assert "ad_blocked_by_filter" in {
-        warning["kind"] for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
-    }
-    assert any(
-        event["tags"]["kind"] == "producer_gave_up"
-        and "plan_ad" in event["extra"]["text"]
-        and "content_policy_violation" in event["extra"]["text"]
-        for event in sentry_events
-    )
-
-    fake_model.respond("produce", turn("Send the link for the next product."))
-    say("Let's try another product")
-    assert chat(api, session_id)[-1] == ("agent", "Send the link for the next product.")
-
-
 def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
     fake_model: FakeModel,
     planned: None,

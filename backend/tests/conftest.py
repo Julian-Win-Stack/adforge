@@ -45,7 +45,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, notices, planning, product_card
+from jobs import assembly, notices, product_card
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -459,15 +459,6 @@ def asked_with(fake_model: FakeModel, *purposes: str) -> list[ModelRequest[Any]]
 
         fake_model.answer_unscripted(purpose, answering)
     return requests
-
-
-@pytest.fixture(autouse=True)
-def _end_card_rules(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Notice every plan breaking the brand and end card rules (spec #401), unless the test
-    is marked without_end_card_rules: its plans, written before the rules for another page or
-    another last line, are about something else."""
-    if request.node.get_closest_marker("without_end_card_rules") is not None:
-        monkeypatch.setattr(planning, "end_card_problem", lambda plan, page_text: None)
 
 
 def a_plan_with(**changes: Any) -> dict[str, Any]:
@@ -1281,23 +1272,6 @@ def planned(
         "produce", turn(calls=[("write_plan", the_plan)]), turn(says="Here's the plan.")
     )
     say("Plan it")
-
-
-@pytest.fixture
-def historical_planning_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replay tests of the old planner and style tools until their code is retired."""
-    from dataclasses import replace
-
-    from agents import producer
-    from agents.producer_scenes import PlanAd
-    from agents.shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
-
-    live = producer.PRODUCER
-    historical = replace(
-        live, tools=[*live.tools, PlanAd, ChooseAdStyle, PlanProductShots, MakeUpAPerson]
-    )
-    monkeypatch.setattr(tasks, "PRODUCER", historical)
-    monkeypatch.setattr(producer, "PRODUCER", historical)
 
 
 def openai_reply(content: dict[str, Any], status: str = "completed") -> dict[str, Any]:

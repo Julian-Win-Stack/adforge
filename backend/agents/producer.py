@@ -36,13 +36,13 @@ from jobs import owner_parts as owner_parts
 from jobs import page as page
 from jobs import plan_edits as plan_edits
 from jobs import product_options as product_options
-from jobs import product_shots as product_shots
 from jobs import scene_references as scene_references
 from jobs import stale as stale
 from jobs import work as work
 from jobs.assembly import AssemblyFailed as AssemblyFailed
 from jobs.assembly import AssemblyTimedOut as AssemblyTimedOut
 from jobs.clip_judge import MOST_PICTURES
+from jobs.library import ScenePicture as ScenePicture
 from jobs.library import library_of as library_of
 from jobs.library_items import add_kept_photos as add_kept_photos
 from jobs.library_items import library_line as library_line
@@ -60,18 +60,17 @@ from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
 from jobs.plan_rules import ProductState as ProductState
 from jobs.plan_rules import TalkingStyle as TalkingStyle
-from jobs.planning import NO_FACE_RULE as NO_FACE_RULE
-from jobs.planning import BrollKind as BrollKind
-from jobs.planning import Part as Part
-from jobs.planning import PersonGender as PersonGender
-from jobs.planning import PersonShown as PersonShown
-from jobs.planning import ScenePicture as ScenePicture
-from jobs.planning import ScenePiece as ScenePiece
-from jobs.planning import packaging_photo_number as packaging_photo_number
-from jobs.planning import pictures_missing as pictures_missing
-from jobs.planning import piece_missing as piece_missing
 from jobs.product_videos import save_videos as save_videos
 from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusable
+from jobs.scene_details import BrollKind as BrollKind
+from jobs.scene_details import Part as Part
+from jobs.scene_details import PersonGender as PersonGender
+from jobs.scene_details import PersonShown as PersonShown
+from jobs.scene_details import ScenePiece as ScenePiece
+from jobs.scene_details import packaging_photo_number as packaging_photo_number
+from jobs.scene_details import pictures_missing as pictures_missing
+from jobs.scene_details import piece_missing as piece_missing
+from jobs.scene_rules import NO_FACE_RULE as NO_FACE_RULE
 from jobs.watcher import watch_videos as watch_videos
 from jobs.work import DECLARED_INSTEAD as DECLARED_INSTEAD
 from jobs.work import NoPlaceYet as NoPlaceYet
@@ -100,7 +99,6 @@ from jobs.work import music_seconds as music_seconds
 from jobs.work import new_scene_place as new_scene_place
 from jobs.work import note_face as note_face
 from jobs.work import person_shown_for as person_shown_for
-from jobs.work import plan as plan
 from jobs.work import read_and_check_page as read_and_check_page
 from jobs.work import remake_person as remake_person
 from jobs.work import run_checks as run_checks
@@ -181,7 +179,6 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
-from .producer_scenes import PlanAd as PlanAd
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -197,16 +194,13 @@ from .producer_scenes import _letters_and_digits as _letters_and_digits
 from .producer_scenes import _made_for_the_plan as _made_for_the_plan
 from .producer_scenes import _overlays as _overlays
 from .producer_scenes import _OwnerChange as _OwnerChange
-from .producer_scenes import _parts_drawn as _parts_drawn
 from .producer_scenes import _plan_edited as _plan_edited
-from .producer_scenes import _plan_not_kept as _plan_not_kept
 from .producer_scenes import _references_words as _references_words
 from .producer_scenes import _refuse_legacy_scene_tool as _refuse_legacy_scene_tool
 from .producer_scenes import _refuse_unknown_references as _refuse_unknown_references
 from .producer_scenes import _SceneFields as _SceneFields
 from .producer_scenes import _script as _script
 from .producer_scenes import _start_step as _start_step
-from .producer_scenes import _tell_plan_choices as _tell_plan_choices
 from .producer_scenes import _the_plan as _the_plan
 from .producer_versions import AssembleAd as AssembleAd
 from .producer_versions import CreateMusic as CreateMusic
@@ -226,9 +220,6 @@ from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
 from .see import See
-from .shots_tools import ChooseAdStyle as ChooseAdStyle
-from .shots_tools import MakeUpAPerson as MakeUpAPerson
-from .shots_tools import PlanProductShots as PlanProductShots
 
 LEGACY_FIXING_AGENT = "fixing_agent"
 
@@ -575,5 +566,4 @@ PRODUCER = Agent(
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
-    resume_tools=[PlanAd, ChooseAdStyle, PlanProductShots, MakeUpAPerson],
 )

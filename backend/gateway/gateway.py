@@ -128,14 +128,12 @@ _asks_again: ContextVar[bool] = ContextVar("asks_again", default=False)
 # their output: once, but the planner twice, so it has 3 tries at a plan (Julian, Nov 6:
 # AeroPress's plan broke the 30-character overlay rule twice in a row in round 12).
 ASKS_AGAIN = 1
-ASKS_AGAIN_FOR_PURPOSE = {"plan_ad": 2}
 
 
 @contextmanager
 def asking_again(on: bool) -> Iterator[None]:
     """Inside this block, a model whose whole, paid answer broke a rule of its output is told
-    the rule and asked again when `on` (spec #247 point 8; how often: `ASKS_AGAIN_FOR_PURPOSE`,
-    else `ASKS_AGAIN`), and
+    the rule and asked again when `on` (spec #247 point 8), and
     never when not, whatever the work that started this block asked: work started inside it
     says for itself."""
     token = _asks_again.set(on)
@@ -470,7 +468,7 @@ def call_model[Out: BaseModel](
         if single_attempt or not _asks_again.get():
             raise
         broke = first
-    asks_left = ASKS_AGAIN_FOR_PURPOSE.get(purpose, ASKS_AGAIN)
+    asks_left = ASKS_AGAIN
     while True:
         asks_left -= 1
         # Each ask again is told only the rule the last answer broke.
@@ -503,7 +501,7 @@ def ask_unrecorded[Out: BaseModel](request: ModelRequest[Out]) -> Out:
     inputs, outside any ad. A busy service is tried again, and a broken answer asked again,
     told why, as an ad's call is."""
     provider = _provider()
-    asks_left = ASKS_AGAIN_FOR_PURPOSE.get(request.purpose, ASKS_AGAIN)
+    asks_left = ASKS_AGAIN
 
     def answer(asking: ModelRequest[Out]) -> Out:
         return with_retries(lambda: provider.complete(asking).output)

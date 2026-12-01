@@ -4,13 +4,11 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pytest_django import Settings
-from pytest_httpserver import HTTPServer
 
 from agents import playbooks
 from gateway.fake import FakeModel, turn
 from jobs.plan_rules import LENS_FIRST_OR_LAST, MIDDLE_IS_BROLL
-from jobs.planning import (
+from jobs.scene_rules import (
     ACTION_IN_NO_OTHER_SCENE,
     BROLL_ONE_ACTION_INSTRUCTIONS,
     BROLL_SELLS_RULE,
@@ -21,9 +19,8 @@ from jobs.planning import (
     RESULT_SHOWN,
 )
 
-from .conftest import HeldSteps, ScriptedProducer, facts_ok, handoffs, picture, results_of
+from .conftest import HeldSteps, facts_ok, handoffs
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
-from .test_h3_planning import h3_plan
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_producer_checks import failing
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -64,82 +61,6 @@ def broll_rules_in(told: str) -> bool:
             HOW_TO_METHOD,
         )
     )
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_a_skin_product_plan_and_scene_agent_receive_the_shared_contents_rule(
-    fake_model: FakeModel,
-    httpserver: HTTPServer,
-    producer: ScriptedProducer,
-    settings: Settings,
-) -> None:
-    settings.QUALITY_CHECKS = True
-    httpserver.expect_request("/products/lotion").respond_with_data(
-        "<h1>Daily Lotion</h1><p>Soft & Co. $24.00. A 100 ml lotion for soft hands.</p>"
-        '<script type="application/ld+json">'
-        '{"@type":"Product","name":"Daily Lotion",'
-        '"image":["/lotion.png","/lotion-side.png"]}</script>',
-        content_type="text/html",
-    )
-    httpserver.expect_request("/lotion.png").respond_with_data(
-        picture(300, 400, (143, 170, 140)), content_type="image/png"
-    )
-    httpserver.expect_request("/lotion-side.png").respond_with_data(
-        picture(400, 300, (150, 180, 140)), content_type="image/png"
-    )
-    link = httpserver.url_for("/products/lotion")
-    plan = h3_plan()
-    plan["plan"].update(
-        product_name="Daily Lotion",
-        product_colour="green",
-        real_size="100 ml pump bottle",
-        person_looks="A woman in her thirties at her bathroom counter.",
-        product_behaviour="Lotion comes out of the bottle's pump.",
-        brand="Soft & Co",
-        end_card_line="A 100 ml lotion for soft hands.",
-    )
-    for scene, line, shows in zip(
-        plan["plan"]["scenes"],
-        [
-            "Okay, I love soft hands, and this Daily Lotion is my answer for that.",
-            "This bottle holds one hundred millilitres of lotion for soft hands, right here.",
-            "Honestly, I love having this here. Get Daily Lotion for twenty four dollars from "
-            "Soft & Co.",
-        ],
-        [
-            "The presenter shows the lotion bottle beside her face",
-            "A hand pumps lotion from the bottle onto her palm",
-            "The presenter moves the bottle beside her finished hand",
-        ],
-        strict=True,
-    ):
-        scene.update(line=line, shows=shows, overlay=None)
-    fake_model.respond(
-        "check_page", {"decision": "readable", "reason": "The page names and prices the lotion."}
-    )
-    fake_model.respond("plan_ad", plan)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    fake_model.respond(
-        "scene_agent", turn(calls=[("give_up", {"reason": "Need another product view."})])
-    )
-
-    producer.told(
-        link,
-        ("read_page", {"link": link, "target_seconds": None}),
-        ("plan_ad", {}),
-        ("create_person", {}),
-        ("run_planning_checks", {}),
-        ("start_scene_agent", {"scene": 2, "instruction": "Film it.", "quotes": [link]}),
-    )
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    producer.steps_run()
-
-    assert "Daily Lotion" in str(handoffs("plan_ad"))
-    for purpose in ("plan_ad", "scene_agent"):
-        for told in asked(fake_model, purpose):
-            assert CONTENTS_RULE in told
-            assert "films the applying only when a page photo or video shows" not in told
 
 
 def test_the_producer_leaves_the_legacy_scene_order_to_historical_plans() -> None:

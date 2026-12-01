@@ -8,7 +8,6 @@ from collections.abc import Callable
 import pytest
 
 from gateway.fake import FakeModel
-from gateway.models import ModelCall
 from gateway.types import ToolUse, TurnRequest
 from jobs.library import library_of
 from jobs.models import Job
@@ -29,7 +28,6 @@ from .test_product_videos import picks_videos, player  # noqa: F401 (fixtures)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 HOW_TO = label(
@@ -52,7 +50,7 @@ def how_to_shown(request: TurnRequest) -> list[ToolUse]:
 
 
 @pytest.mark.without_end_card_rules
-def test_how_to_photos_reach_the_planner_and_every_scene_that_uses_the_product(
+def test_how_to_photos_reach_each_scene_that_uses_the_product(
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
@@ -71,11 +69,6 @@ def test_how_to_photos_reach_the_planner_and_every_scene_that_uses_the_product(
     job = Job.objects.get()
     how_to = library_of(job)[item_of(job, "I103") - 1]
     assert how_to.kind == "how-to"
-    (planned,) = ModelCall.objects.filter(purpose="plan_ad")
-    assert planned.images[-1] == {
-        "label": f"Library picture {how_to.number}, a how-to photo, whole",
-        "key": how_to.file,
-    }
     turns: dict[str, list[TurnRequest]] = {}
     for request in fake_model.turns_taken:
         if request.purpose == "scene_agent":

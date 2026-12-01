@@ -38,7 +38,6 @@ from .test_recolour import RECOLOUR_OK
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("side_picker_refused"),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 # The page's added photos are 320 by 400 pixels, 4:5, and its front photo 300 by 400, 3:4. The
@@ -196,7 +195,7 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
 
     def numbered_plan(job: Job) -> dict[str, Any]:
         plan = a_plan(item_of(job, "I104"), 1)
-        plan["plan"]["product_colour"] = 1
+        plan["plan"]["product_colour"] = "amber"
         return plan
 
     # The picker names the green top view's colour in words not on its own list, so that
@@ -227,8 +226,6 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
         0,
         *listed,
     ]
-    (planned,) = [asked for asked in fake_model.asked if asked.purpose == "plan_ad"]
-    assert colours_allowed(planned.output, "plan", "product_colour") == listed
     job = Job.objects.get()
     assert job.product_colour == "amber"
     saved_watch = job.videos.get().watched
@@ -247,7 +244,7 @@ def test_a_photo_is_cut_out_once_when_it_is_first_sent_not_when_the_page_is_read
     paid = paid_for()
     # The back stands beside a towel: its cut-out is made for scene 2's clip, after the plan.
     assert paid.count("make_product_only") == 1
-    assert paid.index("make_product_only") > paid.index("plan_ad")
+    assert paid.index("make_product_only") > paid.index("check_page")
     assert paid.count("pick_cut_out_helpers") == 1
 
 

@@ -20,7 +20,7 @@ from chat.models import Message, Session
 from gateway.catalog import MODEL_FOR_PURPOSE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, UnusableReply
+from gateway.types import UnusableReply
 from jobs.models import Job
 
 from .conftest import (
@@ -100,11 +100,10 @@ def nothing_yet() -> None:
         ),
     ],
 )
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_tool_that_fails_hands_the_reason_back_to_the_producer(
     api: APIClient,
     fake_model: FakeModel,
-    page_read: str,
+    planned: None,
     session_id: str,
     say: Callable[..., None],
     sentry_events: list[dict[str, Any]],
@@ -112,18 +111,20 @@ def test_a_tool_that_fails_hands_the_reason_back_to_the_producer(
     told: str,
 ) -> None:
     fake_model.respond(
-        "produce", turn(calls=[("plan_ad", {})]), turn(says="I couldn't plan the ad just now.")
+        "produce",
+        turn(calls=[("run_planning_checks", {})]),
+        turn(says="I couldn't check the ad just now."),
     )
-    fake_model.respond("plan_ad", *failure)
+    fake_model.respond("fact_check", *failure)
 
-    say("Plan it")
+    say("Check it")
 
-    (result,) = results_of("plan_ad")
-    assert result == told
+    (result,) = results_of("run_planning_checks")
+    assert result.startswith(told)
     # The producer's next turn was given the reason, and carried on from it.
-    assert given_to_the_producer(4)[-1]["result"] == told
-    assert chat(api, session_id)[-1] == ("agent", "I couldn't plan the ad just now.")
-    assert not Job.objects.get().scenes.exists()
+    assert given_to_the_producer(6)[-1]["result"] == result
+    assert chat(api, session_id)[-1] == ("agent", "I couldn't check the ad just now.")
+    assert not Job.objects.get().scenes.filter(fact_checked=True).exists()
 
 
 @pytest.mark.parametrize(
@@ -287,41 +288,6 @@ def test_when_the_producers_own_model_fails_the_chat_is_told_why(
     fake_model.respond("produce", turn(says="Sure. What's the link to your product's page?"))
     say("Try again")
     assert chat(api, session_id)[-1] == ("agent", "Sure. What's the link to your product's page?")
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_a_plan_the_safety_filter_blocks_even_without_photos_stops_the_producer(
-    api: APIClient,
-    fake_model: FakeModel,
-    page_read: str,
-    session_id: str,
-    say: Callable[..., None],
-) -> None:
-    # Required work that exhausts its safety-filter handling ends the run in code (#628).
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]))
-
-    def blocked(_: object) -> dict[str, object]:
-        raise BlockedBySafetyFilter("Image processing blocked due to content policy")
-
-    fake_model.answer_unscripted("plan_ad", blocked)
-
-    say("Plan it")
-
-    # Asked with the library's one sheet (both photos), then without it: the page's words are
-    # refused.
-    assert [
-        len(call.images) for call in ModelCall.objects.filter(purpose="plan_ad").order_by("id")
-    ] == [1, 0]
-
-    call = ToolCall.objects.get(tool="plan_ad")
-    assert call.answer == "cant"
-    assert call.result == (
-        "Failed: the AI service's safety filter refused what it was sent (Image processing "
-        "blocked due to content policy). The same request is refused again, so change what is "
-        "asked, or go on without it."
-    )
-    assert ModelCall.objects.filter(purpose="produce").count() == 3
-    assert chat(api, session_id)[-1] == ("notice", loop.FILTER_STOPPED)
 
 
 # --- The limit on tool calls for each message -----------------------------------------------

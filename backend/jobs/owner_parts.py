@@ -52,7 +52,7 @@ from .library import OwnerPart as PartSource
 from .models import Job, LibraryItem, ProducedItem, Product, ReferencePhoto, Scene, SceneStep
 from .notices import post_notice, post_refused_by_the_filter
 from .picture_check import StartingPictureCheckHandoff
-from .planning import OwnerPart as OwnerPart  # the planner plans it; scenes keep it as is
+from .scene_details import OwnerPart as OwnerPart
 
 logger = logging.getLogger(__name__)
 

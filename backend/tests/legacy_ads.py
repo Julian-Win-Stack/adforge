@@ -8,9 +8,10 @@ import pytest
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Turn
 from jobs import colours, library_sheets
-from jobs.models import Job, Product, Scene
+from jobs.library import PagePhoto, PictureLabel, VideoWatch, add_to_library, keep_watch
+from jobs.models import Job, Product, ProductVideo, Scene
 
-from .conftest import PLAN
+from .conftest import PLAN, broll, styled
 
 
 def save_legacy_ad(reply: dict[str, Any]) -> None:
@@ -101,3 +102,69 @@ def archived_broll_checked(fake_model: FakeModel, page_read: str, say: Callable[
 
     save_legacy_ad(BROLL_PLAN)
     check_broll_plan(fake_model, say)
+
+
+def filled_legacy_scene_fields(reply: dict[str, Any]) -> dict[str, Any]:
+    """Fill scene-kind details for plans testing another planner behavior."""
+    if reply.get("plan") is None:
+        return reply
+    scenes = []
+    given = reply["plan"]["scenes"]
+    for number, old in enumerate(given, 1):
+        scene = dict(old)
+        # A middle scene given no kind or action is B-roll, as the planner is told.
+        if scene.get("kind") is None and not scene.get("shows") and 1 < number < len(given):
+            scene = broll({**scene, "shows": f"A hand lifts the mug at angle {number}"})
+        if scene.get("kind") is None:
+            scene["kind"] = "broll" if scene.get("shows") else "talking"
+        if scene["kind"] == "talking":
+            scene["shows"] = (
+                scene.get("shows") or f"The presenter displays the mug from angle {number}"
+            )
+        else:
+            scene.setdefault("kind_why", "The detail requires a close view of the product.")
+            scene["person_shown"] = "no face"
+        scenes.append(scene)
+    return {**reply, "plan": {**reply["plan"], "scenes": styled(scenes)}}
+
+
+LIBRARY_SIZE = 12
+WATCHED_VIDEO: dict[str, Any] = {
+    "moments": [
+        {
+            "number": 1,
+            "start": 1.0,
+            "end": 6.0,
+            "happens": "Tea is poured into the mug.",
+            "on_screen": "The mug on a table, a teapot pouring, steam rising.",
+        },
+        {
+            "number": 2,
+            "start": 7.0,
+            "end": 10.0,
+            "happens": "The mug is lifted by its handle.",
+            "on_screen": "One hand round the handle, the mug full.",
+        },
+    ],
+    "look_frames": [3.0],
+    "colour": "green",
+    "transcript": "",
+}
+
+
+def the_library_and_its_video_are_ready() -> None:
+    """The job's library, filled up to LIBRARY_SIZE after the page's photos, and its watched
+    page video, made while the producer works."""
+    job = Job.objects.get()
+    front = job.photos.get(position=1).file
+    for _ in range(job.library.count() + 1, LIBRARY_SIZE + 1):
+        add_to_library(
+            job,
+            front,
+            PictureLabel(kind="side", side="front", alone="yes", colour="green", label="The mug."),
+            PagePhoto(photo=1),
+        )
+    video = ProductVideo.objects.create(
+        product=job.product, position=1, kind=ProductVideo.Kind.VIDEO
+    )
+    keep_watch(video, VideoWatch.model_validate(WATCHED_VIDEO))

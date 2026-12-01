@@ -8,13 +8,13 @@ from gateway.fake import FakeModel, turn
 from gateway.types import Said, ToolUse
 
 from .conftest import FACTS_OK, NO_CHOICES, READABLE, HeldSteps
+from .legacy_ads import open_legacy_ad
 from .test_producer_broll import BROLL_PLAN, calling, run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("overlay", ["Hand-thrown", None])
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_both_agents_are_told_code_draws_the_planned_overlay(
     fake_model: FakeModel,
     product_page_url: str,
@@ -35,11 +35,10 @@ def test_both_agents_are_told_code_draws_the_planned_overlay(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        open_legacy_ad(plan),
         turn(says="The plan is ready."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", plan)
     say(product_page_url)
     fake_model.respond(
         "produce",

@@ -182,7 +182,7 @@ SCENE_COHESION_LET_THROUGH = _developer("scene_cohesion_let_through")
 # instead of refused (jobs.plan_rules.STILL_REFUSE_A_SCENE_CHANGE says which still refuse).
 PLAN_RULE_LET_THROUGH = _developer("plan_rule_let_through")
 # A new plan kept though it breaks a rule the planner is only told, never sent back for
-# (jobs.planning.rules_not_kept): a rule that comes back broken may earn a check again.
+# while checking the saved words or end card.
 PLAN_RULE_NOT_KEPT = _developer("plan_rule_not_kept")
 NO_FRONT_PHOTO = _developer("no_front_photo")
 SERVICE_LIMIT_WAIT = _developer("service_limit_wait")

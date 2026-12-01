@@ -24,8 +24,8 @@ from .library import (
 )
 from .models import Job, ReferencePhoto, Scene
 from .notices import post_notice
-from .planning import ScenePiece
 from .product_videos import PieceWanted, cut_pieces
+from .scene_details import ScenePiece
 
 logger = logging.getLogger(__name__)
 

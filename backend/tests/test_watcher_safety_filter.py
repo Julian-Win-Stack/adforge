@@ -20,9 +20,8 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
-from jobs.library_sheets import sheets_of
 from jobs.models import Job
-from jobs.work import plan_handoff
+from jobs.work import _video_transcripts
 
 from .conftest import (
     FakeFirecrawl,
@@ -320,7 +319,7 @@ def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
     # The words from the refused sound never reach the planner.
     assert seen.transcript == video.transcript == ""
     assert seen.transcript_words == []
-    assert plan_handoff(job, "", sheets_of(job)).video_transcripts == []
+    assert _video_transcripts(job) == []
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.dropped, seen.refused.probes) == ("sound", [], 0)
     told = (

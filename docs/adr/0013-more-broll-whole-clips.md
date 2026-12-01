@@ -1,5 +1,7 @@
 # More B-roll scenes, each a whole clip, and talking scenes that look different
 
+The prescribed scene order was superseded by [0022](0022-one-checked-plan-form.md).
+
 Extends [0012](0012-every-scene-made-with-h3.md): every scene is still one whole H3 clip. Approved
 by Julian on Nov 6 2026 (05:48 to 06:02, spec #401, ticket #403). His words and the reasons: project
 files `handoffs/ad-quality/findings.md`.

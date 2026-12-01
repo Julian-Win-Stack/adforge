@@ -21,8 +21,6 @@ from gateway.types import RefusedForMoney
 from .test_regression_full_runner import script_render
 from .test_regression_runner import saved_scenario  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("historical_planning_tools")
-
 SOURCE = "baseline-2"
 
 

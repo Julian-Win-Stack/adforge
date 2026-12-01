@@ -8,7 +8,6 @@ from pydantic import AliasChoices, Field
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import (
-    product_shots,
     stale,
 )
 from jobs.models import (
@@ -16,9 +15,8 @@ from jobs.models import (
     ProducedItem,
     Scene,
 )
-from jobs.planning import (
-    PersonGender,
-)
+from jobs.scene_details import PersonGender
+from jobs.scene_paths import legacy_silent_plan
 from jobs.work import (
     NoPlaceYet,
     NoPresenterYet,
@@ -79,9 +77,9 @@ class CreatePerson(AdTool):
         if planned.exists():
             if not planned.filter(saved_person_in_shot=True).exists():
                 raise Refused("the plan has no scene that shows a saved person.")
-        elif product_shots.is_product_shots(job):
+        elif legacy_silent_plan(job):
             raise Refused(
-                "a product-shots ad has no presenter, so no person is made for it. Run the "
+                "this legacy silent plan has no presenter. Run the "
                 "planning checks, make the music, then start every scene."
             )
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
@@ -162,7 +160,7 @@ class RemakePerson(AdTool):
             return completed
         job = _the_ad(call, self.ad)
         if job is None or (
-            (self.photo is None or product_shots.is_product_shots(job))
+            (self.photo is None or legacy_silent_plan(job))
             and latest(job, ProducedItem.Kind.PORTRAIT) is None
         ):
             raise Refused("the person hasn't been made yet: create the person first.")

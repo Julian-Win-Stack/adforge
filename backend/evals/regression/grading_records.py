@@ -428,7 +428,6 @@ def export_job(
         "url": job.product_url,
         "product": job.product_name,
         "product_colour": job.product_colour,
-        "product_size": job.product_size,
         "behaviour": job.product_behaviour,
         "page_text": job.page_text,
         "scenes": rich_scenes,

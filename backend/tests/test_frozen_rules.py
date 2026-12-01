@@ -3,13 +3,8 @@
 import pytest
 
 from jobs import watcher
-from jobs.planning import (
-    BROLL_ONE_ACTION_INSTRUCTIONS,
-    PLAN_INSTRUCTIONS,
-)
 
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
-from .test_frozen_planner_rules import PLANNER_VIDEO_PICTURE, PLANNER_VIDEO_WORDS
 
 
 @pytest.mark.parametrize(
@@ -32,8 +27,6 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
     for line in (
         watcher.INSTRUCTIONS,
         watcher.PROBE_INSTRUCTIONS,
-        PLANNER_VIDEO_PICTURE,
-        PLANNER_VIDEO_WORDS,
         FACT_CHECK_VIDEO_WORDS,
     ):
         assert name.casefold() not in line.casefold()
@@ -67,17 +60,6 @@ def test_end_picture_guidance_stays_in_the_end_picture_tool() -> None:
         assert MakeEndPicture.model_fields[name].description == description
 
 
-def test_the_live_planner_and_scene_agent_allow_camera_movement_beside_the_action() -> None:
-    from agents.scene_agent.instructions import INSTRUCTIONS
-
-    for words in (PLAN_INSTRUCTIONS, INSTRUCTIONS):
-        assert "The camera never moves" not in words
-        assert "never move the camera" not in words
-    assert "A camera movement may accompany that action; it does not replace it." in " ".join(
-        PLAN_INSTRUCTIONS.split()
-    )
-
-
 def test_the_scene_forms_keep_product_reference_requirements() -> None:
     from agents.scene_agent.instructions import INSTRUCTIONS
     from agents.scene_forms import PictureForm, VideoForm
@@ -87,16 +69,6 @@ def test_the_scene_forms_keep_product_reference_requirements() -> None:
     assert SIDE_RULE in (PictureForm.model_fields["pose"].description or "")
     assert SIDE_RULE in (VideoForm.model_fields["camera"].description or "")
     assert SIDE_RULE in " ".join(INSTRUCTIONS.split())
-
-
-def test_the_legacy_planner_keeps_its_product_reference_rules() -> None:
-    from jobs.picture_rules import SIDE_RULE
-    from jobs.planning import LABEL_RULE, PLAN_OPEN_RULE
-
-    assert LABEL_RULE in PLAN_INSTRUCTIONS
-    assert PLAN_OPEN_RULE in PLAN_INSTRUCTIONS
-    assert SIDE_RULE in " ".join(PLAN_INSTRUCTIONS.split())
-    assert SIDE_RULE in BROLL_ONE_ACTION_INSTRUCTIONS
 
 
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:

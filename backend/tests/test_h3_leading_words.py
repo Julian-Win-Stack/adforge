@@ -14,8 +14,8 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import assembly
 from jobs.models import Job, ProducedItem
+from jobs.pace import END_CARD_SECONDS
 from jobs.plan_edits import renumber
-from jobs.planning import END_CARD_SECONDS
 
 from .conftest import (
     NO_CHOICES,

@@ -1,8 +1,7 @@
-"""Product-shots ads (spec #767): silent scenes of the product with no presenter and no spoken
-line, planned by the producer itself. Driven through the chat, with the producer and the
-scene agents scripted and every outside service faked."""
+"""Film and rejoin historical silent scenes through the current Producer tools."""
 
 import io
+from collections.abc import Callable
 from typing import Any
 
 import PIL.Image
@@ -15,13 +14,12 @@ from adforge.file_store import read
 from agents import playbooks
 from agents.models import ToolCall
 from agents.scene_forms import SilentVideoForm, silent_video_prompt
-from chat.models import Session
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ClipFailed
-from jobs import assembly, product_shots, real_photo, work
-from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.planning import END_CARD_SECONDS
+from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
+from jobs import assembly, real_photo, work
+from jobs.models import Job, ProducedItem, Product, Scene
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
     MUG_FRONT,
@@ -36,15 +34,10 @@ from .conftest import (
     results_of,
     video,
 )
-from .test_h3_planning import h3_plan
-from .test_producer_checks import failing
 from .test_scene_face_swap import FACE_PASSES
 from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = [
-    pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
-]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 THREE_SCENES: list[dict[str, Any]] = [
     {
@@ -74,29 +67,43 @@ THREE_SCENES: list[dict[str, Any]] = [
 ]
 
 
-# The producer's choose_ad_style arguments for a product-shots ad.
-CHOSEN = {
-    "doubts": ["Is it beautiful enough to want?", "Will it last?"],
-    "chosen_doubt": "Is it beautiful enough to want?",
-    "style": "product shots",
-    "reason": "Your mug sells on its looks, so it's shown at its best.",
-    "owner_asked": True,
-}
+def keep_legacy_silent_scenes(
+    scenes: list[dict[str, Any]] = THREE_SCENES,
+) -> Callable[[], Turn]:
+    """Open saved silent scenes with the fields older ads still use."""
 
+    def keep() -> None:
+        job = Job.objects.get()
+        Product.objects.filter(pk=job.product_id).update(product_name="Stoneware Mug")
+        job.product_colour = "white"
+        job.product_photos = list(dict.fromkeys(scene["photo"] for scene in scenes))
+        job.end_card_line = "Hand-thrown, holds 350 ml, dishwasher safe."
+        job.end_card_price = "$24.00"
+        job.status = Job.Status.PLANNED
+        job.save(
+            update_fields=[
+                "product_colour",
+                "product_photos",
+                "end_card_line",
+                "end_card_price",
+                "status",
+            ]
+        )
+        for number, scene in enumerate(scenes, start=1):
+            job.scenes.create(
+                number=number,
+                kind=Scene.Kind.SILENT,
+                shows=scene["shows"],
+                overlay=scene["overlay"],
+                silent={
+                    "photo": scene["photo"],
+                    "start": scene["start"],
+                    "move": scene["move"],
+                    "seconds": scene["seconds"],
+                },
+            )
 
-def plan(scenes: list[dict[str, Any]] = THREE_SCENES, **changes: Any) -> dict[str, Any]:
-    """The producer's plan_product_shots arguments."""
-    return {
-        "story": "A hand-thrown mug, made one at a time, at its best in morning light.",
-        "built_on": "Each mug is thrown by hand, so no two are the same.",
-        "scenes": scenes,
-        "music_mood": "calm warm piano",
-        "product_name": "Stoneware Mug",
-        "product_colour": "white",
-        "end_card_line": "Hand-thrown, holds 350 ml, dishwasher safe.",
-        "end_card_price": "$24.00",
-        **changes,
-    }
+    return meanwhile(keep, turn(calls=[("read_ad", {"scene": None})]))
 
 
 SILENT_PICTURE: dict[str, Any] = {
@@ -141,8 +148,7 @@ def planned_product_shots(
     producer.told(
         f"Make a product-shots ad for {link}",
         ("read_page", {"link": link, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan(scenes)),
+        keep_legacy_silent_scenes(scenes),
         "Here's the plan.",
     )
 
@@ -156,8 +162,7 @@ def filmed_product_shots(producer: ScriptedProducer, fake: FakeModel, link: str)
     producer.told(
         f"Make a product-shots ad for {link}",
         ("read_page", {"link": link, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan()),
+        keep_legacy_silent_scenes(),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
         [
@@ -174,16 +179,15 @@ def filmed_product_shots(producer: ScriptedProducer, fake: FakeModel, link: str)
     producer.woken("Every scene is filmed.")
 
 
-def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person_and_no_line(
+def test_a_saved_silent_ad_films_with_no_person_and_no_spoken_line(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     filmed_product_shots(producer, fake_model, product_page_url)
 
     job = Job.objects.get()
-    assert job.ad_style == "product_shots"
-    assert job.shots_plan["built_on"] == "Each mug is thrown by hand, so no two are the same."
     scenes = list(job.scenes.order_by("number"))
     assert [scene.kind for scene in scenes] == [Scene.Kind.SILENT] * 3
+    assert all(f"{number}. [silent]" in results_of("read_ad")[0] for number in range(1, 4))
     assert [scene.line for scene in scenes] == ["", "", ""]
     assert [scene.overlay for scene in scenes] == ["Hand-thrown", "Holds 350 ml", ""]
     assert [(scene.silent or {})["seconds"] for scene in scenes] == [4, 5, 4]
@@ -253,102 +257,58 @@ def test_no_person_is_created_for_a_product_shots_ad(
     assert "draw_person" not in paid_for()
 
 
-def test_an_unsupported_overlay_is_reported_and_music_can_still_be_made(
+@pytest.mark.parametrize(("number", "source"), [(2, "overlay"), (3, "end card")])
+def test_a_legacy_words_finding_is_reported_and_the_scene_can_film(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
+    number: int,
+    source: str,
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
     wrong = facts_ok(1, 2, 3)
-    wrong["lines"][1] = {
-        "scene": 2,
+    wrong["lines"][number - 1] = {
+        "scene": number,
         "verdict": "wrong",
         "wrong": "line",
-        "problem": "The page doesn't say how much it holds in ounces.",
+        "problem": f"The {source} claim is unsupported.",
         "page_says": "Holds 350 ml.",
     }
     fake_model.respond("fact_check", wrong)
+    script_silent_scenes(fake_model, 1)
 
     producer.told(
         "Go on",
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
-        "I'll fix scene 2's overlay.",
+        (
+            "start_scene_agent",
+            {"scene": number, "instruction": "Film the saved shot.", "quotes": ["Go on"]},
+        ),
+        "I have the check's findings.",
     )
+    producer.woken("The scene is filmed.")
 
-    # The overlay was checked against the page, not a spoken line.
     (checked,) = handoffs("fact_check")
     assert [line["overlay"] for line in checked["lines"]] == [
         "Hand-thrown",
         "Holds 350 ml",
         None,
     ]
-    assert "Scene 2" in results_of("run_planning_checks")[-1]
-    assert results_of("create_music")[-1].startswith("Made the music")
-    assert any("Scene 2" in text for _, text in recorded(api, session_id))
-
-
-@pytest.mark.parametrize("was_wrong", [False, True])
-def test_editing_a_silent_scene_rechecks_the_changed_overlay(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, was_wrong: bool
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-    first = (
-        failing(2, "Its overlay lacks support.", passing=(1, 3)) if was_wrong else facts_ok(1, 2, 3)
-    )
-    fake_model.respond("fact_check", first, facts_ok(2))
-
-    producer.told(
-        "Check it and change scene 2 to Dishwasher safe.",
-        ("run_planning_checks", NO_CHOICES),
-        ("edit_scene", {"scene": 2, "overlay": "Dishwasher safe", "owner_asked": True}),
-        ("run_planning_checks", NO_CHOICES),
-        "Done.",
-    )
-
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed")
-    _, second = handoffs("fact_check")
-    (edited,) = second["lines"]
-    assert (edited["scene"], edited["overlay"]) == (2, "Dishwasher safe")
-
-
-def test_a_longer_ad_with_more_scenes_is_planned_and_a_new_plan_replaces_the_old(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-    five = [{**THREE_SCENES[n % 3], "seconds": 5.5} for n in range(5)]
-
-    producer.told(
-        "Make it 30 seconds with 5 scenes",
-        ("plan_product_shots", plan(five)),
-        "Here's the longer plan.",
-    )
-
+    result = results_of("run_planning_checks")[-1]
+    assert f"Scene {number}" in result and source in result
+    assert f"The {source} claim is unsupported." in result
+    assert results_of("start_scene_agent")[-1].startswith("Started")
     job = Job.objects.get()
-    assert job.scenes.count() == 5
-    assert product_shots.ad_seconds(job) == 30.5  # 5 x 5.5 s and the 3 s end card
-    assert job.target_seconds is None  # the owner's own target is kept
-    assert Scene.with_removed.filter(job=job, removed_at__isnull=False).count() == 3
-
-
-def test_a_plan_naming_a_photo_the_library_does_not_hold_is_refused(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    fake_model.respond("check_page", READABLE)
-    bad = [{**THREE_SCENES[0], "photo": 9}]
-
-    producer.told(
-        f"Make a product-shots ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan(bad)),
-        "I'll fix the plan.",
-    )
-
-    assert results_of("plan_product_shots")[-1].startswith("Refused")
-    assert not Job.objects.get().scenes.exists()
+    assert job.end_card_price == "$24.00"
+    assert job.scenes.get(number=2).overlay == "Holds 350 ml"
+    scene = job.scenes.get(number=number)
+    assert not scene.fact_checked
+    assert scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    assert "rewrite_line" not in paid_for()
+    assert any(f"Scene {number}" in text for _, text in recorded(api, session_id))
 
 
 def test_a_note_on_a_silent_scene_opens_another_run_of_its_agent(
@@ -426,32 +386,6 @@ def test_a_silent_scene_keeps_its_plan_when_asked_for_a_spoken_line(
     assert job.scenes.get(number=1).line == ""
 
 
-def test_the_ad_is_not_planned_again_while_a_scene_is_being_made(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-    scene = Job.objects.get().scenes.get(number=2)
-    SceneStep.objects.create(
-        scene=scene,
-        kind=SceneStep.Kind.SCENE_AGENT,
-        status=SceneStep.Status.RUNNING,
-        tool_call=ToolCall.objects.get(tool="plan_product_shots"),
-    )
-
-    producer.told(
-        "Make it 30 seconds",
-        ("plan_product_shots", plan([{**THREE_SCENES[0], "seconds": 7}] * 4)),
-        ("plan_ad", {}),
-        "I'll plan it again once scene 2 is ready.",
-    )
-
-    assert "scene 2 is still being made" in results_of("plan_product_shots")[-1]
-    assert results_of("plan_ad")[-1].startswith("Refused")
-    job = Job.objects.get()
-    assert job.scenes.count() == 3
-    assert job.ad_style == "product_shots"
-
-
 def test_silent_scenes_can_film_before_music_is_made_for_this_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -505,8 +439,7 @@ def test_a_clip_the_video_model_refuses_is_told_to_the_developer_record(
     producer.told(
         f"Make a product-shots ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan(THREE_SCENES[:1])),
+        keep_legacy_silent_scenes(THREE_SCENES[:1]),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
         (
@@ -522,98 +455,6 @@ def test_a_clip_the_video_model_refuses_is_told_to_the_developer_record(
         "refused scene 1's clip" in text and "H3 rejected the picture pair" in text
         for _, text in recorded(api, session_id)
     )
-
-
-def test_the_style_is_chosen_from_the_buyers_doubt_and_kept_for_the_developer(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    fake_model.respond("check_page", READABLE)
-    chosen = {**CHOSEN, "owner_asked": False}
-
-    producer.told(
-        f"Make an ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", chosen),
-        "Product shots: your mug sells on its looks.",
-    )
-
-    job = Job.objects.get()
-    assert job.ad_style == "product_shots"
-    assert job.style_choice == {
-        "doubts": chosen["doubts"],
-        "chosen": chosen["chosen_doubt"],
-        "style": "product_shots",
-        "why": chosen["reason"],
-        "owner_asked": False,
-    }
-    told = results_of("choose_ad_style")[-1]
-    assert '"Product shots"' in told and "plan_product_shots" in told
-
-
-def test_a_doubt_not_among_those_named_is_refused(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    fake_model.respond("check_page", READABLE)
-
-    producer.told(
-        f"Make an ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", {**CHOSEN, "chosen_doubt": "Is it cheap?"}),
-        "Let me choose again.",
-    )
-
-    assert results_of("choose_ad_style")[-1].startswith("Refused")
-    assert Job.objects.get().style_choice == {}
-
-
-def test_asking_for_a_person_talking_instead_switches_the_style_and_plans_again(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-
-    producer.told(
-        "Make it a person talking instead",
-        (
-            "choose_ad_style",
-            {**CHOSEN, "style": "person talking", "reason": "You asked for a person."},
-        ),
-        "Person talking, as you asked.",
-    )
-
-    job = Job.objects.get()
-    assert job.ad_style == "person_talking"
-    assert job.shots_plan == {}
-    assert job.target_seconds is None
-    assert "earlier plan was taken out" in results_of("choose_ad_style")[-1]
-    assert "plan_ad" in results_of("choose_ad_style")[-1]
-
-    fake_model.respond("plan_ad", h3_plan())
-    producer.told("Go on", ("plan_ad", {}), "Here's the person-talking plan.")
-
-    job = Job.objects.get()
-    assert [scene.kind for scene in job.scenes.order_by("number")] == [
-        each["kind"] for each in h3_plan()["plan"]["scenes"]
-    ]
-    assert job.target_seconds is None
-
-
-def test_a_chat_pinned_to_person_talking_never_makes_product_shots(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, session_id: str
-) -> None:
-    Session.objects.filter(pk=session_id).update(pinned_ad_style="person_talking")
-    fake_model.respond("check_page", READABLE)
-
-    producer.told(
-        f"Make an ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", {**CHOSEN, "owner_asked": False}),
-        ("plan_product_shots", plan()),
-        "I'll plan a person talking.",
-    )
-
-    assert "Person talking" in results_of("choose_ad_style")[-1]
-    assert results_of("plan_product_shots")[-1].startswith("Refused")
-    assert Job.objects.get().ad_style == "person_talking"
 
 
 def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_music_alone(
@@ -749,8 +590,7 @@ def one_scene_started(
     producer.told(
         f"Make a product-shots ad for {link}",
         ("read_page", {"link": link, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan([scene])),
+        keep_legacy_silent_scenes([scene]),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
         (
@@ -893,15 +733,51 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
     assert action in sent["prompt"]
 
 
-def test_a_real_photo_with_a_blocked_background_is_reported_and_stays_in_the_plan(
+def test_a_real_photo_that_cant_be_fitted_is_drawn_instead_and_the_owner_is_told(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .conftest import chat
+
+    # The front photo is 400 pixels wide: under this bar, too small to fill the frame.
+    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 500)
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        {**REAL_PHOTO_SCENE, "photo": 1},
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    told = results_of("draw_silent_picture")
+    assert told[0].startswith("Refused") and "use_real_photo" in told[0]
+    assert results_of("use_real_photo")[-1].startswith("Refused")
+    assert not told[-1].startswith("Refused")
+    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    assert any(
+        "Scene 1 couldn't start on your photo" in text and "drawn from your photos" in text
+        for _, text in chat(api, session_id)
+    )
+
+
+def test_pixels_that_cant_be_pasted_back_fall_back_to_a_drawn_picture_with_notices(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
 ) -> None:
+    from .conftest import chat
+
     fake_model.respond("extend_real_photo", BlockedBySafetyFilter("content_policy_violation"))
-    reason = "the picture service's safety filter refused it"
     one_scene_started(
         producer,
         fake_model,
@@ -910,23 +786,23 @@ def test_a_real_photo_with_a_blocked_background_is_reported_and_stays_in_the_pla
         turn(calls=[("use_real_photo", {})]),
         turn(
             calls=[
-                ("give_up", {"reason": f"The background couldn't be extended because {reason}."})
+                (
+                    "draw_silent_picture",
+                    {**SILENT_PICTURE, "picks": [{"item": 2, "take": "the mug's exact shape"}]},
+                )
             ]
         ),
+        turn(calls=[("film_silent", SILENT_FILM)]),
     )
-    producer.woken("Scene 1 could not start on the planned photo.")
+    producer.woken("Scene 1 is filmed.")
 
-    (refusal,) = results_of("use_real_photo")
-    assert refusal.startswith("Refused") and reason in refusal
-    assert reason in str(handoffs("produce")[-1])
+    assert results_of("use_real_photo")[-1].startswith("Refused")
     assert any(
         "safety filter refused to look at library item 2" in text
         for _, text in recorded(api, session_id)
     )
-    scene = Scene.objects.get(number=1)
-    assert scene.silent is not None and scene.silent["start"] == "real photo"
-    assert not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
-    assert "draw_scene_picture" not in paid_for()
+    assert any("Scene 1 couldn't start on your photo" in text for _, text in chat(api, session_id))
+    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
 
 
 def test_an_ai_scene_cant_start_on_the_real_photo(
@@ -1080,7 +956,6 @@ def test_a_presenter_left_from_a_person_talking_plan_is_not_swapped_onto_the_mod
 
 
 MODEL_AND_MOOD = [REAL_PHOTO_SCENE, THREE_SCENES[0]]
-MADE_UP = {"gender": "woman", "looks": "late twenties, warm smile"}
 
 
 def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str) -> Job:
@@ -1105,8 +980,7 @@ def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str
     producer.told(
         f"Make a product-shots ad for {link}",
         ("read_page", {"link": link, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan(MODEL_AND_MOOD)),
+        keep_legacy_silent_scenes(MODEL_AND_MOOD),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
         [
@@ -1127,7 +1001,7 @@ def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str
     return job
 
 
-def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_model(
+def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -1139,24 +1013,14 @@ def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_mod
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     job = model_and_mood_filmed(producer, fake_model, product_page_url)
     assert "swap_face" not in paid_for()
-    asked = "Use a made-up model instead of the one in my photos"
-    producer.told(
-        asked, ("make_up_a_person", {**MADE_UP, "quotes": [asked]}), "I've made a new model."
+    # These are the saved fields and portrait of an earlier owner-approved swap.
+    job.made_up_person = True
+    job.save(update_fields=["made_up_person"])
+    portrait = job.produced.create(
+        kind=ProducedItem.Kind.PORTRAIT,
+        file=job.photos.get(position=1).file,
     )
-
-    # Scene 1 starts on the model's photo; scene 2's picture was drawn with it as an extra
-    # view, so both are named.
-    told = results_of("make_up_a_person")[-1]
-    assert "Scenes 1, 2 show" in told and "pass_note" in told
-    assert paid_for().count("draw_person") == 1
-    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
-    rows = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
-    [shown] = [
-        row
-        for row in rows
-        if any(picture["url"].endswith(portrait.file) for picture in row["attachments"])
-    ]
-    assert shown["ad"] == shown["attachments"][0]["ad"] == job.number
+    producer.told("Keep the made-up model", "I'll keep that model.")
 
     fake_model.respond(
         "scene_agent",
@@ -1204,78 +1068,21 @@ def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_mod
     assert clips == {1: 2, 2: 1}
 
 
-def test_a_second_ask_for_a_made_up_person_is_pointed_to_remaking_them(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    model_and_mood_filmed(producer, fake_model, product_page_url)
-    asked = "Use a made-up model instead"
-    producer.told(asked, ("make_up_a_person", {**MADE_UP, "quotes": [asked]}), "Done.")
-    again = "Make her older"
-    producer.told(
-        again,
-        ("make_up_a_person", {**MADE_UP, "looks": "in her fifties", "quotes": [again]}),
-        "OK.",
-    )
-
-    told = results_of("make_up_a_person")[-1]
-    assert told.startswith("Refused") and "remake_person" in told
-    assert paid_for().count("draw_person") == 1
-
-
-def test_a_made_up_person_with_no_scene_showing_the_model_remakes_nothing(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    job = model_and_mood_filmed(producer, fake_model, product_page_url)
-    job.photos.update(has_face=False)
-    asked = "Use a made-up model instead"
-    producer.told(asked, ("make_up_a_person", {**MADE_UP, "quotes": [asked]}), "Done.")
-
-    assert "nothing is made again" in results_of("make_up_a_person")[-1]
-    assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
-
-
-def test_a_made_up_person_is_refused_in_a_person_talking_ad(
-    producer: ScriptedProducer, fake_model: FakeModel, planned: None
-) -> None:
-    asked = "Plan it"
-    producer.told(
-        asked, ("make_up_a_person", {**MADE_UP, "quotes": [asked]}), "There's a presenter."
-    )
-
-    told = results_of("make_up_a_person")[-1]
-    assert told.startswith("Refused") and "person-talking" in told
-    assert not Job.objects.get().made_up_person
-
-
-def test_a_made_up_person_is_refused_without_the_owner_asking(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-
-    producer.told(
-        "Go on",
-        ("make_up_a_person", {**MADE_UP, "quotes": ["use a made-up model"]}),
-        "OK.",
-    )
-
-    assert results_of("make_up_a_person")[-1].startswith("Refused")
-    assert "draw_person" not in paid_for()
-
-
 PICTURE_FAILS = {
     **PICTURE_PASSES,
     "product_same": {"passes": False, "says": "The handle is cut off by the frame."},
 }
 
 
-def test_a_real_photo_scene_reports_failed_checks_and_stays_on_the_real_photo(
+def test_a_real_photo_scene_whose_picture_fails_twice_is_drawn_instead_and_the_owner_is_told(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
 ) -> None:
-    reason = "The handle is cut off by the frame."
+    from .conftest import chat
+
     fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_FAILS)
     one_scene_started(
         producer,
@@ -1284,39 +1091,25 @@ def test_a_real_photo_scene_reports_failed_checks_and_stays_on_the_real_photo(
         REAL_PHOTO_SCENE,
         turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
         turn(calls=[("use_real_photo", {"focus_x": 40, "focus_y": 50})]),
-        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("give_up", {"reason": reason})]),
-    )
-    producer.woken("The framing still cuts off part of the mug.")
-
-    scene = Scene.objects.get(number=1)
-    assert scene.silent is not None and scene.silent["start"] == "real photo"
-    assert all(reason in result for result in results_of("use_real_photo"))
-    assert results_of("draw_silent_picture")[-1].startswith("Refused")
-    assert "draw_scene_picture" not in paid_for()
-    assert reason in str(handoffs("produce")[-1])
-    assert any("Scene 1" in text and reason in text for _, text in recorded(api, session_id))
-
-    # Saved results still have the reason, but replay doesn't tell the scene agent to redraw.
-    old = ToolCall.objects.filter(tool="use_real_photo").latest("pk")
-    directive = "The scene is an AI scene now: draw it with draw_silent_picture."
-    old.result += (
-        "\nlibrary item 2 can't start the scene: its picture failed its check twice. " + directive
-    )
-    old.save(update_fields=["result"])
-    owner = "Try the same photo again"
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": reason})]))
-    producer.told(
-        owner,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Keep the same photo.", "quotes": [owner]},
+        turn(
+            calls=[
+                (
+                    "draw_silent_picture",
+                    {**SILENT_PICTURE, "picks": [{"item": 2, "take": "the mug's exact shape"}]},
+                )
+            ]
         ),
-        "I'll try the same photo.",
+        turn(calls=[("film_silent", SILENT_FILM)]),
     )
-    producer.woken("The framing still cuts off part of the mug.")
-    reread = str(handoffs("scene_agent")[-1]["conversation"])
-    assert reason in reread
-    assert directive not in reread
-    old.refresh_from_db()
-    assert directive in old.result
+    producer.woken("Scene 1 is filmed.")
+
+    first, second = results_of("use_real_photo")
+    assert "draw_silent_picture" not in first
+    assert "AI scene now" in second and "draw_silent_picture" in second
+    scene = Scene.objects.get(number=1)
+    assert (scene.silent or {})["start"] == "ai scene"
+    assert not results_of("draw_silent_picture")[-1].startswith("Refused")
+    assert paid_for().count("draw_scene_picture") == 1
+    assert scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    told = [text for _, text in chat(api, session_id) if "couldn't start on your photo" in text]
+    assert len(told) == 1 and "failed its check twice" in told[0]
