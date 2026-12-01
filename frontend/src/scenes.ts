@@ -52,11 +52,14 @@ export function attachmentAd(message: Message, attachment: Attachment): number {
 }
 
 export function isFinishedAd(message: Message, attachment: Attachment): boolean {
+  if (attachment.finished_ad !== undefined)
+    return attachment.finished_ad && message.role === "agent";
   return (
     message.role === "agent" &&
     message.step === null &&
     attachment.kind === "video" &&
-    attachment.scene === null
+    attachment.scene === null &&
+    attachment.sent == null
   );
 }
 

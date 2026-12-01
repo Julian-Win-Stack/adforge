@@ -69,6 +69,11 @@ class StartSceneAgent(AdTool):
         with transaction.atomic():
             if call.tool != "pass_note":
                 Job.objects.select_for_update().get(pk=scene.job_id)
+                if not Scene.objects.filter(pk=scene.pk, number=self.scene).exists():
+                    raise Refused(
+                        f"scene {self.scene} changed in the plan while this step was starting. "
+                        "Read the current plan and start the scene still needed."
+                    )
                 asked_changes.require_producer_start(call, scene)
             producer._start_step(
                 call,

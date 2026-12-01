@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { Attachment } from "./api";
+import type { Attachment, SceneTime } from "./api";
 import { SceneCardView } from "./ScenePanel";
 import { fixLabel, wordlessHint, type SceneWork, type WatchClip } from "./sceneWork";
 
@@ -29,17 +29,18 @@ export function FinishedAd({
   const opened = watch && chosen?.request !== watch.request ? watch.scene : (chosen?.scene ?? null);
 
   const times = attachment.scene_times ?? [];
-  const order = times.length > 0 ? times.map(({ scene }) => scene) : work.cards.map((c) => c.scene);
-  const rows = order.flatMap((scene) => {
-    const card = work.cards.find((one) => one.scene === scene);
-    return card ? [{ card, time: times.find((one) => one.scene === scene) ?? null }] : [];
-  });
+  const rows =
+    times.length > 0
+      ? times.flatMap((time) => {
+          const card = work.cards.find((one) => one.scene === currentScene(time));
+          return card ? [{ card, time }] : [];
+        })
+      : work.cards.map((card) => ({ card, time: null }));
   const noted = new Set(work.noted);
   const hint = wordlessHint(work.wordless);
 
-  function choose(scene: number) {
-    work.open(scene, watch?.request);
-    const time = times.find((one) => one.scene === scene);
+  function choose(scene: number | null, time: SceneTime | null) {
+    if (scene !== null) work.open(scene, watch?.request);
     const player = video.current;
     if (!time || !player) return;
     player.currentTime = time.start;
@@ -69,15 +70,16 @@ export function FinishedAd({
               {times.map((time) => {
                 const length = time.end - time.start;
                 const part = length > 0 ? (now - time.start) / length : 0;
+                const scene = currentScene(time);
                 return (
                   <button
                     key={time.scene}
                     type="button"
-                    className={`ad-bar-part${opened === time.scene ? " on" : ""}${noted.has(time.scene) ? " noted" : ""}`}
+                    className={`ad-bar-part${scene !== null && opened === scene ? " on" : ""}${scene !== null && noted.has(scene) ? " noted" : ""}`}
                     style={{ flexGrow: length }}
                     aria-label={`Scene ${time.scene}, ${clock(time.start)} to ${clock(time.end)}`}
                     title={`Scene ${time.scene}`}
-                    onClick={() => choose(time.scene)}
+                    onClick={() => choose(scene, time)}
                   >
                     <i
                       className="ad-bar-fill"
@@ -105,14 +107,14 @@ export function FinishedAd({
               const playsNow = playing && time !== null && now >= time.start && now < time.end;
               return (
                 <li
-                  key={`${work.ad}:${scene}`}
+                  key={`${work.ad}:${work.revision}:${scene}`}
                   className={`ad-scene${open ? " open" : ""}${playsNow ? " playing" : ""}`}
                 >
                   <button
                     type="button"
                     className="ad-scene-row"
                     aria-expanded={open}
-                    onClick={() => choose(scene)}
+                    onClick={() => choose(scene, time)}
                   >
                     <span className="ad-scene-name">
                       Scene {scene}{" "}
@@ -165,6 +167,10 @@ export function FinishedAd({
       </div>
     </div>
   );
+}
+
+function currentScene(time: SceneTime): number | null {
+  return time.current_scene === undefined ? time.scene : time.current_scene;
 }
 
 /** The top of every finished ad's card: its name, and a way to keep it. */

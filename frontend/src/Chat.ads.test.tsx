@@ -10,11 +10,12 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import { checkClip } from "./api";
-import type { CardVersion, Message } from "./api";
+import type { CardVersion, Message, ScenePlanRevision } from "./api";
 import { useSceneWork } from "./sceneWork";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -229,6 +230,110 @@ test.each(["before", "after"])(
     ).toBe(2);
   },
 );
+
+test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  const started = (seq: number, ad: number, scene: number) =>
+    message(seq, { ad, role: "notice", step: { ad, scene, kind: "clip", state: "started" } });
+  let replanned = false;
+  let refreshedMessages = 0;
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    const adTwo = replanned ? 1 : 2;
+    const revisions: Record<number, number> = replanned ? { 2: 24 } : {};
+    if (path.pathname.endsWith("/scenes/"))
+      return planReply(
+        [
+          { ad: 1, scene: 1, versions: [] },
+          { ad: 2, scene: adTwo, versions: [] },
+        ],
+        revisions,
+      );
+    const after = Number(path.searchParams.get("after") ?? 0);
+    if (replanned && after === 0) refreshedMessages++;
+    const history = [started(1, 1, 1), started(2, 2, adTwo)];
+    return planReply(
+      history.filter(({ seq }) => seq > after),
+      revisions,
+    );
+  });
+  await renderChat();
+  const panel = within(screen.getByRole("region", { name: "Scenes" }));
+  const note = (ad: number, scene: number) =>
+    within(panel.getByRole("list", { name: `Ad ${ad} scenes` })).getByRole("textbox", {
+      name: `Note for scene ${scene}`,
+    }) as HTMLTextAreaElement;
+  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
+  fireEvent.change(note(2, 2), { target: { value: "This scene will be retired." } });
+  fireEvent.click(panel.getByRole("button", { name: "Ad 1" }));
+  const first = note(1, 1);
+  fireEvent.change(first, { target: { value: "Keep the wide shot." } });
+  act(() => first.focus());
+
+  replanned = true;
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+
+  expect(refreshedMessages).toBe(1);
+  expect(note(1, 1)).toBe(first);
+  expect(document.activeElement).toBe(first);
+  expect(first.value).toBe("Keep the wide shot.");
+  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
+  expect(note(2, 1).value).toBe("");
+  expect(panel.queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
+});
+
+test("late scene polls and swaps cannot restore clips from ad 2's earlier plan", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  const oldPoll = deferredResponse();
+  const oldSwap = deferredResponse();
+  const old = [
+    { ad: 1, scene: 1, versions: [clip(1, 1)] },
+    { ad: 2, scene: 1, versions: [clip(2, 1)] },
+  ];
+  const fresh = [old[0], { ad: 2, scene: 1, versions: [clip(2, 3)] }];
+  let reads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.includes("/use/")) return oldSwap.response;
+      reads++;
+      if (reads === 2) return oldPoll.response;
+      if (reads === 3) return Promise.resolve(planReply([], { 2: 24 }, true));
+      return Promise.resolve(reads === 1 ? planReply(old, {}) : planReply(fresh, { 2: 24 }));
+    }),
+  );
+  const history = [message(1, { ad: 1 }), message(2, { ad: 2 })];
+  const unchanged: ScenePlanRevision = { version: 0, byAd: {} };
+  const revised: ScenePlanRevision = { version: 24, byAd: { 2: 24 } };
+  const { result, rerender } = renderHook(
+    ({ messages, scenePlan }) =>
+      useSceneWork({ sessionId: "session-1", messages, scenePlan, watch: null, onSend: vi.fn() }),
+    { initialProps: { messages: history, scenePlan: unchanged } },
+  );
+  await act(async () => {});
+  rerender({ messages: [...history, message(3, { ad: 2 })], scenePlan: unchanged });
+  const staleSwap = result.current.byAd.get(2)!.putInAd(1, 2);
+  await act(async () => rerender({ messages: history, scenePlan: revised }));
+  await act(async () => {
+    oldPoll.resolve(planReply(old, {}));
+    oldSwap.resolve(Response.json({ ad: 2, scene: 1, versions: [clip(2, 2)] }));
+    await staleSwap;
+  });
+  expect(result.current.byAd.get(1)?.versions.get(1)).toEqual([clip(1, 1)]);
+  expect(result.current.byAd.get(2)?.versions.has(1)).toBe(false);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(result.current.byAd.get(2)?.versions.get(1)).toEqual([clip(2, 3)]);
+});
+
+function planReply(data: unknown, revisions: Record<number, number>, stale = false) {
+  return Response.json(data, {
+    headers: {
+      "X-Scene-Plan-Version": String(Math.max(0, ...Object.values(revisions))),
+      "X-Scene-Plan-Versions": JSON.stringify(revisions),
+      "X-Scene-Plan-Stale": String(stale),
+    },
+  });
+}
 
 function deferredResponse() {
   let resolve!: (value: Response) => void;

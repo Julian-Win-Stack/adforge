@@ -1,5 +1,6 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
+from collections.abc import Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,7 +44,7 @@ class SavedPerson(BaseModel):
 class PlanForm(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    scenes: list[ScenePlan] = Field(description="The scenes, in the order they play.")
+    scenes: Sequence[ScenePlan] = Field(description="The scenes, in the order they play.")
     person: SavedPerson | None = Field(
         default=None, description="The ad's saved person. Null when no scene uses that person."
     )

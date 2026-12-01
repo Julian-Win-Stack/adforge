@@ -17,6 +17,7 @@ from rest_framework.response import Response
 
 from adforge import file_store
 from agents import card_picks, page_panel, pause, plan_card
+from agents.models import REPLAN_GO
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, step_lines, work
@@ -50,6 +51,9 @@ MESSAGE_CHANGE_HEADER = "X-Message-Change"
 REMOVED_MESSAGES_HEADER = "X-Removed-Messages"
 TAKEN_MESSAGES_HEADER = "X-Taken-Messages"
 SESSION_NAME_HEADER = "X-Session-Name"
+SCENE_PLAN_HEADER = "X-Scene-Plan-Version"
+SCENE_PLANS_HEADER = "X-Scene-Plan-Versions"
+SCENE_PLAN_STALE_HEADER = "X-Scene-Plan-Stale"
 
 # What the user is told when another session is working: only one works at a time.
 ANOTHER_SESSION_IS_BUSY = "Another ad is being made right now. Please try again once it's finished."
@@ -69,6 +73,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
     url = serializers.SerializerMethodField()
     sent = serializers.SerializerMethodField()
     scene_times = serializers.SerializerMethodField()
+    finished_ad = serializers.SerializerMethodField()
 
     class Meta:
         model = Attachment
@@ -81,6 +86,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             "sent",
             "note_scene",
             "scene_times",
+            "finished_ad",
         ]
 
     def get_url(self, attachment: Attachment) -> str:
@@ -106,7 +112,14 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         )
         return sent_lists.shown(attachment.clip) if is_a_clip else None
 
-    def get_scene_times(self, attachment: Attachment) -> list[dict[str, float]] | None:
+    def get_finished_ad(self, attachment: Attachment) -> bool:
+        return (
+            attachment.kind == Attachment.Kind.VIDEO
+            and attachment.scene is None
+            and attachment.file in self._finished_ads(attachment.message.session_id)
+        )
+
+    def get_scene_times(self, attachment: Attachment) -> list[dict[str, float | int | None]] | None:
         """For a finished ad, where each scene plays in it, in seconds, in the order the
         scenes start: a scene cut in several places spans from its first start to its last
         end. Null for any other file, and for an ad made before its cuts were kept."""
@@ -115,12 +128,16 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             return None
         _, cuts = finished
         spans: dict[int, tuple[float, float]] = {}
+        current: dict[int, int | None] = {}
+        numbers = self._cut_scene_numbers(attachment.message.session_id)
         for cut in cuts:
             scene, start, end = int(cut["scene"]), float(cut["start"]), float(cut["end"])
             had = spans.get(scene, (start, end))
             spans[scene] = (min(had[0], start), max(had[1], end))
+            clip = cut.get("clip")
+            current.setdefault(scene, numbers.get(clip) if isinstance(clip, int) else None)
         return [
-            {"scene": scene, "start": start, "end": end}
+            {"scene": scene, "start": start, "end": end, "current_scene": current[scene]}
             for scene, (start, end) in sorted(spans.items(), key=lambda span: span[1][0])
         ]
 
@@ -143,6 +160,27 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
                     kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
                 ).values_list("file", "job__number", "cuts")
             }
+        return kept[session_id]
+
+    def _cut_scene_numbers(self, session_id: uuid.UUID) -> dict[int, int]:
+        """Find the live scene row a stored cut belongs to, even if its number moved."""
+        kept: dict[uuid.UUID, dict[int, int]] = vars(self.root).setdefault("_cut_scene_numbers", {})
+        if session_id not in kept:
+            ids = {
+                cut["clip"]
+                for _, cuts in self._finished_ads(session_id).values()
+                for cut in cuts
+                if cut.get("clip") is not None
+            }
+            kept[session_id] = dict(
+                ProducedItem.objects.filter(
+                    pk__in=ids,
+                    job__session_id=session_id,
+                    kind=ProducedItem.Kind.CLIP,
+                    scene__isnull=False,
+                    scene__removed_at__isnull=True,
+                ).values_list("pk", "scene__number")
+            )
         return kept[session_id]
 
 
@@ -196,7 +234,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
     def get_watch(self, message: Message) -> dict[str, object] | None:
         """The scene and exact clip the notice asks the owner to watch, if it has one."""
         clip = message.watch_clip
-        if clip is None or clip.scene is None:
+        if clip is None or clip.scene is None or clip.scene.removed_at is not None:
             return None
         return {
             "scene": clip.scene.number,
@@ -228,10 +266,11 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         if message.tries_of is None:
             return None
         shown = work.tries_shown(message.tries_of)
+        active = message.tries_of.scene.removed_at is None
         return {
             "scene": shown.scene,
-            "in_ad": shown.in_ad.pk if shown.in_ad is not None else None,
-            "on_offer": shown.on_offer,
+            "in_ad": shown.in_ad.pk if active and shown.in_ad is not None else None,
+            "on_offer": active and shown.on_offer,
             "picked": shown.picked.pk if shown.picked is not None else None,
             "reason": shown.reason,
             "clips": [
@@ -254,7 +293,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         the agent's words, and whether it still waits for an answer, as it stands now; null
         for any message but the notice saying it was asked."""
         asked = message.owner_question
-        if asked is None:
+        if asked is None or asked.scene.removed_at is not None:
             return None
         return {
             "scene": asked.scene.number,
@@ -518,6 +557,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         return _send(found, SendSerializer(data=request.data))
     poll = PollSerializer(data=request.query_params)
     poll.is_valid(raise_exception=True)
+    revisions = _scene_plan_revisions(found)
     changed_after = poll.validated_data.get("changed_after")
     newer_than = Q(seq__gt=poll.validated_data["after"])
     headers = {
@@ -541,7 +581,11 @@ def session_messages(request: Request, session_id: str) -> Response:
         found.messages.filter(newer_than)
         .exclude(role=Message.Role.WITHDRAWN)
         .select_related(
-            "owner_question__scene", "watch_clip__scene", "plan_card", "answers_plan_card"
+            "owner_question__scene",
+            "watch_clip__scene",
+            "tries_of__scene",
+            "plan_card",
+            "answers_plan_card",
         )
         .prefetch_related("attachments__clip__job")
     )
@@ -558,6 +602,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
+        **_scene_plan_headers(revisions),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
@@ -604,6 +649,28 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
             )
         waiting_messages.edit(message, locked, words)
         return Response(MessageSerializer(message).data)
+
+
+def _scene_plan_revisions(session: Session) -> dict[int, int]:
+    """The latest saved replan checkpoint for each ad, even if still wrapping up."""
+    rows = (
+        session.tool_calls.filter(asked_about=REPLAN_GO, answer="made")
+        .values_list("job__number")
+        .annotate(revision=Max("pk"))
+        .order_by("job__number")
+    )
+    revisions: dict[int, int] = {}
+    for number, revision in rows:
+        ad = number or 1
+        revisions[ad] = max(revisions.get(ad, 0), revision)
+    return revisions
+
+
+def _scene_plan_headers(revisions: dict[int, int]) -> dict[str, str]:
+    return {
+        SCENE_PLAN_HEADER: str(max(revisions.values(), default=0)),
+        SCENE_PLANS_HEADER: json.dumps(revisions, separators=(",", ":")),
+    }
 
 
 def _send(session: Session, sending: SendSerializer) -> Response:
@@ -741,14 +808,20 @@ def scenes(request: Request, session_id: str) -> Response:
     """Each scene card's saved pictures and clips, including work that has yet to land in
     chat. The clip versions still carry the starting pictures they were filmed from."""
     found = get_object_or_404(Session, pk=session_id)
+    revisions = _scene_plan_revisions(found)
     shown = (
         Scene.objects.filter(job__session=found)
         .select_related("job", "job__product")
         .order_by("job__number", "number")
     )
-    return Response(
-        [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
-    )
+    cards = [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
+    # A replan committed during this read can invalidate some of these card numbers.
+    current = _scene_plan_revisions(found)
+    headers = _scene_plan_headers(current)
+    if revisions != current:
+        headers[SCENE_PLAN_STALE_HEADER] = "true"
+        return Response([], headers=headers)
+    return Response(cards, headers=headers)
 
 
 def _scene_card(scene: Scene, versions: list[work.Version]) -> dict[str, object]:
