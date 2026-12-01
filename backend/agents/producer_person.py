@@ -276,7 +276,7 @@ class SetPlace(Tool):
     presenter's face is drawn with the presenter standing in it; one showing nobody, the room
     alone. That picture is what its clips are sent of where it happens. Hands back the
     picture made and which steps it made stale: nothing is filmed until you make the scene's
-    clip again. Look at it (look, what "place") before you do."""
+    clip again. Use see (what "place") before you do."""
 
     name = "set_place"
 
@@ -331,8 +331,8 @@ class SetPlace(Tool):
                 f"Made scene {scene.number}'s own {PLACE_NAMES[drawn]} (version "
                 f"{picture.version}), for this scene only: the other scenes keep theirs, and "
                 "it was shown to the shop owner in the chat. Its next clip is sent it. It cost "
-                f"{dollars(call.cost_usd())}. Look at it (look, scene {scene.number}, what "
-                '"place") before its clip is made.',
+                f"{dollars(call.cost_usd())}. Use see with scene {scene.number} and what "
+                '"place" before its clip is made.',
                 stale_line or "Nothing made for the scene is stale.",
                 forwarded,
             ]

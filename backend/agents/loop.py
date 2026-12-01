@@ -746,6 +746,8 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
     tool = next((tool for tool in agent.tools if tool.name == call.tool), None)
     try:
         if tool is None:
+            if agent.name == "producer" and call.tool == "look":
+                raise Refused("call see to show the pictures in your conversation.")
             raise KeyError(call.tool)
         try:
             given = tool.model_validate(call.arguments)
@@ -1137,7 +1139,7 @@ def _as_given(
             call_id=happened.call_id,
             tool=happened.tool,
             arguments={"why": happened.why} if happened.why else {},
-            result=result,
+            result=picture_budget.saved_answer(happened.tool, result),
         )
     if isinstance(happened, ToolCall):
         return ToolUse(
@@ -1147,7 +1149,7 @@ def _as_given(
             arguments={**happened.arguments, "why": happened.why}
             if happened.why
             else happened.arguments,
-            result=happened.result,
+            result=picture_budget.saved_answer(happened.tool, happened.result),
             pictures=[Shown(**picture) for picture in happened.pictures],
         )
     text = messages.as_read(happened, numbered=True)

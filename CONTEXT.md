@@ -82,9 +82,8 @@ _Avoid_: Director, fixing agent, worker
 **Playbook**:
 Advice for one kind of scene or one step of the Producer's work. The shop owner's ask wins over the tips.
 
-**Look**:
-A call the producer makes on its own model to see a picture, a clip's frames, a version, a library item or a sent list. It answers in words only (what is wrong, root cause, a direction) and decides nothing. The producer's conversation holds only the product photos it is given with the page (ADR 0016); every other picture, clip or version it sees through a look.
-_Avoid_: Decider, critic, look_at
+**See**:
+The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
 
 ### The work
 

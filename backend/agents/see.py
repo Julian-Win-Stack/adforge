@@ -1,27 +1,24 @@
-"""Looking at what the ad is made of: a scene's versions, its clip's frames and what its clip
-was sent, written and fitted for a model to be shown (fix redesign, decisions 10 and 17; spec
-#210 point 21). The producer's look is built from these (spec #247 point 2): a sub-call on
-the producer's own model that is shown them with the producer's question and answers in words
-only."""
+"""Show the Producer pictures, frame sheets and the evidence that labels them."""
 
 import hashlib
 import io
 import math
 import re
-from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar, Literal, assert_never
+from collections.abc import Sequence
+from typing import Any, Literal, assert_never
 
 import PIL.Image
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from adforge import file_store
-from gateway.gateway import call_model
-from gateway.types import Handoff, Image
-from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, work
+from gateway.types import Image
+from jobs import clip_judge, library, library_items, owner_parts, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
-from .loop import Refused, Tool
+from . import page_for_producer, picture_budget
+from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
+from .producer_common import _the_job
 from .scene_agent.media import judge_words, try_parts, try_shown
 
 # ---------------------------------------------------------------- versions
@@ -62,43 +59,34 @@ def frames(clip: ProducedItem) -> list[dict[str, Any]]:
     return clip_judge.cut_pictures(clip.file, beside=0, sets=("frames",))["frames"]
 
 
-def fitted[K](
-    looks: Mapping[K, Sequence[dict[str, str]]], most: int
-) -> dict[K, list[dict[str, str]]]:
-    """Each look's pictures, with every run of one clip's frames (or one piece's) joined side
-    by side, as few to a picture as lets every look fit in `most` pictures: the clip judge's
-    way of fitting frames (`clip_judge.cut_pictures`), so each frame is kept at
-    FRAMES_PER_SECOND (decision 10) and a note about two clips sees both at once. Any other
-    picture, such as a reference sent with a clip, stays one to a picture."""
-    parts = {key: _runs(pictures) for key, pictures in looks.items()}
-    runs = [part for each in parts.values() for frames, part in each if frames]
-    others = sum(len(part) for each in parts.values() for frames, part in each if not frames)
+def fitted(pictures: Sequence[Image], most: int) -> list[Image]:
+    """Join neighboring frames of each clip side by side until the answer fits.
+    Keep the reference pictures separate and every frame time in order."""
+    parts = _runs(pictures)
+    runs = [part for frames, part in parts if frames]
+    others = sum(len(part) for frames, part in parts if not frames)
     together = 1
     while together < max((len(run) for run in runs), default=1) and (
         others + sum(math.ceil(len(run) / together) for run in runs) > most
     ):
         together += 1
-    return {
-        key: [
-            shown
-            for frames, part in each
-            for shown in (
-                [_joined_frames(part[i : i + together]) for i in range(0, len(part), together)]
-                if frames
-                else part
-            )
-        ]
-        for key, each in parts.items()
-    }
+    return [
+        shown
+        for frames, part in parts
+        for shown in (
+            [_joined_frames(part[i : i + together]) for i in range(0, len(part), together)]
+            if frames
+            else part
+        )
+    ]
 
 
-def _runs(pictures: Sequence[dict[str, str]]) -> list[tuple[bool, list[dict[str, str]]]]:
-    """`pictures` cut into runs in order: each run of frames of one clip or piece, labelled
-    as `clip_frames` labels them, as (True, frames); every other picture as (False, [it])."""
-    runs: list[tuple[bool, list[dict[str, str]]]] = []
+def _runs(pictures: Sequence[Image]) -> list[tuple[bool, list[Image]]]:
+    """Consecutive frames of each clip, with other pictures in their own groups."""
+    runs: list[tuple[bool, list[Image]]] = []
     of = None
     for picture in pictures:
-        frame = FRAME_LABEL.fullmatch(picture["label"])
+        frame = FRAME_LABEL.fullmatch(picture.label)
         if frame is None:
             runs.append((False, [picture]))
             of = None
@@ -117,26 +105,24 @@ FRAME_LABEL = re.compile(
 )
 
 
-def _joined_frames(frames: list[dict[str, str]]) -> dict[str, str]:
+def _joined_frames(frames: list[Image]) -> Image:
     """`frames` of one clip as one picture, joined left to right, labelled with the time of
     each. Kept under a name made from the frames, so a later turn, or a restart, shows the
     same picture and a paid turn is replayed for free."""
     if len(frames) == 1:
         return frames[0]
-    labels = [FRAME_LABEL.fullmatch(frame["label"]) for frame in frames]
-    assert all(labels), "a look at a clip labels each frame with its times"
+    labels = [label for frame in frames if (label := FRAME_LABEL.fullmatch(frame.label))]
+    assert len(labels) == len(frames), "each frame is labelled with its time"
     times = [
-        float(time.removesuffix(" s"))
-        for label in labels
-        for time in label["times"].split(", ")  # type: ignore[index]
+        float(time.removesuffix(" s")) for label in labels for time in label["times"].split(", ")
     ]
-    keys = [frame["key"] for frame in frames]
+    keys = [frame.key for frame in frames]
     key = file_store.save_once(
         f"decider_frames_{hashlib.sha256(chr(10).join(keys).encode()).hexdigest()[:32]}.jpg",
         lambda: clip_judge.joined([PIL.Image.open(io.BytesIO(file_store.read(k))) for k in keys]),
         whole=file_store.whole_picture,
     )
-    return {"label": f"{labels[0]['clip']}, {clip_judge.frame_label(times)}", "key": key}  # type: ignore[index]
+    return Image(label=f"{labels[0]['clip']}, {clip_judge.frame_label(times)}", key=key)
 
 
 # ---------------------------------------------------------------- a scene in words
@@ -201,139 +187,59 @@ def video_prompt(clip: ProducedItem) -> str:
     return clip.motion_prompt or (clip.step.motion_prompt if clip.step else "")
 
 
-# ---------------------------------------------------------------- the producer's look
+# ---------------------------------------------------------------- the Producer's see tool
 
-# Its own call purpose, on the producer's model (gateway/catalog.py), so a lookup of the
-# producer's last turn never finds a look (spec #247 point 15).
-PURPOSE = "look"
-# The most pictures one look is shown: what the model takes in one ask.
-MOST_PICTURES = clip_judge.MOST_PICTURES
-
-INSTRUCTIONS = """\
-You look, for the producer of a short video ad, at what it can't see itself: a scene's clip \
-as frames, each labelled with its time; what the clip's video model was sent (its pictures, \
-each with its label, frames of each video piece and the prompt); a picture in the ad's \
-library; or a try of a scene's fix. You are told the scene as planned, what you are shown, \
-and the producer's question.
-Answer the question only from what you are shown and told. You report: you never decide \
-what to do next and you never make a plan. The producer decides.
-Answer in four parts, each in plain words:
-- sees: what the pictures or frames show that bears on the question, with the second it \
-starts for a clip.
-- wrong: what is wrong and with which part, the second it starts, and what a real one would \
-do. "Nothing" when nothing the question is about is wrong.
-- root_cause: what caused it, said by where it comes from: a picture or a video piece the \
-video model was sent (by its number), words in the prompt, what the scene's plan asks, or \
-what the video model can't do. Blank when nothing is wrong.
-- direction: which way a fix should go, in one or two sentences, never a whole new prompt. \
-Blank when nothing is wrong.
-When what you are shown can't answer the question, say so in sees, and say what would."""
+type What = Literal["clip", "version", "try", "person", "place", "library_item", "library"]
+_NUMBERED = ("version", "try", "library_item")
+_SCENE_MEDIA = ("clip", "version", "try", "place")
 
 
-# What the look can be asked to look at.
-type What = Literal[
-    "clip", "version", "library_item", "try", "person", "place", "starting_picture", "end_picture"
-]
-# What the look is at with no number: the one there is.
-_UNNUMBERED = ("clip", "person", "place")
+class See(Tool):
+    """See pictures in your own conversation. Use clip for a scene's latest clip and its
+    references, version for an earlier scene version, or try for a try of its latest fix
+    (0 is the clip it fixes). Use person for the presenter, place for the scene's place,
+    library_item for a full-size picture, or library for the numbered library sheets."""
 
+    name = "see"
+    runs_while_paused = True
 
-class LookHandoff(Handoff):
-    """The scene as planned (blank for a library picture looked at alone), what the look is
-    shown in words, and the producer's question."""
-
-    scene: str
-    shown: str
-    question: str
-
-
-class LookAnswer(BaseModel):
-    """The look's words, in the judge's fault shape."""
-
-    sees: str = Field(description="What is shown that bears on the question.")
-    wrong: str = Field(
-        description="What is wrong and with which part, the second it starts, and what a real "
-        'one would do. "Nothing" when nothing is wrong.'
-    )
-    root_cause: str = Field(description="What caused it. Blank when nothing is wrong.")
-    direction: str = Field(description="Which way a fix should go. Blank when nothing is wrong.")
-
-
-class Look(Tool):
-    """Look at something you can't see yourself, and be told about it in words: what it
-    shows, what is wrong, its root cause and a direction for a fix. what: "clip" for a
-    scene's current version, what its clip was sent and its frames; "version" for an earlier
-    version of the scene by its number; "library_item" for a picture in the ad's library by
-    its number; "try" for a try of the scene's newest fix by its number (try 0 is the clip it
-    fixes); "starting_picture" or "end_picture" for the corresponding numbered picture on a
-    scene card; "person" for the presenter's portrait as it stands; "place" for the picture of
-    the scene's place its next clip is sent (the presenter in it, or the room alone). Ask one
-    question, about what you need to know."""
-
-    name: ClassVar[str] = "look"
-
-    scene: int | None = Field(
-        description="The scene's number. Null only for a library item or the person looked at "
-        "alone."
-    )
     what: What
+    scene: int | None = Field(
+        description="The scene number for a clip, version, try or place. For other pictures, "
+        "name a scene only when its plan is relevant, or use null.",
+    )
     number: int | None = Field(
-        description="The number of a version, library item, try, starting picture or end "
-        "picture; null for the clip, the person and the place."
+        description="The version, try or library item number. For library, the first library "
+        "number to show, or null to start at 1. Null for clip, person and place.",
     )
-    question: str = Field(description="What you need to know, in one or two sentences.")
 
-    def run(self, call: ToolCall) -> str:
-        job = call.session.jobs.first()
+    def run(self, call: ToolCall) -> ToolResult:
+        job = _the_job(call)
         if job is None:
-            raise Refused("there is no ad yet, so nothing to look at.")
-        return look_at(job, self.scene, self.what, self.number, self.question)
-
-
-def look_at(job: Job, scene: int | None, what: What, number: int | None, question: str) -> str:
-    """The look's words on `what` of the scene numbered `scene` in `job` (spec #247 point
-    2): shown its pictures and frames, fitted into MOST_PICTURES, and told the scene, what it
-    is shown and `question`, on the producer's model. Raises Refused when there is nothing
-    such to look at."""
-    if not question.strip():
-        raise Refused("ask the look one question, about what you need to know.")
-    if (number is None) != (what in _UNNUMBERED):
-        raise Refused(
-            "the clip, the person and the place take no number. A version, library item, try, "
-            "starting picture or end picture takes its number."
-        )
-    found = _scene_of(job, scene, needed=what not in ("library_item", "person"))
-    title, shown, pictures = _what_is_shown(job, found, what, number)
-    fit = fitted({0: [{"label": each.label, "key": each.key} for each in pictures]}, MOST_PICTURES)
-    answer = call_model(
-        job=job,
-        purpose=PURPOSE,
-        instructions=INSTRUCTIONS,
-        handoff=LookHandoff(
-            scene=scene_facts(found) if found is not None else "",
-            shown=shown,
-            question=question.strip(),
-        ),
-        output=LookAnswer,
-        # A worker that stopped after the look answered is handed the same answer, unpaid.
-        pay_once=True,
-        images=[Image(label=each["label"], key=each["key"]) for each in fit[0]],
-    )
-    return "\n".join(
-        [
-            f"The look at {title}, asked: {question.strip()}",
-            f"Sees: {answer.sees}",
-            f"What is wrong: {answer.wrong}",
-            f"Root cause: {answer.root_cause or '(none)'}",
-            f"Direction: {answer.direction or '(none)'}",
-        ]
-    )
+            raise Refused("there is no ad yet, so there are no pictures to see.")
+        if self.what in _NUMBERED and self.number is None:
+            raise Refused("name the version, try or library item by its number.")
+        if self.what not in (*_NUMBERED, "library") and self.number is not None:
+            raise Refused("the clip, the person and the place take no number.")
+        scene = _scene_of(job, self.scene, needed=self.what in _SCENE_MEDIA)
+        if self.what == "library":
+            first = self.number if self.number is not None else 1
+            if first < 1:
+                raise Refused("the first library number must be at least 1.")
+            return page_for_producer.with_the_page(
+                job, "The current library:", from_library_number=first
+            )
+        title, shown, pictures = _what_is_shown(job, scene, self.what, self.number)
+        parts = [f"Showing {title}.", shown]
+        if scene is not None:
+            parts.append(scene_facts(scene))
+        return ToolResult("\n\n".join(parts), fitted(pictures, picture_budget.MOST_SEE_PICTURES))
 
 
 def _scene_of(job: Job, number: int | None, *, needed: bool) -> Scene | None:
     if number is None:
         if needed:
-            raise Refused("name the scene to look at.")
+            raise Refused("name the scene you want to see.")
         return None
     scene = job.scenes.filter(number=number).first()
     if scene is None:
@@ -344,7 +250,8 @@ def _scene_of(job: Job, number: int | None, *, needed: bool) -> Scene | None:
 def _what_is_shown(
     job: Job, scene: Scene | None, what: What, number: int | None
 ) -> tuple[str, str, list[Image]]:
-    """What the look is at, named; what it is shown, in words; and the pictures."""
+    """Name the selected media and return its words and pictures."""
+    assert what != "library", "the library sheets use the page view"
     if what == "clip" or what == "version":
         assert scene is not None
         return _version_shown(scene, number)
@@ -353,27 +260,13 @@ def _what_is_shown(
     if what == "place":
         assert scene is not None
         return _place_shown(scene)
-    assert number is not None, "look_at refuses a numbered kind with no number"
+    assert number is not None, "the tool validated the library item or try number"
     if what == "library_item":
         return _library_item_shown(job, number)
     if what == "try":
         assert scene is not None
         return _try_of(scene, number)
-    if what == "starting_picture" or what == "end_picture":
-        assert scene is not None
-        return _scene_picture_shown(scene, what, number)
     assert_never(what)
-
-
-def _scene_picture_shown(
-    scene: Scene, kind: scene_pictures.PictureKind, number: int
-) -> tuple[str, str, list[Image]]:
-    picture = scene_pictures.numbered(scene, kind, number)
-    name = kind.replace("_", " ")
-    if picture is None:
-        raise Refused(f"Scene {scene.number} has no {name} {number}.")
-    title = f"Scene {scene.number}, {name} {number}"
-    return title, f"{title} from the scene card.", [Image(label=title, key=picture.file)]
 
 
 def _library_item_shown(job: Job, number: int) -> tuple[str, str, list[Image]]:
@@ -428,7 +321,7 @@ def _try_of(scene: Scene, number: int) -> tuple[str, str, list[Image]]:
         if clip is not None and (prompt := video_prompt(clip)):
             said += f" The clip's video prompt: {prompt}"
     if not shown:
-        raise Refused(f"scene {scene.number}'s try {number} has nothing to look at.")
+        raise Refused(f"scene {scene.number}'s try {number} has no pictures to show.")
     return (
         f"scene {scene.number}, try {number} of its newest fix",
         f"{said} {judge_words(ruling)}".strip(),
@@ -468,5 +361,5 @@ def _version_shown(scene: Scene, number: int | None) -> tuple[str, str, list[Ima
         )
         pictures += clip_frames(clip, f"Scene {scene.number}, clip of {named(version, current)}")
     if not pictures:
-        raise Refused(f"scene {scene.number}'s {version.label} has nothing to look at yet.")
+        raise Refused(f"scene {scene.number}'s {version.label} has no pictures to show yet.")
     return title, " ".join(said), pictures

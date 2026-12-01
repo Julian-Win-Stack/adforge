@@ -1,5 +1,7 @@
 # One agent after the first clip; looking is a sub-call that reports
 
+[0021](0021-producer-sees-media-directly.md) supersedes the sub-call decision. The Producer now inspects media in its own conversation.
+
 Extends [0005](0005-one-agent-first.md) past the first clip. Supersedes the decider of Oct 16
 (`decisions/fix-redesign.md`), which had no ADR of its own. Spec #247.
 Extended for B-roll scenes by [0011](0011-one-agent-per-broll-scene.md): one scene agent per
