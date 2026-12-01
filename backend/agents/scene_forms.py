@@ -48,6 +48,8 @@ CODE_LINES = (
     'nothing opens, slides, turns or lifts."'
 )
 
+NO_CLIP_SPEECH = "Sound: none. No speech."
+
 NOT_NEEDED = re.compile(r"^\s*not needed( here)?\s*\.?\s*$", re.IGNORECASE)
 QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)\'.+?\'(?!\w)|(?<!\w)‘.+?’(?!\w)', re.DOTALL)
 
@@ -203,6 +205,7 @@ def video_prompt(
     kind: str = "broll",
     gender: str = "",
     still_shot: StillShot = NOT_STILL,
+    speech: bool = True,
 ) -> str:
     """Join the agent's boxes with the code-owned speech, reference and sound lines."""
     words = presenter_words(gender)
@@ -215,7 +218,9 @@ def video_prompt(
     beats = ", then ".join([*cleaned[:1], *(beat[:1].lower() + beat[1:] for beat in cleaned[1:])])
     after_last_word = ""
     talking = []
-    if kind == "talking":
+    if not speech:
+        sound = NO_CLIP_SPEECH
+    elif kind == "talking":
         delivery = _box(form.delivery).rstrip(".")
         delivery = delivery[:1].lower() + delivery[1:]
         sounds = _box(form.sounds).rstrip(".")
@@ -238,7 +243,7 @@ def video_prompt(
             f"<d>[English] {line}</d> {BROLL_SOUND}"
         )
     action = form.after_last_word.strip()
-    if _box(action):
+    if speech and _box(action):
         after_last_word = _box("After the last word, " + action[:1].lower() + action[1:])
     parts = [
         _box(form.shot_size),

@@ -16,6 +16,7 @@ from chat.models import Message
 from gateway.types import ClipFailed
 from jobs import (
     clip_words,
+    colours,
     cut_and_send,
     library,
     notices,
@@ -25,6 +26,7 @@ from jobs import (
 )
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.owner_direction import keeps_exact_line
+from jobs.pace import h3_planned_clip_seconds
 
 from . import history, lifecycle, page_views
 from . import still_shot as stills
@@ -82,6 +84,7 @@ class Film(Tool):
         assert call.agent_fix is not None
         fixing = call.agent_fix
         scene = fixing.step.scene
+        speaks = scene.sound != "music"
         row = fixing.tries.filter(tool_call=call).first()
         if row is None:
             window = current_run(fixing)
@@ -94,7 +97,13 @@ class Film(Tool):
             ):
                 raise Refused("Choose one starting picture ID.")
             picture = starting_picture(call, self.picture)
-            lifecycle._validate_line(scene.line, owner_exact=keeps_exact_line(scene))
+            seconds = None
+            if speaks:
+                lifecycle._validate_line(scene.line, owner_exact=keeps_exact_line(scene))
+            else:
+                if scene.seconds is None:
+                    raise Refused("The scene needs a planned duration before filming.")
+                seconds = h3_planned_clip_seconds(scene.seconds)
             still = self.still_shot != stills.NOT_STILL
             if still and scene.kind != Scene.Kind.BROLL:
                 raise Refused("Only a B-roll scene can be a planned still shot.")
@@ -103,15 +112,17 @@ class Film(Tool):
             _note_a_judge_failed_pair(scene, picture, end_picture)
             execution_boundary.before_film(call, fixing, picture, end_picture)
             pieces = pieces_for(scene)
+            voice_words = work.voice_words(scene.job) if speaks else ""
             prompt = video_prompt(
                 self.form,
                 reference_mode=bool(pieces),
                 end_picture=end_picture is not None or still,
                 line=scene.line,
-                voice_words=work.voice_words(scene.job),
+                voice_words=voice_words,
                 kind=scene.kind,
                 gender=scene.job.person_gender,
                 still_shot=self.still_shot,
+                speech=speaks,
             )
             first_file = picture.file
             last_file = end_picture.file if end_picture is not None else None
@@ -128,7 +139,7 @@ class Film(Tool):
             colour = cut_and_send.planned_colour(scene)
             labels = page_views.judge_labels(scene.job, photos, colour, scene=scene.number)
             sent = library.SentList(
-                colour=colour,
+                colour=colour or colours.NONE,
                 pictures=[
                     library.SentPicture(
                         image=number,
@@ -160,7 +171,8 @@ class Film(Tool):
                     else None
                 ),
                 scene_run=window.pk,
-                voice_words=work.voice_words(scene.job),
+                voice_words=voice_words,
+                seconds=seconds,
                 picture_photos=[
                     library.SentPicture(
                         image=number,
@@ -175,7 +187,7 @@ class Film(Tool):
                 ],
             )
             row = submit_try(fixing, call, window, picture, prompt, sent)
-        window = render_try(fixing, row, transcribe=True)
+        window = render_try(fixing, row, transcribe=speaks)
         return close_try(fixing, row, window)
 
 
