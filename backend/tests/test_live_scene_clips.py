@@ -4,8 +4,11 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.db.models.signals import pre_save
 from rest_framework.test import APIClient
 
+from agents.models import ToolCall
+from agents.tasks import restart_dead_producers
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 from jobs.models import Job, ProducedItem
@@ -16,6 +19,7 @@ from .test_producer_auto_fix import FLOATS, failing
 from .test_producer_broll import calling, run
 from .test_producer_picture_then_clip import ads
 from .test_producer_plan_edits import owner_says
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
@@ -89,6 +93,7 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("worker_stops", [False, True], ids=["uninterrupted", "restarted"])
 def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
@@ -97,6 +102,7 @@ def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
+    worker_stops: bool,
 ) -> None:
     fake_model.respond("check_clip_product", failing(FLOATS), CLIP_PRODUCT_OK)
     retry = {**FILM, "form": {**FILM["form"], "camera": "The phone stays still"}}
@@ -138,7 +144,30 @@ def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
     assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [second["clip"]]
     filmed = paid_for().count("make_broll_clip")
 
-    owner_says(fake_model, say, "keep scene 2 clip 1", ("keep_try", {"scene": 2, "version": 1}))
+    keep = ("keep_try", {"scene": 2, "version": 1})
+    if worker_stops:
+        join_not_saved = the_worker_stops(
+            pre_save, ProducedItem, when=lambda item: item.kind == ProducedItem.Kind.FINISHED_AD
+        )
+        fake_model.respond("produce", turn(calls=[keep]))
+        with join_not_saved, pytest.raises(WorkerStopped):
+            say("keep scene 2 clip 1")
+        call = ToolCall.objects.get(tool="keep_try")
+        assert call.finished_at is None
+        assert ads() == [ad]
+        assert cards(api, session_id)[2][0]["status"] == "kept"
+        saved_clips = ProducedItem.objects.filter(scene__number=2, kind="clip").count()
+
+        the_producer_died(session_id)
+        fake_model.respond("produce", turn(says="The first clip is in the ad."))
+        restart_dead_producers()
+
+        call.refresh_from_db()
+        assert call.finished_at is not None and call.answer == "made"
+        assert ToolCall.objects.filter(tool="keep_try").count() == 1
+        assert ProducedItem.objects.filter(scene__number=2, kind="clip").count() == saved_clips
+    else:
+        owner_says(fake_model, say, "keep scene 2 clip 1", keep)
 
     assert "The ad was assembled again with it" in results_of("keep_try")[-1]
     kept, replaced = cards(api, session_id)[2]

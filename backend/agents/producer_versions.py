@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import Q, QuerySet, Sum
 from pydantic import Field
 
@@ -53,6 +54,8 @@ from .loop import Failed, Refused, Tool
 from .models import ToolCall
 from .money import dollars
 from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes, _the_job
+
+_KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
 class CreateMusic(Tool):
@@ -287,8 +290,8 @@ class KeepTry(Tool):
     )
     try_number: int | None = Field(
         default=None,
-        description="Only for older saved tool instructions that name a try. Try 0 can keep "
-        "a clip saved before its step failed.",
+        description="Use when a background step or older saved instruction gives a try number. "
+        "Try 0 can keep a clip saved before its step failed.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -297,10 +300,7 @@ class KeepTry(Tool):
         if (self.version is None) == (self.try_number is None):
             raise Refused("give one clip number from the scene card.")
         if self.version is not None:
-            try:
-                card_versions.use(scene, self.version)
-            except card_versions.CantUse as refused:
-                raise Refused(str(refused)) from refused
+            _keep_card_clip(call, scene, self.version)
             return (
                 f"Scene {number} keeps clip {self.version}."
                 f"{assembled_again(call.session, scene.job)}"
@@ -347,6 +347,25 @@ class KeepTry(Tool):
             f"{versions(scene)[-1].label}: nothing was made or paid for."
             f"{_assembled_again(call)}"
         )
+
+
+def _keep_card_clip(call: ToolCall, scene: Scene, number: int) -> None:
+    """Commit the selection with its checkpoint before joining the ad."""
+    with transaction.atomic():
+        call.refresh_from_db(fields=["result"], from_queryset=ToolCall.objects.select_for_update())
+        if call.result.startswith(_KEPT_CARD_CLIP):
+            latest_clip = _latest_clip(scene)
+            if latest_clip is None or call.result != f"{_KEPT_CARD_CLIP}{latest_clip.pk}":
+                raise Refused(f"scene {scene.number}'s clip changed since this selection.")
+            return
+        try:
+            gone = card_versions.use(scene, number)
+        except card_versions.CantUse as refused:
+            raise Refused(str(refused)) from refused
+        clip = gone.version.clip
+        assert clip is not None and not gone.clip_to_make, "keeping a clip restores the saved clip"
+        call.result = f"{_KEPT_CARD_CLIP}{clip.pk}"
+        call.save(update_fields=["result"])
 
 
 def _assembled_again(call: ToolCall) -> str:
