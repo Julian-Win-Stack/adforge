@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> None:
-    before = [("jobs", "0107_merge_20261201_0246")]
+    before = [("jobs", "0111_merge_selling_facts_and_checked_plans")]
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     try:
@@ -27,13 +27,19 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
         produced = old.get_model("jobs", "ProducedItem").objects
 
         first = jobs.create(
-            session=session, product_url="https://shop.example/mug", page_text="First page"
+            session=session,
+            product_url="https://shop.example/mug",
+            page_text="First page",
+            page_reviews=["My tea stays warm."],
+            selling_facts={"rating": "4.5/5"},
         )
         variant = jobs.create(
             session=session,
             variant_of=first,
             product_url="https://shop.example/mug?variant=2",
             page_text="Variant page",
+            page_reviews=["Fits in the car."],
+            selling_facts={"stock": ["In stock"]},
             firecrawl={"files": {"page": "variant-page.json"}},
             product_photos=[1],
         )
@@ -87,6 +93,8 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
             ad = Job.objects.get(pk=variant.pk)
             assert ad.product == Job.objects.get(pk=first.pk).product
             assert (ad.number, ad.page_text) == (2, "First page")
+            assert ad.product.page_reviews == first.page_reviews
+            assert ad.product.selling_facts == first.selling_facts
             assert ad.product_photos == [2]
             saved = ProducedItem.objects.get(pk=picture.pk)
             [evidence] = evidence_photos(saved)
@@ -107,6 +115,8 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
         MigrationExecutor(connection).migrate(before)
         restored = jobs.get(pk=variant.pk)
         assert (restored.product_url, restored.page_text, restored.firecrawl) == legacy_page
+        assert restored.page_reviews == variant.page_reviews
+        assert restored.selling_facts == variant.selling_facts
         assert restored.product_photos == [1]
         assert list(photos.filter(job_id=variant.pk).values_list("pk", "position")) == [
             (photo.pk, 1)

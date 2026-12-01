@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("chat", "0025_merge_0024_ad_style_choice_0024_plan_card"),
-        ("jobs", "0107_merge_20261201_0246"),
+        ("jobs", "0111_merge_selling_facts_and_checked_plans"),
     ]
 
     operations = [
@@ -34,6 +34,22 @@ class Migration(migrations.Migration):
                     models.TextField(
                         blank=True,
                         help_text="Only this product's own text: the sentences a model copied out of the page about it, each found on the page, then the product data the page declares for search engines. Model calls read this.",
+                    ),
+                ),
+                (
+                    "page_reviews",
+                    models.JSONField(
+                        blank=True,
+                        default=list,
+                        help_text="Buyers' reviews and questions matched back to the product page.",
+                    ),
+                ),
+                (
+                    "selling_facts",
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        help_text="Stock, rating and sale dates from the shop record or the page's declared data.",
                     ),
                 ),
                 (

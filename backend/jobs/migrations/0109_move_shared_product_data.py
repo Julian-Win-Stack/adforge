@@ -6,6 +6,8 @@ from django.db import migrations
 SHARED = (
     "product_url",
     "page_text",
+    "page_reviews",
+    "selling_facts",
     "photo_worry",
     "page_text_full",
     "page_final_url",
@@ -27,7 +29,8 @@ PRODUCT_NOTICES = frozenset(
     """
     page_unreadable no_product_photo paste_refused paste_kept paste_wants_photos panel_closed
     copy_refused copy_kept_old_ids side_picker_failed page_photos_not_kept photo_picker
-    tiny_page_photo page_text_not_copied paste_not_checked page_video youtube_not_downloaded
+    tiny_page_photo page_text_not_copied page_reviews_capped paste_not_checked page_video
+    youtube_not_downloaded
     no_firecrawl firecrawl_failed saved_page_missing page_read_again photo_not_labelled
     labelled_for_the_picker labelled_from_file picker_label_kept product_video_transcript_failed
 """.split()

@@ -63,6 +63,14 @@ class Migration(migrations.Migration):
         ),
         migrations.RemoveField(
             model_name="job",
+            name="page_reviews",
+        ),
+        migrations.RemoveField(
+            model_name="job",
+            name="selling_facts",
+        ),
+        migrations.RemoveField(
+            model_name="job",
             name="page_text_full",
         ),
         migrations.RemoveField(

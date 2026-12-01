@@ -32,7 +32,10 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
     ]
     if job.product.page_reviews:
-        parts += ["Reviews (buyers' words, separate from the shop's claims):", *job.product.page_reviews]
+        parts += [
+            "Reviews (buyers' words, separate from the shop's claims):",
+            *job.product.page_reviews,
+        ]
     moments = library_sheets.moments_text(job)
     if moments:
         parts += ["Moments in the product videos:", moments]
