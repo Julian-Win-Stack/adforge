@@ -134,6 +134,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
         for name in (
             "firecrawl",
             "colours",
+            "brand_colours",
             "side_photos",
             "product_options",
             "page_reviews",

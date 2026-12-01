@@ -250,6 +250,7 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
     assert [level for level, _ in notices(api, session_id)].count("problem") == 0
     assert ("info", asked) in notices(api, session_id)
     assert [warning["kind"] for warning in Job.objects.get().warnings] == [
+        "shop_logo_missing",
         "photo_not_labelled",
         "owner_file_unusable",
     ]

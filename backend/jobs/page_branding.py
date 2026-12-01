@@ -9,6 +9,8 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup, Tag
 from tinycss2.color3 import parse_color  # type: ignore[import-untyped]
 
+from .photo_urls import same_key
+
 _HEADER_LOGOS = (
     ':is(header, [role="banner"]) :is(img[alt*="logo" i], img[class*="logo" i], '
     'img[id*="logo" i], [class*="logo" i] img, [id*="logo" i] img)'
@@ -46,8 +48,6 @@ def with_current_sources(
     logos: tuple[str, ...], pictures: Iterable[dict[str, Any]], page_url: str
 ) -> tuple[str, ...]:
     """A numbered image's currentSrc belongs to the logo if any of its sources matches."""
-    from .photos import same_key
-
     keys = {same_key(url) for url in logos}
     found = dict.fromkeys(logos)
     for image in pictures:
