@@ -25,6 +25,7 @@ import yt_dlp
 from django.conf import settings
 
 from adforge import file_store
+from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import IMAGE_TYPES
@@ -50,14 +51,6 @@ FRAMES = 4
 # Where YouTube keeps a video's thumbnail, by the video's id.
 YOUTUBE_THUMBNAIL = "https://img.youtube.com/vi/{id}/hqdefault.jpg"
 YOUTUBE_ID = re.compile(r"(?:youtube(?:-nocookie)?\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{6,})")
-# ffmpeg reads a kept file only as a plain video, and reaches nothing else: a file that is
-# really a playlist (HLS) would have it fetch the links inside.
-_READ_ONLY_THE_FILE = [
-    "-protocol_whitelist",
-    "file",
-    "-format_whitelist",
-    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm",
-]
 _TIMEOUT_SECONDS = 120
 # An embedded player's video: the best at most 720p, with its sound when it has any. A
 # file whose height the site doesn't give is taken (`<=?`): most players give it.
@@ -381,7 +374,7 @@ def frame_times(duration: float) -> list[float]:
 
 def _duration(file: Path) -> float | None:
     probed = subprocess.run(
-        [settings.FFPROBE, "-v", "error", *_READ_ONLY_THE_FILE]
+        [settings.FFPROBE, "-v", "error", *VIDEO_FILE_ONLY]
         + ["-show_entries", "format=duration", "-of", "csv=p=0", str(file)],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -410,11 +403,35 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
         return [_frame(file, frame_second(video, second)) for second in seconds]
 
 
+def sound_of(video: ProductVideo) -> str | None:
+    """Extract playback audio as WAV for transcription, or return None without a track."""
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / Path(video.file).name
+        file.write_bytes(file_store.read(video.file))
+        audio_stream = playback_audio_stream(file, timeout=_TIMEOUT_SECONDS)
+        if audio_stream is None:
+            return None
+        # Pad a late-starting track so word times are measured from the video's start.
+        audio = Path(folder) / "transcript.wav"
+        subprocess.run(
+            [settings.FFMPEG, "-nostdin", "-loglevel", "error", *VIDEO_FILE_ONLY]
+            + ["-i", str(file), "-map", f"0:{audio_stream}", "-af", "aresample=async=1:first_pts=0"]
+            + ["-c:a", "pcm_s16le", "-ac", "1", "-ar", "16000", str(audio)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_TIMEOUT_SECONDS,
+            check=True,
+        )
+        return file_store.save(
+            f"{Path(video.file).with_suffix('')}-transcript.wav", audio.read_bytes()
+        )
+
+
 def _frame(file: Path, at: float) -> bytes:
     """The frame `at` seconds into the video, as a JPEG."""
     ran = subprocess.run(
         [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{at:g}"]
-        + [*_READ_ONLY_THE_FILE, "-i", str(file), "-frames:v", "1", "-f", "image2"]
+        + [*VIDEO_FILE_ONLY, "-i", str(file), "-frames:v", "1", "-f", "image2"]
         + ["-vcodec", "mjpeg", "pipe:1"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -549,7 +566,8 @@ def _piece_name(video: str, start: float, end: float) -> str:
 def cut_part(video: str, start: float, end: float, *, sound: bool) -> str:
     """The seconds from `start` to `end` of the video kept as `video`, with its sound or
     without it, as an MP4 kept beside it: made once. Gives its key."""
-    name = f"{Path(video).with_suffix('')}-part-{start:g}-{end:g}{'' if sound else '-silent'}.mp4"
+    track = "playback-audio" if sound else "silent"
+    name = f"{Path(video).with_suffix('')}-part-{start:g}-{end:g}-{track}.mp4"
     return file_store.save_once(
         name, functools.partial(_cut, video, start, end, sound=sound), whole=_is_video
     )
@@ -563,11 +581,16 @@ def _cut(video: str, start: float, end: float, *, sound: bool = False) -> bytes:
         file = Path(folder) / "video"
         file.write_bytes(file_store.read(video))
         piece = Path(folder) / "piece.mp4"
+        audio_stream = playback_audio_stream(file, timeout=_TIMEOUT_SECONDS) if sound else None
+        sound_args = (
+            ["-map", f"0:{audio_stream}", "-c:a", "aac"] if audio_stream is not None else ["-an"]
+        )
         ran = subprocess.run(
             [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error"]
-            + ["-ss", f"{start:g}", *_READ_ONLY_THE_FILE, "-i", str(file)]
+            + ["-ss", f"{start:g}", *VIDEO_FILE_ONLY, "-i", str(file)]
             + ["-t", f"{end - start:g}"]
-            + (["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac"] if sound else ["-an"])
+            + (["-map", "0:v:0"] if sound else [])
+            + sound_args
             + ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
             + ["-movflags", "+faststart", str(piece)],
             stdin=subprocess.DEVNULL,

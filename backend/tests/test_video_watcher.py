@@ -1,7 +1,8 @@
 """The watcher: every page video with a file is watched by the video model, all at once, as
 the page is read. It writes the video's moments (one action each, at most the video API's
-longest piece), a look frame per product state, the product's colour and what is said. The
-moments are kept on the video, the look frames are pulled with ffmpeg into the library, and
+longest piece), a look frame per product state, and the product's colour. The transcriber
+writes what is said before the watch. The moments are kept on the video, the look frames
+are pulled with ffmpeg into the library, and
 the planner keeps getting the transcript and the video pictures as before. Driven through the
 chat from the shop owner's link, with the picker's picked players set by the test and the
 watcher faked at the gateway; ffmpeg real on tiny files."""
@@ -10,6 +11,7 @@ import io
 import subprocess
 import threading
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import PIL.Image
@@ -28,8 +30,9 @@ from jobs.library_sheets import sheets_of
 from jobs.models import Job
 from jobs.work import plan_handoff
 
-from .conftest import SHAMPOO_PHOTO_PATH, FakeFirecrawl, paid_for, recorded, results_of
+from .conftest import SHAMPOO_PHOTO_PATH, FakeFirecrawl, a_video, paid_for, recorded, results_of
 from .test_producer_page import notices
+from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
 
 
@@ -94,7 +97,6 @@ def watched(**fields: Any) -> dict[str, Any]:
         "moments": [],
         "look_frames": [],
         "colour": "black",
-        "transcript": "",
         **fields,
     }
 
@@ -103,7 +105,6 @@ def watched(**fields: Any) -> dict[str, Any]:
 DEMO = watched(
     moments=[moment(1.0, 2.0, "The lid is put back on."), moment(0.0, 1.0, "The lid comes off.")],
     look_frames=[look_frame(0.5, "The bottle, lid off, pump showing.")],
-    transcript="Twist the lid off and pump once.",
 )
 # The 3 s WebM: one moment, one look frame of it in use, nothing said.
 HOW_TO = watched(
@@ -132,10 +133,10 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    tiny_mp4: bytes,  # noqa: F811
     tiny_webm: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    serve(httpserver, "/cdn/videos/demo.mp4", a_video(64, 96, sound=True, seconds=2), "video/mp4")
+    fake_model.respond("transcribe_product_video", {"text": "Twist the lid."})
     serve(httpserver, "/cdn/videos/how-to.webm", tiny_webm, "video/webm")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
     picks_videos.append(
@@ -155,8 +156,13 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     job = Job.objects.get()
     demo, how_to = job.videos.order_by("position")
     assert paid_for().count("watch_video") == 2
-    # The old reader and the separate transcription are gone from the flow.
-    assert not {"read_video", "transcribe_video"} & set(paid_for())
+    assert "read_video" not in paid_for()
+    transcription = ModelCall.objects.get(purpose="transcribe_product_video")
+    assert transcription.cost_usd == Decimal("0.000123")
+    watched_demo = ModelCall.objects.get(
+        purpose="watch_video", handoff__transcript="Twist the lid."
+    )
+    assert transcription.pk < watched_demo.pk
     # Each video's moments, numbered from 1 in time order, with the watcher's seconds.
     demo_watch, how_to_watch = watch_of(demo), watch_of(how_to)
     assert demo_watch is not None and how_to_watch is not None
@@ -166,11 +172,15 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     ]
     assert [(m.number, m.start, m.end) for m in how_to_watch.moments] == [(1, 0.0, 3.0)]
     assert (demo_watch.colour, how_to_watch.colour) == ("black", "green")
-    # What is said is kept as the video's transcript; nothing said is music only.
-    assert (demo.transcript, how_to.transcript) == (
-        "Twist the lid off and pump once.",
-        "music only",
-    )
+    assert demo.transcript == demo_watch.transcript == "Twist the lid."
+    assert [word.text for word in demo_watch.transcript_words] == ["Twist", "the", "lid."]
+    assert [(word.start, word.end) for word in demo_watch.transcript_words] == [
+        (0.0, 0.5),
+        (0.5, 1.0),
+        (1.0, 1.5),
+    ]
+    assert how_to.transcript == how_to_watch.transcript == ""
+    assert how_to_watch.transcript_words == []
     # Each look frame is in the library with its video and second and the photo's fields,
     # pulled from the video file at its full size.
     frames = [item for item in library_of(job) if isinstance(item.source, LookFrame)]
@@ -194,7 +204,9 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     # The planner still gets both through the old fields: the transcripts and the video
     # pictures, which are the look frames.
     handoff = plan_handoff(job, "", sheets_of(job))
-    assert handoff.video_transcripts == ["Twist the lid off and pump once.", "music only"]
+    assert handoff.video_transcripts == ["Twist the lid."]
+    (page_shown,) = given_tool("read_page")
+    assert "Twist the lid." in page_shown["result"]
     pictures = job.photos.exclude(from_video=None).order_by("position")
     assert [(p.from_video_id, p.at_second, p.note) for p in pictures] == [
         (demo.pk, 0.5, "The bottle, lid off, pump showing."),
@@ -203,6 +215,40 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert [file_store.read(p.file) for p in pictures] == [
         file_store.read(item.file) for item in frames
     ]
+
+
+@pytest.mark.parametrize("transcription_failed", [False, True], ids=["no speech", "provider fails"])
+def test_a_video_without_a_transcript_is_still_watched(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    api: APIClient,
+    session_id: str,
+    transcription_failed: bool,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", a_video(64, 96, sound=True, seconds=2), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    fake_model.respond(
+        "transcribe_product_video",
+        RuntimeError("Transcription unavailable.") if transcription_failed else {"text": ""},
+    )
+
+    read(fake_model, say, shampoo_page_url)
+
+    video = Job.objects.get().videos.get()
+    watch = watch_of(video)
+    assert watch is not None and watch.transcript_words == []
+    assert video.transcript == watch.transcript == ""
+    (call,) = ModelCall.objects.filter(purpose="watch_video")
+    assert call.handoff["transcript"] == ""
+    if transcription_failed:
+        assert any("couldn't be transcribed" in text for _, text in video_warnings(api, session_id))
+    else:
+        assert video_warnings(api, session_id) == []
+        assert "transcribe_product_video" in paid_for()
 
 
 def test_the_watcher_is_handed_the_page_and_the_videos_length(
@@ -325,7 +371,6 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
             shows_this_product=False,
             moments=[moment(0.0, 1.0, "Another product is poured.")],
             look_frames=[look_frame(0.5, "Another product's bottle.")],
-            transcript="Our other range.",
         ),
     )
 
@@ -386,38 +431,45 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
     assert "The product's video 2 is 24 s long, over the 10 s" in results_of("read_page")[0]
 
 
-def test_a_page_read_again_doesnt_watch_its_videos_again(
+@pytest.mark.parametrize("watch_fails", [False, True], ids=["watched", "watch failed"])
+def test_a_page_read_again_reuses_its_videos_transcripts(
     fake_model: FakeModel,
     httpserver: HTTPServer,
     firecrawl: FakeFirecrawl,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    tiny_mp4: bytes,  # noqa: F811
     tiny_webm: bytes,
+    watch_fails: bool,
 ) -> None:
     # The page's photo can't be used, so the page isn't kept and is read again when asked.
     httpserver.expect_request(SHAMPOO_PHOTO_PATH).respond_with_data(
         "<html>Gone</html>", content_type="text/html"
     )
-    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    serve(httpserver, "/cdn/videos/demo.mp4", a_video(64, 96, sound=True, seconds=2), "video/mp4")
     serve(httpserver, "/cdn/videos/other.webm", tiny_webm, "video/webm")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
     picks_videos.append(player(2, f"{firecrawl.shop}/cdn/videos/other.webm"))
-    # The 2 s video is watched; the 3 s one shows another product and is thrown out.
-    fake_model.answer_unscripted(
-        "watch_video",
-        lambda request: (
-            DEMO
-            if request.handoff.model_dump()["seconds"] < 2.5
-            else watched(shows_this_product=False)
-        ),
-    )
+    fake_model.respond("transcribe_product_video", {"text": "Twist the lid."})
+    fail_once = watch_fails
+
+    def watch(request: VideoRequest[Any]) -> dict[str, Any]:
+        nonlocal fail_once
+        if request.handoff.model_dump()["seconds"] >= 2.5:
+            return watched(shows_this_product=False)
+        if fail_once:
+            fail_once = False
+            raise RuntimeError("The watch failed after transcription.")
+        return DEMO
+
+    fake_model.answer_unscripted("watch_video", watch)
     link = httpserver.url_for("/products/detox-shampoo")
 
     read(fake_model, say, link, times=2)
 
-    assert paid_for().count("watch_video") == 2
+    assert paid_for().count("watch_video") == (3 if watch_fails else 2)
+    assert paid_for().count("transcribe_product_video") == 1
     job = Job.objects.get()
+    assert job.videos.get(position=1).transcript == "Twist the lid."
     assert job.library.count() == 1
     assert job.photos.exclude(from_video=None).count() == 1
 

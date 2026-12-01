@@ -32,7 +32,7 @@ from pydantic import (
     model_validator,
 )
 
-from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim
+from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim, Word
 from jobs import cards
 from jobs.models import Job, LibraryItem, ProducedItem, ProductVideo
 
@@ -292,13 +292,14 @@ class FilterRefusal(_Shape):
 class VideoWatch(_Shape):
     """What the watcher saw in one page video, kept on it (ProductVideo.watched): its
     moments, numbered from 1 in time order, its look frames (one second per product state it
-    shows), the product's colour in it and what is said in it, and the record of its safety
-    filter refusing any of it."""
+    shows), the product's colour, the transcript and word times, and the record of its
+    safety filter refusing any of it."""
 
     moments: list[Moment]
     look_frames: list[Annotated[float, Field(ge=0)]]
     colour: Colour
     transcript: str
+    transcript_words: list[Word] = Field(default_factory=list)
     refused: FilterRefusal | None = None
 
     @model_validator(mode="after")

@@ -6,8 +6,10 @@ and what was seen is merged in the video's own seconds. Every refusal is told in
 what was dropped and why. Driven through the chat from the shop owner's link, with the
 watcher faked at the gateway; ffmpeg real on tiny files."""
 
+import io
 import subprocess
 import tempfile
+import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,7 +31,7 @@ from jobs.work import plan_handoff
 from .conftest import FakeFirecrawl, a_video, has_sound, paid_for, recorded, results_of
 from .test_producer_page import notices
 from .test_product_videos import picks_videos, player, read  # noqa: F401
-from .test_video_watcher import look_frame, moment, serve, watched
+from .test_video_watcher import look_frame, made_video, moment, serve, watched
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -38,6 +40,35 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 def half_minute() -> bytes:
     """A real 30-second video, 32 by 32 px, with a tone for its sound."""
     return a_video(32, 32, sound=True, seconds=30)
+
+
+@pytest.fixture(scope="module")
+def two_audio_tracks(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    return made_video(
+        tmp_path_factory,
+        "two-tracks.mp4",
+        "testsrc=size=32x32:rate=10:duration=30",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=16000:cl=mono:d=30",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=30",
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-map",
+        "2:a:0",
+        "-disposition:a:0",
+        "0",
+        "-disposition:a:1",
+        "default",
+        "-pix_fmt",
+        "yuv420p",
+    )
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +125,19 @@ def length_of(data: bytes) -> float:
     return round(float(probed.stdout), 1)
 
 
+def audible_video(data: bytes) -> bool:
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "sent.mp4"
+        file.write_bytes(data)
+        decoded = subprocess.run(
+            [settings.FFMPEG, "-v", "error", "-i", str(file), "-vn", "-f", "s16le", "pipe:1"],
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+    return any(decoded.stdout)
+
+
 def watcher_calls() -> list[str]:
     """The watcher's paid calls, its watches and its probes, oldest first."""
     return [purpose for purpose in paid_for() if purpose in {"watch_video", "probe_video"}]
@@ -116,9 +160,9 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    half_minute: bytes,
+    two_audio_tracks: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
+    serve(httpserver, "/cdn/videos/routine.mp4", two_audio_tracks, "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     parts = {
         # The first part's last action runs on past its edge: it ends at the edge.
@@ -129,7 +173,6 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
                 look_frame(10.4, "The bottle, poured."),
             ],
             colour="black",
-            transcript="Twist it open.",
         ),
         (15.0, 30.0): watched(
             moments=[moment(6.0, 15.0, "It is rinsed off."), moment(0.0, 6.0, "It is rubbed in.")],
@@ -139,14 +182,34 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
                 look_frame(15.4, "The rinsed hair."),
             ],
             colour="green",
-            transcript="Rinse well.",
         ),
     }
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "開ける。外す。すすぐ！",
+            "words": [
+                {"text": "開け", "start": 1.0, "end": 1.4},
+                {"text": "る", "start": 1.4, "end": 1.5},
+                {"text": "。", "start": 1.5, "end": 1.8},
+                {"text": "外す", "start": 11.0, "end": 11.5},
+                {"text": "。", "start": 11.5, "end": 12.0},
+                {"text": "すすぐ", "start": 21.0, "end": 21.5},
+                {"text": "！", "start": 21.5, "end": 22.0},
+            ],
+        },
+    )
     watch, probe = refusing(overlapping((10.0, 15.0)), lambda start, end: parts[(start, end)])
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
     read(fake_model, say, shampoo_page_url)
+
+    # The silent first track is ignored in transcription, watching and the safety cuts.
+    (audio,) = fake_model.transcribed
+    with wave.open(io.BytesIO(audio)) as wav:
+        assert any(wav.readframes(4000))
+    assert audible_video(fake_model.videos_watched[0].video.data)
 
     job = Job.objects.get()
     (video,) = job.videos.all()
@@ -162,7 +225,11 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     # Each part is sent as its own video, with its sound, told which seconds it is.
     parts_watched = fake_model.videos_watched[-2:]
     assert [request.handoff.model_dump()["seconds"] for request in parts_watched] == [10.0, 15.0]
-    assert all(has_sound(request.video.data) for request in parts_watched)
+    assert [request.handoff.model_dump()["transcript"] for request in parts_watched] == [
+        "開ける。",
+        "すすぐ！",
+    ]
+    assert all(audible_video(request.video.data) for request in parts_watched)
     assert [length_of(request.video.data) for request in parts_watched] == [10.0, 15.0]
     # Each probe is sent its own part of the video too.
     probes = [request for request in fake_model.videos_watched if request.purpose == "probe_video"]
@@ -180,8 +247,9 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     assert seen.look_frames == [2.0, 18.0, 29.5]
     # The colour of the most seconds; what is said, joined in time order.
     assert seen.colour == "green"
-    assert seen.transcript == "Twist it open. Rinse well."
-    assert video.transcript == "Twist it open. Rinse well."
+    assert seen.transcript == "開ける。すすぐ！"
+    assert [word.start for word in seen.transcript_words] == [1.0, 1.4, 1.5, 21.0, 21.5]
+    assert video.transcript == "開ける。すすぐ！"
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
     assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 18.0), (1, 29.5)]
     # The refusal is kept with the watch: why, what was dropped and how many probes it took.
@@ -211,14 +279,13 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
 ) -> None:
     serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
+    fake_model.respond("transcribe_product_video", {"text": "Words in the refused sound."})
 
     def watch(request: VideoRequest[Any]) -> dict[str, Any]:
         if request.handoff.model_dump()["sound"]:
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
-        return watched(
-            moments=[moment(0.0, 12.0, "The cap comes off.")],
-            transcript="Words it couldn't have heard.",
-        )
+        assert request.handoff.model_dump()["transcript"] == ""
+        return watched(moments=[moment(0.0, 12.0, "The cap comes off.")])
 
     fake_model.answer_unscripted("watch_video", watch)
 
@@ -236,8 +303,9 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
     seen = watch_of(video)
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0.0, 12.0)]
-    # No transcript: neither the watch's nor "music only", and none for the planner.
+    # The words from the refused sound never reach the planner.
     assert seen.transcript == video.transcript == ""
+    assert seen.transcript_words == []
     assert plan_handoff(job, "", sheets_of(job)).video_transcripts == []
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.dropped, seen.refused.probes) == ("sound", [], 0)
@@ -413,8 +481,9 @@ def test_a_refusal_the_second_ask_gets_past_is_still_told_in_red(
     fake_model.respond(
         "watch_video",
         BlockedBySafetyFilter("The video was blocked: OTHER."),
-        watched(moments=[moment(0.0, 12.0, "The cap comes off.")], transcript="Open it."),
+        watched(moments=[moment(0.0, 12.0, "The cap comes off.")]),
     )
+    fake_model.respond("transcribe_product_video", {"text": "Open it."})
 
     read(fake_model, say, shampoo_page_url)
 
@@ -537,8 +606,19 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
             moments=[moment(0.0, 15.0, f"Step from {start:g} s.")],
             look_frames=[look_frame(1.0, f"A frame from {start:g} s.")],
             colour="black" if start == 0 else "green",
-            transcript=f"Said from {start:g} s.",
         ),
+    )
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Other product. This product.",
+            "words": [
+                {"text": "Other", "start": 1.0, "end": 1.5},
+                {"text": "product.", "start": 1.5, "end": 2.0},
+                {"text": "This", "start": 16.0, "end": 16.5},
+                {"text": "product.", "start": 16.5, "end": 17.0},
+            ],
+        },
     )
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
@@ -551,7 +631,7 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     assert not video.thrown_out
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [(15.0, 30.0, "Step from 15 s.")]
     assert seen.look_frames == [16.0]
-    assert (seen.colour, seen.transcript) == ("green", "Said from 15 s.")
+    assert (seen.colour, seen.transcript) == ("green", "This product.")
 
 
 def test_a_refused_part_over_5_s_with_no_whole_5_s_cut_in_it_is_halved_at_its_middle(

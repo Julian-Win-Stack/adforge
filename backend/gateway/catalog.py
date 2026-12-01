@@ -133,6 +133,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_clip_product": "gpt-6.2-sol",
     "check_clip_references": "gpt-6.2-sol",
     "transcribe_line": "scribe_v2",
+    "transcribe_product_video": "scribe_v2",
     # H3 renders are submitted, then collected; only submission is paid.
     "make_broll_clip": "creatify/boreal-h3",
     "make_end_picture": "gpt-image-2.5-sunburst",

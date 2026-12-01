@@ -31,6 +31,7 @@ from django.utils import timezone
 from pydantic import BaseModel
 
 from adforge import file_store, tracing
+from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
 from adforge.retry import OutsideServiceDown, with_retries
 from gateway import service_limits
 
@@ -39,6 +40,7 @@ from .models import ModelCall, SystemPrompt
 from .types import (
     EDITING_FOR,
     FREE_EXAMPLE_PICTURES,
+    TRANSCRIBING_FOR,
     AgentProvider,
     AnswerBrokeItsRules,
     BlockedBySafetyFilter,
@@ -688,7 +690,7 @@ def _watchable(video_key: str) -> str:
     sound. Made once and kept beside it; returns its key."""
     side = settings.WATCH_VIDEO_SHORT_SIDE
     original = PurePosixPath(video_key)
-    name = str(original.with_name(f"{original.stem}.watched-{side}px.mp4"))
+    name = str(original.with_name(f"{original.stem}.playback-audio.watched-{side}px.mp4"))
     # The short side at most `side`, and even, as H.264 needs; the long one in proportion.
     width = f"trunc(min({side},iw)/2)*2"
     height = f"trunc(min({side},ih)/2)*2"
@@ -700,9 +702,11 @@ def _watchable(video_key: str) -> str:
             made = Path(folder) / "watched.mp4"
             given.write_bytes(file_store.read(video_key))
             try:
+                audio_stream = playback_audio_stream(given, timeout=600)
+                sound = ["-map", f"0:{audio_stream}"] if audio_stream is not None else ["-an"]
                 subprocess.run(
                     [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error"]
-                    + ["-i", str(given), "-map", "0:v:0", "-map", "0:a:0?", "-vf", scale]
+                    + [*VIDEO_FILE_ONLY, "-i", str(given), "-map", "0:v:0", *sound, "-vf", scale]
                     + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"]
                     + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k"]
                     + ["-movflags", "+faststart", str(made)],
@@ -975,17 +979,28 @@ def _kept(purpose: str, model: str, picture: Picture) -> _Made[str]:
     )
 
 
-def transcribe(*, job: Job | None, purpose: str, audio_key: str) -> Transcription:
+def transcribe(
+    *,
+    job: Job | None,
+    purpose: str,
+    audio_key: str,
+    allow_empty: bool = False,
+    source_video: str | None = None,
+) -> Transcription:
     """Have the audio, given by its key in the file store, written down word by word,
     exactly as it was said."""
-    handoff = TranscriptionHandoff(audio=audio_key)
+    handoff = TranscriptionHandoff(audio=audio_key, source_video=source_video)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _transcribers()
 
     def hear() -> _Made[Transcription]:
         with service_limits.slot("elevenlabs", job=job):
-            heard = provider.transcribe(model=model, audio=file_store.read(handoff.audio))
-        if not heard.words:
+            transcription = TRANSCRIBING_FOR.set(purpose)
+            try:
+                heard = provider.transcribe(model=model, audio=file_store.read(handoff.audio))
+            finally:
+                TRANSCRIBING_FOR.reset(transcription)
+        if not heard.words and not allow_empty:
             raise ValueError(f"{provider.name} heard no words in the audio")
         return _Made(
             result=heard,

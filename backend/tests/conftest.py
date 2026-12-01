@@ -551,13 +551,12 @@ def api() -> APIClient:
 
 
 # What the watcher writes for a video, unless a test says: it shows the product, and no
-# moment, look frame or word.
+# moment or look frame.
 NOTHING_WATCHED: dict[str, Any] = {
     "shows_this_product": True,
     "moments": [],
     "look_frames": [],
     "colour": "black",
-    "transcript": "",
 }
 
 

@@ -10,7 +10,7 @@ plain picture of its own from other pictures, designs a numbered voice, speaks a
 words it spoke. Script an error for their purpose
 to make one fail (a picture made from other pictures also fails on one scripted for
 "make_starting_picture", whatever its purpose), or script a transcript for
-"transcribe_line" to have something else heard.
+"transcribe_line" or "transcribe_product_video" to have something else heard.
 
 Music needs no script either: each piece asked for is a low hum as long as was asked, with
 its number written into it so each is its own. Script an error for "make_music" to make one
@@ -45,6 +45,7 @@ from pydantic import BaseModel, ValidationError
 
 from .types import (
     EDITING_FOR,
+    TRANSCRIBING_FOR,
     AnswerBrokeItsRules,
     ClipStatus,
     LoadedPiece,
@@ -354,7 +355,7 @@ class FakeModel:
         )
 
     def transcribe(self, *, model: str, audio: bytes) -> Transcription:
-        purpose = "transcribe_line"
+        purpose = TRANSCRIBING_FOR.get()
         script = self._scripts[purpose]
         scripted = (
             self._next(purpose)
@@ -367,17 +368,20 @@ class FakeModel:
         self.transcribed.append(audio)
         # Unscripted, audio the fake didn't speak has nothing said in it.
         text = scripted["text"] if scripted else self.heard.get(audio, "")
-        # Heard evenly spaced, at the pace the fake speaks.
-        pace = 1 / self.words_per_second
-        start = self.pause_seconds
-        words = tuple(
-            Word(
-                text=word,
-                start=round(start + i * pace, 3),
-                end=round(start + (i + 1) * pace, 3),
+        if scripted and "words" in scripted:
+            words = tuple(Word(**word) for word in scripted["words"])
+        else:
+            # Heard evenly spaced, at the pace the fake speaks.
+            pace = 1 / self.words_per_second
+            start = self.pause_seconds
+            words = tuple(
+                Word(
+                    text=word,
+                    start=round(start + i * pace, 3),
+                    end=round(start + (i + 1) * pace, 3),
+                )
+                for i, word in enumerate(text.split())
             )
-            for i, word in enumerate(text.split())
-        )
         with wave.open(io.BytesIO(audio)) as file:
             seconds = file.getnframes() / file.getframerate()
         return Transcription(text=text, words=words, audio_seconds=seconds)
