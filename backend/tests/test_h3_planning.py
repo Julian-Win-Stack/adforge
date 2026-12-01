@@ -395,7 +395,7 @@ def test_the_page_words_of_the_brand_and_end_card_are_matched_however_they_are_w
 
     job = Job.objects.get()
     assert (job.brand, job.end_card_line, job.end_card_price) == (
-        "kiln & co",
+        "Kiln & Co",
         "Hand thrown, holds 350 ml",
         "$24",
     )

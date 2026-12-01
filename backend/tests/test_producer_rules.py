@@ -373,7 +373,7 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
         "produce", turn(calls=[("create_person", {})]), turn(says="Meet your presenter!")
     )
     say("Go on")
-    assert paid_for()[7:] == ["draw_person"]
+    assert paid_for(including_card=False)[7:] == ["draw_person"]
 
 
 def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
