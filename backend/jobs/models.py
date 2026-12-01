@@ -259,9 +259,8 @@ class Job(models.Model):
     chosen_plan = models.JSONField(
         null=True,
         blank=True,
-        help_text="What the shop owner chose on the plan card: the plan (style, seconds, "
-        "title, built on, opens, doubt) and their answer to each other question. Null until a "
-        "plan card is answered; the plan card's lock holds until then (agents/plan_card.py).",
+        help_text="The ad's chosen Idea, any words of the owner's own idea, and their "
+        "answers, including the picked product option (agents/plan_card.py).",
     )
     ad_style = models.CharField(
         max_length=20,
@@ -1722,15 +1721,15 @@ class AgentFixTry(models.Model):
 
 
 class PlanCard(models.Model):
-    """A plan card the producer showed the shop owner (spec #768): 1 to 3 questions, one of
-    them always which of 3 plans, each with the producer's pick. Nothing is made until the
-    newest card of a job is answered. A card is open until it is answered or a newer card
-    replaces it."""
+    """The session's Ideas card, or a historical Plan card. It is open until answered or
+    replaced by a newer card."""
 
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="plan_cards")
+    session = models.ForeignKey("chat.Session", on_delete=models.CASCADE, related_name="plan_cards")
     tool_call = models.OneToOneField(
         "agents.ToolCall",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="+",
         help_text="The producer's show_plan_card call.",
     )

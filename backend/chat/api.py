@@ -153,6 +153,12 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "answers_plan_card",
         ]
 
+    def to_representation(self, instance: Message) -> dict[str, Any]:
+        data = super().to_representation(instance)
+        if instance.answers_plan_card is not None:
+            data["plan_card_answer"] = instance.answers_plan_card.answer
+        return data
+
     def get_plan_card(self, message: Message) -> dict[str, object] | None:
         """The plan card the producer's message shows, as it stands now, or null."""
         if message.plan_card is None:
@@ -487,7 +493,9 @@ def session_messages(request: Request, session_id: str) -> Response:
     poll.is_valid(raise_exception=True)
     newer = (
         found.messages.filter(seq__gt=poll.validated_data["after"])
-        .select_related("owner_question__scene", "watch_clip__scene", "plan_card")
+        .select_related(
+            "owner_question__scene", "watch_clip__scene", "plan_card", "answers_plan_card"
+        )
         .prefetch_related("attachments__clip")
     )
     shown = MessageSerializer(newer, many=True).data
@@ -859,7 +867,7 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     saying what was chosen, and starts the producer on it. A card answered or replaced
     already is refused."""
     found = get_object_or_404(Session, pk=session_id)
-    card = get_object_or_404(PlanCard, pk=card_id, job__session=found)
+    card = get_object_or_404(PlanCard, pk=card_id, session=found)
     answering = PlanCardAnswerSerializer(data=request.data)
     answering.is_valid(raise_exception=True)
     choices = None if answering.validated_data["use_picks"] else answering.validated_data["choices"]
@@ -870,18 +878,19 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         try:
             message = plan_card.answer(card, choices, answering.validated_data["idea"])
         except plan_card.Replaced:
-            post_notice(
-                card.job,
-                notices.PLAN_CARD_REPLACED,
-                plan_card.ANSWER_THE_NEWEST,
-                Message.Level.INFO,
-            )
+            if job := found.jobs.first():
+                post_notice(
+                    job,
+                    notices.PLAN_CARD_REPLACED,
+                    plan_card.ANSWER_THE_NEWEST,
+                    Message.Level.INFO,
+                )
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
         except plan_card.NotOpen:
             return Response(
-                {"detail": "This plan card was already answered."},
+                {"detail": "This card was already answered."},
                 status=status.HTTP_409_CONFLICT,
             )
         except plan_card.NotAChoice as wrong:

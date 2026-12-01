@@ -45,7 +45,6 @@ class MakePicture(Tool):
     or why it couldn't be made."""
 
     name = "make_picture"
-    waits_for_the_plan_card = True
 
     prompt: str = Field(
         description="What to draw, in full: the picture model reads only this and the "

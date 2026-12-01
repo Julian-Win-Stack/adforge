@@ -1103,6 +1103,7 @@ button:disabled {
   outline-offset: 2px;
 }
 
+.plan-card-context,
 .plan-card-longer {
   margin: 0;
   font-size: 13.5px;
@@ -1135,6 +1136,7 @@ button:disabled {
 
 .plan-card-buttons button.go {
   flex: 1;
+  white-space: nowrap;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);

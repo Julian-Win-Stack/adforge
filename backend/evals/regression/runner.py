@@ -50,12 +50,11 @@ class ScenarioStopped(BaseException):
 
 
 class NoPlanCard(ScenarioStopped):
-    """The producer stopped without showing the plan card the ad waits on (spec #768)."""
+    """The Producer stopped after reading the page without showing the Ideas card."""
 
 
 # What every regression run's first message adds, so its 3 plans are all person talking and
 # the baseline still compares like with like (spec #768).
-STYLE_PIN = "Make it a person talking ad."
 
 
 class PictureReached(BaseException):
@@ -441,7 +440,7 @@ def _drive(
             and made.chosen_plan is None
             and not made.scenes.exists()
         ):
-            raise NoPlanCard("the producer stopped with no plan card to answer")
+            raise NoPlanCard("the Producer stopped with no Ideas card to answer")
         raise ScenarioStopped("producer stopped before the requested stage was finished")
 
 
@@ -464,10 +463,10 @@ def _answer_the_card(api: APIClient, session_id: str, plan: int | None) -> bool:
         f"/api/sessions/{session_id}/plan-cards/{card.pk}/answer/", sent, format="json"
     )
     if answered.status_code != 201:
-        raise RuntimeError(f"the plan card's answer was refused ({answered.status_code})")
+        raise RuntimeError(f"the Ideas card's answer was refused ({answered.status_code})")
     print(
-        f"plan card: {titles}; answered: "
-        + ("the agent's picks" if plan is None else f"plan {plan}"),
+        f"ideas card: {titles}; answered: "
+        + ("the agent's picks" if plan is None else f"idea {plan}"),
         flush=True,
     )
     return True
@@ -533,7 +532,7 @@ def run_scenario(
     from evals.round_export import export_run
     from gateway.call_observer import use_call_observer
     from jobs import notices
-    from jobs.models import AdStyle, Job
+    from jobs.models import Job
     from jobs.page_source import use_page_source
 
     from .answers import answer_job
@@ -582,13 +581,8 @@ def run_scenario(
                 if made.status_code != 201:
                     raise RuntimeError(f"chat session could not start ({made.status_code})")
                 result.session_id = str(made.json()["id"])
-                # Pinned to person talking, so the run compares like with like with the
-                # baseline (#774).
-                Session.objects.filter(pk=result.session_id).update(
-                    pinned_ad_style=AdStyle.PERSON_TALKING
-                )
                 question_starts[result.session_id] = started_at
-                _send(api, result.session_id, f"{scenario.first_message}\n{STYLE_PIN}")
+                _send(api, result.session_id, scenario.first_message)
             else:
                 from agents import tasks
 
@@ -1009,7 +1003,7 @@ def main(argv: Sequence[str], *, store: Store) -> int:
         "--plan",
         type=int,
         choices=[1, 2, 3],
-        help="answer each plan card with this plan instead of the agent's picks",
+        help="answer each Ideas card with this Idea instead of the agent's picks",
     )
     args = parser.parse_args(argv)
     name = args.name or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")

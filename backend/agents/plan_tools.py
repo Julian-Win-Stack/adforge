@@ -19,7 +19,6 @@ class WritePlan(Tool, PlanForm):
     be made, the tool returns all of the problems before saving anything."""
 
     name = "write_plan"
-    waits_for_the_plan_card = True
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it")

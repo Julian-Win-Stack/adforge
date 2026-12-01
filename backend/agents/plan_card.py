@@ -1,598 +1,565 @@
-"""The plan card (spec #768, ADR 0017): after the page is read the producer shows the shop
-owner 1 to 3 questions, one of them always which of 3 plans, and nothing is made until the
-newest card of the job is answered. Code holds that lock, not the producer's instructions:
-every tool that plans scenes, makes a person, a picture or music, starts a scene agent or
-assembles refuses while it holds (`hold`). Only the chat's answer to the card lifts it
-(`answer`); a message typed in the chat never does."""
+"""The Ideas card is a conversation about the product, before deciding how to make an ad.
 
-from typing import Any, Literal
+The Session owns the card and the owner can answer it once. Stored Plan cards still use
+this endpoint and can be shown or answered using their original choices.
+"""
 
-from django.conf import settings
+from typing import Any
+
 from django.db import transaction
 from django.utils import timezone
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from chat import messages
 from chat.models import Message, Session
 from jobs import notices, product_options
-from jobs.models import Job, PlanCard
+from jobs.models import AdStyle, Job, PlanCard
 
 from .loop import Refused, Tool
 from .models import ToolCall
 
-# The ad styles a plan can name, and the label the shop owner reads for each. Never "hero".
-STYLE_LABELS = {"person_talking": "Person talking", "product_shots": "Product shots"}
-# The styles the app can make, so the only ones a card may offer (spec #768).
-STYLES_OFFERED = ("person_talking", "product_shots")
-# The tool that plans each style's ad.
-PLANNED_WITH = {"person_talking": "plan_ad", "product_shots": "plan_product_shots"}
-# Where each style's length starts, in seconds; the producer may move it for the product.
-STARTING_SECONDS = {"person_talking": 20, "product_shots": 15}
-# The longest ad a plan may promise: 30 seconds when the shop owner asks, and a little over.
-MOST_SECONDS = 35
-# What the card says of length, as it has no length question.
-LONGER = "Want 30 seconds? Say so in the chat."
-# The answer the chat sends for "Use the agent's picks", and what the owner's message says.
 USE_THE_PICKS = "Use the agent's picks."
-
-LOCKED = (
-    "the plan card must be shown and answered first: call show_plan_card with 3 plans and "
-    "wait for the shop owner's answer. A message in the chat doesn't answer it."
+ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
+MOST_IDEA_CHARACTERS = 2000
+NO_PHOTO = "option_without_photos"
+_CARD_SHOWN = "The Ideas card is shown. Wait for the shop owner's go."
+_NO_PHOTO_NEXT = (
+    "Show a replacement Ideas card offering options that have usable photos. "
+    "If none can be shown, wait for a usable photo."
 )
-# The refusal while the shop owner's own idea from the card waits to be made the plan.
-LOCKED_FOR_THE_IDEA = (
-    "the shop owner answered the plan card with their own idea, which isn't the plan yet: "
-    "call take_owners_idea with it, or, if it can't be made, say why and show a new card."
-)
-ANSWERED_ALREADY = "the plan card was already answered, and the ad is planned from it."
 
 
-class Plan(BaseModel):
-    """One of the card's 3 plans."""
+class Idea(BaseModel):
+    """One idea the shop owner can make into an ad."""
 
-    style: Literal["person_talking", "product_shots"] = Field(
-        description='The ad style: "person_talking" or "product_shots".'
-    )
+    kind: str = Field(description="What kind of ad this is, in your own words.")
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
-    built_on: str = Field(
-        description="One sentence: the one thing this listing has that similar products "
-        "don't, which the plan is built on."
-    )
-    opens: str = Field(description="One sentence: what the ad's first seconds show.")
-    doubt: str = Field(
-        description="The buyer's doubt the plan answers, in the buyer's words. Kept with the "
-        "job; the shop owner isn't shown it."
-    )
+    built_on: str = Field(description="What about this product the idea is built on.")
+    opens: str = Field(description="What the ad's first seconds show.")
+    why: str = Field(description="Why this idea fits the product and its buyer.")
+
+    @field_validator("seconds")
+    @classmethod
+    def fits_the_ad_record(cls, value: int) -> int:
+        # Job.target_seconds is a PositiveSmallIntegerField.
+        if not 0 < value <= 32767:
+            raise ValueError("the ad length must be positive and fit in the ad record")
+        return value
 
 
 class Question(BaseModel):
-    """A question on the card with choices of its own."""
+    """One thing the page and the shop owner's messages do not answer."""
 
-    asks: str = Field(description="The question, short, in plain words.")
-    choices: list[str] = Field(description="2 to 4 choices, each a few words.")
+    asks: str = Field(description="The question in plain words.")
+    choices: list[str] = Field(description="Choices the shop owner can select.")
     pick: int = Field(description="Your pick: the number of its choice, from 1.")
-
-
-class ProductOption(BaseModel):
-    """The question which product option the ad is for (#780)."""
-
-    asks: str = Field(description='The question, short, such as "Which stone?"')
-    options: list[str] = Field(
-        description="The options to choose from, each exactly as read_page listed the page's "
-        "product options."
-    )
-    all_of_them: str = Field(
-        description="One more choice for all the options together, worded for the product, "
-        'such as "Both stones", when showing them together makes sense; else "".'
-    )
-    pick: int = Field(
-        description="Your pick: the number of its choice, from 1, all_of_them counted last."
+    product_options: list[str] | None = Field(
+        description="For a question choosing a product option, the page's exact option name "
+        "for each choice in the same order, or 'all' for a choice that uses every option. "
+        "Null for every other question."
     )
 
 
 class ShowPlanCard(Tool):
-    """Show the shop owner the plan card, once the page is read and before anything is
-    planned or made: 3 plans to pick from, and at most 2 more questions. Nothing is made until
-    they answer it in the chat; your turn ends here. A newer card replaces an open one."""
+    """Show the Ideas card after reading the product page. The card carries all your questions.
+    End your turn here and wait for the shop owner's go. A new card replaces an open one."""
 
     name = "show_plan_card"
     ends_the_turn = True
     runs_while_paused = True
 
-    opening: str = Field(
-        description='One or two short sentences above the questions, such as "I read the '
-        "page and looked at its 8 photos. Here are 3 plans. Pick one, or tell me what you'd "
-        'rather have."'
-    )
-    product_option: ProductOption | None = Field(
-        description="Which product option the ad is for, only when read_page listed two or "
-        "more and the shop owner hasn't said which; otherwise null."
-    )
+    opening: str = Field(description="The first sentence or two of your message above the ideas.")
+    buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
+    ideas: list[Idea] = Field(description="Three ideas for different kinds of ad.")
+    ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
+    pick_why: str = Field(description="Why you recommend this idea.")
+    questions: list[Question] = Field(description="All your questions, each with your pick.")
     option_named: str = Field(
-        description="The product option the shop owner already named in the chat, exactly as "
-        'read_page listed it, so the card doesn\'t ask; else "".'
-    )
-    plans: list[Plan] = Field(description="Exactly 3 plans.")
-    plans_pick: int = Field(description="Your pick of the plans: its number, from 1.")
-    other: Question | None = Field(
-        description="At most one more question of your own that the ad needs answered; "
-        "otherwise null."
+        description="When no question picks an option, the option already decided. Use its exact "
+        "name from the page, 'all' for every option, or an empty string when none is decided."
     )
 
     def run(self, call: ToolCall) -> str:
+        if PlanCard.objects.filter(tool_call=call).exists():
+            return _CARD_SHOWN
         job = call.session.jobs.first()
         if job is None or not page_read(job):
-            raise Refused("the product page hasn't been read yet, and the plans are made from it.")
-        if not locked(job):
-            raise Refused(ANSWERED_ALREADY)
-        problem = self._problem(job)
-        if problem is not None:
+            raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
+        if problem := self._problem(job):
             notices.record(
                 call.session,
                 notices.PLAN_CARD_INVALID,
-                f"The producer's plan card couldn't be shown: {problem}",
+                f"The Producer's Ideas card couldn't be shown: {problem}",
                 Message.Level.PROBLEM,
             )
             raise Refused(f"the card can't be shown: {problem} Fix it and call it again.")
-        card = self._card()
         with transaction.atomic():
-            # Under the job's row lock, as an answer is kept: an answer that came in since
-            # the check above isn't wiped.
-            job = Job.objects.select_for_update().get(pk=job.pk)
-            if not locked(job):
-                raise Refused(ANSWERED_ALREADY)
-            job.plan_cards.filter(answered_at=None, replaced_at=None).update(
+            session = Session.objects.select_for_update().get(pk=call.session_id)
+            if session.plan_cards.filter(tool_call=call).exists():
+                return _CARD_SHOWN
+            if _answer_arrived(session, call):
+                raise Refused(
+                    "the owner answered the card while you were working. Read their reply."
+                )
+            session.plan_cards.filter(answered_at=None, replaced_at=None).update(
                 replaced_at=timezone.now()
             )
-            shown = PlanCard.objects.create(job=job, tool_call=call, card=card)
-            # An idea of the shop owner's that couldn't be made is answered by the new card.
-            job.chosen_plan = None
-            job.save(update_fields=["chosen_plan"])
-            messages.add(call.session, role=Message.Role.AGENT, plan_card=shown.pk)
-        return (
-            "The plan card is shown. Nothing is planned or made until the shop owner answers "
-            "it: their answer comes to you as their message. Stop here."
-        )
+            if call.job_id is not None:
+                call.job_id = None
+                call.save(update_fields=["job"])
+            card = PlanCard.objects.create(session=session, tool_call=call, card=self._card())
+            messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
+        return _CARD_SHOWN
 
     def _problem(self, job: Job) -> str | None:
-        """What makes the card one that can't be shown, or None."""
-        option_problem = self._option_problem(job)
-        if option_problem is not None:
-            return option_problem
-        if len(self.plans) != 3:
-            return f"it has {len(self.plans)} plans, and a card has exactly 3."
-        if not 1 <= self.plans_pick <= 3:
-            return f"the plans' pick is {self.plans_pick}, and it is the number of a plan, 1 to 3."
-        pinned = job.session.pinned_ad_style if job.session is not None else ""
-        for number, plan in enumerate(self.plans, start=1):
-            if pinned and plan.style != pinned:
-                return (
-                    f'plan {number} is "{plan.style}", but this chat makes "{pinned}" ads only: '
-                    "every plan is that style."
-                )
-            if plan.style not in STYLES_OFFERED:
-                offered = " or ".join(f'"{style}"' for style in STYLES_OFFERED)
-                return (
-                    f'plan {number} is "{plan.style}", which the app can\'t make yet: '
-                    f"use {offered}."
-                )
-            if not 1 <= plan.seconds <= MOST_SECONDS:
-                return (
-                    f"plan {number} is {plan.seconds} seconds, and a plan is 1 to {MOST_SECONDS}."
-                )
-            if not all(text.strip() for text in (plan.title, plan.built_on, plan.opens)):
-                return f"plan {number} has no title, built-on or opening."
-        if self.other is not None:
-            if not 2 <= len(self.other.choices) <= 4:
-                return f"the other question has {len(self.other.choices)} choices; it takes 2 to 4."
-            if not 1 <= self.other.pick <= len(self.other.choices):
-                return "the other question's pick isn't the number of one of its choices."
-        if not self.opening.strip():
-            return "it has no opening sentence."
-        return None
-
-    def _option_problem(self, job: Job) -> str | None:
-        """What makes the card's product option wrong for the page's options, or None: a
-        page selling two or more asks which (or names the one the shop owner named), and a
-        page selling one never does."""
-        sold = job.product_options
-        if not product_options.offered(job):
-            if self.product_option is not None or self.option_named.strip():
-                return "the page sells one product option, so the card doesn't ask which."
-            return None
-        listed = "; ".join(sold)
-        if self.option_named.strip():
-            if self.product_option is not None:
-                return "the shop owner named their product option, so the card doesn't ask it."
-            if not product_options.named(job, self.option_named):
-                return f"\"{self.option_named}\" isn't one of the page's product options: {listed}."
-            return None
-        question = self.product_option
-        if question is None:
-            return (
-                f"the page sells {len(sold)} product options ({listed}): ask which one the ad "
-                "is for in product_option, or give option_named when the shop owner already "
-                "named one."
-            )
-        unknown = [each for each in question.options if not product_options.named(job, each)]
-        if unknown:
-            return f"\"{unknown[0]}\" isn't one of the page's product options: {listed}."
-        choices = len(question.options) + bool(question.all_of_them.strip())
-        if len(question.options) < 2 or choices > 4:
-            return (
-                f"the product option question has {choices} choices, of them "
-                f"{len(question.options)} options; it takes 2 to 4, at least 2 of them options."
-            )
-        if not 1 <= question.pick <= choices:
-            return "the product option question's pick isn't the number of one of its choices."
+        if len(self.ideas) != 3:
+            return f"it has {len(self.ideas)} ideas, and a card has exactly 3."
+        if not 1 <= self.ideas_pick <= 3:
+            return f"the ideas' pick is {self.ideas_pick}, and it must be 1 to 3."
+        if not all(text.strip() for text in (self.opening, self.buy, self.pick_why)):
+            return "it needs an opening, the kind of buy and why you picked the idea."
+        for number, idea in enumerate(self.ideas, start=1):
+            if not all(
+                text.strip()
+                for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
+            ):
+                return f"idea {number} needs its kind, title, what it is built on, opening and why."
+        if self.option_named.strip() and not _option(job, self.option_named):
+            return f"{self.option_named!r} is not one of the page's product options."
+        has_option = bool(self.option_named.strip())
+        for number, question in enumerate(self.questions, start=1):
+            if not question.asks.strip() or len(question.choices) < 2:
+                return f"question {number} needs its wording and at least two choices."
+            if not all(choice.strip() for choice in question.choices):
+                return f"question {number} has a blank choice."
+            if not 1 <= question.pick <= len(question.choices):
+                return f"question {number}'s pick isn't the number of one of its choices."
+            if question.product_options is not None:
+                if has_option:
+                    return "the card sets the product option more than once."
+                if len(question.product_options) != len(question.choices) or not all(
+                    _option(job, option) for option in question.product_options
+                ):
+                    return (
+                        f"question {number} needs one of the page's product options "
+                        "or all for each choice."
+                    )
+                has_option = True
         return None
 
     def _card(self) -> dict[str, object]:
-        """The card as kept and shown: its questions in the order the owner reads them, each
-        with a key, its choices and the pick's index (from 0)."""
-        questions: list[dict[str, object]] = []
-        if (option := self.product_option) is not None:
-            together = option.all_of_them.strip()
-            questions.append(
-                {
-                    "key": "product_option",
-                    "asks": option.asks,
-                    "choices": [*option.options, *([together] if together else [])],
-                    "pick": option.pick - 1,
-                    # The index of the choice of every option together, or None.
-                    "all": len(option.options) if together else None,
-                }
-            )
-        questions.append(
+        questions: list[dict[str, object]] = [
             {
                 "key": "plan",
-                "asks": "Which plan?",
-                "choices": [plan.model_dump() for plan in self.plans],
-                "pick": self.plans_pick - 1,
+                "asks": "Which idea?",
+                "choices": [idea.model_dump() for idea in self.ideas],
+                "pick": self.ideas_pick - 1,
             }
-        )
-        if self.other is not None:
-            questions.append(_asked("other", self.other))
-        card: dict[str, object] = {"opening": self.opening.strip(), "questions": questions}
-        if self.option_named.strip():
-            card["option_named"] = self.option_named.strip()
-        return card
-
-
-def _asked(key: str, question: Question) -> dict[str, object]:
-    return {
-        "key": key,
-        "asks": question.asks,
-        "choices": list(question.choices),
-        "pick": question.pick - 1,
-    }
+        ]
+        for number, question in enumerate(self.questions, start=1):
+            kept: dict[str, object] = {
+                "key": f"question_{number}",
+                "asks": question.asks,
+                "choices": question.choices,
+                "pick": question.pick - 1,
+            }
+            if question.product_options is not None:
+                kept["product_options"] = question.product_options
+            questions.append(kept)
+        return {
+            "opening": self.opening,
+            "buy": self.buy,
+            "pick_why": self.pick_why,
+            "questions": questions,
+            "option_named": self.option_named,
+        }
 
 
 def page_read(job: Job) -> bool:
-    """Whether the job's page was read: found to show its product, with a product photo."""
+    """Whether the job has a read product page with a product photo."""
     return bool(job.page_html_key) and job.photos.filter(from_video=None).exists()
 
 
 def shown(card: PlanCard) -> dict[str, object]:
-    """The card as the chat draws it: the doubt each plan answers left out, each style by
-    its label, and whether it is open, answered (with the answer) or replaced."""
+    """The owner's view of a current Ideas card or a historical Plan card."""
     questions = []
+    legacy = "buy" not in card.card
     for question in card.card["questions"]:
-        if question["key"] == "plan":
-            choices = [
-                {
-                    "style": STYLE_LABELS[plan["style"]],
-                    "seconds": plan["seconds"],
-                    "title": plan["title"],
-                    "built_on": plan["built_on"],
-                    "opens": plan["opens"],
-                }
-                for plan in question["choices"]
-            ]
-            question = {**question, "choices": choices}
-        questions.append(question)
+        if legacy and question["key"] == "plan":
+            question = {
+                **question,
+                "choices": [
+                    {
+                        "style": AdStyle(plan["style"]).label,
+                        "seconds": plan["seconds"],
+                        "title": plan["title"],
+                        "built_on": plan["built_on"],
+                        "opens": plan["opens"],
+                    }
+                    for plan in question["choices"]
+                ],
+            }
+        questions.append(
+            {key: value for key, value in question.items() if key != "product_options"}
+        )
     state = "answered" if card.answered_at else "replaced" if card.replaced_at else "open"
-    return {
+    view: dict[str, object] = {
         "id": card.pk,
         "opening": card.card["opening"],
         "questions": questions,
-        "longer": LONGER,
         "state": state,
         "answer": card.answer,
     }
+    if legacy:
+        view["longer"] = "Want 30 seconds? Say so in the chat."
+    else:
+        view.update(buy=card.card["buy"], pick_why=card.card["pick_why"])
+    return view
 
 
 def open_card(session: Session) -> PlanCard | None:
-    """The job's plan card still waiting on the shop owner, or None."""
-    job = session.jobs.first()
-    if job is None:
-        return None
-    return job.plan_cards.filter(answered_at=None, replaced_at=None).last()
+    """The session's card waiting on the shop owner, or None."""
+    return session.plan_cards.filter(answered_at=None, replaced_at=None).last()
 
 
-def hold(call: ToolCall) -> None:
-    """Refuse `call`, with a developer notice, while the plan card's lock holds: the job's
-    page may be read but no plan card of it has been answered and nothing is planned yet."""
-    if not settings.PLAN_CARD_LOCK:
-        return
-    job = call.session.jobs.first()
-    if job is None or not page_read(job) or not locked(job):
-        return
-    notices.record(
-        call.session,
-        notices.PLAN_CARD_LOCKED,
-        f"The producer called {call.tool} before the plan card was answered, so it was refused.",
-        Message.Level.INFO,
-    )
-    chosen_plan = job.chosen_plan or {}
-    idea_waits = chosen_plan.get("idea") and NO_PHOTO not in chosen_plan
-    raise Refused(LOCKED_FOR_THE_IDEA if idea_waits else LOCKED)
-
-
-def locked(job: Job) -> bool:
-    """Whether making is locked for `job` by its plan card: nothing planned yet, and no
-    card answered with a plan that can be made."""
-    return waits_for_a_plan(job) and not job.scenes.exists()
+def _answer_arrived(session: Session, call: ToolCall) -> bool:
+    """Whether a card answer arrived after the Producer read the chat for this call."""
+    return session.messages.filter(
+        seq__gt=call.read_up_to or 0, answers_plan_card__isnull=False
+    ).exists()
 
 
 class NotOpen(Exception):
-    """The card was already answered or replaced, so it takes no answer."""
+    """The card was answered or replaced and takes no answer."""
 
 
 class Replaced(NotOpen):
-    """A newer card replaced the card, so only the newer one takes an answer."""
-
-
-# What the shop owner is told when they answer a card a newer one replaced, as from a tab
-# left open on the old one.
-ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
+    """A newer card replaced this one."""
 
 
 class NotAChoice(ValueError):
-    """An answer that names a question the card hasn't got, or a choice it hasn't."""
+    """An answer that names a question or choice the card hasn't got."""
 
 
 def answer(card: PlanCard, choices: dict[str, int] | None, idea: str = "") -> Message:
-    """Answer `card` for the shop owner: with every pick when `choices` is None ("Use the
-    agent's picks"), or with their choice in each question by key (an index from 0) and,
-    instead of a plan, their own `idea` for the ad ("Make this ad"). The plans question must
-    be answered by a plan or an idea; another question left out takes the producer's pick.
-    Keeps what was chosen on the job and, for a plan, sets the ad's length to the plan's; an
-    idea waits for the producer to make it the plan (TakeOwnersIdea), and the lock holds till
-    then. Posts the owner's message saying what was chosen, which the producer reads.
-    Raises Replaced for a card a newer one replaced (the shop owner is told to answer the
-    newest), NotOpen for one answered already, NotAChoice for an answer the card can't take.
-    Call it under the session's work lock."""
-    idea = idea.strip() if choices is not None else ""
+    """Keep the owner's answer and post the chat message that wakes the Producer."""
+    owner_idea = idea.strip() if choices is not None else ""
     with transaction.atomic():
-        # The job's row first, then the card's, as ShowPlanCard takes them.
-        Job.objects.select_for_update().get(pk=card.job_id)
+        session = Session.objects.select_for_update().get(pk=card.session_id)
         card = PlanCard.objects.select_for_update().get(pk=card.pk)
         if card.replaced_at is not None and card.answered_at is None:
             raise Replaced
         if card.answered_at is not None:
             raise NotOpen
-        questions = card.card["questions"]
-        unknown = set(choices or {}) - {question["key"] for question in questions}
-        if unknown:
-            raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
-        if choices is not None and "plan" not in choices and not idea:
-            raise NotAChoice("Pick a plan, or say what you'd rather have.")
-        if len(idea) > MOST_IDEA_CHARACTERS:
-            raise NotAChoice(f"Say your idea in up to {MOST_IDEA_CHARACTERS} characters.")
-        picked: dict[str, Any] = {}
-        for question in questions:
-            if question["key"] == "plan" and idea:
-                picked["plan"] = None
-                continue
-            index = (choices or {}).get(question["key"], question["pick"])
-            if not 0 <= index < len(question["choices"]):
-                raise NotAChoice(f"{question['asks']} has no choice {index}.")
-            picked[question["key"]] = index
-        if idea:
-            picked["idea"] = idea
-        card.answer = picked
-        job = card.job
-        option = product_options.named(job, chosen(card).get("product_option"))
-        # A product whose photos show no single option (its sizes look alike) isn't held:
-        # the pick narrows nothing.
-        if (
-            option
-            and product_options.any_labelled(job)
-            and not product_options.shown_in(job, option)
-        ):
-            # Nothing can be made of an option no photo shows: the lock holds, and the
-            # producer tells the shop owner and shows a new card (for_producer).
-            picked[NO_PHOTO] = option
-        card.answered_at = timezone.now()
-        card.save(update_fields=["answer", "answered_at"])
-        job.chosen_plan = chosen(card)
-        fields = ["chosen_plan"]
-        assert job.session is not None
-        if NO_PHOTO in picked:
-            job.chosen_plan["plan"] = None
-            job.chosen_plan[NO_PHOTO] = option
-        elif job.chosen_plan["plan"] is not None:
-            job.target_seconds = job.chosen_plan["plan"]["seconds"]
-            fields.append("target_seconds")
-            fields += _take_the_style(job, job.chosen_plan["plan"], card)
-        job.save(update_fields=fields)
-        said = "\n".join(_said(question, picked) for question in questions)
+        job = session.jobs.first()
+        option = _finish(card, job, choices, owner_idea)
+        assert card.answer is not None
+        said = "\n".join(_said(question, card.answer) for question in card.card["questions"])
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
-        said_by_them = messages.add(
-            job.session, role=Message.Role.USER, text=said, answers_plan_card=card.pk
+        message = messages.add(
+            session, role=Message.Role.USER, text=said, answers_plan_card=card.pk
         )
-        if NO_PHOTO in picked:
-            # After their answer, as the reply to it.
-            notices.post_notice(
-                job,
-                notices.PRODUCT_OPTION_WITHOUT_PHOTO,
-                f"None of the page's photos shows {option}, so I can't make the ad of it yet. "
-                "Pick another option on the new card, or send a photo of it.",
-                Message.Level.PROBLEM,
+        if option and job is not None:
+            _tell_no_photo(job, option)
+        return message
+
+
+def _finish(
+    card: PlanCard,
+    job: Job | None,
+    choices: dict[str, int] | None,
+    idea: str,
+    *,
+    direction: Idea | None = None,
+    option: str = "",
+) -> str:
+    """Keep picks and direction under the session lock. Give an option missing photos."""
+    questions = card.card["questions"]
+    unknown = set(choices or {}) - {question["key"] for question in questions}
+    if unknown:
+        raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
+    if choices is not None and "plan" not in choices and not idea:
+        raise NotAChoice("Pick an idea, or say what you'd rather have.")
+    if len(idea) > MOST_IDEA_CHARACTERS:
+        raise NotAChoice(f"Say your idea in up to {MOST_IDEA_CHARACTERS} characters.")
+    picked: dict[str, Any] = {}
+    for question in questions:
+        key = question["key"]
+        if key == "plan" and idea:
+            picked[key] = None
+            continue
+        index = (choices or {}).get(key, question["pick"])
+        if option and key not in (choices or {}) and (options := question.get("product_options")):
+            index = next(
+                (i for i, name in enumerate(options) if name.casefold() == option.casefold()),
+                index,
             )
-        return said_by_them
-
-
-# The key of a card's answer naming the product option chosen that no photo shows (#780).
-NO_PHOTO = "option_without_photos"
-
-
-# The longest idea the shop owner may type on the card, as long as a chat message may be.
-MOST_IDEA_CHARACTERS = 2000
+        if not 0 <= index < len(question["choices"]):
+            raise NotAChoice(f"{question['asks']} has no choice {index}.")
+        picked[key] = index
+    if idea:
+        picked["idea"] = idea
+    card.answer = picked
+    selection = _with_direction(chosen(card), direction, option)
+    missing = _keep_choice(job, selection) if job is not None else ""
+    if missing:
+        picked[NO_PHOTO] = missing
+    card.answered_at = timezone.now()
+    card.save(update_fields=["answer", "answered_at"])
+    return missing
 
 
 def chosen(card: PlanCard) -> dict[str, Any]:
-    """What the answered `card` chose: the plan, in full (None when the shop owner gave
-    their own idea instead, kept under "idea"), and the answer to each other question, by
-    key."""
+    """The idea, the owner's own words, and the answer to each of the card's questions."""
     assert card.answer is not None
     kept: dict[str, Any] = {}
+    answers: list[str] = []
     if card.card.get("option_named"):
         kept["product_option"] = card.card["option_named"]
     for question in card.card["questions"]:
-        index = card.answer[question["key"]]
-        if question["key"] == "product_option" and index == question.get("all"):
-            kept["product_option"] = product_options.ALL
+        key = question["key"]
+        index = card.answer[key]
+        if key == "plan":
+            kept["idea"] = None if index is None else question["choices"][index]
             continue
-        kept[question["key"]] = None if index is None else question["choices"][index]
+        answers.append(_said(question, card.answer))
+        kept[key] = question["choices"][index]
+        if key == "product_option" and index == question.get("all"):
+            kept[key] = product_options.ALL
+        if "product_options" in question:
+            kept["product_option"] = question["product_options"][index]
     if card.answer.get("idea"):
-        kept["idea"] = card.answer["idea"]
+        kept["owner_idea"] = card.answer["idea"]
+    if answers:
+        kept["answers"] = answers
     return kept
 
 
+def _option(job: Job, said: str) -> str:
+    if said.strip().casefold() == product_options.ALL:
+        return product_options.ALL
+    return product_options.named(job, said)
+
+
+def _with_direction(
+    selection: dict[str, Any], direction: Idea | None, option: str
+) -> dict[str, Any]:
+    selected = dict(selection)
+    if direction is not None:
+        selected.update(owner_idea=_owner_idea(selection), idea=direction.model_dump())
+    if option:
+        selected["product_option"] = option
+    return selected
+
+
+def _keep_choice(job: Job, selection: dict[str, Any]) -> str:
+    """Keep the owner's direction and apply known product option references for photo filtering."""
+    option = product_options.named(job, selection.get("product_option"))
+    if option:
+        selection = {**selection, "product_option": option}
+    missing = ""
+    fields = ["chosen_plan"]
+    if option and product_options.any_labelled(job) and not product_options.shown_in(job, option):
+        missing = option
+        selection = {**selection, "idea": None, NO_PHOTO: option}
+    elif idea := selection.get("idea"):
+        job.target_seconds = idea["seconds"]
+        fields.append("target_seconds")
+        if "style" in idea:
+            # A historical Plan card already promised an existing production style.
+            if job.ad_style != idea["style"]:
+                job.shots_plan = {}
+                fields.append("shots_plan")
+            job.ad_style = idea["style"]
+            fields.append("ad_style")
+    if not missing:
+        selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
+    job.chosen_plan = selection
+    job.save(update_fields=fields)
+    return missing
+
+
+def _tell_no_photo(job: Job, option: str) -> Message | None:
+    return notices.post_notice(
+        job,
+        notices.PRODUCT_OPTION_WITHOUT_PHOTO,
+        f"None of the page's photos shows {option}, so I can't make the ad of it yet. "
+        "Pick another option on the new card, or send a photo of it.",
+        Message.Level.PROBLEM,
+    )
+
+
+def _idea_kind(idea: dict[str, Any]) -> str:
+    return str(idea["kind"]) if "kind" in idea else str(AdStyle(idea["style"]).label)
+
+
+def _idea_detail(idea: dict[str, Any]) -> str:
+    why = idea.get("why") or idea.get("doubt") or ""
+    return (
+        f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
+        f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
+    )
+
+
 def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:
-    """One question and the choice taken, as the owner's message says it."""
     index = picked[question["key"]]
     if index is None:
         return f"{question['asks']} My own idea: {picked['idea']}"
     choice = question["choices"][index]
     if question["key"] == "plan":
-        style = STYLE_LABELS[choice["style"]]
-        return f"{question['asks']} “{choice['title']}” ({style}, {choice['seconds']} s)"
+        return (
+            f"{question['asks']} “{choice['title']}” ({_idea_kind(choice)}, {choice['seconds']} s)"
+        )
     return f"{question['asks']} {choice}"
 
 
 def for_producer(card: PlanCard) -> str:
-    """The answered card as the producer reads it with the owner's answer: the whole chosen
-    plan, its doubt too, or the owner's own idea and what to do with it, and every other
-    answer."""
+    """The selected ideas and answers read beside the owner's chat message."""
     kept = chosen(card)
+    assert card.answer is not None
+    if option := card.answer.get(NO_PHOTO):
+        return (
+            f"[The shop owner chose {option}, but none of the product's photos shows it. "
+            f"They were told. {_NO_PHOTO_NEXT}]"
+        )
     others = [
-        f"{question['asks']} {kept[question['key']]}"
+        _said(question, card.answer)
         for question in card.card["questions"]
         if question["key"] != "plan"
     ]
     also = f" Their other answers: {' '.join(others)}" if others else ""
-    assert card.answer is not None
-    if (option := card.answer.get(NO_PHOTO)) is not None:
+    if (idea := kept["idea"]) is None:
         return (
-            f"[The shop owner chose the product option {option} on the plan card, but none of "
-            "the product's photos shows it, so the ad can't be made of it. Nothing was made, "
-            "and they were told so. Show a new plan card with the options the photos show.]"
-        )
-    plan = kept["plan"]
-    if plan is None:
-        return (
-            "[The shop owner answered the plan card with their own idea instead of a plan: "
-            f"“{kept['idea']}”.{also} Turn it into the plan with take_owners_idea, keeping "
-            "their words as given, and carry on. If it can't be made (a demo, a style the "
-            "app can't make, or something the page contradicts), say why in one short "
-            "sentence and show a new plan card.]"
+            "[The shop owner gave their go with their own idea: "
+            f"“{kept['owner_idea']}”.{also} Keep their words with take_owners_idea and carry on.]"
         )
     return (
-        f"[The shop owner answered the plan card. The plan: “{plan['title']}”, style "
-        f"{plan['style']}, {plan['seconds']} seconds; built on: {plan['built_on']} Opens: "
-        f"{plan['opens']} The doubt it answers: {plan['doubt']}{also} Plan the ad from it "
-        f"now with {PLANNED_WITH[plan['style']]}.]"
+        f"[The shop owner gave their go for {_idea_detail(idea)}{also} Plan the ad from this idea.]"
     )
 
 
-def _take_the_style(job: Job, plan: dict[str, Any], card: PlanCard | None) -> list[str]:
-    """Make the chosen `plan`'s style the ad's style (#774), its doubt the one chosen among
-    the doubts `card`'s plans answer, and give the job's fields it changed (not saved). A
-    product-shots plan of the other style goes with the change."""
-    doubts = [
-        each["doubt"]
-        for question in (card.card["questions"] if card is not None else [])
-        if question["key"] == "plan"
-        for each in question["choices"]
-    ]
-    fields = ["ad_style", "style_choice"]
-    if job.ad_style != plan["style"]:
-        job.shots_plan = {}
-        fields.append("shots_plan")
-    job.ad_style = plan["style"]
-    job.style_choice = {
-        "doubts": doubts or [plan["doubt"]],
-        "chosen": plan["doubt"],
-        "style": plan["style"],
-        "why": plan["built_on"],
-        "owner_asked": False,
-        "from": "plan card",
-    }
-    return fields
+class TypedAnswer(BaseModel):
+    question: int = Field(description="The number of a question besides which idea, from 1.")
+    choice: int = Field(description="The number of the owner's choice for that question, from 1.")
 
 
-def waits_for_a_plan(job: Job) -> bool:
-    """Whether the job has no chosen plan yet: no card answered, or one answered with the
-    shop owner's idea that the producer hasn't made the plan yet."""
-    return job.chosen_plan is None or job.chosen_plan.get("plan") is None
-
-
-class TakeOwnersIdea(Plan, Tool):
-    """Make the idea the shop owner typed on the plan card the ad's plan, once you have
-    turned it into one: its style, length, title, what it is built on, how it opens and the
-    doubt it answers, keeping their words as given. Only when the idea can be made; if it
-    can't, say why and show a new plan card instead."""
+class TakeOwnersIdea(Tool):
+    """Keep what the owner approved in the chat. Use the card's pick for a plain go, or record
+    the owner's own idea in their words. Acknowledge the choice and close an open Ideas card."""
 
     name = "take_owners_idea"
 
+    idea: Idea | None = Field(description="Their own idea worked into ad direction, else null.")
+    idea_number: int | None = Field(description="Their chosen idea (1 to 3), or null for the pick.")
+    option_named: str = Field(
+        description="Exact product option the owner named, or empty to keep the card's answer."
+    )
+    question_answers: list[TypedAnswer] = Field(
+        default_factory=list,
+        description="Answers the owner typed to other questions on an open card. Leave out "
+        "any question whose pick should stand. Answers already submitted on the card stand.",
+    )
+
     def run(self, call: ToolCall) -> str:
-        job = call.session.jobs.first()
-        if job is None or job.chosen_plan is None or not job.chosen_plan.get("idea"):
-            raise Refused("the shop owner hasn't answered a plan card with an idea of their own.")
-        if job.chosen_plan.get("plan") is not None:
-            raise Refused("their idea is already the plan.")
-        if NO_PHOTO in job.chosen_plan:
-            raise Refused(
-                f"none of the photos shows {job.chosen_plan[NO_PHOTO]}, the product option they "
-                "chose, so their idea can't be made of it: show a new plan card."
+        with transaction.atomic():
+            session = Session.objects.select_for_update().get(pk=call.session_id)
+            call = ToolCall.objects.select_for_update().get(pk=call.pk)
+            if call.result:
+                return call.result
+            if _answer_arrived(session, call):
+                raise Refused(
+                    "the owner already answered while you were working. Read their reply."
+                )
+            job = session.jobs.first()
+            if job is None or not page_read(job):
+                raise Refused("there is no product page to make an ad from yet.")
+            selected = job.chosen_plan or {}
+            card = open_card(session)
+            if card is None and (self.idea is None or not _owner_idea(selected)):
+                raise Refused("there is no open card or shop owner's idea to take.")
+            named = (
+                self.option_named if card is not None or not selected.get("product_option") else ""
             )
-        if self.style not in STYLES_OFFERED:
-            raise Refused(
-                f'the app can\'t make "{self.style}" ads yet. Say so and show a new plan card.'
-            )
-        if not 1 <= self.seconds <= MOST_SECONDS:
-            raise Refused(f"a plan is 1 to {MOST_SECONDS} seconds.")
-        plan = Plan.model_validate(self.model_dump(include=set(Plan.model_fields)))
-        job.chosen_plan = {**job.chosen_plan, "plan": plan.model_dump()}
-        job.target_seconds = self.seconds
-        card = job.plan_cards.exclude(answered_at=None).last()
-        styled = _take_the_style(job, job.chosen_plan["plan"], card)
-        job.save(update_fields=["chosen_plan", "target_seconds", *styled])
-        return (
-            f"Their idea is the plan: “{self.title}”, {self.seconds} seconds. Plan the ad now "
-            f"with {PLANNED_WITH[self.style]}."
-        )
+            option = _option(job, named)
+            if named.strip() and not option:
+                raise Refused(f"{named!r} is not one of the page's product options.")
+            if card is not None:
+                shown_seq = (
+                    session.messages.filter(plan_card=card).values_list("seq", flat=True).first()
+                )
+                last = session.messages.filter(
+                    role=Message.Role.USER, pasted_page=False, seq__lte=call.read_up_to or 0
+                ).last()
+                if (
+                    shown_seq is None
+                    or last is None
+                    or last.seq <= shown_seq
+                    or not last.text.strip()
+                ):
+                    raise Refused("no reply to this Ideas card was in the chat you read.")
+                words = last.text if self.idea is not None else ""
+                choices, has_option_answer = self._choices(card)
+                if has_option_answer:
+                    option = ""
+                try:
+                    missing = _finish(card, job, choices, words, direction=self.idea, option=option)
+                except NotAChoice as wrong:
+                    raise Refused(str(wrong)) from wrong
+            else:
+                missing = _keep_choice(job, _with_direction(selected, self.idea, option))
+            if missing:
+                receipt = _tell_no_photo(job, missing)
+                if receipt is not None and card is not None:
+                    receipt.answers_plan_card = card
+                    receipt.save(update_fields=["answers_plan_card"])
+                result = (
+                    f"No product photo shows {missing}. The shop owner was told. {_NO_PHOTO_NEXT}"
+                )
+            else:
+                saved = job.chosen_plan or {}
+                idea = saved["idea"]
+                chosen_option = saved.get("product_option")
+                which = f" for {chosen_option}" if chosen_option and chosen_option != "all" else ""
+                if card is not None:
+                    messages.add(
+                        session,
+                        role=Message.Role.AGENT,
+                        text=(
+                            f"I'll make “{idea['title']}”{which}, about {idea['seconds']} seconds."
+                        ),
+                        answers_plan_card=card.pk,
+                    )
+                result = f"I kept {_idea_detail(idea)}{which}. Plan the ad from it now."
+                if answers := saved.get("answers"):
+                    result += " " + " ".join(answers)
+            call.result = result
+            call.save(update_fields=["result"])
+        return result
+
+    def _choices(self, card: PlanCard) -> tuple[dict[str, int] | None, bool]:
+        questions = [question for question in card.card["questions"] if question["key"] != "plan"]
+        choices: dict[str, int] = {}
+        has_option = False
+        for answer in self.question_answers:
+            if not 1 <= answer.question <= len(questions):
+                raise Refused(f"the card has no question {answer.question} besides the ideas.")
+            question = questions[answer.question - 1]
+            key = question["key"]
+            if key in choices:
+                raise Refused(f"question {answer.question} was answered twice.")
+            choices[key] = answer.choice - 1
+            has_option |= "product_options" in question or key == "product_option"
+        if self.idea is not None:
+            return choices, has_option
+        if self.idea_number is not None:
+            choices["plan"] = self.idea_number - 1
+        elif choices:
+            choices["plan"] = next(q["pick"] for q in card.card["questions"] if q["key"] == "plan")
+        return choices or None, has_option
 
 
-def _styles_rule() -> str:
-    """What the producer is told of the styles a plan may take and where their lengths
-    start: only the styles the app can make (STYLES_OFFERED)."""
-    offered = " or ".join(f'"{STYLE_LABELS[style]}"' for style in STYLES_OFFERED)
-    lengths = ", ".join(
-        f"a {STYLE_LABELS[style].lower()} plan starts at {STARTING_SECONDS[style]} seconds"
-        for style in STYLES_OFFERED
-    )
-    return (
-        f"Each plan's style is {offered}: the shop owner reads only these labels. "
-        f"No demo plans. Lengths: {lengths}; move it when the product calls for it. The card "
-        "has no length question: it tells them 30 seconds is theirs if they ask in the chat, "
-        "and then you show a new card at that length. "
-    )
-
-
-STYLES_RULE = _styles_rule()
+def _owner_idea(selection: dict[str, Any]) -> str:
+    words = selection.get("owner_idea", selection.get("idea"))
+    return words if isinstance(words, str) else ""

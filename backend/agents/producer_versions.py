@@ -62,7 +62,6 @@ class CreateMusic(Tool):
     have passed."""
 
     name = "create_music"
-    waits_for_the_plan_card = True
 
     mood: str = Field(
         min_length=1,
@@ -128,7 +127,6 @@ class AssembleAd(Tool):
     Costs nothing."""
 
     name = "assemble_ad"
-    waits_for_the_plan_card = True
     runs_while_paused = True
 
     def run(self, call: ToolCall) -> str:

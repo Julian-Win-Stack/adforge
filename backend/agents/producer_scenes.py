@@ -78,7 +78,6 @@ class PlanAd(Tool):
     person who presents it. Choose with the evidence available and report the choices."""
 
     name = "plan_ad"
-    waits_for_the_plan_card = True
     stops_ad_when_filter_blocks = True
 
     def run(self, call: ToolCall) -> str:
@@ -545,7 +544,6 @@ class AddScene(_SceneFields):
     later. It has nothing made yet: run the planning checks on it, then make its steps."""
 
     name = "add_scene"
-    waits_for_the_plan_card = True
 
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
 

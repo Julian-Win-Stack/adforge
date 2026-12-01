@@ -10,6 +10,7 @@ from unittest.mock import ANY
 
 import PIL.Image
 import pytest
+from django.utils import timezone
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
@@ -286,8 +287,11 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     ]
     assert first["model"] == "gpt-6.2-sol"
     assert first["input"] == [
-        {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"}
+        {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"},
+        {"role": "developer", "content": ANY},
     ]
+    today = timezone.localdate().isoformat()
+    assert today in first["input"][-1]["content"]
     tools = {tool["name"]: tool for tool in first["tools"]}
     assert list(tools) == [
         "read_page",
@@ -333,6 +337,9 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     checks = tools["run_planning_checks"]["parameters"]
     assert checks["required"] == ["why"]
     assert checks["additionalProperties"] is False
+    seconds = tools["show_plan_card"]["parameters"]["$defs"]["Idea"]["properties"]["seconds"]
+    assert seconds["type"] == "integer"
+    assert "minimum" not in seconds and "maximum" not in seconds
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
@@ -345,11 +352,11 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
             "arguments": json.dumps(sent),
         },
         {"type": "function_call_output", "call_id": "call_a1", "output": ANY},
-        {
-            "role": "developer",
-            "content": "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide"))),
-        },
+        {"role": "developer", "content": ANY},
     ]
+    dated, _, guidance = second["input"][-1]["content"].partition("\n\n")
+    assert today in dated
+    assert guidance == "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
     # The tool's words, then its sheet of two product photos (ADR 0018).
     output = second["input"][3]["output"]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}

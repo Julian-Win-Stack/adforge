@@ -232,6 +232,13 @@ export function Chat({
 
   const empty = sessionId === null && messages.length === 0;
   const cardStates = planCardStates(messages);
+  const cardAnswers = new Map(
+    messages.flatMap((message) =>
+      message.answers_plan_card && message.plan_card_answer
+        ? [[message.answers_plan_card, message.plan_card_answer] as const]
+        : [],
+    ),
+  );
   // A notice posted while the producer works doesn't mean it has answered, nor does a scene's
   // picture or clip shown as it is made: look past them.
   const lastSaid = [...messages]
@@ -430,7 +437,9 @@ export function Chat({
                             <PlanCardView
                               card={message.plan_card}
                               state={cardStates.get(message.plan_card.id) ?? "open"}
-                              answer={message.plan_card.answer}
+                              answer={
+                                cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer
+                              }
                               onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
                             />
                           )}

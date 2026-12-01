@@ -50,7 +50,6 @@ class CreatePerson(Tool):
     The portrait is shown now; the voice is heard in the clips, with no advance sample."""
 
     name = "create_person"
-    waits_for_the_plan_card = True
 
     def run(self, call: ToolCall) -> str:
         job = _the_job(call)
@@ -86,7 +85,6 @@ class RemakePerson(Tool):
     their scene agents. Nothing is filmed until you call them. Look at the new portrait first."""
 
     name = "remake_person"
-    waits_for_the_plan_card = True
 
     remake: Literal["look", "voice", "both"] = Field(
         description='What to make again: "look" for a new portrait, "voice" for new voice words, '
@@ -281,7 +279,6 @@ class SetPlace(Tool):
     clip again. Look at it (look, what "place") before you do."""
 
     name = "set_place"
-    waits_for_the_plan_card = True
 
     scene: int = Field(description="The number of the scene.")
     new_place: str | None = Field(

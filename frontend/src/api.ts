@@ -153,31 +153,37 @@ export type Message = {
   plan_card?: PlanCard | null;
   /** On the shop owner's answer to a plan card: the card's id. */
   answers_plan_card?: number | null;
+  /** The saved answer on a message that closes a card, even when the card was polled earlier. */
+  plan_card_answer?: PlanCard["answer"];
 };
 
-/** One plan on a plan card: its style as the shop owner reads it ("Person talking" or
- * "Product shots"), its length, title, what it is built on and how it opens. */
-export type CardPlan = {
-  style: string;
+/** An Idea, or a Plan on a historical card. */
+export type CardPlan = ({ kind: string; why: string } | { style: string }) & {
   seconds: number;
   title: string;
   built_on: string;
   opens: string;
 };
 
-/** One question on a plan card, by key ("plan", "product_option", "other"): its choices and
- * the agent's pick, an index from 0. The plans question's choices are plans. */
+/** A card question and its recommended choice, indexed from 0. */
 export type CardQuestion =
   | { key: "plan"; asks: string; choices: CardPlan[]; pick: number }
-  | { key: "product_option" | "other"; asks: string; choices: string[]; pick: number };
+  | {
+      key: "product_option" | "other" | `question_${number}`;
+      asks: string;
+      choices: string[];
+      pick: number;
+    };
 
-/** The card the producer shows once the page is read: nothing is made until it is answered.
+/** The Ideas card the Producer shows once the page is read, or a historical Plan card.
  * `answer` holds the index chosen in each question, by key, once it is answered. */
 export type PlanCard = {
   id: number;
   opening: string;
   questions: CardQuestion[];
-  longer: string;
+  buy?: string;
+  pick_why?: string;
+  longer?: string;
   state: "open" | "answered" | "replaced";
   /** The index chosen in each question by key, the plans question's null when the shop owner
    * typed their own idea instead, kept under "idea". */

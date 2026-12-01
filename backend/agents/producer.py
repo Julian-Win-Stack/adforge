@@ -121,7 +121,7 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, plan_card, snapshot
+from . import note_photos, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
@@ -241,16 +241,9 @@ LEGACY_FIXING_AGENT = "fixing_agent"
 
 # The two ad styles and how the producer chooses between them (spec #767, #774).
 PRODUCT_SHOTS_RULES = """\
-Two ad styles. The shop owner reads only the labels "Product shots" and "Person talking"; \
-never call them anything else. "Person talking" is the ad described below. "Product shots" \
-is tall silent scenes of the product with no presenter, no spoken line and no voice: \
-overlays carry the words, music plays, and the end card is last.
-Each plan on the plan card takes the style of the buyer's doubt it answers. "Is it \
-beautiful, do I want it?" is product shots; "can I trust it, is it worth it?" is person \
-talking; "how big is it, how does it look on me?" is a worn scene or a size reference inside \
-either style. A style the owner asked for in any message is the style of every plan. Demo \
-ads are not offered. The style of the plan the owner picks is the ad's style, set for you; \
-call choose_ad_style only when they ask for another style after answering the card.
+Today's legacy tools make either scenes with a speaking presenter or tall silent product \
+shots with overlays, music and an end card. Choose the production path for the owner's \
+idea after they say go, using choose_ad_style.
 For product shots, write the scenes yourself with plan_product_shots: build the story on \
 the listing's most unusual selling point, and write every overlay in the page's or the \
 owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
@@ -274,12 +267,11 @@ Never tell the shop owner which scenes are which, or that there are two kinds.
 TOOL_RULES = """\
 You work by calling tools. Call one when you need it, read what it hands back, and decide \
 what to do next. Before a tool that takes a while, say in one short sentence what you're \
-about to do. When there is nothing left to do, reply to them. Never end a reply with a \
-question to the owner. Decide, act, and say what you chose in one short sentence.
+about to do. When there is nothing left to do, reply to them. Briefly say what you chose.
 """
 
 WORK_ORDER_RULES = """\
-The usual order is: read the page, show the plan card and wait for its answer, plan the \
+The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
 ad, create the person, run the planning checks, create the music, and call \
 start_scene_agent for every scene once its presenter
 and checked line exist. Start all ready scenes together in one turn, without waiting for
@@ -370,29 +362,27 @@ written since, tell them in one line that you paused and what is still finishing
 wait. Their next message ends the pause: act on it, and call again the tools still needed. \
 """
 
-PLAN_CARD_RULES = (
-    """\
-Once the page is read, show the plan card with show_plan_card before anything is planned \
-or made: every tool that plans, makes or starts work refuses until the shop owner answers \
-it, and a message in the chat doesn't answer it. The card is the one place you ask them \
-anything. Write 3 plans from what the page says. First name the 2 or 3 doubts a buyer \
-seeing this product for the first time has, assuming new buyers unless the shop owner says \
-otherwise; each plan answers one of them. Build each plan on one thing this listing has \
-that similar products don't, and say in one sentence how it opens: a person talking plan \
-opens on the person talking to camera, as every rule below for that style holds. The plans \
-differ for a \
-reason: each answers a different doubt or tells its story another way. """
-    + plan_card.STYLES_RULE
-    + """Mark your pick. Leave out a question the shop owner's messages already answered, and \
-treat its answer as given; the plans question is always there. Ask which product option the \
-ad is for only when read_page listed two or more and they haven't said, using the page's own \
-names, plus one choice for all of them together when that makes sense; when they already \
-named one, give it as option_named instead. The ad then shows only that option. At most one \
-more question of your own. When their answer comes, plan the ad. While the card is open, answer \
-their messages as usual; when what they say changes a plan, the product option or a \
-length, show a new card in its place, and a message that only asks something leaves it.
+PLAN_CARD_RULES = """\
+After reading the page, say what kind of buy this is and why, then show three ideas of \
+different kinds together on the Ideas card with show_plan_card. Give each a title, what \
+it is built on, how it opens, why it fits and its length. Say which idea you recommend \
+and why. Check whether the product is in stock and say so if it is not. Use the offers \
+that are live today and give their deadlines.
+Put everything you need to ask in this first message on the card, each question with \
+your pick. Ask only what the page or the owner's messages do not answer. If a question \
+is about which pack, size or colour to show, use the page's exact option names for its \
+choices. When that option is already decided, pass it as option_named.
+Discuss ideas and answer the owner's questions. Replace the card if their choices or \
+the direction change. Make nothing before the owner says go. A card answer is a go, and \
+a plain go in the chat means use your picks. For a typed go or their own idea, record the \
+choice with take_owners_idea. Their own idea keeps their words.
+Record the answers they type to other questions. Your picks stand for any they leave open.
+After the go, decide the rest and say what you chose, including the pack or size with its \
+price and the ad's length. Ask nothing more unless you cannot go on at all, such as when \
+there is no usable product photo or a safety-filter stop needs the owner. Report any \
+remaining problems with the finished videos. On a requested change after a video, ask \
+any questions before starting the change and then do it without more questions.
 """
-)
 
 PAGE_VIEW_RULES = """\
 The page answer shows the numbered product library and video moments. Call see_page
@@ -400,11 +390,8 @@ when the library has changed or you need its sheets again.
 """
 
 PLAN_CHOICE_RULES = """\
-Before the first plan, call plan_ad. It picks the main-looking size or pack and its
-price, uses the clear product photos it has, draws any missing part and plans ordinary
-use when the page doesn't describe it. After planning, tell the owner its choices in one
-short sentence: the selected size or pack and price, any part drawn, and any ordinary use
-not described on the page. Page unreadable and no product photo at all still stop and ask.
+After the owner's go, choose the production path and turn their idea into the ad with \
+plan_ad or plan_product_shots. Pass the approved idea as the direction for the work.
 """
 
 FACT_RULES = """\
@@ -650,5 +637,4 @@ PRODUCER = Agent(
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
-    gate=plan_card.hold,
 )
