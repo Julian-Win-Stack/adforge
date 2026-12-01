@@ -1121,11 +1121,14 @@ def _as_given(
         return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and cost, and the call's why, as it was made.
+        result = fold.as_folded(happened)
+        if happened.pictures:
+            result += f" Its pictures are no longer shown. {picture_budget.recovery_hint(happened)}"
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
             arguments={"why": happened.why} if happened.why else {},
-            result=fold.as_folded(happened),
+            result=result,
         )
     if isinstance(happened, ToolCall):
         return ToolUse(

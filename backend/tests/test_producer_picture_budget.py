@@ -36,9 +36,9 @@ def test_old_answer_pictures_fill_only_the_older_picture_budget() -> None:
         fresh_library.pictures,
     ]
     assert isinstance(kept[0], ToolUse)
-    assert kept[0].result.endswith("Call see_page to show the current library again.")
+    assert "Call see_page with from_library_number 1" in kept[0].result
     assert isinstance(kept[1], ToolUse)
-    assert kept[1].result.endswith("Call see again to show them.")
+    assert 'Call see again with {"what": "clip"}' in kept[1].result
 
 
 def test_the_combined_pictures_in_a_request_respect_the_model_limit() -> None:
@@ -53,3 +53,18 @@ def test_the_combined_pictures_in_a_request_respect_the_model_limit() -> None:
         fresh_look.pictures[:20],
         fresh_library.pictures,
     ]
+
+
+def test_a_full_library_keeps_one_slot_for_the_latest_direct_look() -> None:
+    fresh_look = answer("see", "fresh-look", 4, what="clip")
+    fresh_library = answer("see_page", "fresh-library", 50, from_library_number="201")
+
+    kept = picture_budget.fit([fresh_look, fresh_library], most_pictures=50)
+
+    assert [each.pictures for each in kept if isinstance(each, ToolUse)] == [
+        fresh_look.pictures[:1],
+        fresh_library.pictures[:49],
+    ]
+    assert isinstance(kept[1], ToolUse)
+    assert "1 of 50 pictures" in kept[1].result
+    assert "Call see_page with from_library_number 201" in kept[1].result

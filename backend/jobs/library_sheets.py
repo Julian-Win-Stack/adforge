@@ -89,18 +89,20 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
     return _sheets_of(job, library, drawn=drawn, how_to=how_to)
 
 
-def sheets_for_producer(job: Job) -> Sheets:
-    """The Producer's numbered library, including its versions and newly made pictures."""
-    sheets = _sheets_of(job, library_of(job), skip_unreadable=True)
-    if sheets.not_shown:
+def sheets_for_producer(job: Job, *, from_library_number: int) -> tuple[Sheets, int | None]:
+    """A range of numbered sheets and the first number beyond that range, if any."""
+    library = [item for item in library_of(job) if item.number >= from_library_number]
+    sheets = _sheets_of(job, library, skip_unreadable=True)
+    next_number = library[-sheets.not_shown].number if sheets.not_shown else None
+    if next_number is not None:
         _tell_once(
             job,
             notices.PRODUCER_LIBRARY_NOT_ALL_SHOWN,
-            f"The library has {sheets.library_pictures} pictures. The Producer's sheets have "
-            f"room for {sheets.library_pictures - sheets.not_shown}, so the last "
-            f"{sheets.not_shown} are left out.",
+            f"The Producer's library sheets starting at {from_library_number} have room for "
+            f"{sheets.library_pictures - sheets.not_shown} pictures. A further "
+            f"{sheets.not_shown} are available starting at library number {next_number}.",
         )
-    return sheets
+    return sheets, next_number
 
 
 def _sheets_of(
@@ -291,7 +293,7 @@ def _kept_sheet(job: Job, items: list[LibraryEntry], across: int) -> str:
             SHEET_TILE,
             label_under=True,
         ),
-        whole=bool,
+        whole=file_store.whole_picture,
     )
 
 

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -20,9 +21,17 @@ from agents.models import ToolCall
 from agents.page_for_producer import page_view
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
-from jobs.library import Made, Moment, PictureLabel, VideoWatch, keep_watch, library_of
-from jobs.library_items import add_to_library, library_line
-from jobs.models import Job, ProductVideo
+from jobs.library import (
+    Made,
+    Moment,
+    PictureLabel,
+    VideoWatch,
+    add_to_library,
+    keep_watch,
+    library_of,
+)
+from jobs.library_items import library_line
+from jobs.models import Job, LibraryItem, ProductVideo
 
 from .conftest import (
     PRODUCT_PAGE,
@@ -139,6 +148,16 @@ def test_a_photo_that_cannot_be_loaded_is_left_out_with_a_developer_notice(
     assert told.startswith("Library item 1 couldn't be shown to the producer")
 
 
+def test_a_partially_written_sheet_is_drawn_again(read: None) -> None:
+    ((_, key),) = shown(given_tool("read_page")[0])
+    Path(default_storage.path(key)).write_bytes(b"partial sheet")
+
+    _, sheets = page_view(Job.objects.get())
+
+    assert [sheet.key for sheet in sheets] == [key]
+    assert file_store.whole_picture(file_store.read(key))
+
+
 def test_photos_the_shop_owner_adds_are_shown_with_the_newest_page(
     read: None, producer: ScriptedProducer
 ) -> None:
@@ -203,6 +222,55 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
     producer.told("What stood out?", "The different views of the mug.")
     assert shown(given_tool("read_page")[0]) == []
     assert shown(given_tool("see_page")[0]) == shown(refreshed)
+
+
+def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
+    read: None, producer: ScriptedProducer, settings: Settings
+) -> None:
+    job = Job.objects.get()
+    file = file_store.save(f"jobs/{job.pk}/drawn.png", photo(21, 16, 20))
+    LibraryItem.objects.bulk_create(
+        LibraryItem(
+            job=job,
+            number=number,
+            file=file,
+            kind="side",
+            side="front",
+            alone="yes",
+            label=f"Mug view {number}.",
+            colour="red",
+            source=Made(references=[]).model_dump(),
+        )
+        for number in range(3, 213)
+    )
+    producer.told("Show the library", ("see_page", {}), "Here is the first part.")
+
+    (first,) = given_tool("see_page")
+    assert len(shown(first)) == 50
+    assert "Call see_page with from_library_number 201" in first["result"]
+
+    producer.told(
+        "Show the newer pictures",
+        ("see_page", {"from_library_number": 197}),
+        "Here is the rest, with the last sheet from the first view for context.",
+    )
+    settings.FOLD_PAST_SHARE_OF_WINDOW = 0.0001
+    settings.FOLD_SHARE_OF_CALLS = 0.1
+    producer.told("Do you have the pictures?", "I have the latest views.")
+    producer.told("And the new one?", "I can see the newest mug view.")
+
+    (read_page,) = given_tool("read_page")
+    assert "Folded to one line" in read_page["result"]
+    assert "Call see_page with from_library_number 1" in read_page["result"]
+    assert shown(read_page) == []
+    earlier, latest = given_tool("see_page")
+    assert len(shown(earlier)) == 30
+    assert "Its pictures are shown again with a later answer." in earlier["result"]
+    assert "19 of 49 pictures from this answer are no longer shown." in earlier["result"]
+    assert shown(latest)[0] == shown(first)[-1]
+    assert len(shown(latest)) == 4
+    assert "212. Mug view 212." in latest["result"]
+    assert len({key for _, key in shown(earlier) + shown(latest)}) == 34
 
 
 def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(

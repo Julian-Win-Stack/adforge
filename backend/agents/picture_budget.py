@@ -1,5 +1,6 @@
 """Keep the Producer's latest library and look in view within the image limit (#822)."""
 
+import json
 from collections.abc import Iterable, Sequence
 from typing import Literal
 
@@ -35,11 +36,15 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
     newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
     reserved: dict[str, int] = {}
     room = most_pictures
-    for answer in (newest.get("library"), newest.get("see")):
-        if answer is not None:
-            count = min(len(answer.pictures), room)
-            reserved[answer.call_id] = count
-            room -= count
+    library, look = newest.get("library"), newest.get("see")
+    if library is not None:
+        count = min(len(library.pictures), max(0, room - int(look is not None)))
+        reserved[library.call_id] = count
+        room -= count
+    if look is not None:
+        count = min(len(look.pictures), room)
+        reserved[look.call_id] = count
+        room -= count
     older_room = min(room, MOST_OLDER_PICTURES)
 
     kept: list[Happened] = []
@@ -54,17 +59,26 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
                 each = each.model_copy(
                     update={
                         "pictures": each.pictures[:count],
-                        "result": f"{each.result}\n{_not_shown(each)}",
+                        "result": (
+                            f"{each.result}\n{len(each.pictures) - count} of "
+                            f"{len(each.pictures)} pictures from this answer are no longer shown. "
+                            f"{recovery_hint(each)}"
+                        ),
                     }
                 )
         kept.append(each)
     return kept[::-1]
 
 
-def _not_shown(call: ToolUse) -> str:
-    how = (
-        "Call see_page to show the current library again."
-        if call.tool in PAGE_TOOLS
-        else f"Call {call.tool} again to show them."
-    )
-    return f"Some pictures from this answer are not shown any more. {how}"
+def recovery_hint(call: ToolCall | ToolUse) -> str:
+    """How the Producer can show a visual answer again after it loses its pictures."""
+    if _group(call) == "library":
+        first = call.arguments.get("from_library_number") or 1
+        return (
+            f"Call see_page with from_library_number {first} to show this library range again. "
+            "Start at the library number you need to see only later pictures."
+        )
+    if call.tool == "see":
+        arguments = {name: value for name, value in call.arguments.items() if name != "why"}
+        return f"Call see again with {json.dumps(arguments)} to show the pictures again."
+    return f"Call {call.tool} with the same arguments to show the pictures again."

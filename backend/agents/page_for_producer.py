@@ -12,13 +12,13 @@ from .loop import ToolResult
 PAGE_HEADING = "What the page says (its words, prices, sale and product options):"
 
 
-def with_the_page(job: Job, told: str) -> ToolResult:
+def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolResult:
     """A tool's answer `told`, followed by the page, video notes and numbered library sheets."""
-    words, pictures = page_view(job)
+    words, pictures = page_view(job, from_library_number=from_library_number)
     return ToolResult(f"{told}\n\n{words}", pictures)
 
 
-def page_view(job: Job) -> tuple[str, list[Image]]:
+def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
     parts = [
         PAGE_HEADING,
@@ -35,15 +35,22 @@ def page_view(job: Job) -> tuple[str, list[Image]]:
     ]
     if said:
         parts += ["What the shop says in its product videos:", *said]
-    sheets = library_sheets.sheets_for_producer(job)
+    sheets, next_number = library_sheets.sheets_for_producer(
+        job, from_library_number=from_library_number
+    )
     if sheets.entries:
         parts += [
             "The product library is shown on sheets. Name an item by its library number:",
             *(library_line(item) for item in sheets.entries.values()),
         ]
+    elif not sheets.library_pictures:
+        parts.append(f"No library pictures at or after number {from_library_number}.")
     unreadable = sheets.library_pictures - sheets.not_shown - len(sheets.entries)
     if unreadable:
         parts.append(f"Library pictures that couldn't be loaded: {unreadable}.")
-    if sheets.not_shown:
-        parts.append(f"Library pictures beyond the room available for sheets: {sheets.not_shown}.")
+    if next_number is not None:
+        parts.append(
+            f"There are {sheets.not_shown} more library pictures. Call see_page with "
+            f"from_library_number {next_number} to see them."
+        )
     return "\n".join(parts), sheets.images
