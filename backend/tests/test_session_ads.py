@@ -186,7 +186,9 @@ def test_finishing_the_first_ad_does_not_hide_the_second_ads_unmade_scene(
     assert "ad 2, scene 1" in left.lower() and "clip" in left.lower()
 
 
-@pytest.mark.parametrize("barrier", ["running", "ad question", "Product question"])
+@pytest.mark.parametrize(
+    "barrier", ["running", "ad question", "Product question", "optional Product card"]
+)
 def test_only_shared_barriers_hold_the_idle_ad(
     barrier: str,
     session_id: str,
@@ -200,8 +202,15 @@ def test_only_shared_barriers_hold_the_idle_ad(
     Job.start(session).scenes.create(number=1, line="A mug for the afternoon.")
 
     def something_to_wait_for() -> None:
-        if barrier == "running":
+        if barrier in {"running", "optional Product card"}:
             _step(first, session)
+            if barrier == "optional Product card":
+                notices.post_notice(
+                    first.product,
+                    notices.PRODUCT_CARD_FAILED,
+                    "Scenes will be drawn without a known product size.",
+                    Message.Level.PROBLEM,
+                )
             return
         first.scenes.create(number=1, line="A mug for the morning.")
         kind = (

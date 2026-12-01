@@ -13,7 +13,6 @@ from jobs.models import AdStyle, Job, ProducedItem, Scene, SceneStep
 from jobs.pace import LONGEST_CLIP_SECONDS
 from jobs.plan_edits import _move_chat_scenes
 from jobs.planning import END_CARD_SECONDS
-from jobs.product_card import keep_card
 from jobs.product_shots import is_product_shots
 
 from .loop import Refused
@@ -212,7 +211,6 @@ class PlanProductShots(AdTool):
                 "built_on": self.built_on.strip(),
                 "music_mood": self.music_mood.strip(),
             }
-            keep_card(job, name=self.product_name.strip())
             job.product_colour = (self.product_colour.strip().lower().split() or ["none"])[0]
             job.product_photos = list(dict.fromkeys(scene.photo for scene in self.scenes))
             job.end_card_line = " ".join(self.end_card_line.split())

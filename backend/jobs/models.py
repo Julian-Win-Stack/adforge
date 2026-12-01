@@ -162,6 +162,24 @@ class Product(models.Model):
         blank=True,
         help_text="Notices about the product or session, shared by every ad of the product.",
     )
+    product_card_status = models.CharField(
+        max_length=7,
+        blank=True,
+        db_default="",
+        help_text="The Product card is pending, ready or failed. Blank before the page is kept.",
+    )
+    product_card_screenshot = models.CharField(
+        max_length=500,
+        blank=True,
+        db_default="",
+        help_text="The accepted page's screenshot for the Product card, blank when none was kept.",
+    )
+    product_card_attempts = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Checked sources already sent for a Product card, even if the worker stopped.",
+    )
     legacy_job_inputs = models.JSONField(
         default=dict,
         blank=True,

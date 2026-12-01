@@ -20,7 +20,7 @@ from adforge.retry import OutsideServiceDown
 from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
-from jobs import notices, page, photos
+from jobs import notices, page, photos, product_card
 from jobs.library_items import add_kept_photos
 from jobs.models import Job
 from jobs.notices import post_notice
@@ -97,6 +97,7 @@ def _take(message: Message) -> None:
         if check.decision == "unreadable":
             _refuse(job, message, check.reason)
             return
+        product_card.start(job, product_page.text, pasted=True)
         text = copy_page_text(job, download, product_page, record=None)
         copies = photos.Copies()
         new = [each for each in attached if copies.is_new(each.file, file_store.read(each.file))]
@@ -144,7 +145,7 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
         position = job.photos.aggregate(last=Max("position"))["last"] or 0
         for offset, (attached, has_face) in enumerate(kept.photos, 1):
             keep_attached_photo(job, position + offset, attached.file, has_face=has_face)
-        keep_page(job, kept.download, kept.product_page, kept.text)
+        keep_page(job, kept.download, kept.product_page, kept.text, pasted=True)
         count = len(kept.photos)
         job.product.photo_worry = (
             f"only {count} product photo was sent with the pasted page."

@@ -11,7 +11,7 @@ from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page, step_lines
+from jobs import notices, page, product_card, step_lines
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
 
@@ -167,7 +167,7 @@ def check(
         making=making or ("end picture" if starting is None else "starting picture"),
     )
     handoff = PictureCheckHandoff(
-        product_name=job.product_name,
+        product_name=product_card.card_of(job).name,
         product_colour=product_colour,
         page_text=page.for_model(job.page_text),
         owner_chat=owner or "(none)",

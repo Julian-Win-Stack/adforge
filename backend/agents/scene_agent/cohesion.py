@@ -22,7 +22,7 @@ from gateway.types import (
     Judgement,
     UnusableReply,
 )
-from jobs import library_items, notices, work
+from jobs import library_items, notices, product_card, work
 from jobs.models import Scene
 from jobs.presenter_words import presenter_words
 
@@ -118,7 +118,7 @@ def _ask(scene: Scene, old_action: str) -> Cohesion | None:
             instructions=presenter_words(job.person_gender).render(COHESION_INSTRUCTIONS),
             handoff=CohesionHandoff(
                 conversation=work._conversation(job),
-                product_name=job.product_name,
+                product_name=product_card.card_of(job).name,
                 product_photos=[
                     library_items.library_line(library[number])
                     for number in job.product_photos

@@ -252,8 +252,8 @@ def use_model(provider: object) -> Iterator[None]:
 
 
 @contextmanager
-def charged_to(tool_call: ToolCall) -> Iterator[None]:
-    """Record every model call made inside this block against `tool_call`."""
+def charged_to(tool_call: ToolCall | None) -> Iterator[None]:
+    """Record model calls against `tool_call`, or directly against their job and session."""
     token = _running_tool.set(tool_call)
     try:
         with text_step():

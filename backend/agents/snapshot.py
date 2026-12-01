@@ -8,11 +8,12 @@ it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 from collections.abc import Sequence
 
+from django.db.models import Q
 from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import ad_words, work
+from jobs import ad_words, product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
@@ -30,7 +31,7 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
-    """Today's date, the shared page and the work kept for each ad."""
+    """Today's date, the shared page and Product card, and the work kept for each ad."""
     today = f"Today's date: {timezone.localdate().isoformat()}."
     jobs = list(session.jobs.select_related("product").order_by("number"))
     pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
@@ -44,6 +45,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             or any(not scenes or job.status == Job.Status.PLANNED for job, scenes in plans)
         )
         and session.tool_calls.filter(
+            Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
             tool__in=("read_page", "see_page", "use_photos"),
             result__contains=f"\n\n{PAGE_HEADING}",
         ).exists()
@@ -51,9 +53,12 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     )
     multi = len(plans) > 1
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
-    shared = (
-        page_words(product) if product is not None and product.page_text and len(jobs) != 1 else []
-    )
+    shared = []
+    if product is not None:
+        if product.page_text and len(jobs) != 1:
+            shared.extend(page_words(product))
+        if card := product_card.for_producer(product):
+            shared.append(card)
     if not multi and not any(scenes for _, scenes in plans):
         words = _words_page_status(jobs[0]) if jobs else ""
         sections = (today, "\n".join(shared), *planning, words, pictures)

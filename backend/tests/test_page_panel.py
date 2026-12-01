@@ -139,7 +139,7 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert [(photo.position, photo.file) for photo in photos] == list(enumerate(attached, 1))
     assert [photo.has_face for photo in photos] == [False, False]
     # Each owner photo is labelled for the job's library, as the picker never saw it.
-    assert paid_for() == [
+    assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
         "note_face",

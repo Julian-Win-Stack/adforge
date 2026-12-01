@@ -363,10 +363,13 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         {"type": "function_call_output", "call_id": "call_a1", "output": ANY},
         {"role": "developer", "content": ANY},
     ]
-    dated, _, guidance = second["input"][-1]["content"].partition("\n\n")
+    guidance = second["input"][-1]["content"]
+    dated, _, _ = guidance.partition("\n\n")
     assert today in dated
     planning, _, words = guidance.rpartition("\n\n")
-    assert planning == "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
+    assert planning.endswith(
+        "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
+    )
     assert words.startswith("Ad 1's words page: none.")
     assert "Named pictures: picture-1.png, picture-2.png." in words
     # The tool's words, then its sheet of two product photos (ADR 0018).
