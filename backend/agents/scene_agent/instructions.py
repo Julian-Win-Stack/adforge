@@ -1,7 +1,7 @@
 """The scene agent's machine rules and its scene's playbooks."""
 
 from agents import playbooks
-from agents.scene_forms import CODE_LINES
+from agents.scene_forms import CODE_LINES, NO_CLIP_SPEECH
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
@@ -10,20 +10,26 @@ SECOND_CLIP = (
     "If you film a second clip, change something, such as using a simpler action or a new picture."
 )
 
-INSTRUCTIONS = (
-    OWNER_WORDS_RULE
-    + "\n"
-    + "You own one scene for the ad's whole life. H3 makes its picture and voice together.\n"
-    "Stay within your own scene.\n"
-    "The producer's instruction is labelled separately from the owner's checked, exact words. "
-    "The producer's instruction is a starting point. Only the owner's checked, exact words "
-    "are locked. The plan's presentation rules are defaults after the first ad. "
-    "When the planned action can't be made, change the action yourself with change_scene and "
-    "say why in your reply. Keep an action you can't make only when the owner's own words "
-    "require that action.\n"
-    "Photos handed with this scene's note are library photos to pick for its starting picture. "
+
+def _opening(filming: str) -> str:
+    return (
+        OWNER_WORDS_RULE + f"\nYou own one scene for the ad's whole life. {filming}\n"
+        "Stay within your own scene.\n"
+        "The producer's instruction is labelled separately from the owner's checked, exact words. "
+        "The producer's instruction is a starting point. Only the owner's checked, exact words "
+        "are locked. The plan's presentation rules are defaults after the first ad. "
+        "When the planned action can't be made, change the action yourself with change_scene and "
+        "say why in your reply. Keep an action you can't make only when the owner's own words "
+        "require that action.\n"
+        "Photos handed with this scene's note are library photos to pick for its starting picture. "
+    )
+
+
+_TALKING_PHOTOS = (
     "In a talking scene use them for the product she holds or shows, or for the action the "
     "owner asks for.\n"
+)
+_FORM_INSTRUCTIONS = (
     "\n"
     "Look at library photos and page-video moments with look_at_library. "
     "Use look_at_try to see earlier work and the judge's words. "
@@ -50,8 +56,11 @@ INSTRUCTIONS = (
     "The picture and video forms never change the action. "
     "Read any cohesion finding the change reports about how the scene fits the rest of the ad. "
     "A changed line or action is fact checked before the change is saved. A failed fact "
-    "check refuses the change. H3 will speak the checked line when you film.\n" + CODE_LINES + "\n"
-    "Facts come from the page and all owner messages. The owner's stated facts and "
+    "check refuses the change. "
+)
+_SPOKEN_LINE = "H3 will speak the checked line when you film.\n"
+_CLOSING_INSTRUCTIONS = (
+    "\nFacts come from the page and all owner messages. The owner's stated facts and "
     "corrections win over the page. Use the page's method when the owner has not "
     "specified one, then common sense where both are silent.\n"
     "A note received while busy opens a new run in this same chat. "
@@ -63,6 +72,24 @@ INSTRUCTIONS = (
     "The producer offers a way out. A turn must call a tool.\n"
 )
 
+INSTRUCTIONS = (
+    _opening("H3 makes its picture and voice together.")
+    + _TALKING_PHOTOS
+    + _FORM_INSTRUCTIONS
+    + _SPOKEN_LINE
+    + CODE_LINES
+    + _CLOSING_INSTRUCTIONS
+)
+MUSIC_ONLY_INSTRUCTIONS = (
+    _opening("H3 films the picture. The app adds music to the finished ad.")
+    + "\n"
+    + _FORM_INSTRUCTIONS
+    + "\nUse the person described in the scene's plan. Use the saved person's reference only "
+    "if the scene calls for that person. The video form describes the picture and action. "
+    f'Leave speech fields unused. Code supplies "{NO_CLIP_SPEECH}" when filming.\n'
+    + _CLOSING_INSTRUCTIONS
+)
+
 
 def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
@@ -71,6 +98,8 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
         from .silent import SILENT_INSTRUCTIONS
 
         return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
+    if scene.sound == "music":
+        return "\n\n".join((MUSIC_ONLY_INSTRUCTIONS, playbooks.read("people"), checking))
     advice: tuple[str, ...]
     if scene.kind == Scene.Kind.TALKING:
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
