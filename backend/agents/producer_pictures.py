@@ -300,16 +300,13 @@ class AddToLibrary(Tool):
             f"{said}\nPass a scene its owner's direction with pass_note. "
             "Call see on a library_item by its number "
             "when you need to know what it shows. For a file you can't use, call "
-            "cant_use_owner_files with a plain reason. With a vague note, use the likeliest "
-            "reading and say what you chose."
+            "cant_use_owner_files with a plain reason."
         )
 
 
 class CantUseOwnerFiles(Tool):
     """Tell the shop owner plainly why named photos or videos can't be used, and settle
-    those files. Use a vague note in its likeliest reading. This runs while paused and leaves
-    the turn open for other work.
-    """
+    those files. This runs while paused and leaves the turn open for other work."""
 
     name = "cant_use_owner_files"
     runs_while_paused = True

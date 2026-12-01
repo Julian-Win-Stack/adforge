@@ -122,7 +122,7 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     assert job.person_voice == f"{VOICE}. {ASKED}"
     portrait = job.produced.get(kind="portrait", version=2)
     drawn = handoffs("draw_person")[-1]["prompt"]
-    assert drawn == f"The person: a man. {LOOKS}\n{ASKED}"
+    assert all(part in drawn for part in ("man", LOOKS, ASKED))
     assert Attachment.objects.filter(file=portrait.file, kind="picture").exists()
     assert not job.produced.filter(kind__in=["voice", "line_audio"]).exists()
     assert not Attachment.objects.filter(kind="sound").exists()

@@ -216,8 +216,7 @@ def _reminder(waiting: list[Attachment], *, numbered_ads: bool) -> str:
     return (
         f"{unused} Put {about} in the library with add_to_library, {handoff} "
         "If a file can't be used, call cant_use_owner_files naming it "
-        "with a plain reason for the shop owner. With a vague note, choose its likeliest "
-        "reading and say what you chose. Your turn can't end before."
+        "with a plain reason for the shop owner. If you need clarification, ask the shop owner."
     )
 
 

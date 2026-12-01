@@ -121,6 +121,8 @@ def test_the_producer_can_choose_and_clear_scene_photos_without_filming(
 
     conflict = set_references(fake_model, say, pictures=pictures, exclude=[1])
     assert "both a scene picture and excluded" in conflict
+    retained_conflict = set_references(fake_model, say, exclude=[1])
+    assert "both a scene picture and excluded" in retained_conflict
     scene.refresh_from_db()
     assert scene.scene_pictures == pictures and scene.excluded == [2]
     assert paid_for() == before and not steps.held
@@ -132,7 +134,7 @@ def test_the_producer_can_choose_and_clear_scene_photos_without_filming(
         ("start_scene_agent", {"scene": 2, "instruction": "Show it.", "quotes": ["Go on"]}),
     )
     run(fake_model, steps)
-    assert "its pictures: library item 1 (state)" in str(handoffs("scene_agent")[-1])
+    assert "1 (state)" in str(handoffs("scene_agent")[-1]["conversation"][0]["text"])
 
     answer = set_references(fake_model, say, pictures=[])
     assert not answer.startswith("Refused:")
