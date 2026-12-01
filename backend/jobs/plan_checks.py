@@ -206,6 +206,8 @@ def _scene_problems(
     if scene.on_screen == "text":
         if scene.start_photo is not None:
             problems.append("An only-text scene has no starting photo.")
+            if scene.start_photo not in library:
+                problems.extend(_photo_problems(scene.start_photo, library, option))
         return problems
     if scene.sound != "music" and scene.line:
         if problem := speech_problem(scene.line, scene.seconds, owner_exact=owner_exact):

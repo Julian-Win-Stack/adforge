@@ -163,6 +163,7 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     (refused,) = results_of("edit_scene")
     assert "Scene 1: Give the scene a length in seconds." in refused
     assert "Scene 1: A shot of only the product or text cannot show the saved person." in refused
+    assert "Scene 1: An only-text scene has no starting photo." in refused
     assert "Scene 1: The library has no picture 90." in refused
     assert "Scene 1: Only-text scenes cannot have a voice-over." in refused
     assert list(job.scenes.order_by("number").values()) == before
