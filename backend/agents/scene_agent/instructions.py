@@ -53,6 +53,7 @@ INSTRUCTIONS = (
     "corrections win over the page. Use the page's method when the owner has not "
     "specified one, then common sense where both are silent.\n"
     "A note received while busy opens a new run in this same chat. "
+    "Pending tool calls from the old run are refused until you read the note. "
     "Read it before choosing your next tool. "
     "When code refuses a tool, read its reason and correct the call. "
     "Call give_up with a plain reason that names what you tried when no workable approach "

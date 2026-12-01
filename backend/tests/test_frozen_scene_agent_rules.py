@@ -72,6 +72,7 @@ KEPT_RULES = {
     ),
     "a3-130": (
         "A note received while busy opens a new run in this same chat. "
+        "Pending tool calls from the old run are refused until you read the note. "
         "Read it before choosing your next tool."
     ),
     "a3-131": "When code refuses a tool, read its reason and correct the call.",
