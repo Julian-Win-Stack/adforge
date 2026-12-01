@@ -856,7 +856,9 @@ def test_new_product_photo_after_planning_keeps_the_ads_photo_selection(
     say("Here's another photo of this mug", ("mine.png", picture(300, 400, (60, 90, 70))))
 
     job.refresh_from_db()
-    new_photo = messages.owner_photos(job.session)[1].file
+    session = job.session
+    assert session is not None
+    new_photo = messages.owner_photos(session)[1].file
     assert job.product.photos.filter(file=new_photo).exists()
     assert job.product.library.filter(file=new_photo).exists()
     assert job.product_photos == [1]
