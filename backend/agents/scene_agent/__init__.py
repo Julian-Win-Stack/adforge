@@ -35,6 +35,7 @@ from .silent import (
     DrawSilentPicture,
     FilmSilent,
     UseRealPhoto,
+    clip_seconds,
     scene_facts,
 )
 
@@ -160,15 +161,21 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     step.scene.refresh_from_db()
     job = step.scene.job
     scenes = list(job.scenes.order_by("number"))
-    if is_silent(step.scene):
+    silent = is_silent(step.scene)
+    if silent and not step.scene.on_screen:
         return _silent_conversation(fixing, scenes)
-    clip_seconds = (
-        step.scene.seconds
-        if step.scene.sound == "music" and step.scene.seconds is not None
-        else h3_clip_seconds(len(step.scene.line.split()))
-    )
+    clip_length: float
+    if silent:
+        clip_length = clip_seconds(step.scene)
+    elif step.scene.sound == "music" and step.scene.seconds is not None:
+        clip_length = step.scene.seconds
+    else:
+        clip_length = h3_clip_seconds(len(step.scene.line.split()))
     plan = "\n".join(
-        media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
+        scene_facts(each)
+        if each.on_screen and is_silent(each)
+        else media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1)
+        for each in scenes
     )
     intro = "\n\n".join(
         [
@@ -178,7 +185,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
             media._library_words(job),
             f"How this product behaves, as the planner wrote it: {job.product_behaviour}",
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_seconds:g} s. Describe the action without clock times.",
+            f"Clip length: {clip_length:g} s. Describe the action without clock times.",
             f"The page's words:\n{job.page_text}",
             *(
                 [
@@ -191,7 +198,9 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
         ]
     )
     happened: list[Happened] = [Said(by="user", text=intro)]
-    drawn, shared = work.scene_place(step.scene, step.scene.person_shown)
+    drawn, shared = (
+        work.scene_place(step.scene, step.scene.person_shown) if not silent else ("", None)
+    )
     shared_label = "Shared person and room" if drawn == "person_in_room" else "Shared room alone"
     if shared is not None:
         happened.append(

@@ -94,8 +94,8 @@ def finish_recovery(step: SceneStep) -> bool:
         return False
     scene = step.scene
     number = scene.number
-    # A silent scene has no line to say over other footage: after the extra try it is left out.
-    if talking or is_silent(scene):
+    # A product shot with music alone has no line for the spoken fallback.
+    if talking or (is_silent(scene) and scene.sound != "voice_over"):
         # Preserve paid work and records while excluding the unfilmable scene from assembly.
         Scene.objects.filter(pk=scene.pk).update(removed_at=timezone.now())
         plan_edits._move_chat_scenes(scene.job, {number: None})

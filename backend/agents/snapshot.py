@@ -135,7 +135,7 @@ def scene_in_full(scene: Scene) -> str:
 
 
 def _planned(scene: Scene) -> str:
-    if is_silent(scene):
+    if is_silent(scene) and not scene.on_screen:
         plan = scene.silent or {}
         return (
             f"{scene.number}. [silent, {plan.get('seconds')} s, from library item "

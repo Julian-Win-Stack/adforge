@@ -17,15 +17,17 @@ class ScenePath:
 
 
 _SILENT_REAL = ScenePath(Scene.Kind.SILENT, silent_start="real photo")
+_SILENT_DRAWN = ScenePath(Scene.Kind.SILENT, silent_start="ai scene")
 
 _PATHS: dict[tuple[OnScreen, StartsFrom, Sound], ScenePath] = {
     ("talking", "drawn", "speaking"): ScenePath(Scene.Kind.TALKING),
     ("using", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
     ("using", "drawn", "music"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
-    ("product", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.NO_FACE),
+    ("product", "drawn", "voice_over"): _SILENT_DRAWN,
+    ("product", "real_photo", "voice_over"): _SILENT_REAL,
     ("using", "real_photo", "music"): _SILENT_REAL,
     ("product", "real_photo", "music"): _SILENT_REAL,
-    ("product", "drawn", "music"): ScenePath(Scene.Kind.SILENT, silent_start="ai scene"),
+    ("product", "drawn", "music"): _SILENT_DRAWN,
 }
 
 
@@ -44,5 +46,5 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
             return "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
         return "Only-text scenes with music cannot be made yet."
     if sound == "voice_over":
-        return "Voice-over on a shot starting from a shop photo cannot be filmed yet."
+        return "Voice-over on a shop photo of someone using the product cannot be filmed yet."
     return "This combination of shot, starting picture and sound cannot be filmed yet."

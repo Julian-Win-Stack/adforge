@@ -403,6 +403,16 @@ def edit_prompt(form: EditForm, picture_jobs: Sequence[str]) -> str:
     )
 
 
+VOICE_OVER_SOUND = "Sound: room tone, the action's sounds and the presenter's voice. No music."
+
+
+def _off_camera_voice(line: str, voice_words: str, delivery: str = "") -> str:
+    return (
+        f"Off camera, the presenter says with {voice_words.strip().rstrip('.')}{delivery}: "
+        f"<d>[English] {line}</d> {VOICE_OVER_SOUND}"
+    )
+
+
 def video_prompt(
     form: VideoForm,
     *,
@@ -457,11 +467,7 @@ def video_prompt(
             f"{words.possessive} clear close voice. No music."
         )
     else:
-        sound = (
-            f"Off camera, the presenter says with {voice_words.strip().rstrip('.')}{energy}: "
-            f"<d>[English] {line}</d> "
-            "Sound: room tone, the action's sounds and the presenter's voice. No music."
-        )
+        sound = _off_camera_voice(line, voice_words, energy)
     action = form.after_last_word.strip()
     if speech and _box(action):
         after_last_word = _box("After the last word, " + action[:1].lower() + action[1:])
@@ -518,8 +524,8 @@ def silent_picture_prompt(form: SilentPictureForm, picture_jobs: Sequence[str]) 
 
 
 class SilentVideoForm(BaseModel):
-    """A silent scene's clip prompt, box by box. Code adds speed, first-frame motion and
-    silence. For a drawn action it also adds the scene's planned action."""
+    """A product shot's clip prompt, box by box. Code adds speed, first-frame motion and
+    the planned sound. For a drawn action it also adds the scene's planned action."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     frame_shows: str = Field(description="What the starting picture shows, in plain words.")
@@ -551,7 +557,14 @@ _CAMERA_FOR_SAVED_CALL = {
 }
 
 
-def silent_video_prompt(form: SilentVideoForm, move: SilentMove, *, action: str = "") -> str:
+def silent_video_prompt(
+    form: SilentVideoForm,
+    move: SilentMove,
+    *,
+    action: str = "",
+    line: str = "",
+    voice_words: str = "",
+) -> str:
     return " ".join(
         filter(
             None,
@@ -565,7 +578,7 @@ def silent_video_prompt(form: SilentVideoForm, move: SilentMove, *, action: str 
                 _box(form.light),
                 _box(form.background),
                 _box(form.lock_line),
-                SILENT_SOUND,
+                _off_camera_voice(line, voice_words) if line else SILENT_SOUND,
             ],
         )
     )
