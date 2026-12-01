@@ -460,19 +460,26 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
             status=SceneStep.Status.RUNNING,
         ).exists()
     ]
+    unfinished = [
+        scene.number
+        for scene in scenes
+        if scene.status != Scene.Status.FINISHED and scene.number not in being_made
+    ]
+    blockers = []
+    if unfinished:
+        isnt, them = ("isn't", "it") if len(unfinished) == 1 else ("aren't", "them")
+        blockers.append(
+            f"{_scenes(unfinished)} {isnt} finished. Film {them} again or remove {them} "
+            f"with remove_scene{'.' if being_made else ', then assemble the ad.'}"
+        )
     if being_made:
         is_, it = ("clip is", "it's") if len(being_made) == 1 else ("clips are", "they're")
-        raise Refused(
+        blockers.append(
             f"{_scenes(being_made)}'s {is_} still being made. You'll be told when {it} "
             "ready; assemble the ad then."
         )
-    unfinished = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
-    if unfinished:
-        isnt, them = ("isn't", "it") if len(unfinished) == 1 else ("aren't", "them")
-        raise Refused(
-            f"{_scenes(unfinished)} {isnt} finished: a scene is finished once its clip is "
-            f"made. Finish {them}, then assemble the ad."
-        )
+    if blockers:
+        raise Refused(" ".join(blockers))
     music = latest(job, ProducedItem.Kind.MUSIC)
     if music is None:
         raise Refused(
@@ -539,14 +546,11 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
         .order_by("version")
         .last()
     )
-    if clip is None:
-        raise Refused(f"scene {scene.number} has no up-to-date clip and needs filming again.")
+    if clip is None or stale.current_clip(scene) != clip:
+        reason = stale_clip_reason(scene, clip) if clip is not None else ""
+        reason = reason or f"Scene {scene.number} has no up-to-date clip."
+        raise Refused(f"{reason} Film it again or remove it with remove_scene.")
     transcript = work.clip_transcript(clip)
-    if not stale.current_clip(scene) == clip:
-        raise Refused(
-            stale_clip_reason(scene, clip)
-            or f"scene {scene.number} needs filming with its current picture first."
-        )
     if clip.made_from_id is None:
         return clip, transcript
     assert transcript is not None, "a clip is only made from audio that was transcribed"

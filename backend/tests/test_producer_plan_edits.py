@@ -789,8 +789,8 @@ def test_a_dead_step_offers_to_keep_the_scenes_clip_only_while_it_is_current(
 
     result = SceneStep.objects.get(pk=step_id).result
     keeps = "or skip it: scene 3 keeps the clip it has."
-    removes = "or skip it: remove scene 3 with remove_scene, and the ad is made without it."
-    assert (keeps in result, removes in result) == (not edited, edited)
+    owner_choice = "Offer to film it again or remove it, and wait for the owner's choice."
+    assert (keeps in result, owner_choice in result) == (not edited, edited)
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])

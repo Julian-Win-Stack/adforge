@@ -888,51 +888,15 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
     assert action in sent["prompt"]
 
 
-def test_a_real_photo_that_cant_be_fitted_is_drawn_instead_and_the_owner_is_told(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from .conftest import chat
-
-    # The front photo is 400 pixels wide: under this bar, too small to fill the frame.
-    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 500)
-    one_scene_started(
-        producer,
-        fake_model,
-        product_page_url,
-        {**REAL_PHOTO_SCENE, "photo": 1},
-        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("use_real_photo", {})]),
-        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
-    )
-    producer.woken("Scene 1 is filmed.")
-
-    told = results_of("draw_silent_picture")
-    assert told[0].startswith("Refused") and "use_real_photo" in told[0]
-    assert results_of("use_real_photo")[-1].startswith("Refused")
-    assert not told[-1].startswith("Refused")
-    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
-    assert any(
-        "Scene 1 couldn't start on your photo" in text and "drawn from your photos" in text
-        for _, text in chat(api, session_id)
-    )
-
-
-def test_pixels_that_cant_be_pasted_back_fall_back_to_a_drawn_picture_with_notices(
+def test_a_real_photo_with_a_blocked_background_is_reported_and_stays_in_the_plan(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
 ) -> None:
-    from .conftest import chat
-
     fake_model.respond("extend_real_photo", BlockedBySafetyFilter("content_policy_violation"))
+    reason = "the picture service's safety filter refused it"
     one_scene_started(
         producer,
         fake_model,
@@ -941,23 +905,23 @@ def test_pixels_that_cant_be_pasted_back_fall_back_to_a_drawn_picture_with_notic
         turn(calls=[("use_real_photo", {})]),
         turn(
             calls=[
-                (
-                    "draw_silent_picture",
-                    {**SILENT_PICTURE, "picks": [{"item": 2, "take": "the mug's exact shape"}]},
-                )
+                ("give_up", {"reason": f"The background couldn't be extended because {reason}."})
             ]
         ),
-        turn(calls=[("film_silent", SILENT_FILM)]),
     )
-    producer.woken("Scene 1 is filmed.")
+    producer.woken("Scene 1 could not start on the planned photo.")
 
-    assert results_of("use_real_photo")[-1].startswith("Refused")
+    (refusal,) = results_of("use_real_photo")
+    assert refusal.startswith("Refused") and reason in refusal
+    assert reason in str(handoffs("produce")[-1])
     assert any(
         "safety filter refused to look at library item 2" in text
         for _, text in recorded(api, session_id)
     )
-    assert any("Scene 1 couldn't start on your photo" in text for _, text in chat(api, session_id))
-    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    scene = Scene.objects.get(number=1)
+    assert scene.silent is not None and scene.silent["start"] == "real photo"
+    assert not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    assert "draw_scene_picture" not in paid_for()
 
 
 def test_an_ai_scene_cant_start_on_the_real_photo(
@@ -1289,15 +1253,14 @@ PICTURE_FAILS = {
 }
 
 
-def test_a_real_photo_scene_whose_picture_fails_twice_is_drawn_instead_and_the_owner_is_told(
+def test_a_real_photo_scene_reports_failed_checks_and_stays_on_the_real_photo(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
 ) -> None:
-    from .conftest import chat
-
+    reason = "The handle is cut off by the frame."
     fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_FAILS)
     one_scene_started(
         producer,
@@ -1306,25 +1269,39 @@ def test_a_real_photo_scene_whose_picture_fails_twice_is_drawn_instead_and_the_o
         REAL_PHOTO_SCENE,
         turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
         turn(calls=[("use_real_photo", {"focus_x": 40, "focus_y": 50})]),
-        turn(
-            calls=[
-                (
-                    "draw_silent_picture",
-                    {**SILENT_PICTURE, "picks": [{"item": 2, "take": "the mug's exact shape"}]},
-                )
-            ]
-        ),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("give_up", {"reason": reason})]),
     )
-    producer.woken("Scene 1 is filmed.")
+    producer.woken("The framing still cuts off part of the mug.")
 
-    first, second = results_of("use_real_photo")
-    assert "draw_silent_picture" not in first
-    assert "AI scene now" in second and "draw_silent_picture" in second
     scene = Scene.objects.get(number=1)
-    assert (scene.silent or {})["start"] == "ai scene"
-    assert not results_of("draw_silent_picture")[-1].startswith("Refused")
-    assert paid_for().count("draw_scene_picture") == 1
-    assert scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
-    told = [text for _, text in chat(api, session_id) if "couldn't start on your photo" in text]
-    assert len(told) == 1 and "failed its check twice" in told[0]
+    assert scene.silent is not None and scene.silent["start"] == "real photo"
+    assert all(reason in result for result in results_of("use_real_photo"))
+    assert results_of("draw_silent_picture")[-1].startswith("Refused")
+    assert "draw_scene_picture" not in paid_for()
+    assert reason in str(handoffs("produce")[-1])
+    assert any("Scene 1" in text and reason in text for _, text in recorded(api, session_id))
+
+    # Saved results still have the reason, but replay doesn't tell the scene agent to redraw.
+    old = ToolCall.objects.filter(tool="use_real_photo").latest("pk")
+    directive = "The scene is an AI scene now: draw it with draw_silent_picture."
+    old.result += (
+        "\nlibrary item 2 can't start the scene: its picture failed its check twice. " + directive
+    )
+    old.save(update_fields=["result"])
+    owner = "Try the same photo again"
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": reason})]))
+    producer.told(
+        owner,
+        (
+            "start_scene_agent",
+            {"scene": 1, "instruction": "Keep the same photo.", "quotes": [owner]},
+        ),
+        "I'll try the same photo.",
+    )
+    producer.woken("The framing still cuts off part of the mug.")
+    reread = str(handoffs("scene_agent")[-1]["conversation"])
+    assert reason in reread
+    assert directive not in reread
+    old.refresh_from_db()
+    assert directive in old.result
