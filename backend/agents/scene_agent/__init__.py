@@ -237,7 +237,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
                 call_id="shared-picture",
                 tool="shared_picture",
                 arguments={},
-                result=f"{shared_label}; keep this look throughout the scene.",
+                result=shared_label,
                 pictures=[Shown(label=shared_label, key=shared.file)],
             )
         )
