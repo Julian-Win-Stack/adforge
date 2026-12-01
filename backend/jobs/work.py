@@ -77,6 +77,7 @@ from . import (
     page,
     page_source,
     page_text,
+    photo_quality,
     photos,
     picker_grids,
     product_options,
@@ -1136,6 +1137,7 @@ def save_video_pictures(
                 from_video=video,
                 at_second=float(frame["second"]),
                 note=str(moment["shows"]),
+                pixel_note=frame.get("pixel_note"),
             )
         )
     return saved
@@ -1173,6 +1175,7 @@ def keep_photo(
     from_video: ProductVideo | None = None,
     at_second: float | None = None,
     note: str = "",
+    pixel_note: str | None = None,
     picked_as: PictureLabel | None = None,
     copy_links: Sequence[str] = (),
     seen_small: bool = False,
@@ -1198,6 +1201,8 @@ def keep_photo(
         # A video's pictures share its link, so each is named by its second too.
         source = source_url if from_video is None else f"{source_url} at {at_second:g} s"
         has_face = note_face(job, source, key)
+    if pixel_note is None:
+        pixel_note = photo_quality.pixel_note(job, key, content)
     return ProductPhoto.objects.create(
         job=job,
         position=position,
@@ -1207,6 +1212,7 @@ def keep_photo(
         from_video=from_video,
         at_second=at_second,
         note=note,
+        pixel_note=pixel_note,
         kind=picked_as.kind if picked_as else "",
         side=picked_as.side if picked_as else "",
         alone=picked_as.alone if picked_as else "",
@@ -1216,6 +1222,17 @@ def keep_photo(
         label=picked_as.label if picked_as else "",
         copy_links=list(copy_links),
         seen_small=seen_small,
+    )
+
+
+def keep_attached_photo(job: Job, position: int, file: str, *, has_face: bool) -> ProductPhoto:
+    """Keep an already stored owner upload as a product photo at its existing file key."""
+    return ProductPhoto.objects.create(
+        job=job,
+        position=position,
+        file=file,
+        has_face=has_face,
+        pixel_note=photo_quality.pixel_note(job, file),
     )
 
 
