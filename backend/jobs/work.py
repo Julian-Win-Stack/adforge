@@ -1859,7 +1859,7 @@ def _is_last(scene: Scene) -> bool:
 def brand_to_keep(job: Job, scene: Scene) -> str:
     """The brand a rewrite of `scene`'s line must keep saying: the ad's brand when `scene` is
     its last and its line says it now, else blank (planning.brand_dropped)."""
-    if owner_changed_scene(scene) and job.produced.filter(kind="finished_ad").exists():
+    if owner_changed_scene(scene):
         return ""
     if not _is_last(scene):
         return ""
@@ -2196,7 +2196,7 @@ def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
             handoff__scene=scene.number,
         ).count()
         if not shortened and keeps_exact_line(scene):
-            # The owner's exact line after the first ad is never cut without asking them
+            # The owner's exact line is never cut without asking them
             # (#793); once they chose shortening, it takes the usual path.
             return "ask_owner"
         return "shorten_broll" if shortened < MOST_BROLL_SHORTENINGS else "hand_back"
@@ -2603,20 +2603,22 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
 
 
 MUSIC_PROMPT = (
-    "{mood}. Instrumental background music for a short video ad, with a clear beat. "
-    "No vocals or spoken words."
+    "{mood}. Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise."
 )
 # A music-only ad can land on a beat just after its planned end. Keep the room
 # previously used for product shots when asking for a new track.
 MUSIC_BEAT_ROOM_SECONDS = 3
 
-# Recognize already paid-for music made before the two prompts became one.
+# Recognize already paid-for music made with earlier prompts.
 _EARLIER_MUSIC_REQUESTS = (
     "Background music for a short video ad, played under a person speaking. "
     "Instrumental only, no vocals, no singing.",
     "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
     "steady, clear beat from the first second. Instrumental only, no vocals, no singing, no "
     "spoken words.",
+    "Instrumental background music for a short video ad, with a clear beat. "
+    "No vocals or spoken words.",
 )
 
 
