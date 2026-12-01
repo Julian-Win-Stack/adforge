@@ -121,9 +121,14 @@ _WHY_UNCHECKED: dict[type[Exception], str] = {
 }
 
 
+class SavedPersonUnavailable(Exception):
+    """A real-photo scene would not show the person the plan calls for."""
+
+
 def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
     """Use the current presenter for any stranger in a whole photo, before a scene draws.
-    When swapping fails, return the original with a red owner warning, once per portrait."""
+    A planned real-photo scene requiring that person cannot fall back to a stranger.
+    Other callers keep the original on failure, with a warning once per portrait."""
     job = scene.job
     if scene.saved_person_in_shot is False:
         return item
@@ -132,10 +137,18 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
         # is swapped in only once the owner asks for one (make_up_a_person, #775), never a
         # presenter left from a person-talking plan.
         return item
+    needs_swap = scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
     what = _photo_with_a_face(job, item)
-    if what is None:
+    if not needs_swap and what is None:
         return item
     portrait = _portrait(job)
+    if needs_swap:
+        if portrait is None:
+            raise SavedPersonUnavailable("the ad has no saved portrait")
+        if item.file == portrait.file:
+            return item
+    if what is None:
+        raise SavedPersonUnavailable("this photo has no visible face to replace")
     # Only the same photo waits: the ad's other swaps go on.
     with one_at_a_time(FACE_SWAP_LOCK, f"{job.pk}:{item.number}"):
         if portrait is None:
@@ -178,6 +191,8 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
             )
             raise
         if checked.file is None:
+            if needs_swap:
+                raise SavedPersonUnavailable("the face swap did not succeed")
             _say_it_failed(job, item, portrait, scene.number, checked.problems)
             return item
         label = PictureLabel.model_validate(item.model_dump(include=set(PictureLabel.model_fields)))

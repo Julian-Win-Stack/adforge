@@ -95,15 +95,23 @@ class ChangeScene(Tool):
         kept = {field for field in QUALITY_FIELDS if getattr(self, field) is None}
         wanted = self.model_dump(exclude={"kind", "kind_why", "line_change_reason", *kept})
         kind = self.kind or scene.kind
+        if scene.on_screen and kind != scene.kind:
+            raise Refused("The Producer can change this scene's filming path in the plan.")
         if scene.kind == Scene.Kind.BROLL and kind == Scene.Kind.TALKING:
             raise Refused("The producer can change this scene to talking in the plan.")
         why = (self.kind_why if self.kind_why is not None else scene.kind_why).strip()
         wanted.update(
             kind=kind,
             kind_why=why if kind == Scene.Kind.BROLL else "",
-            person_shown=work.person_shown_for(kind, self.person_shown),
+            person_shown=(
+                scene.person_shown
+                if scene.on_screen
+                else work.person_shown_for(kind, self.person_shown)
+            ),
         )
-        lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
+        lifecycle._refuse_a_missing_own_place(
+            scene, work.person_shown_in(scene) if scene.on_screen else wanted["person_shown"]
+        )
         wanted["line"] = " ".join(self.line.split())
         if not wanted["line"]:
             raise Refused("the scene's line cannot be blank.")

@@ -1,14 +1,25 @@
 """Film scenes from the one plan form at the chat and model boundaries."""
 
 import pytest
+from rest_framework.test import APIClient
 
 from agents import playbooks
-from gateway.fake import FakeModel, turn
+from agents.scene_forms import LIP_SYNC_LINE, STEADY_PHONE_LINE
+from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said, ToolUse
 from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import NO_CHOICES, ScriptedProducer, facts_ok, handoffs, results_of
-from .test_product_shots import SILENT_FILM, opened
+from .conftest import (
+    NO_CHOICES,
+    ScriptedProducer,
+    facts_ok,
+    handoffs,
+    paid_for,
+    recorded,
+    results_of,
+)
+from .test_product_shots import SILENT_FILM, SILENT_PICTURE, opened
+from .test_scene_agent_changes import change
 from .test_scene_face_swap import FACE_PASSES, one_side  # noqa: F401 (a fixture)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
@@ -82,6 +93,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert playbooks.read("people") in talking.instructions
     assert playbooks.read("product-shot") in product.instructions
     assert playbooks.read("talking-scene") not in product.instructions
+    assert LIP_SYNC_LINE not in product.instructions
+    assert STEADY_PHONE_LINE not in product.instructions
     assert playbooks.read("people") in real_photo.instructions
     assert playbooks.read("product-shot") not in real_photo.instructions
     for scene, request in zip(MIXED_PLAN, (talking, product, real_photo), strict=True):
@@ -173,3 +186,149 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
         assert not job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
         assert handoffs("swap_face") == []
         assert drawing["pictures"][0] == job.photos.get(position=1).file
+
+
+def test_a_scene_agent_cannot_switch_a_plan_form_scene_off_its_approved_path(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=[MIXED_PLAN[1], MIXED_PLAN[0]])
+    )
+    fake_model.respond("fact_check", facts_ok(1, 2), facts_ok(2))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond(
+        "scene_agent",
+        turn(
+            calls=[
+                change(
+                    kind="broll",
+                    kind_why="The hands are the focus of the shot.",
+                    line="In the morning I set this mug by the warm light from my window.",
+                )
+            ]
+        ),
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {}),
+        (
+            "start_scene_agent",
+            {"scene": 2, "instruction": "Film the plan.", "quotes": ["Go ahead"]},
+        ),
+        "The scene is on its way.",
+    )
+    producer.steps_run("The scene is filmed.")
+
+    (refused,) = results_of("change_scene")
+    assert refused.startswith("Refused:") and "Producer" in refused
+    scene = Scene.objects.get(number=2)
+    assert scene.kind == Scene.Kind.TALKING
+    assert scene.on_screen == "talking" and scene.sound == "speaking"
+    assert scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    assert len(handoffs("fact_check")) == 1
+
+
+@pytest.mark.parametrize("problem", ["no face", "failed swap", "missing portrait", None])
+def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    problem: str | None,
+) -> None:
+    scene = {**MIXED_PLAN[2], "saved_person_in_shot": True}
+    fake_model.answer_unscripted("note_face", lambda _: {"has_face": problem != "no face"})
+    fake_model.answer_unscripted(
+        "check_face_swap",
+        lambda _: (
+            {"features": "The face remains.", "verdict": "fail", "problem": "Same eyes."}
+            if problem == "failed swap"
+            else FACE_PASSES
+        ),
+    )
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene], voice=None))
+    fake_model.respond("fact_check", facts_ok(1))
+    photo = turn(calls=[("use_real_photo", {})])
+
+    def lose_the_portrait() -> None:
+        Job.objects.get().produced.filter(kind=ProducedItem.Kind.PORTRAIT).delete()
+
+    fake_model.respond(
+        "scene_agent",
+        meanwhile(lose_the_portrait, photo) if problem == "missing portrait" else photo,
+        turn(calls=[("film_silent", SILENT_FILM)]),
+        *([turn(calls=[("give_up", {"reason": problem})])] if problem else []),
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {}),
+        (
+            "start_scene_agent",
+            {"scene": 1, "instruction": "Film the plan.", "quotes": ["Go ahead"]},
+        ),
+        "The scene is on its way.",
+    )
+    producer.steps_run("The scene ended.")
+
+    scene_row = Scene.objects.get()
+    assert scene_row.starts_from == "real_photo"
+    assert scene_row.silent and scene_row.silent["start"] == "real photo"
+    if problem:
+        assert results_of("use_real_photo")[0].startswith("Refused:")
+        assert not scene_row.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+        assert not {"extend_real_photo", "make_broll_clip"}.intersection(paid_for())
+        assert any(
+            "couldn't show the saved person" in text
+            for _, text in recorded(api, producer.session_id)
+        )
+    else:
+        assert scene_row.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+        assert paid_for().count("swap_face") == 1
+
+
+def test_a_drawn_product_scene_can_film_without_a_planned_photo_or_move(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    scene = {
+        **MIXED_PLAN[2],
+        "on_screen": "product",
+        "starts_from": "drawn",
+        "start_photo": None,
+        "shows": "Steam rises from the mug while the glaze catches the light.",
+    }
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=[scene], person=None, voice=None)
+    )
+    fake_model.respond("fact_check", facts_ok(1))
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        (
+            "start_scene_agent",
+            {"scene": 1, "instruction": "Film the plan.", "quotes": ["Go ahead"]},
+        ),
+        "The scene is on its way.",
+    )
+    producer.steps_run("The scene is filmed.")
+    first = next(request for request in fake_model.turns_taken if request.purpose == "scene_agent")
+    assert (
+        "draw_silent_picture" in first.handoff.tools and "use_real_photo" not in first.handoff.tools
+    )
+    assert "use_real_photo" not in first.instructions
+    assert playbooks.read("product-shot") in first.instructions
+    assert Scene.objects.get().produced.filter(kind=ProducedItem.Kind.CLIP).exists()

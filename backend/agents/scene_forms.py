@@ -98,6 +98,13 @@ CODE_LINES = (
     "So every clip moves from its first frame: in a still shot only the camera moves."
 )
 
+BROLL_CODE_LINES = (
+    "Code adds fixed lines to the video prompt. "
+    f'It starts with "{SPEED_LINE}" and "{FIRST_FRAME_LINE}", then "{BROLL_OPENER}" '
+    "with your shot size. Code supplies the line as an off-camera voice, then adds your lock "
+    "line and room tone without music. In a planned still shot, only the camera moves."
+)
+
 NOT_NEEDED = re.compile(r"^\s*not needed( here)?\s*\.?\s*$", re.IGNORECASE)
 QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)\'.+?\'(?!\w)|(?<!\w)‘.+?’(?!\w)', re.DOTALL)
 

@@ -115,6 +115,7 @@ SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
 # A real-photo silent scene whose photo couldn't be used as it is, so an AI-made picture
 # starts it instead (#772).
 REAL_PHOTO_NOT_USED = _owner("real_photo_not_used")
+REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
 # Early scene hand-back for a hard limit the producer missed: the producer alone tells the owner.

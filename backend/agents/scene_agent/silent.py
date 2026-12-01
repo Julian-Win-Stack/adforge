@@ -47,19 +47,18 @@ Start = Literal["real photo", "ai scene"]
 REAL_PHOTO: Start = "real photo"
 AI_SCENE: Start = "ai scene"
 
-SILENT_INSTRUCTIONS = f"""\
+_SILENT_SCENE = """\
 You own one tall scene filmed without speech. The plan says who or what is in the shot, \
-what happens, what picture it starts from and its length.
-
+what happens, what picture it starts from and its length."""
+_REAL_PHOTO_START = """\
 A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
 of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
-to the tall frame and keeps its pixels, so the buyer sees the exact product. If code can't \
-use the photo, it says so, the scene becomes an AI scene and you draw it instead.
-An AI scene: call draw_silent_picture with picks of the product photos (at least the \
-planned one) and the picture form. Draw what the plan shows. A part no photo shows is \
-drawn in its most ordinary look.
-Use the ad's saved person only when the plan says they appear.
-
+to the tall frame and keeps its pixels, so the buyer sees the exact product."""
+_DRAWN_START = """\
+Call draw_silent_picture with product photos you pick from the library and the picture form. \
+Draw the product as its photos show it. Use your scene's description for its setting and \
+who appears."""
+_SILENT_FILM = f"""\
 Then film_silent. For a shot pinned at both ends, centre the crop on the detail with crop_x \
 and crop_y. A push in ends close on it; a pull back starts close. Describe the camera move \
 across the whole shot, light travelling over the product, and how the background itself \
@@ -70,6 +69,23 @@ Read the clip judge's answer and the frames. Each run can film two clips. {SECON
 Every picture and clip result says how many tries the run has used. \
 Call give_up with a plain reason, for the producer only, once nothing more can be tried. \
 Never ask the owner for anything. A turn must call a tool."""
+
+SILENT_INSTRUCTIONS = "\n\n".join(
+    (
+        _SILENT_SCENE,
+        _REAL_PHOTO_START
+        + " If code can't use the photo, it says why and the scene becomes drawn.\n"
+        + _DRAWN_START,
+        _SILENT_FILM,
+    )
+)
+
+
+def instructions_for_start(scene: Scene) -> str:
+    if not scene.on_screen:
+        return SILENT_INSTRUCTIONS
+    start = _REAL_PHOTO_START if starts_on(scene) == REAL_PHOTO else _DRAWN_START
+    return "\n\n".join((_SILENT_SCENE, start, _SILENT_FILM))
 
 
 def scene_facts(scene: Scene) -> str:
@@ -89,13 +105,15 @@ def scene_facts(scene: Scene) -> str:
 
 def starts_on(scene: Scene) -> str:
     """What the silent scene starts on: "real photo" or "ai scene"."""
+    if scene.on_screen:
+        return REAL_PHOTO if scene.starts_from == "real_photo" else AI_SCENE
     return str((scene.silent or {}).get("start", AI_SCENE))
 
 
 def clip_seconds(scene: Scene) -> int:
     """The whole seconds the video model films for the scene: its planned length, rounded
     up, within what the model films. Assembly cuts it to the planned length."""
-    seconds = float((scene.silent or {})["seconds"])
+    seconds = scene.seconds if scene.seconds is not None else float((scene.silent or {})["seconds"])
     return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
 
 
@@ -117,8 +135,7 @@ class DrawSilentPicture(Tool):
 class UseRealPhoto(Tool):
     """Start this real-photo scene on the planned product photo itself: code fits it to the
     tall frame and keeps its pixels, cropped around focus_x, focus_y or with its background
-    extended above and below. The picture check answers; you see the picture. After two
-    failed checks the scene becomes an AI scene."""
+    extended above and below. The picture check answers; you see the picture."""
 
     name: ClassVar[str] = "use_real_photo"
     focus_x: int = Field(
@@ -138,12 +155,15 @@ class UseRealPhoto(Tool):
             kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
         ).first()
         if old is not None:
-            return _switched_after(scene, result(old))
+            return result(old) if scene.on_screen else _switched_after(scene, result(old))
         if starts_on(scene) != REAL_PHOTO:
             raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
         if window.starting_pictures >= window.starting_picture_limit:
             raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
-        number = int((scene.silent or {})["photo"])
+        planned_photo = scene.start_photo if scene.on_screen else (scene.silent or {}).get("photo")
+        if planned_photo is None:
+            raise Refused("the scene's plan does not name a starting photo.")
+        number = int(planned_photo)
         original = next(
             (each for each in library_items.originals(scene.job) if each.number == number), None
         )
@@ -152,7 +172,13 @@ class UseRealPhoto(Tool):
         with step_lines.showing(
             scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
         ):
-            item = face_swap.for_scene(scene, original)
+            try:
+                item = face_swap.for_scene(scene, original)
+            except face_swap.SavedPersonUnavailable as error:
+                raise _saved_person_unavailable(scene, str(error)) from error
+            portrait_key = (
+                item.source.portrait if isinstance(item.source, library.FaceSwapped) else item.file
+            )
             # A try that drew the bands before failing after is answered from its record.
             drawn = (
                 ModelCall.objects.filter(
@@ -220,11 +246,12 @@ class UseRealPhoto(Tool):
                 "how": fitted.how,
                 "focus_x": self.focus_x,
                 "focus_y": self.focus_y,
+                **({"saved_person_portrait": portrait_key} if scene.saved_person_in_shot else {}),
             },
             previous_picture=current_picture(call),
         )
         answer = result(made)
-        if _failed_real_photos(scene) >= REAL_PHOTO_TRIES:
+        if not scene.on_screen and _failed_real_photos(scene) >= REAL_PHOTO_TRIES:
             # The photo has had its tries: the scene goes on as an AI scene (Julian, Nov 27).
             switch = _drawn_instead(scene, number, "its picture failed its check twice")
             return ToolResult(text=f"{answer.text}\n{switch}", pictures=answer.pictures)
@@ -265,6 +292,10 @@ def _switched_after(scene: Scene, answer: ToolResult) -> ToolResult:
 def _drawn_instead(scene: Scene, photo: int, why: str) -> Refused:
     """The real photo can't start the scene: it becomes an AI scene, the owner is told, and the
     agent is told to draw it."""
+    if scene.on_screen:
+        reason = f"Library item {photo} can't start scene {scene.number}: {why}."
+        notices.post_once(scene.job, notices.REAL_PHOTO_NOT_USED, reason)
+        return Refused(reason)
     Scene.objects.filter(pk=scene.pk).update(silent={**(scene.silent or {}), "start": AI_SCENE})
     notices.post_notice(
         scene.job,
@@ -278,6 +309,12 @@ def _drawn_instead(scene: Scene, photo: int, why: str) -> Refused:
         f"library item {photo} can't start the scene: {why}. The scene is an AI scene now: "
         "draw it with draw_silent_picture."
     )
+
+
+def _saved_person_unavailable(scene: Scene, reason: str) -> Refused:
+    text = f"Scene {scene.number} couldn't show the saved person in its starting photo: {reason}."
+    notices.post_once(scene.job, notices.REAL_PHOTO_SAVED_PERSON_UNAVAILABLE, text)
+    return Refused(text)
 
 
 class FilmSilent(Tool):
@@ -313,6 +350,13 @@ class FilmSilent(Tool):
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
             picture = starting_picture(call, self.picture)
+            if scene.saved_person_in_shot and starts_on(scene) == REAL_PHOTO:
+                portrait = scene.portrait_shown()
+                form = (picture.sent or {}).get("form") or {}
+                if portrait is None or form.get("saved_person_portrait") != portrait.file:
+                    raise _saved_person_unavailable(
+                        scene, "this starting picture does not show the current saved person"
+                    )
             # The clip judge gets the photos and page views the picture was drawn with.
             evidence = evidence_photos(picture)
             first, last = self._frames(scene, picture, evidence)
