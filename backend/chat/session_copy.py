@@ -104,6 +104,7 @@ IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
     (SceneAgentRun, "quotes"): [
         (("*", "message_id"), Message),
         (("*", "handed_by"), ToolCall),
+        # Saved runs from before #841 may still reference a message this way.
         (("*", "producer_recovery"), Message),
     ],
     (OwnerQuestion, "answer"): [
@@ -173,6 +174,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
         )
     ),
     (SceneAgentRun, "scene_before"),
+    (SceneAgentRun, "scene_edits"),
     *(
         (SceneStep, name)
         for name in ("needs", "owner_part", "scene_pictures", "piece", "excluded", "pictures_sent")

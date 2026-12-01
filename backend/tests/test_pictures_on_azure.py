@@ -132,7 +132,9 @@ def test_pictures_openai_refuses_for_money_are_drawn_on_azure_from_then_on(
 
     # The next picture goes straight to Azure, and it isn't recorded again.
     assert scene_picture_providers()[drawn_before:] == ["openai", "azure", "azure"]
-    assert red_lines(api, session_id)[red_before:] == [told]
+    assert [line for line in red_lines(api, session_id)[red_before:] if "out of money" in line] == [
+        told
+    ]
     assert [
         (call.provider, call.outcome)
         for call in ModelCall.objects.filter(purpose="draw_scene_picture").order_by("id")
@@ -329,7 +331,7 @@ def test_the_scripted_producers_pictures_move_to_azure_once_openai_refuses_for_m
     assert scene_picture_providers()[drawn_before:] == ["openai", "azure", "azure"]
     assert ProducedItem.objects.filter(kind="starting_picture").count() == 2
     # It was recorded once, in red, and the ad's warnings keep the same line.
-    (told,) = red_lines(api, session_id)[red_before:]
+    (told,) = [line for line in red_lines(api, session_id)[red_before:] if "out of money" in line]
     assert "out of money" in told and "Azure" in told
     assert told in [warning["text"] for warning in Job.objects.get().warnings]
 

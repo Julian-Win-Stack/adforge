@@ -25,10 +25,8 @@ TALL = FRAME_WIDTH / FRAME_HEIGHT
 # background extended instead, as cropping a square photo to the tall frame keeps only 56%
 # of it and could cut the product off.
 LEAST_WIDTH_KEPT = 0.8
-# A photo narrower than this is too small to fill the tall frame without going soft.
+# Limits for fitting a legible tall frame while retaining most of the product.
 SMALLEST_WIDTH = 400
-# A crop keeps at least this share of a tall photo's height: more lost could cut the
-# product off, and a background can't be extended sideways from a strip.
 LEAST_HEIGHT_KEPT = 0.6
 # How far the extended picture's shape may be from the tall frame's before the photo's
 # pixels can't be laid back where they were.
@@ -139,7 +137,10 @@ def fit(
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) when a crop keeps enough of it, else extended (with
     `extended`, the picture model's bands already drawn for it, not paid for again)."""
-    picture = _opened(photo)
+    try:
+        picture = _opened(photo)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise PhotoNotFitted("the photo file could not be opened") from error
     width, height = picture.size
     if width < SMALLEST_WIDTH:
         raise PhotoNotFitted(f"it is only {width} pixels wide, too small to fill a tall frame")
@@ -174,7 +175,10 @@ def _extended(job: Job, picture: PIL.Image.Image, drawn_before: str | None) -> s
             pictures=[_saved(canvas, "real-photo-canvas.png")],
             keep_shape=True,
         )
-    drawn = _opened(key)
+    try:
+        drawn = _opened(key)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise PixelsNotPasted("the extended picture could not be opened") from error
     if abs(drawn.width / drawn.height - TALL) > SHAPE_TOLERANCE:
         raise PixelsNotPasted(f"the extended picture came back {drawn.width}x{drawn.height}")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
@@ -204,7 +208,7 @@ def _across(picture: PIL.Image.Image) -> PIL.Image.Image:
 
 
 def _shown_height(picture: PIL.Image.Image) -> int:
-    return round(picture.height * FRAME_WIDTH / picture.width)
+    return max(1, round(picture.height * FRAME_WIDTH / picture.width))
 
 
 def _tall(cut: PIL.Image.Image) -> str:

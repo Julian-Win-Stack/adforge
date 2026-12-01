@@ -16,13 +16,13 @@ from jobs import (
     notices,
     page,
     product_options,
+    step_lines,
 )
 from jobs.library_items import add_kept_photos
-from jobs.models import Job
+from jobs.models import Job, ProducedItem
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
-from jobs.product_videos import save_videos
-from jobs.watcher import watch_videos
+from jobs.watcher import watch_page_videos
 from jobs.work import (
     DECLARED_INSTEAD,
     SkippedPhoto,
@@ -168,7 +168,8 @@ class ReadPage(Tool):
                 job.status = Job.Status.READING_PAGE
                 job.save(update_fields=["target_seconds", "status"])
         try:
-            checked = read_and_check_page(job, self.link)
+            with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
+                checked = read_and_check_page(job, self.link)
         except page.PageUnreadable as error:
             post_notice(
                 job,
@@ -194,7 +195,8 @@ class ReadPage(Tool):
         # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
         # The photos are picked while the text is copied.
         try:
-            copied, picked = copy_and_pick(job, read, product_page)
+            with step_lines.showing(call.session, step_lines.COPYING_AND_PICKING):
+                copied, picked = copy_and_pick(job, read, product_page)
         except (UnusableReply, OutsideServiceDown) as error:
             raise Failed(
                 f"picking this product's own text out of the page failed ({error}), so the "
@@ -213,39 +215,44 @@ class ReadPage(Tool):
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
-        if picked.urls is None:
-            skipped = save_photos(job, product_page.photo_urls)
-        else:
-            skipped = save_photos(
-                job,
-                picked.urls,
-                copies=picked.copies,
-                labels=picked.labels,
-                faces=picked.faces,
-                unnoted=picked.unnoted,
-                as_given=picked.as_given,
-                seen_small=picked.seen_small,
-            )
-            if skipped and not job.photos.exclude(source_url="").exists():
-                post_notice(
-                    job, notices.PAGE_PHOTOS_NOT_KEPT, _none_kept(skipped), Message.Level.PROBLEM
-                )
+        with step_lines.showing(call.session, step_lines.NOTING_PHOTOS):
+            if picked.urls is None:
                 skipped = save_photos(job, product_page.photo_urls)
-                declared = True
-            elif skipped:
-                post_notice(
+            else:
+                skipped = save_photos(
                     job,
-                    notices.PAGE_PHOTOS_NOT_KEPT,
-                    _not_downloaded(skipped),
-                    Message.Level.PROBLEM,
+                    picked.urls,
+                    copies=picked.copies,
+                    labels=picked.labels,
+                    faces=picked.faces,
+                    unnoted=picked.unnoted,
+                    as_given=picked.as_given,
+                    seen_small=picked.seen_small,
                 )
-        # The job's library starts from the page's photos, labelled, before the videos' look
-        # frames join it.
-        add_kept_photos(job, product_text=copied.text)
+                if skipped and not job.photos.exclude(source_url="").exists():
+                    post_notice(
+                        job,
+                        notices.PAGE_PHOTOS_NOT_KEPT,
+                        _none_kept(skipped),
+                        Message.Level.PROBLEM,
+                    )
+                    skipped = save_photos(job, product_page.photo_urls)
+                    declared = True
+                elif skipped:
+                    post_notice(
+                        job,
+                        notices.PAGE_PHOTOS_NOT_KEPT,
+                        _not_downloaded(skipped),
+                        Message.Level.PROBLEM,
+                    )
+            # The job's library starts from the page's photos, labelled, before the videos' look
+            # frames join it.
+            add_kept_photos(job, product_text=copied.text)
         # The gallery videos the picker picked, each watched for its moments, look frames,
         # colour and words (jobs.watcher). One that can't be watched is told in red.
-        save_videos(job, list(picked.videos), page_url=download.final_url)
-        unread_videos = watch_videos(job, copied.text)
+        unread_videos = watch_page_videos(
+            job, copied.text, picked.videos, page_url=download.final_url
+        )
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
         keep_page(job, download, product_page, copied)
@@ -299,7 +306,7 @@ class PhotoShows(BaseModel):
     )
     shows: Literal["the product", "something else"] = Field(
         description='"the product" when it shows the product the ad sells; "something else" '
-        "when they said it shows their own thing for the ad, such as their toilet or their "
+        "when they said it shows their presenter or something else for the ad, such as their "
         "kitchen. If their words don't say, look at the photo, take the likeliest reading, "
         "and tell them what you chose."
     )
@@ -357,7 +364,16 @@ class UsePhotos(Tool):
         count = job.photos.filter(from_video=None).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
         kept_before = [number for number in others if attached_photos[number - 1].file in kept]
-        others = [number for number in others if number not in kept_before]
+        presenter_files = ProducedItem.objects.filter(
+            job__session=call.session, kind=ProducedItem.Kind.PORTRAIT
+        ).values_list("file", flat=True)
+        saved_presenters = set(presenter_files)
+        others = [
+            number
+            for number in others
+            if number not in kept_before
+            and attached_photos[number - 1].file not in saved_presenters
+        ]
         if kept_before:
             told += (
                 f" Owner photo{'s' if len(kept_before) > 1 else ''} "
@@ -366,8 +382,7 @@ class UsePhotos(Tool):
                 "the shop owner so."
             )
         if others:
-            # Before the plan every photo is a product photo, so one of their own thing would
-            # be planned as the product (Julian 17:55; test C9).
+            # Keep unrelated photos from being planned as the product (test C9).
             told += (
                 f" Owner photo{'s' if len(others) > 1 else ''} {listed_numbers(others)} "
                 f"show{'' if len(others) > 1 else 's'} something else than the product, so "
