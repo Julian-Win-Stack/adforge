@@ -75,7 +75,6 @@ PRESENTER_PHOTO_REFUSED = _owner("presenter_photo_refused")
 REPLY = _owner("reply", failure=False)
 OWNER_LINE_CHANGED = _owner("owner_line_changed", failure=False)
 # Its why is the developer's: PRODUCER_GAVE_UP.
-TARGET_LENGTH_KEPT = _owner("target_length_kept", failure=False)
 PRODUCER_STOPPED = _owner("producer_stopped", failure=False)
 # The service's filter exhausted required work; its details are PRODUCER_GAVE_UP's.
 AD_BLOCKED_BY_FILTER = _owner("ad_blocked_by_filter", failure=False)
@@ -213,7 +212,6 @@ NO_PHOTO_FOR_A_PICTURE = _developer("no_photo_for_a_picture")
 CARD_PICTURE = _developer("card_picture")
 LINE_TO_CAMERA = _developer("line_to_camera")
 PLANNING_CHECK_HANDED_BACK = _developer("planning_check_handed_back")
-DEFAULT_AD_SHORTENED = _developer("default_ad_shortened")
 TOOL_WITHOUT_A_WHY = _developer("tool_without_a_why")
 # An agent's tool raised: an outside service failed (a refused H3 render, say) or code broke.
 TOOL_FAILED = _developer("tool_failed")
@@ -235,6 +233,10 @@ ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
 END_CARD_WITHOUT_PHOTO = _developer("end_card_without_photo")
+WORDS_PAGE_MISSING = _developer("words_page_missing")
+WORDS_PAGE_LAYER_MISSING = _developer("words_page_layer_missing")
+WORDS_PAGE_DRAW_FAILED = _developer("words_page_draw_failed")
+WORDS_PAGE_CHECK_FAILED = _developer("words_page_check_failed")
 # Every product photo shows a stranger's face, so the end card shows a page photo cropped to
 # the product, its face left out (#789). Not a failure: the card has its photo.
 END_CARD_PHOTO_CROPPED = _developer("end_card_photo_cropped", failure=False)

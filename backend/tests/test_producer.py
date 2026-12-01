@@ -301,6 +301,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "read_page",
         "use_photos",
         "see_page",
+        "correct_product_card",
         "add_to_library",
         "cant_use_owner_files",
         "show_plan_card",
@@ -328,6 +329,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "set_references",
         "correct_owner_part",
         "set_cut_windows",
+        "write_words_page",
         "assemble_ad",
         "see",
         "read_ad",
@@ -342,7 +344,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert read_page["parameters"]["required"] == ["link", "target_seconds", "why"]
     # A strict tool's arguments, nested ones too, list every field and allow no others.
     checks = tools["run_planning_checks"]["parameters"]
-    assert checks["required"] == ["ad", "why"]
+    assert checks["required"] == ["ad", "words_page", "why"]
     assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
     seconds = tools["show_plan_card"]["parameters"]["$defs"]["Idea"]["properties"]["seconds"]
@@ -365,9 +367,12 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     guidance = second["input"][-1]["content"]
     dated, _, _ = guidance.partition("\n\n")
     assert today in dated
-    assert guidance.endswith(
+    planning, _, words = guidance.rpartition("\n\n")
+    assert planning.endswith(
         "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
     )
+    assert words.startswith("Ad 1's words page: none.")
+    assert "Named pictures: picture-1.png, picture-2.png." in words
     # The tool's words, then its sheet of two product photos (ADR 0018).
     output = second["input"][3]["output"]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}

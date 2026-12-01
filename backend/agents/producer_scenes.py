@@ -9,7 +9,10 @@ from pydantic import Field, StrictInt, field_validator
 from chat import waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    ad_words,
+    assembly,
     notices,
     owner_answers,
     owner_parts,
@@ -43,7 +46,6 @@ from jobs.planning import (
 )
 from jobs.scene_paths import describe_planned_scene
 from jobs.work import (
-    LineTooShort,
     latest,
     moments_by_video,
     plan,
@@ -177,37 +179,43 @@ def _parts_drawn(job: Job) -> str:
 
 
 class RunPlanningChecks(AdTool):
-    """Report unsupported facts in the scenes and the end card against the page and
-    what the owner said. The fact check reports findings without changing the plan.
-    Review any findings and fix the claims or tell the owner. Scene work can continue
-    if the fact check cannot give an answer. Legacy line and target length checks still run."""
+    """Report factual and length findings from the plan without changing it. Tell the
+    owner the planned length before making the ad. Fix findings in the plan or tell the
+    owner; scene work can continue when the fact check cannot give an answer.
+    Set words_page to true to check the visible text of a saved words page."""
 
     name = "run_planning_checks"
+
+    words_page: bool = Field(
+        default=False, description="Check the saved words page and report its facts as written."
+    )
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
-            return _overlays_checked(job)
-        try:
-            problems = run_checks(job)
-        except LineTooShort as short:
-            post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, str(short), Message.Level.PROBLEM)
-            raise Refused(str(short)) from short
-        if not problems:
+        if self.words_page:
+            return _check_words_page(job)
+        review = run_checks(job)
+        summary = (
+            f"Planned length with the end card: {review.duration:g} seconds."
+            if review.duration is not None
+            else "The planned length cannot be estimated until every scene has a usable duration."
+        )
+        if not review.problems and review.fact_error is None:
             return "\n".join(
                 [
                     f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
+                    summary,
                     _script(job),
                 ]
             )
         fixes = {
             "line": "Fix the claim using the page or the owner's own words, or tell the owner "
             "what the source could not confirm.",
-            "line_length": "Split the scene or rewrite its line with the scene tools, then run "
-            "the planning checks again. The clip limit applies to every scene, including "
-            "talking scenes. Do not ask the shop owner.",
+            "line_length": "Adjust the scene or its line so it fits one clip. Split a line "
+            "that needs more than one clip, then check the plan again.",
+            "ad_length": "Adjust the plan or tell the owner how long it will be before making it.",
             "owner_line_length": "Ask the shop owner, with splitting as your pick, in about "
             'these words: "This line is too long for one clip. Split it into two scenes, '
             'keeping every word (one extra clip)? Or shall I shorten it?" Make nothing for '
@@ -220,7 +228,7 @@ class RunPlanningChecks(AdTool):
             "Then run the planning checks again.",
         }
         report = []
-        for problem in problems:
+        for problem in review.problems:
             finding = f"{problem.detail} {problem.reason}"
             if problem.about != "line":
                 finding = f"{problem.detail} Why: {problem.reason} {fixes[problem.about]}"
@@ -232,25 +240,42 @@ class RunPlanningChecks(AdTool):
                 scene=problem.scene.number if problem.scene else None,
             )
             report.append(finding)
-        if any(problem.about == "line" for problem in problems):
+        if any(problem.about == "line" for problem in review.problems):
             report.append(fixes["line"])
-        return "\n".join([*report, _script(job)])
+        if not any(problem.about == "ad_length" for problem in review.problems):
+            report.append(summary)
+        findings = "\n".join([*report, _script(job)])
+        if review.fact_error is not None:
+            raise loop.PartialFailure(review.fact_error, findings) from review.fact_error
+        return findings
 
 
-def _overlays_checked(job: Job) -> str:
-    """The planning checks of a product-shots ad: its overlays and end card against the page.
-    Its scenes have no spoken line, so no line is fitted to a clip or the target."""
-    failed = product_shots.check_overlays(job)
-    if failed is None:
-        return (
-            "The checks passed: every overlay and the end card match the page or what the "
-            "shop owner said. Next: create_music, then start every scene together."
-        )
-    post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, failed, Message.Level.PROBLEM)
-    return (
-        f"{failed} Fix the unsupported words using the page or the owner's own words, "
-        "or tell the owner what the source could not confirm."
-    )
+def _check_words_page(job: Job) -> str:
+    try:
+        current, words = ad_words.with_current_drawing(lambda: _current_words_page(job))
+        return work.check_words_page(current, words)
+    except assembly.InvalidCutWindow as invalid:
+        raise Refused(str(invalid)) from invalid
+    except ad_words.DrawingFailed as failed:
+        detail = f"The words page could not be drawn for the ad's current timeline. {failed}"
+        post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from failed
+    except BlockedBySafetyFilter as blocked:
+        detail = "The safety filter blocked the words page fact check."
+        post_notice(job, notices.WORDS_PAGE_CHECK_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from blocked
+
+
+def _current_words_page(job: Job) -> tuple[Job, list[str]]:
+    from .producer_versions import assembly_inputs
+
+    with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job.pk)
+        if job.words_page is None:
+            raise Refused("this ad has no words page yet. Call write_words_page first.")
+        clips, music = assembly_inputs(job)
+        timeline = work.ad_timeline(clips, music, job=job)
+        return job, ad_words.text_for(job, timeline)
 
 
 # B-roll pictures belong to the scene agent, including the first make.
@@ -860,7 +885,10 @@ class ReadAd(AdTool):
         planned = job.model_calls.filter(
             purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
         ).last()
-        return snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        text = snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        if job.words_page is not None:
+            text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
+        return text
 
 
 # What the producer calls each kind of step, in what it is told.
@@ -986,8 +1014,12 @@ def _script(job: Job) -> str:
 
 
 def _kind_said(scene: Scene) -> str:
-    """A scene's kind, and a talking scene's style and product state, said as not set on a
-    scene planned before they were given."""
+    """Read back the approved picture and sound choices, including older plans."""
+    if scene.on_screen:
+        sound = {"speaking": "speaking", "voice_over": "voice-over", "music": "music only"}
+        return f"{scene.on_screen}, {sound.get(scene.sound, scene.sound)}"
+    if scene.kind == Scene.Kind.SILENT:
+        return "product shot, music only"
     if scene.kind == Scene.Kind.BROLL:
         return "B-roll"
     return (

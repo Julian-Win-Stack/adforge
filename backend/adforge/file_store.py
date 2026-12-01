@@ -2,6 +2,7 @@
 object storage means changing the STORAGES setting, not the code that calls this."""
 
 import io
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -43,6 +44,11 @@ def read(key: str) -> bytes:
     with default_storage.open(key, "rb") as stored:
         data: bytes = stored.read()
     return data
+
+
+def copy_to(key: str, path: Path) -> None:
+    with default_storage.open(key, "rb") as stored, path.open("wb") as output:
+        shutil.copyfileobj(stored, output)
 
 
 def url(key: str) -> str:

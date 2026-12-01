@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
-from jobs import assembly, work
+from jobs import ad_words, assembly, work
 from jobs.models import Job, ProducedItem, Scene
 
 from .loop import Refused
@@ -38,7 +38,7 @@ class SetCutWindows(AdTool):
             return call.result
         job = _a_planned_job(call, ad=self.ad)
         with transaction.atomic():
-            Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.objects.select_for_update().get(pk=job.pk)
             expired = set(
                 job.scenes.filter(cut_window__cleared=True).values_list("number", flat=True)
             )
@@ -72,7 +72,7 @@ class SetCutWindows(AdTool):
                     scene.cut_window = window
                     changed.append(scene)
             try:
-                timeline = work.ad_timeline(clips, music)
+                timeline = work.ad_timeline(clips, music, job=job)
             except assembly.InvalidCutWindow as invalid:
                 raise Refused("\n".join([*_clearing_notes(expired), str(invalid)])) from invalid
             Scene.objects.bulk_update(changed, ["cut_window"])
@@ -84,25 +84,16 @@ class SetCutWindows(AdTool):
                     reply.append(
                         "These are the current lengths. The cut ends can move to the beat."
                     )
-            elif ad is None or ad.made_from_id != music.pk or not timeline.matches(ad.cuts):
+            elif (
+                ad is None
+                or ad.made_from_id != music.pk
+                or not timeline.matches(ad.cuts)
+                or (ad.end_card or {}).get("words_page") != ad_words.layer_of(job.words_page)
+            ):
                 reply.append("The ad needs a new join. Call assemble_ad to show it.")
-            reply.extend(timeline.adjustments)
-            reply.extend(text for _, text in timeline.notices)
-            length = timeline.music_seconds
-            if length is not None and 0 < length < timeline.seconds:
-                reply.append(
-                    f"The saved music lasts {length:g} seconds. It will be repeated to cover "
-                    f"all {timeline.seconds:g} seconds through the end card."
-                )
-            reply.extend(
-                f"Scene {cut.scene} uses clip seconds {cut.clip_start:g} to {cut.clip_end:g}. "
-                f"In the ad it plays from {cut.start:g} to {cut.end:g}."
-                for cut in timeline.cuts
-            )
-            reply.append(
-                f"End card starts at {timeline.end_card_start:g}. "
-                f"The ad is {timeline.seconds:g} seconds long."
-            )
+            if job.words_page and job.words_page["timings"] != ad_words.timings_of(timeline):
+                reply.append(ad_words.TIMELINE_MOVED)
+            reply.extend(timeline.describe())
             call.result = "\n".join(reply)
             call.answer = "made"
             call.save(update_fields=["result", "answer"])

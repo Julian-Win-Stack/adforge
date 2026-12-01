@@ -51,9 +51,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
     # 2026): text only, on the planner's model.
     "check_scene_cohesion": "gpt-6.2-sol",
-    "shorten_script": "gpt-6.2-sol",
     "shorten_line": "gpt-6.2-sol",
-    "lengthen_line": "gpt-6.2-sol",
     "draw_person": "gpt-image-2.5-sunburst",
     # A B-roll scene's video prompt written again from a note, by the same model that wrote it.
     # A B-roll clip's first-send prompt (#210 point 16): written by the model that writes

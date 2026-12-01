@@ -57,12 +57,15 @@ from gateway.types import (
     Image,
     Judgement,
     MusicHandoff,
+    NotSetUp,
     ReferenceVideo,
+    RefusedForMoney,
     UnusableReply,
 )
 from jobs.presenter_words import presenter_words
 
 from . import (
+    ad_words,
     assembly,
     auto_fix,
     clip_judge,
@@ -90,37 +93,24 @@ from . import (
 from .beats import on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
-    DEFAULT_AD_SECONDS,
     FACT_CHECK_INSTRUCTIONS,
     LENGTH_ALLOWANCE_SECONDS,
-    LENGTHEN_LINE_INSTRUCTIONS,
-    MOST_BROLL_SHORTENINGS,
-    MOST_LENGTHENINGS,
-    MOST_SCRIPT_SHORTENINGS,
     PLAN_FORM_FACT_RULES,
-    SHORTEN_INSTRUCTIONS,
     SHORTEN_LINE_INSTRUCTIONS,
     FactCheck,
     FactCheckHandoff,
-    LengthenLineHandoff,
     LineToCheck,
-    ShortenHandoff,
     ShortenLineHandoff,
     count_words,
-    default_length_fit,
     fact_check_for,
     line_seconds,
-    most_words_in_clips,
     rewritten_line_for,
-    shortened_script_for,
-    target_length_fit,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
 from .library import Drawn, PictureLabel, SentList, lock_picture_positions, watch_of
 from .models import (
     BROLL_FIELDS,
     CLIP_ONLY_INPUTS,
-    PLANNED_FOR_THE_ACTION,
     STEP_BROLL_FIELDS,
     AgentFix,
     AgentFixTry,
@@ -144,12 +134,12 @@ from .owner_direction import (
 from .pace import (
     FIXED_WORDS_PER_SECOND,
     LONGEST_BROLL_LINE_SECONDS,
-    SECONDS_AFTER_THE_LINE,
-    SHORTEST_BROLL_LINE_SECONDS,
-    SHORTEST_CLIP_SECONDS,
-    fewest_words_in_a_broll_line,
+    LONGEST_CLIP_SECONDS,
+    ad_seconds,
     h3_clip_seconds,
+    h3_line_problem,
     most_words_in_a_broll_line,
+    target_length_finding,
 )
 from .picture_check import (
     ASKS,
@@ -1772,33 +1762,62 @@ def _paid_calls(
 class PlanningProblem:
     """A finding from a planning check to give to the Producer."""
 
-    about: Literal["line", "line_length", "owner_line_length"]
+    about: Literal["line", "line_length", "owner_line_length", "ad_length"]
     detail: str
     reason: str
     # The scene the producer must fix.
     scene: Scene | None = None
 
 
-def run_checks(job: Job) -> list[PlanningProblem]:
-    """Review facts and fit legacy timing independently, then report their findings."""
-    timing_is_already_checked = not job.scenes.filter(on_screen="").exists()
-    refused = None
-    findings: list[PlanningProblem] = []
-    while True:
-        if refused is None:
-            try:
-                findings = fact_findings(job)
-            except BlockedBySafetyFilter as error:
-                refused = error
-        fit = True if timing_is_already_checked else _fit_length(job)
-        if fit is False:
-            continue
-        if fit is True:
-            job.status = Job.Status.READY_TO_RENDER
-            job.save(update_fields=["status"])
-        if refused is not None:
-            raise refused
-        return findings if fit is True else [*findings, fit]
+@dataclass(frozen=True)
+class PlanReview:
+    problems: list[PlanningProblem]
+    duration: float | None
+    fact_error: Exception | None
+
+
+def run_checks(job: Job) -> PlanReview:
+    """Review facts and report timing from the current plan, even if facts are unverified."""
+    from . import product_shots
+
+    old_product_shots = (
+        job.words_page is None
+        and product_shots.is_product_shots(job)
+        and not job.scenes.exclude(on_screen="").exists()
+    )
+    fact_error = None
+    try:
+        facts = fact_findings(job, overlays_only=old_product_shots)
+    except (
+        BlockedBySafetyFilter,
+        UnusableReply,
+        OutsideServiceDown,
+        UnreadableImage,
+        ReferencePhotoUnusable,
+        NotSetUp,
+        RefusedForMoney,
+    ) as error:
+        facts = []
+        fact_error = error
+    job.refresh_from_db(fields=["target_seconds", "status", "words_page"])
+    scenes = list(job.scenes.all())
+    duration = ad_seconds(
+        [_estimated_scene_seconds(scene) for scene in scenes],
+        end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
+    )
+    timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
+    if not timing and job.status != Job.Status.READY_TO_RENDER:
+        job.status = Job.Status.READY_TO_RENDER
+        job.save(update_fields=["status"])
+    if length_finding := target_length_finding(duration, job.target_seconds):
+        timing.append(
+            PlanningProblem(
+                about="ad_length",
+                detail=length_finding,
+                reason=f"The target allows up to {LENGTH_ALLOWANCE_SECONDS} seconds extra.",
+            )
+        )
+    return PlanReview([*facts, *timing], duration, fact_error)
 
 
 def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
@@ -1893,6 +1912,22 @@ def _last_fact_problem(scene: Scene, evidence: str) -> dict[str, Any] | None:
     return None
 
 
+def check_words_page(job: Job, words: list[str]) -> str:
+    """Report claims in the retained, rendered page without changing the page or script."""
+    if not words:
+        return "The words page has no readable text to check."
+    checked = _ask_fact_check(
+        job,
+        [LineToCheck(scene=0, line="", overlay="\n".join(words))],
+        _conversation(job, skip_attachment_only_agent_messages=True),
+        pay_once=True,
+    )
+    verdict = checked.lines[0]
+    if verdict.verdict == "ok":
+        return "The fact check reported no problems in the words page."
+    return f"Words page fact check: {verdict.problem} What the shop page says: {verdict.page_says}"
+
+
 def _ask_fact_check(
     job: Job, lines: list[LineToCheck], conversation: list[ChatMessage], *, pay_once: bool = False
 ) -> FactCheck:
@@ -1971,15 +2006,18 @@ def _ask_fact_check(
 
 
 def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
-    """The scene as the fact check reads it, with the end card on the last scene."""
-    end_line, end_price = _end_card_words(scene.job) if _is_last(scene) else (None, None)
+    """The scene's claims, including legacy on-screen words when the ad displays them."""
+    has_words_page = scene.job.words_page is not None
+    end_line, end_price = (
+        _end_card_words(scene.job) if not has_words_page and _is_last(scene) else (None, None)
+    )
     return LineToCheck(
         scene=scene.number,
         line="" if overlays_only else scene.line,
         shows=None if overlays_only else scene.shows or None,
         usage=None if overlays_only else scene.usage or None,
         result=None if overlays_only else scene.result or None,
-        overlay=scene.overlay or None,
+        overlay=None if has_words_page else scene.overlay or None,
         end_card_line=end_line,
         end_card_price=end_price,
     )
@@ -2028,149 +2066,39 @@ def _kept_brand(job: Job, last_line: str) -> str:
     return brand if brand_missing(last_line, brand) is None else ""
 
 
-def _length_script(job: Job) -> dict[str, Any]:
-    """The inputs to target fitting, kept with a longer ad's acceptance."""
-    return {
-        "target_seconds": job.target_seconds,
-        "lines": list(job.scenes.values_list("line", flat=True)),
-    }
+def _estimated_scene_seconds(scene: Scene) -> float | None:
+    """Time the planned cut, or estimate a legacy scene from its words."""
+    from . import product_shots
 
-
-def _kept_longer(job: Job) -> bool:
-    """An unchanged automatic acceptance, or a historical explicit owner choice."""
-    return job.length_choice == Job.LengthChoice.KEEP_LONGER and (
-        not job.length_kept_script or job.length_kept_script == _length_script(job)
-    )
-
-
-def _fit_length(job: Job) -> bool | PlanningProblem:
-    """Whether the script can go on to be rendered at its length: every line fitting its
-    clip, and the whole script within the default clip cap or the owner's target.
-    Rewrite where possible and hand remaining line problems to the producer. An ad still
-    over its target after shortening continues longer, with an owner notice."""
-    words_per_second = FIXED_WORDS_PER_SECOND
-    if _written_seconds(job) is not None:
-        # Written plans already checked each requested cut against the clip it needs.
-        # A newly changed line above the filming limit is still handed back.
-        return _line_over_the_film_limit(job) or True
-    to_fit = _a_line_to_fit(job, words_per_second)
-    if to_fit is not None:
-        scene, fit = to_fit
-        if fit == "too_short":
-            raise LineTooShort(
-                f"Scene {scene.number}'s line is still shorter than "
-                f"{SHORTEST_BROLL_LINE_SECONDS} seconds after {MOST_LENGTHENINGS} lengthenings. "
-                "Revise the line to fill its clip, then run the planning checks again."
-            )
-        if fit == "hand_back":
-            return _line_too_long(scene, words_per_second)
-        if fit == "ask_owner":
-            return _owner_line_too_long(scene, words_per_second)
-        if fit == "lengthen":
-            _lengthen_line(job, scene, words_per_second)
-        elif fit == "shorten_broll":
-            _shorten_line(job, scene, most_words_in_a_broll_line(words_per_second))
-        return False
-    target = job.target_seconds
-    if target is None:
-        default_fit = default_length_fit(list(job.scenes.values_list("line", flat=True)))
-        if default_fit.fits:
-            return True
-        post_notice(
-            job,
-            notices.DEFAULT_AD_SHORTENED,
-            f"The whole clips and end card add up to {default_fit.seconds} seconds, "
-            "over the default 35 seconds; "
-            "shortening the lines toward 30 seconds before any clip is made.",
-            Message.Level.INFO,
+    if scene.seconds is not None:
+        return scene.seconds
+    if product_shots.is_silent(scene):
+        return (
+            product_shots.planned_seconds(scene)
+            if (scene.silent or {}).get("seconds") is not None
+            else None
         )
-        _shorten(job)
-        return False
-    if _kept_longer(job):
-        return True
-    target_fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), target)
-    if target_fit.fits:
-        return True
-    if _shortened_since_the_user_spoke(job) < MOST_SCRIPT_SHORTENINGS:
-        _shorten(job)
-        return False
-    text = (
-        f"Your ad is about {target_fit.seconds} seconds, longer than your {target}-second "
-        "target after shortening; I've kept it at this length."
-    )
-    with transaction.atomic():
-        # Keep this decision and its notice together across notes and restarts. This field
-        # also preserves ads whose owner chose the outcome before checks stopped asking.
-        job.length_choice = Job.LengthChoice.KEEP_LONGER
-        job.length_kept_script = _length_script(job)
-        job.save(update_fields=["length_choice", "length_kept_script"])
-        post_notice(job, notices.TARGET_LENGTH_KEPT, text, Message.Level.INFO)
-    return True
-
-
-# Every kind of scene must fit the same clip limits; exhausted repairs return to the producer.
-class LineTooShort(Exception):
-    """The line still cannot fill a clip after its allowed lengthenings."""
-
-
-Fit = Literal["lengthen", "too_short", "shorten_broll", "hand_back", "ask_owner"]
-
-
-def _a_line_to_fit(job: Job, words_per_second: float) -> tuple[Scene, Fit] | None:
-    """The first scene whose line doesn't fit its clip, and what it needs. An owner's line
-    waiting on their answer comes last, so the other scenes are fitted meanwhile."""
-    waiting = None
-    for scene in job.scenes.all():
-        fit = _fit_for(job, scene, words_per_second)
-        if fit == "ask_owner":
-            waiting = waiting or (scene, fit)
-        elif fit is not None:
-            return scene, fit
-    return waiting
-
-
-def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
-    """Lengthen short lines, shorten long lines, then hand remaining problems to the producer."""
-    if scene.sound == "music":
+    try:
+        return h3_clip_seconds(count_words(scene.line))
+    except ValueError:
         return None
-    seconds = line_seconds(scene.line, words_per_second)
-    if seconds > LONGEST_BROLL_LINE_SECONDS:
-        shortened = job.model_calls.filter(
-            purpose="shorten_line",
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff__scene=scene.number,
-        ).count()
-        if not shortened and keeps_exact_line(scene):
-            # The owner's exact line is never cut without asking them
-            # (#793); once they chose shortening, it takes the usual path.
-            return "ask_owner"
-        return "shorten_broll" if shortened < MOST_BROLL_SHORTENINGS else "hand_back"
-    if seconds < SHORTEST_BROLL_LINE_SECONDS and not keeps_exact_line(scene):
-        lengthened = job.model_calls.filter(
-            purpose="lengthen_line",
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff__scene=scene.number,
-        ).count()
-        return "lengthen" if lengthened < MOST_LENGTHENINGS else "too_short"
-    return None
 
 
-def _line_too_long(scene: Scene, words_per_second: float) -> PlanningProblem:
-    """Hand a line back to the producer after the allowed shortenings cannot fit its clip."""
-    most_tries = MOST_BROLL_SHORTENINGS
-    limit = LONGEST_BROLL_LINE_SECONDS
-    seconds = line_seconds(scene.line, words_per_second)
+def _line_length_finding(scene: Scene) -> PlanningProblem | None:
+    if not _keeps_clip_sound(scene):
+        return None
+    owner_exact = keeps_exact_line(scene)
+    words = count_words(scene.line)
+    reason = h3_line_problem(words, owner_exact=owner_exact, cut_seconds=scene.seconds)
+    if not reason:
+        return None
+    seconds = words / FIXED_WORDS_PER_SECOND
+    if owner_exact and not fits_one_clip(scene.line):
+        return _owner_line_too_long(scene, FIXED_WORDS_PER_SECOND)
     return PlanningProblem(
         about="line_length",
-        detail=(
-            f"Scene {scene.number}'s line still takes about {seconds:.1f} seconds to say "
-            f"after {most_tries} shortenings, and a scene can last at most "
-            f'{limit} seconds: "{scene.line}"'
-        ),
-        reason=(
-            f"The line was shortened {most_tries} times and is still too long for one "
-            "scene, so the producer must split the scene or rewrite its line."
-        ),
+        detail=f"Scene {scene.number}'s line takes about {seconds:.1f} seconds to say.",
+        reason=reason,
         scene=scene,
     )
 
@@ -2195,10 +2123,13 @@ def fits_one_clip(line: str) -> bool:
     return line_seconds(line, FIXED_WORDS_PER_SECOND) <= LONGEST_BROLL_LINE_SECONDS
 
 
+OWNER_SHORTENING_ATTEMPTS = 3
+
+
 def shorten_owner_line(job: Job, scene: Scene) -> bool:
     """Shorten the owner's too-long line after they chose it, the owner told the old and new
     line; whether it fits one clip now."""
-    for _ in range(MOST_BROLL_SHORTENINGS):
+    for _ in range(OWNER_SHORTENING_ATTEMPTS):
         _shorten_line(job, scene, most_words_in_a_broll_line(FIXED_WORDS_PER_SECOND))
         scene.refresh_from_db()
         if fits_one_clip(scene.line):
@@ -2207,19 +2138,7 @@ def shorten_owner_line(job: Job, scene: Scene) -> bool:
 
 
 def _shorten_line(job: Job, scene: Scene, most_words: int) -> None:
-    _new_line(scene, _shorter_line(job, scene, most_words, _conversation(job)))
-
-
-def _shorter_line(
-    job: Job,
-    scene: Scene,
-    most_words: int,
-    conversation: list[ChatMessage],
-    *,
-    pay_once: bool = False,
-) -> str:
-    """Have the scene's line rewritten in at most `most_words`. With `pay_once`, a line
-    already shortened from this same script is answered from its record."""
+    """Apply a shorter line after the owner chooses to shorten their words."""
     shortened = call_model(
         job=job,
         purpose="shorten_line",
@@ -2229,48 +2148,19 @@ def _shorter_line(
         handoff=ShortenLineHandoff(
             owner_words=words_to_keep(scene),
             page_text=page.for_model(job.page_text),
-            conversation=conversation,
+            conversation=_conversation(job),
             product_colour=job.product_colour,
             script=[_to_check(each) for each in job.scenes.all()],
             scene=scene.number,
             most_words=most_words,
         ),
         output=rewritten_line_for(brand_to_keep(job, scene)),
-        pay_once=pay_once,
     )
     line = " ".join(shortened.line.split())
     tell_line_change(
         scene, scene.line, line, "the line was too long for one clip.", words_to_keep(scene)
     )
-    return line
-
-
-def _lengthen_line(job: Job, scene: Scene, words_per_second: float) -> None:
-    lengthened = call_model(
-        job=job,
-        purpose="lengthen_line",
-        instructions=presenter_words(job.person_gender).render(LENGTHEN_LINE_INSTRUCTIONS)
-        + "\n"
-        + scene_rules_of(job, [scene]),
-        handoff=LengthenLineHandoff(
-            owner_words=words_to_keep(scene),
-            page_text=page.for_model(job.page_text),
-            conversation=_conversation(job),
-            product_colour=job.product_colour,
-            script=[_to_check(each) for each in job.scenes.all()],
-            scene=scene.number,
-            fewest_words=fewest_words_in_a_broll_line(words_per_second),
-        ),
-        output=rewritten_line_for(brand_to_keep(job, scene)),
-    )
-    tell_line_change(
-        scene,
-        scene.line,
-        lengthened.line,
-        "the line was too short for one clip.",
-        words_to_keep(scene),
-    )
-    _new_line(scene, lengthened.line)
+    _new_line(scene, line)
 
 
 def _new_line(scene: Scene, line: str) -> None:
@@ -2293,289 +2183,36 @@ def _new_line(scene: Scene, line: str) -> None:
     )
 
 
-def _shortened_since_the_user_spoke(job: Job) -> int:
-    """Times the script was shortened since the owner last said anything."""
-    return _since_the_user_spoke(
-        job, job.model_calls.filter(purpose="shorten_script", outcome=ModelCall.Outcome.SUCCEEDED)
-    )
-
-
-def _since_the_user_spoke(job: Job, calls: QuerySet[ModelCall]) -> int:
-    """How many of `calls` were made since the user last said anything."""
-    spoke = _last_heard_from_the_user(job)
-    return (calls.filter(created_at__gt=spoke) if spoke else calls).count()
-
-
-def _last_heard_from_the_user(job: Job) -> datetime | None:
-    if job.session is None:
-        # A job started before sessions existed has no conversation.
-        return None
-    spoke: datetime | None = job.session.messages.filter(role=Message.Role.USER).aggregate(
-        last=Max("created_at")
-    )["last"]
-    return spoke
-
-
-def _broll_fields(scene: Scene) -> dict[str, Any]:
-    return {field: getattr(scene, field) for field in BROLL_FIELDS}
-
-
-# How a script's whole clips are counted, as the shortening model is told it.
-CLIP_LENGTH_RULE = (
-    f"a clip lasts its words divided by {FIXED_WORDS_PER_SECOND}, plus "
-    f"{SECONDS_AFTER_THE_LINE} seconds, rounded up, at least {SHORTEST_CLIP_SECONDS} seconds."
-)
-
-
-def _shorten(job: Job) -> None:
-    """Have the script rewritten to fit its target. Each line comes back with the scene it
-    comes from, and takes that scene's "shows", overlay, part and B-roll fields with it, so a
-    dropped scene takes them away and a line never moves under another scene's picture. A
-    second state stays one only while the first is still kept just before it."""
-    script = [_to_check(scene) for scene in job.scenes.all()]
-    exact_owner_lines = {
-        scene.number: scene.line for scene in job.scenes.all() if keeps_exact_line(scene)
-    }
-    default_length = job.target_seconds is None
-    target = job.target_seconds if job.target_seconds is not None else DEFAULT_AD_SECONDS
-    instructions = presenter_words(job.person_gender).render(SHORTEN_INSTRUCTIONS)
-    if default_length:
-        instructions += (
-            " Keep every scene and shorten only its line. Aim for 30 seconds in whole clips "
-            f"and the {END_CARD_SECONDS}-second end card after them, never over 35 seconds; "
-            f"{CLIP_LENGTH_RULE} Keep exact owner lines unchanged, even when short. "
-            f"Every other line needs at least "
-            f"{fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)} words."
-        )
-    else:
-        instructions += (
-            f" The target counts whole clips and the {END_CARD_SECONDS}-second end card after "
-            f"them, and they may add up to {LENGTH_ALLOWANCE_SECONDS} seconds over it: "
-            f"{CLIP_LENGTH_RULE}"
-        )
-    last = job.scenes.order_by("number").last()
-    brand = brand_to_keep(job, last) if last is not None else ""
-    if brand:
-        instructions += f" The last line keeps saying the brand, {brand}."
-    instructions += "\n" + scene_rules_of(job, job.scenes.all())
-    shortened = call_model(
-        job=job,
-        purpose="shorten_script",
-        instructions=instructions,
-        handoff=ShortenHandoff(
-            owner_words={scene.number: words_to_keep(scene) for scene in job.scenes.all()},
-            page_text=page.for_model(job.page_text),
-            conversation=_conversation(job),
-            product_colour=job.product_colour,
-            target_seconds=target,
-            most_words=most_words_in_clips(
-                target if default_length else target + LENGTH_ALLOWANCE_SECONDS, len(script)
-            ),
-            script=script,
-        ),
-        output=shortened_script_for(
-            script,
-            default_length=default_length,
-            brand=brand,
-            owner_lines=exact_owner_lines,
-        ),
-    )
-    with transaction.atomic():
-        scenes = list(job.scenes.all())
-        was = {
-            scene.number: (
-                scene.shows,
-                scene.overlay,
-                scene.part,
-                _broll_fields(scene),
-                scene.kind,
-                scene.kind_why,
-            )
-            for scene in scenes
-        }
-        for scene in scenes:
-            remember_line(scene)
-        owner_words = {scene.number: words_to_keep(scene) for scene in scenes}
-        owner_lines = {scene.number: scene.line for scene in scenes}
-        exact_words = {scene.number: scene.owner_words for scene in scenes}
-        kept_numbers = {line.scene for line in shortened.lines}
-        for scene in scenes:
-            if scene.number not in kept_numbers:
-                tell_line_change(
-                    scene,
-                    scene.line,
-                    None,
-                    f"the script needed to fit the {target}-second target length.",
-                    owner_words[scene.number],
-                )
-        # A line that passed the fact check word for word, showing the same, still has;
-        # anything else is new.
-        checked = {(scene.line, scene.shows) for scene in scenes if scene.fact_checked}
-        reviewed_inputs = {scene.number: scene.fact_check_input for scene in scenes}
-        problems = {scene.number: scene.fact_problems for scene in scenes}
-        # A second state stays one only while the first still plays just before it.
-        second_states = {scene.number for scene in scenes if scene.second_state}
-        after_first_ad = job.produced.filter(kind="finished_ad").exists()
-        source_scenes = {scene.number: scene for scene in scenes}
-        previous_kept = None
-        for index, kept in enumerate(shortened.lines):
-            scene = source_scenes[kept.scene] if after_first_ad else scenes[index]
-            shows, overlay, part, broll, kind, kind_why = was[kept.scene]
-            second_state = kept.scene in second_states and previous_kept == kept.scene - 1
-            previous_kept = kept.scene
-            if (
-                scene.line,
-                scene.shows,
-                scene.overlay,
-                scene.part,
-                scene.second_state,
-                _broll_fields(scene),
-                scene.kind,
-                scene.kind_why,
-            ) != (kept.line, shows, overlay, part, second_state, broll, kind, kind_why):
-                tell_line_change(
-                    scene,
-                    owner_lines[kept.scene],
-                    kept.line,
-                    "the script was too long for the ad’s clip lengths.",
-                    owner_words[kept.scene],
-                )
-                scene.change_line(kept.line, shows=shows)
-                scene.owner_words = exact_words[kept.scene]
-                scene.overlay = overlay
-                scene.part = part
-                scene.kind = kind
-                scene.kind_why = kind_why
-                scene.second_state = second_state
-                for field, value in broll.items():
-                    setattr(scene, field, value)
-                scene.fact_checked = (kept.line, shows) in checked
-                scene.fact_check_input = reviewed_inputs[kept.scene] if scene.fact_checked else ""
-                scene.fact_problems = problems[kept.scene] if scene.fact_checked else []
-                scene.save(
-                    update_fields=[
-                        "line",
-                        "shortened_from",
-                        "owner_words",
-                        "shows",
-                        "overlay",
-                        "part",
-                        "kind",
-                        "kind_why",
-                        "second_state",
-                        *BROLL_FIELDS,
-                        *PLANNED_FOR_THE_ACTION,
-                        "status",
-                        "fact_checked",
-                        "fact_check_input",
-                        "fact_problems",
-                    ]
-                )
-        if after_first_ad:
-            from . import plan_edits
-
-            for number, scene in source_scenes.items():
-                if number not in kept_numbers:
-                    plan_edits.remove_scene(scene, owner_asked=True)
-            kept_scenes = [source_scenes[line.scene] for line in shortened.lines]
-            for scene in kept_scenes:
-                scene.refresh_from_db()
-            plan_edits.renumber(job, kept_scenes, owner_asked=True)
-        else:
-            for scene in scenes[len(shortened.lines) :]:
-                scene.delete()
-
-
-def _written_seconds(job: Job) -> float | None:
-    """The plan's chosen cut lengths, including any verified earlier scene kept in a replan."""
-    lengths = list(job.scenes.values_list("seconds", flat=True))
-    if not lengths or any(seconds is None for seconds in lengths):
-        return None
-    return round(sum(seconds for seconds in lengths if seconds is not None) + END_CARD_SECONDS, 3)
-
-
-def _line_over_the_film_limit(job: Job) -> PlanningProblem | None:
-    """Keep written plans as written and report any line that the model cannot film."""
-    for scene in job.scenes.exclude(kind=Scene.Kind.SILENT, sound="").exclude(sound="music"):
-        seconds = line_seconds(scene.line, FIXED_WORDS_PER_SECOND)
-        if seconds > LONGEST_BROLL_LINE_SECONDS:
-            if keeps_exact_line(scene):
-                return _owner_line_too_long(scene, FIXED_WORDS_PER_SECOND)
-            return PlanningProblem(
-                about="line_length",
-                detail=f"Scene {scene.number}'s line takes about {seconds:.1f} seconds to say.",
-                reason=f"One clip can speak at most {LONGEST_BROLL_LINE_SECONDS:g} seconds.",
-                scene=scene,
-            )
-    return None
-
-
 def why_the_checks_passed(job: Job) -> str:
-    """One sentence on why the script can go on to be rendered."""
+    """Describe the checks that found no problems in this plan."""
+    from . import product_shots
+
+    if (
+        job.words_page is None
+        and product_shots.is_product_shots(job)
+        and not job.scenes.exclude(on_screen="").exists()
+    ):
+        return "Every overlay and the end card match the page or what the shop owner said."
     facts = (
         "Every line matches the product page or what you told me."
         if job.produced.filter(kind="finished_ad").exists()
         else "Every line matches the product page."
     )
-    planned = _written_seconds(job)
-    if planned is not None:
-        duration = f"The plan runs {planned:g} seconds including the end card."
-        if (
-            job.target_seconds is not None
-            and planned > job.target_seconds + LENGTH_ALLOWANCE_SECONDS
-        ):
-            duration += f" That is {planned - job.target_seconds:g} seconds over the target."
-        return f"{facts} {duration}"
     if job.target_seconds is None:
         return facts
-    fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), job.target_seconds)
-    if not fit.fits:
-        return (
-            facts + " The script was kept longer than the "
-            f"{job.target_seconds}-second target after shortening."
-        )
-    return facts.rstrip(".") + f", and the whole clips fit your {job.target_seconds}-second target."
+    return (
+        facts.rstrip(".") + f", and the planned cuts fit your {job.target_seconds}-second target."
+    )
 
 
 def why_the_checks_havent_passed(job: Job) -> str | None:
-    """Why the script can't go on to be rendered yet, or None once the planning checks have
-    passed its legacy timing policy: each line fits one clip and the script fits its
-    target or was accepted longer. The plan form validates its own timings."""
-    from . import product_shots
-
-    if product_shots.is_product_shots(job):
-        return None
-    if _written_seconds(job) is not None:
-        problem = _line_over_the_film_limit(job)
-        return problem.detail if problem is not None else None
-    words_per_second = FIXED_WORDS_PER_SECOND
-    to_fit = _a_line_to_fit(job, words_per_second)
-    if to_fit is not None:
-        scene, fit = to_fit
-        how_long = (
-            "is too short for its clip"
-            if fit in {"lengthen", "too_short"}
-            else "takes longer to say than a scene can last"
-        )
-        return f"scene {scene.number}'s line {how_long}. Run the planning checks first."
-    target = job.target_seconds
-    if target is None:
-        default_fit = default_length_fit(list(job.scenes.values_list("line", flat=True)))
-        if not default_fit.fits:
+    """The reason a spoken scene exceeds the video model's real limit, for plan evals."""
+    for scene in job.scenes.all():
+        if _keeps_clip_sound(scene) and not fits_one_clip(scene.line):
             return (
-                f"the whole clips and end card add up to {default_fit.seconds} seconds, "
-                "over the default 35 seconds. "
-                "Run the planning checks to shorten the lines first."
+                f"scene {scene.number}'s line takes longer to say than a scene can last. "
+                "Split the scene or shorten the line first."
             )
-        return None
-    if _kept_longer(job):
-        return None
-    target_fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), target)
-    if not target_fit.fits:
-        return (
-            f"the whole clips and end card add up to {target_fit.seconds} seconds, over the "
-            f"{target}-second target. Run the planning checks first."
-        )
     return None
 
 
@@ -2617,16 +2254,14 @@ def music_prompts_for(mood: str) -> tuple[str, ...]:
 
 
 def music_seconds(job: Job) -> int:
-    """Cover the plan and end card. Old spoken plans used the clip or its estimated length."""
-    from . import product_shots
-
+    """Cover the plan and end card, budgeting a full clip for an untimeable legacy scene."""
     seconds = float(END_CARD_SECONDS)
     for scene in job.scenes.all():
         if scene.seconds is not None:
             seconds += scene.seconds
             continue
-        if product_shots.is_silent(scene):
-            seconds += product_shots.planned_seconds(scene)
+        if not _keeps_clip_sound(scene):
+            seconds += _estimated_scene_seconds(scene) or LONGEST_CLIP_SECONDS
             continue
         clip = (
             scene.produced.filter(
@@ -2640,7 +2275,7 @@ def music_seconds(job: Job) -> int:
         seconds += (
             clip.seconds
             if clip is not None and clip.seconds is not None
-            else h3_clip_seconds(count_words(scene.line))
+            else (_estimated_scene_seconds(scene) or LONGEST_CLIP_SECONDS)
         )
     return math.ceil(seconds)
 
@@ -5102,6 +4737,7 @@ class AdTimeline:
     windows: list[tuple[float, float] | None]
     adjustments: list[str]
     music_seconds: float | None = None
+    end_card_seconds: float = END_CARD_SECONDS
 
     @property
     def end_card_start(self) -> float:
@@ -5109,7 +4745,25 @@ class AdTimeline:
 
     @property
     def seconds(self) -> float:
-        return round(self.end_card_start + END_CARD_SECONDS, 3)
+        return round(self.end_card_start + self.end_card_seconds, 3)
+
+    def describe(self) -> list[str]:
+        result = [*self.adjustments, *(text for _, text in self.notices)]
+        length = self.music_seconds
+        if length is not None and 0 < length < self.seconds:
+            result.append(
+                f"The saved music lasts {length:g} seconds. It will be repeated to cover "
+                f"all {self.seconds:g} seconds through the end card."
+            )
+        result.extend(
+            f"Scene {cut.scene} uses clip seconds {cut.clip_start:g} to {cut.clip_end:g}. "
+            f"In the ad it plays from {cut.start:g} to {cut.end:g}."
+            for cut in self.cuts
+        )
+        result.append(
+            f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
+        )
+        return result
 
     def records(self) -> list[dict[str, Any]]:
         """Keep the requested windows as well as the effective cuts for later joins."""
@@ -5171,7 +4825,10 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
 
 
 def ad_timeline(
-    scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem | None
+    scenes: list[tuple[ProducedItem, ProducedItem | None]],
+    music: ProducedItem | None,
+    *,
+    job: Job | None = None,
 ) -> AdTimeline:
     """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
 
@@ -5181,6 +4838,9 @@ def ad_timeline(
     need not record them twice.
     """
     from . import product_shots
+
+    job = job or scenes[0][0].job
+    page = job.words_page
 
     measured: list[tuple[Scene, int, float]] = []
     sounded = []
@@ -5287,7 +4947,7 @@ def ad_timeline(
     # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
     placed = assembly.planned_cuts(
         [
-            (scene.number, clip, length, scene.overlay)
+            (scene.number, clip, length, "" if page else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
         opening_cut=assembly.opening_silence(first_word, lengths[0]),
@@ -5315,7 +4975,8 @@ def ad_timeline(
         warnings,
         windows,
         adjustments,
-        music_length,
+        music_seconds=music_length,
+        end_card_seconds=page["end_card_seconds"] if page else END_CARD_SECONDS,
     )
 
 
@@ -5326,11 +4987,17 @@ def assemble_ad(
     timeline: AdTimeline,
 ) -> ProducedItem:
     """Render the ad's cuts, captions, overlays, music and end card as its next version."""
-    for kind, text in timeline.notices:
-        post_notice(job, kind, text, Message.Level.PROBLEM)
-    card = end_card_parts(job)
+    page = job.words_page
     # ffmpeg reads and writes files on this machine, and the clips are in the file store.
     with tempfile.TemporaryDirectory() as folder:
+        layer = None
+        if page:
+            layer = assembly.WordsLayer(
+                ad_words.layer_for(job, timeline, Path(folder) / "words.mov"),
+                timeline.seconds,
+            )
+        for kind, text in timeline.notices:
+            post_notice(job, kind, text, Message.Level.PROBLEM)
         parts = []
         for (clip, _), cut in zip(scenes, timeline.cuts, strict=True):
             path = Path(folder) / f"scene-{cut.scene}.mp4"
@@ -5338,11 +5005,22 @@ def assemble_ad(
             parts.append((path, cut))
         under = Path(folder) / "music"
         under.write_bytes(file_store.read(music.file))
-        drawable, pictures = _end_card_pictures(job, card)
-        end_card = assembly.EndCard(drawable, timeline.end_card_start, timeline.seconds)
-        on_the_card = Path(folder) / "end-card.png"
-        on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
         ad = Path(folder) / "ad.mp4"
+        end_card = None
+        on_the_card = None
+        if page:
+            card_record = {
+                "start": timeline.end_card_start,
+                "end": timeline.seconds,
+                "words_page": page["layer"],
+            }
+        else:
+            card = end_card_parts(job)
+            drawable, pictures = _end_card_pictures(job, card)
+            end_card = assembly.EndCard(drawable, timeline.end_card_start, timeline.seconds)
+            on_the_card = Path(folder) / "end-card.png"
+            on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
+            card_record = end_card_record(end_card, card)
         repeated_from = assembly.join(
             parts,
             ad,
@@ -5352,6 +5030,7 @@ def assemble_ad(
             end_card=end_card,
             card_picture=on_the_card,
             windowed=[window is not None for window in timeline.windows],
+            words_layer=layer,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
@@ -5361,17 +5040,25 @@ def assemble_ad(
         version=(last["last"] or 0) + 1,
         file=file,
         made_from=music,
-        seconds=end_card.end,
+        seconds=timeline.seconds,
         cuts=timeline.records(),
         captions=[asdict(caption) for caption in timeline.captions],
-        end_card=end_card_record(end_card, card),
+        end_card=card_record,
     )
+    if page is None and job.scenes.exclude(on_screen="").exists():
+        post_notice(
+            job,
+            notices.WORDS_PAGE_MISSING,
+            "Joined an on-screen scene plan without a words page. The ad used the scene "
+            "overlays and end card from parts.",
+            Message.Level.PROBLEM,
+        )
     if repeated_from is not None:
         post_notice(
             job,
             notices.MUSIC_REPEATED_FOR_AD,
             f"The saved music lasts {repeated_from:g} seconds. It was repeated to cover "
-            f"all {end_card.end:g} seconds through the end card.",
+            f"all {timeline.seconds:g} seconds through the end card.",
             Message.Level.PROBLEM,
         )
     return made
@@ -5549,7 +5236,12 @@ def latest(job: Job, kind: ProducedItem.Kind) -> ProducedItem | None:
     return job.produced.filter(kind=kind).order_by("version").last()
 
 
-def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessage]:
+def _conversation(
+    job: Job,
+    *,
+    until: datetime | None = None,
+    skip_attachment_only_agent_messages: bool = False,
+) -> list[ChatMessage]:
     """What the user and the producer have said, for the models that plan and check the ad
     and plan its scenes: all of it, or what was said by `until`. Facts may come from the
     user's words; the producer's show what the user was answering. Notices are code's
@@ -5559,6 +5251,9 @@ def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessag
         # A job started before sessions existed has no conversation.
         return []
     said = waiting_messages.read_for_check(job.session, until=until)
+    if skip_attachment_only_agent_messages:
+        # Showing the joined ad supplies no evidence for checking its words.
+        said = [message for message in said if message.role != Message.Role.AGENT or message.text]
     return [
         ChatMessage(
             by="user" if message.role == Message.Role.USER else "producer",

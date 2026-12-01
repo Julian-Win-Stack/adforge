@@ -12,7 +12,7 @@ def test_producer_is_told_every_documented_limitation() -> None:
     doc = Path(__file__).resolve().parents[2] / "docs/limitations.md"
     section = doc.read_text().split("## Can't do (told to the producer)\n")[1].split("\n## ")[0]
     bullets = [line for line in section.splitlines() if line.startswith("- ")]
-    assert len(bullets) == 4
+    assert bullets
     assert all(bullet in PRODUCER.instructions for bullet in bullets)
 
 

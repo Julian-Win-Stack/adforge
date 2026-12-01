@@ -180,6 +180,12 @@ class Product(models.Model):
         blank=True,
         help_text="Checked sources already sent for a Product card, even if the worker stopped.",
     )
+    product_card_corrected_lines = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Product card lines the owner corrected, kept when the page fills other lines.",
+    )
     legacy_job_inputs = models.JSONField(
         default=dict,
         blank=True,
@@ -322,6 +328,9 @@ class Job(models.Model):
         "content, whether it is shown, its size and its place in the order, and the accent "
         "colour. Empty until something sets it: the card is then made from the product's name, "
         "the end card line and price and the product link's website (jobs.work.end_card_parts).",
+    )
+    words_page = models.JSONField(
+        null=True, blank=True, help_text="The ad's saved words page and drawing (jobs.ad_words)."
     )
     length_choice = models.CharField(
         max_length=20,

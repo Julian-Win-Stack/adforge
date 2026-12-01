@@ -1,0 +1,514 @@
+"""The Producer writes and joins the words page over saved clips."""
+
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import PIL.Image
+import pytest
+from django.db import connection
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from agents.models import ToolCall
+from gateway.fake import FakeModel
+from jobs import assembly, words_page
+from jobs.checks import FactCheckHandoff
+from jobs.models import Job, ProducedItem
+
+from .conftest import MUG_FRONT, ScriptedProducer, paid_for, results_of
+from .test_assembly import clip, music
+from .test_mixed_assembly import _finished_clip
+from .test_scene_step_lines import _line
+from .test_write_plan import plan, write_through_chat
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _ready_ad(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> Job:
+    write_through_chat(producer, fake_model, product_page_url, plan())
+    job = Job.objects.get()
+    source = clip(tmp_path, "saved-scene", seconds=4)
+    for scene in job.scenes.order_by("number"):
+        _finished_clip(scene, source, 4, last_word=1.8)
+    job.scenes.update(overlay="Old on-screen text")
+    job.end_card_line = "Old end card"
+    job.save(update_fields=["end_card_line"])
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        file=file_store.save("words-music.wav", music(tmp_path, seconds=18).read_bytes()),
+        seconds=18,
+    )
+    return job
+
+
+def test_the_producer_stores_words_and_joins_them_above_saved_clips(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    drawn: list[tuple[str, Any]] = []
+    commands: list[tuple[str, ...]] = []
+    captions: list[str] = []
+
+    def draw(html: str, *, output: Path, **options: Any) -> Any:
+        drawn.append((html, options))
+        output.write_bytes(b"the transparent words-video layer")
+        return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("A new line",)))
+
+    def ffmpeg(*arguments: str) -> None:
+        commands.append(arguments)
+        target = Path(arguments[-1])
+        captions.append((target.parent / "text.ass").read_text())
+        target.write_bytes(b"the ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw, raising=False)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    paid = paid_for()
+    html = "<strong>A new line</strong>"
+    producer.told(
+        "Put the new line on the video and show it to me.",
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("assemble_ad", {"ad": 1}),
+        "Here's the new video.",
+    )
+
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert "End card starts at 7.55" in answer
+    assert "The ad is 11.55 seconds long" in answer
+    assert ToolCall.objects.get(tool="write_words_page").pictures
+    [(given, options)] = drawn
+    assert given == html and options["seconds"] == 11.55
+    [args] = commands
+    assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
+    assert not any(arg.endswith("end-card.png") for arg in args)
+    assert "Old on-screen text" not in captions[0]
+    assert "Old end card" not in captions[0]
+    assert "Dialogue:" in captions[0]
+    made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert made.seconds == 11.55
+    assert made.end_card is not None
+    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(4)
+    assert paid_for() == paid
+
+
+def test_bad_page_reports_every_problem_and_stores_no_page(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    producer.told(
+        "Put these words on the ad.",
+        (
+            "write_words_page",
+            {
+                "ad": 1,
+                "html": '<script>alert(1)</script><img src="picture-999.png">'
+                '<div data-start="100">Too late</div>',
+            },
+        ),
+        "The page has problems.",
+    )
+
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Refused: ")
+    assert "contains a script" in answer
+    assert '"picture-999.png"' in answer
+    assert "start and end must be in order" in answer
+    job.refresh_from_db()
+    assert job.words_page is None
+    assert not ToolCall.objects.get(tool="write_words_page").pictures
+
+
+def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    assert job.session_id is not None
+    session_id = str(job.session_id)
+    drawn: list[tuple[str, Any]] = []
+    step_lines: list[str | None] = []
+
+    def draft(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        assert not connection.in_atomic_block
+        step_lines.append(_line(api, session_id))
+        drawn.append((html, options))
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("A line",)))
+
+    def ffmpeg(*arguments: str) -> None:
+        step_lines.append(_line(api, session_id))
+        Path(arguments[-1]).write_bytes(b"the edited ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    paid = paid_for()
+    first = '<p data-start="cut:2:start">A line</p>'
+    next_page = '<p data-start="cut:2:start">New line</p>'
+    producer.told(
+        "Show me a first edit, then move the cut and change the words.",
+        ("write_words_page", {"ad": 1, "html": first}),
+        ("assemble_ad", {"ad": 1}),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
+        ("assemble_ad", {"ad": 1}),
+        ("write_words_page", {"ad": 1, "html": next_page}),
+        ("set_cut_windows", {"ad": 1}),
+        ("assemble_ad", {"ad": 1}),
+        ("assemble_ad", {"ad": 1}),
+        "Here are the edits.",
+    )
+
+    assert "timeline moved" in results_of("set_cut_windows")[0]
+    assert "timeline moved" in results_of("write_words_page")[-1]
+    assert "needs a new join" in results_of("set_cut_windows")[-1]
+    assert "already assembled" in results_of("assemble_ad")[-1]
+    assert [html for html, _ in drawn] == [first, first, next_page]
+    assert drawn[0][1]["cuts"][1].start != drawn[1][1]["cuts"][1].start
+    assert drawn[1][1]["cuts"][1].start == drawn[2][1]["cuts"][1].start
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 3
+    assert step_lines == ["Drawing the words", "Joining the ad"] * 3
+    assert _line(api, session_id) is None
+    assert paid_for() == paid
+
+
+@pytest.mark.real_words_page
+@pytest.mark.real_ffmpeg
+def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Path) -> None:
+    from .conftest import _rgb, loudness, picture_at
+
+    red = clip(tmp_path, "first", seconds=1.6)
+    blue = clip(tmp_path, "second", seconds=0.7, colour="blue")
+    cuts = assembly.planned_cuts(
+        [(1, 1, 1.6, "Old overlay"), (2, 2, 0.7, "")],
+        opening_cut=0,
+        last_words=[None, None],
+        sounded=[True, False],
+    )
+    html = """
+    <style>
+    p, div { position:absolute; margin:0 }
+    p { top:300px;left:200px;font:bold 70px Inter;color:white }
+    .panel { top:620px;left:100px;width:200px;height:130px;background:lime }
+    .card { inset:0;background:yellow }
+    </style>
+    <p data-end=".48">First</p>
+    <p data-start=".48" data-end=".96">Second larger</p>
+    <p data-start=".96" data-end="cut:1:end">Third</p>
+    <div class="panel" data-start=".65" data-end="cut:2:end"></div>
+    <div class="card" data-start="end-card:start">End card</div>
+    <p style="visibility:hidden">$600.00 unseen</p>
+    """
+    end = 3.3
+    drawn = words_page.draw_words_draft(
+        html,
+        seconds=end,
+        cuts=cuts,
+        output=tmp_path / "words.mov",
+        files={},
+    )
+    assert drawn.value is not None, drawn.problems
+    assert set(drawn.value.text) == {"First", "Second larger", "Third", "End card"}
+    assert len(drawn.value.frames) == 4
+    joined = tmp_path / "finished.mp4"
+    assert assembly.join(
+        list(zip((red, blue), cuts, strict=True)),
+        joined,
+        music=music(tmp_path, seconds=1.2),
+        drawn=[],
+        words_layer=assembly.WordsLayer(drawn.value.path, end),
+    ) == pytest.approx(1.2, abs=0.05)
+    data = joined.read_bytes()
+    first, second, third, over_second, card = (
+        picture_at(data, s) for s in (0.2, 0.7, 1.2, 1.9, 2.9)
+    )
+
+    def white_words(frame: PIL.Image.Image) -> int:
+        return sum(
+            isinstance(pixel, tuple) and min(pixel) > 180
+            for pixel in frame.crop((180, 290, 850, 390)).convert("RGB").get_flattened_data()
+        )
+
+    assert 0 < white_words(first) < white_words(second) > white_words(third) > 0
+    assert white_words(over_second) == 0
+    assert _rgb(first, 120, 660)[1] < 25
+    assert all(_rgb(frame, 120, 660)[1] > 230 for frame in (second, third, over_second))
+    assert _rgb(over_second, 400, 660)[2] > 200
+    assert min(_rgb(card, 400, 660)[:2]) > 230
+    assert loudness(data, "music", between=(2.7, 2.95)) > -45
+
+
+@pytest.mark.real_words_page
+def test_the_words_page_uses_named_assets_and_reports_its_facts(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .test_producer_checks import failing
+
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    logo = file_store.save("shop-logo.png", MUG_FRONT)
+    job.product.shop_logo = logo
+    job.product.brand_colours = ["#64C480"]
+    job.product.save(update_fields=["shop_logo", "brand_colours"])
+    original_draw = words_page.draw_words_draft
+
+    def short_draw(
+        html: str, *, output: Path, **options: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        # The same page paints throughout. Keep this fact and asset test's local layer short.
+        return original_draw(html, **(options | {"output": output, "seconds": 0.3}))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", short_draw)
+    html = """
+    <div style="background:var(--brand-1);width:100px;height:100px">$900.00</div>
+    <img src="picture-1.png" width="100" alt="Text in an image is not a claim">
+    <img src="shop-logo.png" width="100">
+    <p hidden>$200.00</p>
+    """
+    fake_model.respond("fact_check", failing(0, "The page says $900.00."))
+    producer.told(
+        "Check this new price on the ad.",
+        ("write_words_page", {"ad": 1, "html": html}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
+        "The shop page says $24.00.",
+    )
+
+    written = ToolCall.objects.get(tool="write_words_page")
+    assert all(asset in written.result for asset in ("picture-1.png", "shop-logo.png", "#64C480"))
+    with PIL.Image.open(BytesIO(file_store.read(written.pictures[0]["key"]))) as frame:
+        assert frame.convert("RGB").getpixel((90, 90)) == (100, 196, 128)
+    checked = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
+    assert isinstance(checked.handoff, FactCheckHandoff)
+    assert checked.handoff.lines[0].overlay == "$900.00"
+    assert not checked.images
+    assert "$24.00" in results_of("run_planning_checks")[-1]
+    job.refresh_from_db()
+    assert job.words_page is not None
+    assert job.words_page["html"] == html
+    assert job.words_page["text"] == ["$900.00"]
+
+
+def test_each_ad_has_its_own_words_page_and_legacy_join(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jobs import notices
+    from jobs.models import Scene
+
+    first = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    second = Job.objects.create(session=first.session, product=first.product, number=2)
+    source = clip(tmp_path, "other-scene", seconds=4)
+    shot = Scene.objects.create(
+        job=second, number=1, line="It holds 350 ml.", overlay="Legacy overlay", on_screen="talking"
+    )
+    _finished_clip(shot, source, 4, last_word=1.8)
+    second.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        file=first.produced.get(kind=ProducedItem.Kind.MUSIC).file,
+        seconds=18,
+    )
+    commands: list[tuple[str, ...]] = []
+    captions: list[str] = []
+    step_lines: list[str | None] = []
+
+    def draft(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
+        step_lines.append(_line(api, session_id))
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, (html,)))
+
+    def ffmpeg(*arguments: str) -> None:
+        step_lines.append(_line(api, session_id))
+        commands.append(arguments)
+        target = Path(arguments[-1])
+        captions.append((target.parent / "text.ass").read_text())
+        target.write_bytes(b"the finished ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    producer.told(
+        "Give these ads different words. Show me ad two as it stands, too.",
+        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>"}),
+        ("assemble_ad", {"ad": 2}),
+        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>"}),
+        "The ads have separate words.",
+    )
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.words_page is not None and second.words_page is not None
+    assert first.words_page["html"] == "<p>Ad one</p>"
+    assert second.words_page["html"] == "<p>Ad two</p>"
+    assert second.words_page["layer"] != first.words_page["layer"]
+    [legacy] = commands
+    assert any(arg.endswith("end-card.png") for arg in legacy)
+    assert all("overlay=" not in arg for arg in legacy)
+    assert "Legacy overlay" in captions[0]
+    assert step_lines == ["Ad 1 · drawing the words", "Joining ad 2", "Ad 2 · drawing the words"]
+    assert _line(api, session_id) is None
+    assert any(warning["kind"] == notices.WORDS_PAGE_MISSING.name for warning in second.warnings)
+    assert not first.warnings or all(
+        warning["kind"] != notices.WORDS_PAGE_MISSING.name for warning in first.warnings
+    )
+
+
+def test_words_page_geometry_instructions_use_the_frame_constants() -> None:
+    from agents.producer_words import WORDS_PAGE_RULES
+
+    assert f"{assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT}" in WORDS_PAGE_RULES
+    assert f"{assembly.FRAME_RATE} frames per second" in WORDS_PAGE_RULES
+    assert f"top {assembly.SAFE_TOP}" in WORDS_PAGE_RULES
+    assert f"bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM}" in WORDS_PAGE_RULES
+    assert assembly.SAFE_RIGHT == assembly.FRAME_WIDTH // 10
+    assert f"right {assembly.SAFE_RIGHT} pixels" in WORDS_PAGE_RULES
+
+
+def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .test_producer_checks import failing
+
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    renders: list[tuple[float, bool]] = []
+
+    def draft(
+        html: str, *, output: Path, sample_frames: bool = True, **options: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        assert not connection.in_atomic_block
+        second_cut = options["cuts"][1].start
+        renders.append((second_cut, sample_frames))
+        output.write_bytes(b"the current words layer")
+        texts = ("$900.00",) if second_cut < 1.4 else ()
+        frames = {0.0: MUG_FRONT} if sample_frames else {}
+        return words_page.Drawing(words_page.Draft(output, frames, texts))
+
+    def ffmpeg(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the finished ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    html = '<div data-end="1.4"><span data-start="cut:2:start">$900.00</span></div>'
+    fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
+    producer.told(
+        "Move the cut and check the page which plays there now.",
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
+        ("assemble_ad", {"ad": 1}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
+        "The new timing shows that price.",
+    )
+
+    first, checked, checked_again, joined = results_of("run_planning_checks")[-4:]
+    assert "no readable text" in first
+    assert "$24.00" in checked and checked_again == joined == checked
+    assert len([ask for ask in fake_model.asked if ask.purpose == "fact_check"]) == 1
+    [(old_cut, drafted), (new_cut, redrawn)] = renders
+    assert old_cut > 1.4 > new_cut and drafted and not redrawn
+    job.refresh_from_db()
+    assert job.words_page is not None
+    assert job.words_page["html"] == html and job.words_page["text"] == []
+    assert job.words_page["redrawn"]["text"] == ["$900.00"]
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+    original = job.scenes.get(number=1).line
+    fake_model.respond(
+        "fact_check", failing(1, "The hook has an unsupported claim.", passing=(2, 3))
+    )
+    producer.told(
+        "Check the spoken script too.",
+        ("run_planning_checks", {"ad": 1}),
+        "The check found a claim the shop page does not back.",
+    )
+    checked_scene = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
+    assert isinstance(checked_scene.handoff, FactCheckHandoff)
+    assert checked_scene.handoff.lines[0].line == original
+    assert all(
+        line.overlay is None and line.end_card_line is None and line.end_card_price is None
+        for line in checked_scene.handoff.lines
+    )
+    assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
+    assert (
+        "Planned length with the end card: 18.5 seconds." in results_of("run_planning_checks")[-1]
+    )
+    assert job.scenes.get(number=1).line == original
+    assert "rewrite_line" not in paid_for()
+
+
+def test_drawing_failures_and_recovered_media_are_reported_to_developers(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.files.storage import default_storage
+
+    from jobs import notices
+
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    renders: list[bool] = []
+
+    def draft(
+        html: str, *, output: Path, sample_frames: bool = True, **options: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        renders.append(sample_frames)
+        if len(renders) == 1:
+            return words_page.Drawing(None, ("Chromium stopped.",), technical_failure=True)
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("A line",)))
+
+    def ffmpeg(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the finished ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    html = "<p>A line</p>"
+    producer.told(
+        "Put that line in the edit, and try again if the drawing fails.",
+        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"ad": 1, "html": html}),
+        "The line is ready to join.",
+    )
+    assert results_of("write_words_page")[0].startswith("Failed: Chromium stopped.")
+    job.refresh_from_db()
+    assert job.words_page is not None
+    default_storage.delete(job.words_page["layer"])
+    producer.told(
+        "Show me this edit.",
+        ("assemble_ad", {"ad": 1}),
+        ("assemble_ad", {"ad": 1}),
+        "Here's the edit.",
+    )
+    job.refresh_from_db()
+    assert job.words_page is not None
+    assert renders == [True, True, False]
+    assert file_store.exists(job.words_page["redrawn"]["layer"])
+    kinds = [warning["kind"] for warning in job.warnings]
+    assert kinds.count(notices.WORDS_PAGE_DRAW_FAILED.name) == 1
+    assert kinds.count(notices.WORDS_PAGE_LAYER_MISSING.name) == 1

@@ -1,9 +1,7 @@
 """The planning checks, run on the script before anything is rendered: the fact check,
-the default whole-clip length cap, and the owner's target length. What each model is handed,
+the spoken clip estimate, and the owner's target length. What each model is handed,
 what it must hand back, and the rules it follows."""
 
-import math
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Self
 
@@ -14,10 +12,6 @@ from gateway.types import Handoff, Judgement
 from .owner_direction import OWNER_FACTS_RULE
 from .pace import (
     END_CARD_SECONDS,
-    FIXED_WORDS_PER_SECOND,
-    SECONDS_AFTER_THE_LINE,
-    SHORTEST_BROLL_LINE_SECONDS,
-    fewest_words_in_a_broll_line,
     h3_clip_seconds,
 )
 from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
@@ -28,52 +22,29 @@ from .planning import (
     brand_missing,
 )
 
-DEFAULT_AD_SECONDS = 30
-DEFAULT_AD_MAX_SECONDS = 35
-# Maximum script shortenings before the ad is kept longer.
-MOST_SCRIPT_SHORTENINGS = 2
-# Maximum line lengthenings or shortenings before the producer must fix the scene.
-MOST_LENGTHENINGS = 2
-MOST_BROLL_SHORTENINGS = 3
-
 
 def h3_script_seconds(lines: list[str]) -> int:
     """The ad's length as whole clips, including the action after each line, and the end
-    card after them (spec #401: its time counts toward the cap and the target)."""
+    card after them (spec #401: its time counts toward the target)."""
     return sum(h3_clip_seconds(count_words(line)) for line in lines) + END_CARD_SECONDS
 
 
 @dataclass(frozen=True)
 class LengthFit:
-    """A script's whole-clip duration and whether it fits its length: the default cap, or
-    the owner's target."""
+    """A script's whole-clip duration and whether it fits the owner's target."""
 
     seconds: int
     fits: bool
 
 
-def default_length_fit(lines: list[str]) -> LengthFit:
-    """Apply the default length policy wherever a script is accepted or rendered."""
-    seconds = h3_script_seconds(lines)
-    return LengthFit(seconds=seconds, fits=seconds <= DEFAULT_AD_MAX_SECONDS)
-
-
 def target_length_fit(lines: list[str], target_seconds: int) -> LengthFit:
-    """Whether a script's whole clips play within the owner's target, measured the way a
-    default ad is: shorter always fits, and up to LENGTH_ALLOWANCE_SECONDS over still does."""
+    """Whether a script's whole clips play within the owner's target, including the end card.
+    Shorter always fits, and up to LENGTH_ALLOWANCE_SECONDS over still does."""
     seconds = h3_script_seconds(lines)
     return LengthFit(seconds=seconds, fits=seconds <= target_seconds + LENGTH_ALLOWANCE_SECONDS)
 
 
-def most_words_in_clips(seconds: int, clips: int) -> int:
-    """The most words `clips` clips can say and still add up to `seconds` in whole clips
-    with the end card after them: each clip plays SECONDS_AFTER_THE_LINE longer than its
-    line, and up to a second more where it is rounded up."""
-    overhead = END_CARD_SECONDS + clips * (SECONDS_AFTER_THE_LINE + 1)
-    return math.floor(round((seconds - overhead) * FIXED_WORDS_PER_SECOND, 6))
-
-
-# Every rewrite sees the whole script: how its line must fit in it.
+# An explicit owner-approved rewrite sees the whole script.
 KEEPS_ITS_PLACE = (
     "A rewritten line keeps its scene's place in the script: it follows on from the scenes "
     "before it and leads into the ones after, and never says again what another scene's line "
@@ -167,53 +138,6 @@ ad. """
 If it says the price, it must still say the price. Every claim must be stated by the page \
 or by the shop owner's own words: your own messages only show what was asked. Never infer or \
 guess."""
-)
-
-# Lengthening adds no new product fact (Julian, Nov 8 2026, thread "Stop rule drift after
-# planning", part 2): told "add only what the page states", it added a new product fact in 7
-# of 7 round 12 lengthenings.
-LENGTHEN_LINE_INSTRUCTIONS = (
-    """\
-You are the producer of a short vertical video ad. A person speaks to camera, one line \
-per scene. One scene shows something else while the person's voice says its line, \
-described in its "shows", and its line is too short: the clip it plays over lasts longer \
-than the line takes to say. You get the page's text, the conversation with the shop \
-owner so far, labelled "user" for them and "producer" for you, the colour the ad shows \
-the product in, the whole script, the scene whose line is too short, and the fewest words \
-it needs at the speed the chosen voice speaks.
-Rewrite that one line to have at least the fewest words. Keep what the line is for in the ad. \
-Never add a new fact about the product, even one the page or the shop owner state: lengthen \
-it only by saying the same point more fully, or with her own feeling or everyday words, \
-which need no source. Your own messages only show what was asked. """
-    + KEEPS_ITS_PLACE
-    + SPOKEN_LINE_RULE
-    + """\
-It must still go with what the scene shows. If it says the price, it must still say \
-the price. Never infer or guess."""
-)
-
-SHORTEN_INSTRUCTIONS = (
-    """\
-You are the producer of a short vertical video ad. A person speaks to camera, one line \
-per scene. The script is too long for the shop owner's target length. You get the \
-page's text, the conversation with the shop owner so far, labelled "user" for them and \
-"producer" for you, the colour the ad shows the product in, the target length, the most \
-words that fit it at the speed the chosen voice speaks, and the script: each scene's \
-number, its line, and what the scene shows while the line is said if it doesn't show the \
-person talking.
-Rewrite the script to fit: trim lines, or drop a scene. Stay within the most words. \
-Give each line with the number of the scene it comes from: a scene keeps what it shows, \
-so a shortened line must still go with it. Keep lines you don't need to change exactly as \
-they are. """
-    + KEEPS_ITS_PLACE
-    + SPOKEN_LINE_RULE
-    + """\
-Keep the first scene, \
-the hook, and the last, the call to action: never drop either. If the script says a \
-price, keep it in one line; never introduce a price the script omitted. Every claim must be \
-stated by the page or by the shop owner's own words: your own \
-messages only show what was asked. Never infer or \
-guess. Give the lines in the order they play."""
 )
 
 
@@ -338,97 +262,3 @@ class ShortenLineHandoff(Handoff):
     script: list[LineToCheck]
     scene: int
     most_words: int
-
-
-class LengthenLineHandoff(Handoff):
-    owner_words: list[str] = Field(default_factory=list)
-    page_text: str
-    conversation: list[ChatMessage]
-    product_colour: str
-    script: list[LineToCheck]
-    scene: int
-    fewest_words: int
-
-
-class ShortenHandoff(Handoff):
-    owner_words: dict[int, list[str]] = Field(default_factory=dict)
-    page_text: str
-    conversation: list[ChatMessage]
-    product_colour: str
-    target_seconds: int
-    most_words: int
-    script: list[LineToCheck]
-
-
-class ShortenedLine(BaseModel):
-    scene: int = Field(description="The number of the scene the line comes from.")
-    line: str
-
-    @field_validator("line")
-    @classmethod
-    def _says_something(cls, line: str) -> str:
-        if not line.strip():
-            raise ValueError("A scene's line can't be empty.")
-        return line
-
-
-class ShortenedScript(BaseModel):
-    lines: list[ShortenedLine] = Field(min_length=1)
-
-
-def shortened_script_for(
-    script: list[LineToCheck],
-    *,
-    default_length: bool = False,
-    brand: str = "",
-    owner_lines: Mapping[int, str] | None = None,
-) -> type[ShortenedScript]:
-    """A shortening of `script`: each line from one of its scenes, in the order they play,
-    opening on its first scene, the hook, whether that scene is said to camera or shows the
-    product, and with an ad's `brand`, ending on a line that says it. A default-length
-    shortening keeps every scene and fits the whole-clip cap. Checked owner lines shorter
-    than the app minimum stay unchanged; other lines keep the minimum. Anything else fails
-    while the answer is read, like any other broken answer."""
-    shows = {scene.scene: scene.shows for scene in script}
-    protected = owner_lines or {}
-    fewest = fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)
-
-    class ShortenedScriptForJob(ShortenedScript):
-        @model_validator(mode="after")
-        def _scenes_kept_in_order(self) -> Self:
-            kept = [line.scene for line in self.lines]
-            for scene in kept:
-                if scene not in shows:
-                    raise ValueError(f"There's no scene {scene}: the script has {len(shows)}.")
-            if kept != sorted(set(kept)):
-                raise ValueError("Give the lines in the order they play, each scene once.")
-            if kept[0] != script[0].scene:
-                raise ValueError("Keep the first scene, the hook: never drop it.")
-            if len(script) > 1 and kept[-1] != script[-1].scene:
-                raise ValueError("Keep the last scene, the call to action: never drop it.")
-            missing = brand_missing(self.lines[-1].line, brand)
-            if missing is not None:
-                raise ValueError(missing)
-            for line in self.lines:
-                own = protected.get(line.scene)
-                if own is not None and count_words(own) < fewest and line.line != own:
-                    raise ValueError("Keep the owner's exact short line unchanged.")
-            if default_length:
-                if kept != [scene.scene for scene in script]:
-                    raise ValueError("Keep every scene; shorten its line instead of dropping it.")
-                if any(
-                    count_words(line.line) < fewest and protected.get(line.scene) != line.line
-                    for line in self.lines
-                ):
-                    raise ValueError(
-                        f"Every line must still take at least {SHORTEST_BROLL_LINE_SECONDS} "
-                        f"seconds ({fewest} words)."
-                    )
-                if not default_length_fit([line.line for line in self.lines]).fits:
-                    raise ValueError(
-                        "Shorten the lines so their whole clips and the end card add up to "
-                        "at most 35 seconds."
-                    )
-            return self
-
-    return ShortenedScriptForJob

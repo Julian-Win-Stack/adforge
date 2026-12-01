@@ -97,7 +97,10 @@ class WritePlan(AdTool, PlanForm):
                 return self._save(call, job, checked, old, kept, target)
         if checked.needs_product_photo:
             _ask_for_product_photo(call, job)
-        raise Refused("the plan has problems:\n- " + "\n- ".join(checked.problems))
+        report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
+        if checked.length_finding:
+            report += "\n" + checked.length_finding
+        raise Refused(report)
 
     def _scenes_to_keep(
         self,
@@ -235,6 +238,11 @@ class WritePlan(AdTool, PlanForm):
             call.asked_about = REPLAN_GO
         if target is not None and (old or self.target_seconds is not None):
             result += f"\nThe ad's target is {target} seconds, including the end card."
+        if checked.length_finding:
+            result += (
+                f"\n{checked.length_finding} Adjust the plan or tell the owner its length "
+                "before making the ad."
+            )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result

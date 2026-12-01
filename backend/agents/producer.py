@@ -77,7 +77,6 @@ from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusab
 from jobs.scene_rules import ALSO_WHOLE_PLAN_RULES, rules_by_place
 from jobs.watcher import watch_videos as watch_videos
 from jobs.work import DECLARED_INSTEAD as DECLARED_INSTEAD
-from jobs.work import LineTooShort as LineTooShort
 from jobs.work import NoPlaceYet as NoPlaceYet
 from jobs.work import NoPresenterYet as NoPresenterYet
 from jobs.work import NoSuchVersion as NoSuchVersion
@@ -158,6 +157,7 @@ from .producer_page import PAGE_TEXT_UNUSABLE as PAGE_TEXT_UNUSABLE
 from .producer_page import PANEL_NOT_NEEDED as PANEL_NOT_NEEDED
 from .producer_page import PASTE_IN_THE_PANEL as PASTE_IN_THE_PANEL
 from .producer_page import PASTE_OR_LINK as PASTE_OR_LINK
+from .producer_page import CorrectProductCard
 from .producer_page import PhotoShows as PhotoShows
 from .producer_page import ReadPage as ReadPage
 from .producer_page import SeePage as SeePage
@@ -199,7 +199,6 @@ from .producer_scenes import _kind_said as _kind_said
 from .producer_scenes import _letters_and_digits as _letters_and_digits
 from .producer_scenes import _made_for_the_plan as _made_for_the_plan
 from .producer_scenes import _overlays as _overlays
-from .producer_scenes import _overlays_checked as _overlays_checked
 from .producer_scenes import _OwnerChange as _OwnerChange
 from .producer_scenes import _parts_drawn as _parts_drawn
 from .producer_scenes import _plan_edited as _plan_edited
@@ -226,6 +225,7 @@ from .producer_versions import _photos_of as _photos_of
 from .producer_versions import _show as _show
 from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
+from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
 from .see import See
@@ -266,8 +266,8 @@ about to do. When there is nothing left to do, reply to them. Briefly say what y
 
 WORK_ORDER_RULES = """\
 The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
-ad, create the person, run the planning checks, create the music, and call \
-start_scene_agent for every scene once its presenter
+ad, run the planning checks, and tell the owner the planned length with the end card. Then \
+create the person, create the music, and call start_scene_agent for every scene once its presenter
 and line exist. Start all ready scenes together in one turn, without waiting for
 one to finish before starting another. Give each scene your own instruction and exact
 chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
@@ -277,11 +277,11 @@ Starting pictures and drawn parts need no owner's approval.
 """
 
 LENGTH_RULES = """\
-split lines that cannot fit one clip, then check again. Ask the owner to choose only when
-their own exact line cannot fit. Do not invent product facts, reviews or prices. The fact
-check reports unsupported claims. Fix them using the page or the owner's words, or tell
-the owner what the evidence did not support. If the fact check cannot answer, scene work
-can continue. """
+fix the plan or tell the owner what you found. Split a line that needs more than one clip.
+Ask the owner to choose only when their own exact line cannot fit. Do not invent product
+facts, reviews or prices. When the fact check reports unsupported claims, fix them using
+the page or the owner's words, or tell the owner what the evidence did not support.
+If the fact check cannot answer, scene work can continue. """
 
 ASSEMBLY_RULES = (
     """\
@@ -298,7 +298,7 @@ FINISHED_AD_REVIEW_RULES = ""
 CUT_WINDOW_RULES = """\
 set_cut_windows chooses where a saved clip starts playing and how long it plays. For \
 example, a broken first or last second can be left out with a window inside the clip. \
-The tool gives the resulting timeline and never films. Call assemble_ad to join the edit.\n
+The tool gives the resulting timeline and never films.\n
 """
 
 PLAN_EDIT_RULES = """\
@@ -409,6 +409,8 @@ Every fact about the product comes from its page or from the shop owner. A fact 
 gives is left out, never guessed and never asked. You have no web search tool. When a note
 is vague, act on its likeliest reading and say which reading you took. When you can't do
 something, say so plainly and say why.
+When the shop owner corrects the Product card's name, brand, real size or physical behaviour,
+call correct_product_card for that line before starting work that uses the correction.
 """
 
 UNREADABLE_PAGE_RULES = """\
@@ -435,6 +437,7 @@ and carry on filming with the correction.
 """
 
 SEE_RULES = """\
+Use the words-page preview pictures returned by write_words_page. \
 When you need to inspect a clip, a try, a scene's version, the person, the place, or a \
 library picture, call see. Give the card's number when the owner names a starting or end \
 picture. The tool shows you the pictures or time-labelled frames directly. \
@@ -457,14 +460,11 @@ the likeliest way and say which reading you took; never stop to ask.
 """
 
 WORDS_ON_SCREEN_RULES = """\
-For words on screen, use edit_scene to set that scene's overlay: code draws the words,
-with no image or video call or refilm, even while its scene agent works. Do not send an
-overlay-only note to a scene agent. See the video model's hard limits below.
-When the owner asks for readable tiny print or label letters, tell them once right away
-that the video can't do it and offer the overlay; do not pass it to a scene agent. When a
-scene agent returns hand_back, read its reason: set the overlay with edit_scene for words
-the owner asked to show on screen; otherwise, including tiny print, explain its reason once
-in plain words and offer its alternative; do not retry the impossible request.
+For words on screen, use write_words_page once the clips and music are kept. An edit to
+it needs a new join and no refilm. Use the words page for readable label letters and other
+print requested on screen, and keep that request for the edit if its clips are still being made.
+When a scene agent returns hand_back, read its reason and keep on-screen words for the edit.
+For other requests it cannot do, explain its reason once in plain words and offer its alternative.
 """
 
 SCENE_NOTE_RULES = """\
@@ -591,6 +591,7 @@ INSTRUCTIONS = (
     + WORK_ORDER_RULES
     + ASSEMBLY_RULES
     + CUT_WINDOW_RULES
+    + WORDS_PAGE_RULES
     + FINISHED_AD_REVIEW_RULES
     + PLAN_EDIT_RULES
     + VERSIONS_AND_MUSIC_RULES
@@ -627,6 +628,7 @@ PRODUCER = Agent(
         ReadPage,
         UsePhotos,
         SeePage,
+        CorrectProductCard,
         AddToLibrary,
         CantUseOwnerFiles,
         ShowPlanCard,
@@ -654,6 +656,7 @@ PRODUCER = Agent(
         SetReferences,
         CorrectOwnerPart,
         SetCutWindows,
+        WriteWordsPage,
         AssembleAd,
         See,
         ReadAd,

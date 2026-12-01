@@ -64,7 +64,7 @@ TURNED = "the mug turned slowly in a hand"
 
 # Scene 2's original and shortened lines both fit the shared H3 speech limits.
 SAID_OVER = h3_plan()["plan"]["scenes"][1]["line"]
-SHORTENED_2 = "This hand-thrown mug holds your favourite hot drink at home every day."
+EDITED_LINE = "This hand-thrown mug holds your favourite hot drink at home every day."
 
 # The original script exceeds the owner's 15-second target.
 PLANNED = h3_plan()
@@ -87,18 +87,12 @@ POUR_UNSUPPORTED: dict[str, Any] = {
     ],
 }
 
-# Keep every scene while bringing its speech within the owner's target.
-SHORTENED: dict[str, Any] = {
-    "lines": [
-        {
-            "scene": 1,
-            "line": "Meet the Stoneware Mug for your favourite hot drinks today, every day.",
-        },
-        {"scene": 2, "line": SHORTENED_2},
-        # The last line keeps saying the brand.
-        {"scene": 3, "line": "Enjoy your mug at home and order from Kiln & Co today."},
-    ]
-}
+# The Producer can make a shorter edit explicitly after reading the findings.
+EDITED_LINES = (
+    "Meet the Stoneware Mug for your favourite hot drinks today, every day.",
+    EDITED_LINE,
+    "Enjoy your mug at home and order from Kiln & Co today.",
+)
 
 # Historical helper data retained for importing fixture modules.
 TALKING: dict[str, Any] = {
@@ -154,19 +148,22 @@ def ad_made_through_the_chat(
 
     fake_model.respond("check_page", READABLE)
     fake_model.respond("plan_ad", PLANNED)
-    # The Producer replaces the unsupported action and asks the check again.
-    fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(2))
-    fake_model.respond("shorten_script", SHORTENED)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
+    fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(1, 2, 3))
     chatting(
         product_page_url,
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 15})]),
         turn(calls=[("plan_ad", {})]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(calls=[("edit_scene", {"scene": 2, "shows": TURNED})]),
+        turn(
+            calls=[
+                ("edit_scene", {"scene": 1, "line": EDITED_LINES[0]}),
+                ("edit_scene", {"scene": 2, "line": EDITED_LINES[1], "shows": TURNED}),
+                ("edit_scene", {"scene": 3, "line": EDITED_LINES[2]}),
+            ]
+        ),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="Done: your script fits 15 seconds now."),
+        turn(says="I’ve fixed the action and shortened the lines."),
     )
 
     script_scene_agents(fake_model, scenes=3)
@@ -197,11 +194,11 @@ def test_the_b_roll_scene_plays_in_its_turn_with_the_voice_heard_over_it(
     assert loudness(heard, "voice", between=(6, 7)) > -40
 
 
-def test_the_scene_agent_gets_the_producers_edited_action_after_shortening(
+def test_the_scene_agent_gets_the_producers_edited_action_and_line(
     ad_made_through_the_chat: None,
 ) -> None:
     shown = "\n".join(part.get("text", "") for part in handoffs("scene_agent")[2]["conversation"])
-    assert SHORTENED_2 in shown
+    assert EDITED_LINE in shown
     assert "the mug turned slowly in a hand" in shown
     assert handoffs("write_first_send_prompt") == []
     assert sorted(
@@ -220,7 +217,7 @@ def test_nothing_in_the_whole_flow_is_paid_for_twice(ad_made_through_the_chat: N
         "transcribe_line": 3,
         "check_clip_motion": 0,
         "check_clip_pass_through": 3,
-        "shorten_script": 1,
+        "shorten_script": 0,
         "rewrite_line": 0,
     }.items():
         assert paid_for().count(purpose) == count

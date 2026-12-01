@@ -232,14 +232,14 @@ The scene agent's descriptions of framing, product, camera, action and sound tha
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
-Every scene's clip joined in order with its own sound, captions, overlays and music, ending on its end card. Kept as a new version when any of these change.
+The ad's clips joined in order with their sound, captions, a words page and music through the end card. Older edits use scene overlays and an end card from parts. A changed edit is kept as a new version.
 _Avoid_: Final video, render, output
 
 **Words page**:
-HTML and inline CSS drawn as a transparent layer over a finished ad. Its words and graphics follow the ad's clock and can span cuts.
+The Producer's HTML and inline CSS for one ad's readable words, graphics and end card. It follows the cut timeline, can span cuts and draws above the clips and below spoken captions.
 
 **End card**:
-The card a finished ad ends on after its last scene, drawn by our own edit and held 3 seconds: made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
+The final stretch of a finished ad after its last cut, with music alone for 3 seconds by default. A words page draws its background, words and graphics and sets its duration. The legacy card is made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
 _Avoid_: CTA, outro, closing frame
 
 **Accent colour**:
@@ -273,7 +273,7 @@ Buyers' reviews and shoppers' questions and answers about the product. Their wor
 The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
 
 **Product card**:
-The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat.
+The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
 **Product photo**:
 A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.
