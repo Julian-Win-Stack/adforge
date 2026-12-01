@@ -6,7 +6,6 @@ from typing import Literal
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Max
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from adforge.retry import OutsideServiceDown
@@ -27,7 +26,6 @@ from jobs.library_items import add_kept_photos
 from jobs.models import Job, ProducedItem, Product
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
-from jobs.watcher import watch_page_videos
 from jobs.work import (
     DECLARED_INSTEAD,
     SkippedPhoto,
@@ -42,6 +40,7 @@ from jobs.work import (
 from . import (
     hard_list,
     page_for_producer,
+    page_video_watch,
 )
 from .loop import Failed, Refused, Tool, ToolResult
 from .models import ToolCall
@@ -212,8 +211,14 @@ class ReadPage(Tool):
             )
             raise Failed(str(error)) from error
         job = _product_job(call)
-        if job is None or not _page_read(job):
+        if job is None:
             return told
+        if not _page_read(job):
+            return (
+                f"{told}\n{page_video_watch.WATCHING}"
+                if page_video_watch.in_progress(job)
+                else told
+            )
         # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
@@ -230,6 +235,11 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             product_card.resume(job)
+            if page_video_watch.resume(job, retry_failed=True):
+                return (
+                    f"{self.link} was already read for this ad. "
+                    "Its video watch is being tried again in the background."
+                )
             return (
                 f"{self.link} was already read for this ad, so it was not read again. The ad has "
                 f"{_photos(job.photos.filter(from_video=None).count())}."
@@ -237,11 +247,10 @@ class ReadPage(Tool):
         if existing_ad:
             # The page before wasn't read successfully, so nothing has been made from it: the
             # ad is the same one, from this link, and has no page until this one is read.
-            with transaction.atomic():
-                product = job.product
-                discarded_card = (
-                    product_card.clear(product) if product.product_url != self.link else []
-                )
+            product = job.product
+            changed_link = product.product_url != self.link
+            with page_video_watch.resetting_page(job, replace_gallery=changed_link):
+                discarded_card = product_card.clear(product) if changed_link else []
                 product.product_url = self.link
                 product.page_text = ""
                 product.page_reviews = []
@@ -370,14 +379,11 @@ class ReadPage(Tool):
             # The job's library starts from the page's photos, labelled, before the videos' look
             # frames join it.
             add_kept_photos(job, product_text=copied.text)
-        # The gallery videos the picker picked, each watched for its moments, look frames,
-        # colour and words (jobs.watcher). One that can't be watched is told in red.
-        unread_videos = watch_page_videos(
-            job, copied.text, picked.videos, page_url=download.final_url
-        )
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
-        keep_page(job, download, product_page, copied)
+        with transaction.atomic():
+            keep_page(job, download, product_page, copied)
+            page_video_watch.prepare(job, picked.videos, page_url=download.final_url)
         if messages.page_panel_wanted(call.session):
             post_notice(
                 job,
@@ -402,7 +408,6 @@ class ReadPage(Tool):
         told.append(f"Kept {_photos(kept)}.")
         if product_options.offered(job):
             told.append(f"The page sells these product options: {'; '.join(job.product_options)}.")
-        told += unread_videos
         if skipped:
             told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
             told += [f"- {photo.url}: {photo.reason}" for photo in skipped]
@@ -467,22 +472,20 @@ class UsePhotos(Tool):
             )
         others = [number for number, shows in said.items() if shows == "something else"]
         kept = set(job.photos.values_list("file", flat=True))
-        position = job.photos.aggregate(last=Max("position"))["last"] or 0
         added = 0
         for number, attached in attached_photos.items():
             if attached.file in kept or number in others:
                 continue
-            position += 1
             added += 1
             # The shop owner's photo was never seen by the picker, so it is noted on its own.
             keep_attached_photo(
                 job,
-                position,
                 attached.file,
                 has_face=note_face(job, attached.file, attached.file),
             )
         # Each joins the job's library at the next number, after the page's photos.
         add_kept_photos(job)
+        page_video_watch.resume(job)
         count = job.photos.filter(from_video=None).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
         kept_before = [number for number in others if attached_photos[number].file in kept]

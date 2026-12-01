@@ -399,7 +399,17 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
             )
             continue
         if isinstance(each, StepFinished):
-            items.append({"role": "developer", "content": each.text})
+            if each.pictures:
+                content: ResponseInputMessageContentListParam = [
+                    {"type": "input_text", "text": each.text}
+                ]
+                for picture in each.pictures:
+                    image = next(images)
+                    assert (image.label, image.key) == (picture.label, picture.key)
+                    content += [{"type": "input_text", "text": image.label}, _image_part(image)]
+                items.append({"role": "developer", "content": content})
+            else:
+                items.append({"role": "developer", "content": each.text})
             continue
         items.append(
             {

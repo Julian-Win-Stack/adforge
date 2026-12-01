@@ -1360,13 +1360,19 @@ def cut_frames(
     input_options: Sequence[str] = (),
     short_side: int | None = None,
     keep_timestamps: bool = False,
+    selected: Sequence[int] = (),
 ) -> list[tuple[Path, float]]:
     """The frame nearest each 1/`per_second` second, from the start to the end.
 
     Preserve output timestamps when the video track may start after the file does.
+    With `selected`, return only those numbered frames at this rate and keep their times.
     """
     folder.mkdir()
     fps = f"fps={per_second}:round=near"
+    if selected:
+        checks = "+".join(f"eq(n,{index})" for index in selected)
+        fps += f",select='{checks}'"
+        keep_timestamps = True
     if short_side is not None:
         width = f"min({short_side},iw)"
         height = f"min({short_side},ih)"

@@ -597,6 +597,7 @@ def side_picker_refused(fake_model: FakeModel) -> None:
 @pytest.fixture
 def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
     fake = FakeModel()
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", tasks.run_page_video_watch)
     fake.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
     fake.answer_unscripted("copy_page_text", copy_every_line)
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)

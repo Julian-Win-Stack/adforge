@@ -22,6 +22,8 @@ FACE_SWAP_LOCK = 9
 SIDE_PHOTOS_LOCK = 10
 # The page's Product card, including the fallback when a scene needs it.
 PRODUCT_CARD_LOCK = 11
+PAGE_VIDEO_WATCH_LOCK = 12
+VIDEO_SAVE_LOCK = 13
 
 
 @contextmanager
@@ -44,3 +46,17 @@ def one_at_a_time(lock: int, key: str) -> Iterator[None]:
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", [lock, key])
+
+
+@contextmanager
+def try_one_at_a_time(lock: int, key: str) -> Iterator[bool]:
+    """Try the same keyed lock without making another worker wait behind its holder."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", [lock, key])
+        acquired = bool(cursor.fetchone()[0])
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", [lock, key])

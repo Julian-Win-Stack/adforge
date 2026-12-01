@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Literal
 
-from gateway.types import Happened, ToolUse
+from gateway.types import Happened, StepFinished, ToolUse
 from jobs.clip_judge import MOST_PICTURES
 
 from .models import ToolCall
@@ -41,10 +41,24 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
     newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
     reserved: dict[str, int] = {}
     room = most_pictures
-    library, see = newest.get("library"), newest.get("see")
-    if see is not None:
-        count = min(len(see.pictures), max(0, room - int(library is not None)))
-        reserved[see.call_id] = count
+    library, look = newest.get("library"), newest.get("see")
+    evidence = next(
+        (
+            each
+            for each in reversed(conversation)
+            if isinstance(each, StepFinished) and each.pictures
+        ),
+        None,
+    )
+    evidence_count = (
+        min(len(evidence.pictures), max(0, room - int(library is not None) - int(look is not None)))
+        if evidence is not None
+        else 0
+    )
+    room -= evidence_count
+    if look is not None:
+        count = min(len(look.pictures), max(0, room - int(library is not None)))
+        reserved[look.call_id] = count
         room -= count
     if library is not None:
         count = min(len(library.pictures), room)
@@ -54,7 +68,22 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
 
     kept: list[Happened] = []
     for each in reversed(conversation):
-        if isinstance(each, ToolUse) and each.pictures:
+        if isinstance(each, StepFinished) and each.pictures:
+            count = evidence_count if each is evidence else min(len(each.pictures), older_room)
+            if each is not evidence:
+                older_room -= count
+            if count < len(each.pictures):
+                each = each.model_copy(
+                    update={
+                        "pictures": each.pictures[:count],
+                        "text": (
+                            f"{each.text}\n{len(each.pictures) - count} of "
+                            f"{len(each.pictures)} pictures from this note are no longer shown. "
+                            "Call see_page to show the page and look through its library pictures."
+                        ),
+                    }
+                )
+        elif isinstance(each, ToolUse) and each.pictures:
             if each.call_id in reserved:
                 count = reserved[each.call_id]
             else:

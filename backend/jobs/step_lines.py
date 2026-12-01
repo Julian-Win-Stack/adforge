@@ -17,7 +17,7 @@ from adforge import monitoring
 from chat.models import Message, Session, StepLine
 
 from . import notices
-from .models import Job, Scene, SceneStep
+from .models import Job, PageVideoWatch, Scene, SceneStep
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,7 @@ def showing(
     scene_step: SceneStep | None = None,
     scene: Scene | None = None,
     detail: str = "",
+    page_video_watch: PageVideoWatch | None = None,
 ) -> Iterator[None]:
     """Give this operation its own line for as long as it runs."""
     if scope is None or (isinstance(scope, Job) and scope.session_id is None):
@@ -82,8 +83,13 @@ def showing(
                 action=" ".join(detail.split()) or action,
                 scene=scene,
                 scene_step=scene_step,
+                page_video_watch=page_video_watch,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
-                producer_copy=_producer_copy.get() if scene_step is None else None,
+                producer_copy=(
+                    _producer_copy.get()
+                    if scene_step is None and page_video_watch is None
+                    else None
+                ),
             )
     except Exception as error:
         _failed(scope, action, "record", error)
@@ -97,7 +103,9 @@ def showing(
 
 def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
-    alive_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
+    now = timezone.now()
+    alive_since = now - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
+    video_alive_since = now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS)
     latest = (
         StepLine.objects.filter(Q(session=session) | Q(job__session=session), active=True)
         .filter(
@@ -120,6 +128,16 @@ def current(session: Session) -> str | None:
                 scene_step__taken_at=F("scene_taken_at"),
             )
         )
+        .filter(
+            Q(page_video_watch__isnull=True)
+            | Q(
+                page_video_watch__status=PageVideoWatch.Status.RUNNING,
+                page_video_watch__seen_at__gte=video_alive_since,
+                page_video_watch__page_key=F("page_video_watch__product__page_html_key"),
+                page_video_watch__product__session=session,
+            )
+        )
+        .exclude(page_video_watch__page_key="")
         .order_by("-started_at", "-id")
         .values_list(
             "action", Coalesce("scene_step__scene__number", "scene__number"), "job__number"
@@ -152,7 +170,9 @@ def clear_abandoned_chat_lines() -> None:
     try:
         with transaction.atomic():
             abandoned = list(
-                StepLine.objects.filter(session__isnull=False).select_related("session")
+                StepLine.objects.filter(
+                    session__isnull=False, page_video_watch__isnull=True
+                ).select_related("session")
             )
     except Exception as error:
         monitoring.failed(

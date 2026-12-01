@@ -1,5 +1,5 @@
-"""The watcher: every page video with a file is watched by the video model, all at once, as
-the page is read. It writes the video's moments (one action each, at most the video API's
+"""The watcher: every page video with a file is watched by the video model after the page's
+text and photos are kept. It writes the video's moments (one action each, at most the video API's
 longest piece), a look frame per product state, and the product's colour. The transcriber
 writes what is said before the watch. The moments are kept on the video, the look frames
 are pulled with ffmpeg into the library, and
@@ -11,29 +11,57 @@ import io
 import subprocess
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import PIL.Image
 import pytest
 from django.conf import settings
+from django.db.models.signals import post_save
+from django.utils import timezone
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from gateway.fake import FakeModel
+from agents import page_video_watch, picture_budget, tasks
+from agents.models import SystemNote
+from chat.models import Session, StepLine
+from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import ModelRequest
-from jobs import product_videos
+from gateway.types import ModelRequest, Shown, StepFinished, Turn
+from jobs import product_videos, step_lines
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.library_sheets import sheets_of
-from jobs.models import Job
+from jobs.models import Job, PageVideoWatch, Product
+from jobs.threads import closing_its_connection
 from jobs.work import plan_handoff
 
-from .conftest import SHAMPOO_PHOTO_PATH, FakeFirecrawl, a_video, paid_for, recorded, results_of
+from .conftest import (
+    MUG_FRONT,
+    SHAMPOO_PHOTO_PATH,
+    FakeFirecrawl,
+    a_video,
+    chat,
+    given_to_the_producer,
+    paid_for,
+    producer_turns,
+    recorded,
+    results_of,
+)
 from .test_producer_page import notices
+from .test_producer_restarts import (
+    WorkerStopped,
+    the_producer_died,
+    the_worker_stops,
+    times_paid_for,
+)
 from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
+from .test_scene_step_lines import _line
+from .test_write_plan import MIXED_SCENES, plan
 
 
 def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -42,6 +70,15 @@ def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     told = [warning for warning in recorded(api, session_id) if "video" in warning[1]]
     assert not [notice for notice in notices(api, session_id) if notice in told]
     return told
+
+
+def watch_news() -> str:
+    """The background watch outcome in the Producer's latest conversation."""
+    return "\n".join(
+        item["text"]
+        for item in given_to_the_producer(producer_turns())
+        if item.get("kind") == "step_finished"
+    )
 
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -124,6 +161,471 @@ def picture_of(key: str) -> PIL.Image.Image:
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as shown:
         shown.load()
         return shown
+
+
+def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", a_video(64, 96, sound=True, seconds=2), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    watching = threading.Event()
+    release = threading.Event()
+
+    def watch() -> dict[str, Any]:
+        watching.set()
+        assert release.wait(60)
+        return DEMO
+
+    fake_model.respond("watch_video", watch)
+    fake_model.respond("transcribe_product_video", {"text": "Twist the lid."})
+    with ThreadPoolExecutor() as pool:
+
+        def run_in_background(watch_id: int) -> None:
+            pool.submit(
+                copy_context().run, closing_its_connection, tasks.run_page_video_watch, watch_id
+            )
+
+        monkeypatch.setattr(tasks.run_page_video_watch, "delay", run_in_background)
+        first = pool.submit(
+            copy_context().run, closing_its_connection, read, fake_model, say, shampoo_page_url
+        )
+        try:
+            assert watching.wait(60)
+            first.result(timeout=30)
+            assert ("agent", "Done.") in chat(api, session_id)
+            assert page_video_watch.WATCHING in given_tool("read_page")[0]["result"]
+            before = chat(api, session_id)
+            turns = producer_turns()
+            assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+            session = Session.objects.get(pk=session_id)
+            assert not session.producer_running
+            first_ad = session.jobs.get()
+            second_ad = Job.start(session)
+            shared_watch = PageVideoWatch.objects.get(product=second_ad.product)
+            assert shared_watch.job_id == first_ad.pk
+            line = StepLine.objects.get(page_video_watch=shared_watch)
+            assert line.session_id == session.pk and line.job_id is None
+            assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+            assert page_video_watch.in_progress(second_ad)
+            page_video_watch.resume(second_ad)
+            tasks.run_page_video_watch(shared_watch.pk)
+            assert PageVideoWatch.objects.count() == 1
+            other = api.post("/api/sessions/", {}, format="json").json()["id"]
+            assert (
+                api.post(
+                    f"/api/sessions/{other}/messages/", {"text": "Hi"}, format="json"
+                ).status_code
+                == 409
+            )
+        finally:
+            release.set()
+
+    assert chat(api, session_id) == before
+    assert producer_turns() == turns
+    assert _line(api, session_id) is None
+    assert not StepLine.objects.filter(page_video_watch=shared_watch).exists()
+    shared = page_video_watch.wait_for_watch(second_ad)
+    assert shared is not None and shared.pk == shared_watch.pk and shared.evidence_id is not None
+    assert second_ad.videos.count() == 1
+    assert times_paid_for("watch_video") == 1
+    the_producer_died(session_id)
+    tasks.restart_dead_producers()
+    assert chat(api, session_id) == before
+    assert producer_turns() == turns
+    saved_note = SystemNote.objects.get(kind=SystemNote.Kind.PAGE_VIDEOS)
+    assert saved_note.session_id == session.pk and saved_note.ad is None
+    assert saved_note.read_at is None and "$" not in saved_note.text
+    fake_model.respond("produce", turn(says="The video shows how to open the bottle."))
+    say("What was in the video?")
+    note = _assert_video_evidence(given_to_the_producer(producer_turns()))
+    assert "Twist the lid." in note["text"]
+    assert {(picture["label"], picture["key"]) for picture in note["pictures"]} <= {
+        (image.label, image.key) for image in fake_model.turns_taken[-1].images
+    }
+    saved_note.refresh_from_db()
+    assert saved_note.read_at is not None
+
+
+def _assert_video_evidence(given: list[dict[str, Any]]) -> dict[str, Any]:
+    [note] = [
+        part
+        for part in given
+        if part.get("kind") == "step_finished" and "Finished watching" in part["text"]
+    ]
+    assert "The lid comes off." in note["text"]
+    assert "The bottle, lid off, pump showing." in note["text"]
+    assert note["pictures"]
+    assert all(file_store.exists(picture["key"]) for picture in note["pictures"])
+    return note
+
+
+def test_an_owner_photo_can_be_kept_while_a_video_frames_face_is_noted(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    noting_video_frame = threading.Event()
+    release = threading.Event()
+
+    def note(request: ModelRequest[Any]) -> dict[str, Any]:
+        if " at " in request.handoff.model_dump()["photo"]:
+            noting_video_frame.set()
+            assert release.wait(60)
+        return {"has_face": False}
+
+    fake_model.answer_unscripted("note_face", note)
+    fake_model.respond("watch_video", DEMO)
+    with ThreadPoolExecutor() as pool:
+        monkeypatch.setattr(
+            tasks.run_page_video_watch,
+            "delay",
+            lambda watch_id: pool.submit(
+                copy_context().run, closing_its_connection, tasks.run_page_video_watch, watch_id
+            ),
+        )
+        read(fake_model, say, shampoo_page_url)
+        try:
+            assert noting_video_frame.wait(60)
+            fake_model.respond(
+                "produce",
+                turn(calls=[("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]})]),
+                turn(says="I kept your photo."),
+            )
+            upload = pool.submit(
+                copy_context().run,
+                closing_its_connection,
+                say,
+                "Use this product photo.",
+                ("photo.png", MUG_FRONT),
+            )
+            upload.result(timeout=30)
+            assert "Added 1" in results_of("use_photos")[-1]
+        finally:
+            release.set()
+
+    assert [
+        (photo.position, photo.from_video_id is None) for photo in Job.objects.get().photos.all()
+    ] == [
+        (1, True),
+        (2, True),
+        (3, False),
+    ]
+
+
+def test_a_queued_page_watch_waits_for_pause_and_the_one_ad_limit(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    queued: list[int] = []
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
+    read(fake_model, say, shampoo_page_url)
+    (watch_id,) = queued
+    fake_model.respond("produce", turn(says="Paused."))
+    pressed = api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")
+    assert pressed.json()["paused"]
+    tasks.run_page_video_watch(watch_id)
+    page_video_watch.recover(worker_started=True)
+    assert queued == [watch_id]
+    assert times_paid_for("watch_video") == 0
+
+    fake_model.respond("produce", turn(says="Continuing."))
+    say("Go on.")
+    assert queued == [watch_id, watch_id]
+    other = api.post("/api/sessions/", {}, format="json").json()["id"]
+    Session.objects.filter(pk=other).update(producer_running=True)
+    tasks.run_page_video_watch(watch_id)
+    assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.QUEUED
+    assert times_paid_for("watch_video") == 0
+
+    Session.objects.filter(pk=other).update(producer_running=False)
+    page_video_watch.recover(worker_started=True)
+    assert queued == [watch_id, watch_id, watch_id]
+    fake_model.respond("watch_video", DEMO)
+    tasks.run_page_video_watch(queued[-1])
+    assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.FINISHED
+    assert times_paid_for("watch_video") == 1
+
+
+def test_a_same_link_reread_retires_the_old_watch_and_notes_together(
+    fake_model: FakeModel,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(SHAMPOO_PHOTO_PATH).respond_with_data(
+        "<html>Gone</html>", content_type="text/html"
+    )
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    link = httpserver.url_for("/products/detox-shampoo")
+    queued: list[int] = []
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
+    read(fake_model, say, link)
+    (old_id,) = queued
+    fake_model.respond("watch_video", DEMO)
+    tasks.run_page_video_watch(old_id)
+    old = PageVideoWatch.objects.get()
+    old_note = SystemNote.objects.get(kind=SystemNote.Kind.PAGE_VIDEOS)
+    video_id = Job.objects.get().videos.get().pk
+
+    stop = the_worker_stops(
+        post_save,
+        Product,
+        when=lambda product: product.pk == old.product_id and not product.page_html_key,
+    )
+    with stop, pytest.raises(WorkerStopped):
+        read(fake_model, say, link)
+
+    assert Job.objects.get().page_html_key == old.page_key
+    assert PageVideoWatch.objects.filter(pk=old_id).exists()
+    assert SystemNote.objects.filter(pk=old_note.pk).exists()
+    the_producer_died(session_id)
+    tasks.restart_dead_producers()
+
+    new = PageVideoWatch.objects.get()
+    assert new.pk != old_id
+    assert new.page_key == Job.objects.get().page_html_key != old.page_key
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
+    tasks.run_page_video_watch(old_id)
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
+    tasks.run_page_video_watch(new.pk)
+    assert Job.objects.get().videos.get().pk == video_id
+    assert SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).count() == 1
+    assert times_paid_for("watch_video") == 1
+
+
+def test_a_task_and_recovery_retire_a_watch_whose_accepted_file_has_changed(
+    session_id: str,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    product = Product.objects.create(session=session, page_html_key="new-page.html")
+    job = Job.start(session)
+    old = PageVideoWatch.objects.create(
+        job=job, product=product, page_key="old-page.html", players=[{"src": "old"}]
+    )
+    tasks.run_page_video_watch(old.pk)
+    assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.QUEUED
+    page_video_watch.recover(worker_started=True)
+    assert not PageVideoWatch.objects.exists()
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
+
+
+def test_evidence_that_exceeds_the_picture_limit_tells_the_producer_how_to_find_it() -> None:
+    evidence = StepFinished(
+        text="Here is the video evidence.",
+        pictures=[Shown(label=f"Picture {number}", key=str(number)) for number in range(3)],
+        passive=True,
+    )
+    (fitted,) = picture_budget.fit([evidence], most_pictures=1)
+    assert isinstance(fitted, StepFinished)
+    assert fitted.pictures == evidence.pictures[:1]
+    assert "2 of 3 pictures" in fitted.text
+    assert "Call see_page" in fitted.text
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_a_first_plan_waits_for_the_page_video(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    failed: bool,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    entered_watch = threading.Event()
+    release_watch = threading.Event()
+    plan_proposed = threading.Event()
+
+    def watch() -> dict[str, Any]:
+        entered_watch.set()
+        assert release_watch.wait(30)
+        if failed:
+            raise RuntimeError("The watcher failed.")
+        return DEMO
+
+    fake_model.answer_unscripted("watch_video", lambda _: watch())
+    first_scene = {**MIXED_SCENES[0], "shows": "The owner holds the bottle and smiles."}
+    arguments = plan(
+        ad=2, scenes=[first_scene], product_option=None, product_colour=None, product_photos=[1]
+    )
+
+    def propose() -> Turn:
+        plan_proposed.set()
+        return turn(calls=[("write_plan", arguments)])
+
+    def from_the_video() -> Turn:
+        _assert_video_evidence(fake_model.turns_taken[-1].handoff.model_dump()["conversation"])
+        revised = {**first_scene, "shows": "The presenter takes the lid off and shows the pump."}
+        return turn(calls=[("write_plan", {**arguments, "scenes": [revised]})])
+
+    with ThreadPoolExecutor() as pool:
+
+        def run_in_background(watch_id: int) -> None:
+            pool.submit(
+                copy_context().run, closing_its_connection, tasks.run_page_video_watch, watch_id
+            )
+
+        monkeypatch.setattr(tasks.run_page_video_watch, "delay", run_in_background)
+        read(fake_model, say, shampoo_page_url)
+        assert entered_watch.wait(20)
+        session = Session.objects.get(pk=session_id)
+        first_ad = session.jobs.get()
+        second_ad = Job.start(session)
+        replies: list[Turn | Callable[[], Turn]] = [propose, turn(says="The plan is ready.")]
+        if not failed:
+            replies.insert(1, from_the_video)
+        fake_model.respond("produce", *replies)
+        planning = pool.submit(copy_context().run, closing_its_connection, say, "Go ahead on ad 2.")
+        try:
+            assert plan_proposed.wait(20)
+            assert not second_ad.scenes.exists()
+        finally:
+            release_watch.set()
+        planning.result(timeout=20)
+
+    assert not first_ad.scenes.exists()
+    [scene] = second_ad.scenes.all()
+    if failed:
+        assert scene.shows == first_scene["shows"]
+        assert any("couldn't be watched" in text for _, text in video_warnings(api, session_id))
+        assert len(results_of("write_plan")) == 1
+    else:
+        assert scene.shows == "The presenter takes the lid off and shows the pump."
+        assert results_of("write_plan")[0].startswith("Refused:")
+        assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+
+
+@pytest.mark.parametrize("worker_restarts", [False, True])
+def test_a_dead_watch_is_reported_and_a_read_again_can_finish_it(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    worker_restarts: bool,
+) -> None:
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    queued: list[int] = []
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
+    read(fake_model, say, shampoo_page_url)
+    (watch_id,) = queued
+    fake_model.respond("watch_video", DEMO)
+    worker_stopped = the_worker_stops(
+        post_save,
+        ModelCall,
+        when=lambda call: (
+            call.purpose == "watch_video" and call.outcome == ModelCall.Outcome.SUCCEEDED
+        ),
+    )
+    with worker_stopped, pytest.raises(WorkerStopped):
+        tasks.run_page_video_watch(watch_id)
+
+    # A process stop can strand its progress row before the context cleans up.
+    StepLine.objects.create(
+        session_id=session_id, action=step_lines.WATCHING_PAGE_VIDEOS, page_video_watch_id=watch_id
+    )
+    assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+    PageVideoWatch.objects.filter(pk=watch_id).update(
+        seen_at=timezone.now()
+        - timedelta(
+            seconds=max(settings.STEP_DEAD_AFTER_SECONDS, settings.STEP_FAILED_AFTER_SECONDS) + 1
+        )
+    )
+    assert _line(api, session_id) is None
+    if worker_restarts:
+        tasks.carry_on_after_the_worker_starts()
+    else:
+        tasks.fail_dead_steps()
+    assert not StepLine.objects.filter(page_video_watch_id=watch_id).exists()
+    assert _line(api, session_id) is None
+    assert any("video watch stopped" in text for _, text in video_warnings(api, session_id))
+    assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.FAILED
+    assert producer_turns() == 2
+    read(fake_model, say, shampoo_page_url)
+    assert queued == [watch_id, watch_id]
+    tasks.run_page_video_watch(watch_id)
+    tasks.run_page_video_watch(watch_id)
+
+    assert len(library_of(Job.objects.get())) == 2
+    assert Job.objects.get().videos.count() == 1
+    assert times_paid_for("watch_video") == 1
+    assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.FINISHED
+    assert producer_turns() == 4
+
+
+def test_the_plan_carries_on_at_the_page_watchers_wait_limit(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    queued: list[int] = []
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
+    monkeypatch.setattr(page_video_watch, "_WAIT_FOR_PLAN_SECONDS", 0)
+    read(fake_model, say, shampoo_page_url)
+    arguments = plan(
+        scenes=[{**MIXED_SCENES[0], "shows": "The presenter shows the bottle."}],
+        product_option=None,
+        product_colour=None,
+        product_photos=[1],
+    )
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", arguments)]), turn(says="The plan is ready.")
+    )
+
+    say("Go ahead.")
+
+    assert Job.objects.get().scenes.count() == 1
+    assert queued == [PageVideoWatch.objects.get().pk]
+    assert "watch_video" not in paid_for()
+    assert any("Planning continues" in text for _, text in video_warnings(api, session_id))
 
 
 def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_the_library(
@@ -457,7 +959,7 @@ def test_a_video_the_watcher_cant_answer_for_twice_is_told_in_red_and_the_page_i
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
     (result,) = results_of("read_page")
     assert "Kept 1 product photo." in result
-    assert "The product's video 1 couldn't be watched (" in result
+    assert "The product's video 1 couldn't be watched (" in watch_news()
     assert video_warnings(api, session_id) == [
         (
             "problem",
@@ -502,9 +1004,7 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     assert video_warnings(api, session_id) == [
         ("info", "Your page's video 1 doesn't show this product, so it is left out of the ad.")
     ]
-    assert (
-        "The product's video 1 doesn't show this product: left out." in (results_of("read_page")[0])
-    )
+    assert "The product's video 1 doesn't show this product: left out." in watch_news()
 
 
 def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
@@ -543,7 +1043,7 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
             "is left out of the ad.",
         )
     ]
-    assert "The product's video 2 is 24 s long, over the 10 s" in results_of("read_page")[0]
+    assert "The product's video 2 is 24 s long, over the 10 s" in watch_news()
 
 
 @pytest.mark.parametrize("watch_fails", [False, True], ids=["watched", "watch failed"])
@@ -587,6 +1087,38 @@ def test_a_page_read_again_reuses_its_videos_transcripts(
     assert job.videos.get(position=1).transcript == "Twist the lid."
     assert job.library.count() == 1
     assert job.photos.exclude(from_video=None).count() == 1
+
+
+def test_replacing_a_page_without_a_photo_leaves_its_video_evidence_behind(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tiny_mp4: bytes,  # noqa: F811
+) -> None:
+    httpserver.expect_request(SHAMPOO_PHOTO_PATH).respond_with_data(
+        "<html>Gone</html>", content_type="text/html"
+    )
+    serve(httpserver, "/cdn/videos/demo.mp4", tiny_mp4, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    fake_model.respond("watch_video", DEMO)
+    first = httpserver.url_for("/products/detox-shampoo")
+    read(fake_model, say, first)
+    job = Job.objects.get()
+    assert not job.photos.filter(from_video=None).exists()
+    assert "The lid comes off." in watch_news()
+    assert job.library.exists()
+
+    picks_videos.clear()
+    other = httpserver.url_for("/products/replacement")
+    read(fake_model, say, other)
+    job.refresh_from_db()
+
+    assert job.product_url == other
+    assert not job.videos.exists()
+    assert not job.library.exists()
+    assert "The lid comes off." not in watch_news()
 
 
 def test_a_look_frame_and_a_moment_at_the_videos_last_second_are_kept_at_its_end(
