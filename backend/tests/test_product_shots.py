@@ -1100,6 +1100,7 @@ def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_mod
     fake_model: FakeModel,
     product_page_url: str,
     monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
 ) -> None:
     # The fake face swap answers with a 72-pixel-wide picture.
     monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
@@ -1117,6 +1118,13 @@ def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_mod
     assert "Scenes 1, 2 show" in told and "pass_note" in told
     assert paid_for().count("draw_person") == 1
     portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    rows = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+    [shown] = [
+        row
+        for row in rows
+        if any(picture["url"].endswith(portrait.file) for picture in row["attachments"])
+    ]
+    assert shown["ad"] == shown["attachments"][0]["ad"] == job.number
 
     fake_model.respond(
         "scene_agent",

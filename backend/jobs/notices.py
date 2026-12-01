@@ -9,7 +9,6 @@ other kind is for the developer only. Notices belong to the shared product or on
 are all readable through `job.warnings`, and every
 failure is sent to Sentry, grouped by its kind (adforge/monitoring.py)."""
 
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,8 +22,6 @@ from chat import messages
 from chat.models import Message, Session
 
 from .models import Job, ProducedItem, Product
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -259,15 +256,22 @@ NO_PLAN_CARD = _developer("no_plan_card")
 KINDS = tuple(kind for kind in globals().values() if isinstance(kind, Kind))
 
 
-def post_once(job: Job, kind: Kind, text: str) -> None:
-    """Post `text`, a notice of `kind`, in red, unless the job was told exactly that."""
-    job.refresh_from_db(fields=["ad_warnings", "product"])
-    if all(warning["text"] != text for warning in job.warnings):
-        post_notice(job, kind, text, Message.Level.PROBLEM)
+def product_for(session: Session) -> Product:
+    """The shared record that can keep a notice even before the chat has an ad."""
+    product, _ = Product.objects.get_or_create(session=session)
+    return product
+
+
+def post_once(source: Job | Product, kind: Kind, text: str) -> None:
+    """Post `text` in red, unless the ad or Product was told exactly that."""
+    fields = ["ad_warnings", "product"] if isinstance(source, Job) else ["warnings"]
+    source.refresh_from_db(fields=fields)
+    if all(warning["text"] != text for warning in source.warnings):
+        post_notice(source, kind, text, Message.Level.PROBLEM)
 
 
 def post_notice(
-    job: Job,
+    source: Job | Product,
     kind: Kind,
     text: str,
     level: Message.Level,
@@ -286,8 +290,8 @@ def post_notice(
     """Record that something fell back or failed, or tell the shop owner what they can act
     on, as the notice's `kind` says. `text` says what happened: for the developer, what
     failed, what was used instead, and what that means for the ad; for the owner, in plain
-    words, what we need and what happens next. Every notice is kept in `job.warnings`, so
-    the ad can be found later, and a failure is sent to Sentry, tagged with its `scene` (or
+    words, what we need and what happens next. Every notice is kept on its ad or shared
+    Product, and a failure is sent to Sentry, tagged with its `scene` (or
     its `step`'s). No model is ever given a notice: the producer learns of a failure from
     the tool's result.
 
@@ -308,14 +312,19 @@ def post_notice(
     )
     warning = {"level": level, "text": text, "at": timezone.now().isoformat(), "kind": kind.name}
     # Lock the row the warning belongs to so another worker's notice is kept too.
-    session = job.session
+    session = source.session
+    job = source if isinstance(source, Job) else None
+    shared = (
+        source if isinstance(source, Product) else source.product if kind.product_wide else None
+    )
     with transaction.atomic():
-        if kind.product_wide:
-            product = Product.objects.select_for_update().only("warnings").get(pk=job.product_id)
+        if shared is not None:
+            product = Product.objects.select_for_update().only("warnings").get(pk=shared.pk)
             product.warnings.append(warning)
             product.save(update_fields=["warnings"])
-            job.product.warnings = product.warnings
+            shared.warnings = product.warnings
         else:
+            assert job is not None
             locked = Job.objects.select_for_update().get(pk=job.pk)
             locked.ad_warnings.append(warning)
             locked.save(update_fields=["ad_warnings"])
@@ -329,6 +338,7 @@ def post_notice(
                 text=text,
                 level=shown_as or level,
                 carrying=carrying,
+                ad=job.number if job is not None and shared is None else None,
                 step=step,
                 suggested=suggested,
                 tries_of=tries_of,
@@ -344,36 +354,40 @@ def post_notice(
             text,
             session=str(session.pk) if session else None,
             ad=session.name if session else None,
-            job=str(job.pk),
+            job=str(job.pk) if job is not None else None,
             scene=scene if scene is not None else step.scene if step else None,
         )
     return posted
 
 
 def record(
-    session: Session, kind: Kind, text: str, level: Message.Level, scene: int | None = None
+    session: Session,
+    kind: Kind,
+    text: str,
+    level: Message.Level,
+    scene: int | None = None,
+    *,
+    job: Job | None = None,
 ) -> None:
-    """Record a notice with the session's job. Before there is a job, post owner notices
-    in the chat and send failures to Sentry. Developer-only information goes to the log."""
-    job = session.jobs.first()
-    if job is not None:
-        post_notice(job, kind, text, level, scene=scene)
-        return
-    if kind.for_owner:
-        messages.add(session, role=Message.Role.NOTICE, text=text, level=level)
-    if kind.failure:
-        monitoring.failed(kind.name, text, session=str(session.pk), ad=session.name, scene=scene)
-    elif not kind.for_owner:
-        logger.info("%s in session %s: %s", kind.name, session.pk, text)
+    """Record a notice for one ad or the shared Product, sending it as its kind requires."""
+    post_notice(job if job is not None else product_for(session), kind, text, level, scene=scene)
 
 
-def asked_since(job: Job, since: datetime) -> bool:
-    """Whether the shop owner was asked, since `since`, for something the ad waits on: a
-    notice of a kind that asks (Kind.asks)."""
+def warnings_for(session: Session) -> list[dict[str, str]]:
+    """The shared Product's warnings and each ad's own warnings, once each."""
+    shared = (
+        Product.objects.filter(session=session).values_list("warnings", flat=True).first() or []
+    )
+    by_ad = session.jobs.order_by("number").values_list("ad_warnings", flat=True)
+    return [*shared, *(warning for own in by_ad for warning in own)]
+
+
+def asked_since(warnings: Sequence[dict[str, str]], since: datetime) -> bool:
+    """Whether these notices have an unanswered request for the shop owner."""
     asking = {kind.name for kind in KINDS if kind.asks}
     return any(
         warning.get("kind") in asking and datetime.fromisoformat(warning["at"]) > since
-        for warning in Job.objects.get(pk=job.pk).warnings
+        for warning in warnings
     )
 
 
@@ -424,18 +438,16 @@ def pictures_moved_to_azure() -> str:
     )
 
 
-def post_pictures_moved_to_azure(job: Job) -> None:
+def post_pictures_moved_to_azure(source: Job | Product) -> None:
     """Record, with its warning line, that the session's pictures are drawn on
     Azure from now on (see pictures_moved_to_azure). Told once."""
-    text = pictures_moved_to_azure()
-    if all(warning["text"] != text for warning in job.warnings):
-        post_notice(job, PICTURES_ON_AZURE, text, Message.Level.PROBLEM)
+    post_once(source, PICTURES_ON_AZURE, pictures_moved_to_azure())
 
 
-def post_out_of_money(job: Job, service: str) -> None:
+def post_out_of_money(source: Job | Product, service: str) -> None:
     """Record, once per ad and service, that `service` refuses our calls for money."""
     post_once(
-        job,
+        source,
         SERVICE_OUT_OF_MONEY,
         f"Our {service} account is out of money: {service} refuses every call until it is "
         f"topped up, so nothing that needs {service} can be made meanwhile.",

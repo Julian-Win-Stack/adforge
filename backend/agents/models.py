@@ -139,6 +139,9 @@ class SystemNote(models.Model):
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"
     )
+    ad = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="The session's ad number for a scene card swap."
+    )
     kind = models.CharField(max_length=20, choices=Kind.choices)
     text = models.TextField()
     read_at = models.DateTimeField(

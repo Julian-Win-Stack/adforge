@@ -44,7 +44,9 @@ def hold_the_turn(session: Session) -> bool:
         _say_unused(session, waiting)
         return False
     SystemNote.objects.create(
-        session=session, kind=SystemNote.Kind.NOTE_PHOTO, text=_reminder(waiting)
+        session=session,
+        kind=SystemNote.Kind.NOTE_PHOTO,
+        text=_reminder(waiting, numbered_ads=session.jobs.count() > 1),
     )
     return True
 
@@ -59,13 +61,12 @@ def _waiting(session: Session) -> list[Attachment]:
             note_scene__isnull=False,
             settled_at__isnull=True,
         )
-        .select_related("message", "note_for")
+        .select_related("message", "note_for__job")
         .order_by("message__seq", "position")
     )
-    job = session.jobs.first()
     waiting = []
     for attachment in attachments:
-        if job is not None and not _settled(job, attachment):
+        if not _settled(attachment):
             waiting.append(attachment)
             continue
         attachment.settled_at = timezone.now()
@@ -73,7 +74,7 @@ def _waiting(session: Session) -> list[Attachment]:
     return waiting
 
 
-def _settled(job: Job, attachment: Attachment) -> bool:
+def _settled(attachment: Attachment) -> bool:
     """An explicit refusal, a removed scene or a completed scene handoff settles a file.
 
     A video handoff is its scene's selected watched moment. A rejected video already has
@@ -83,6 +84,7 @@ def _settled(job: Job, attachment: Attachment) -> bool:
     scene = attachment.note_for
     if scene is None or scene.removed_at is not None:
         return True
+    job = scene.job
     if is_photo:
         return _first_handoff(job, attachment, finished=True) is not None
     video = job.videos.filter(file=attachment.file).first()
@@ -183,11 +185,12 @@ def photos_handed_with(window: SceneAgentRun) -> list[tuple[int, LibraryEntry]]:
     return handed
 
 
-def _reminder(waiting: list[Attachment]) -> str:
+def _reminder(waiting: list[Attachment], *, numbered_ads: bool) -> str:
     """The system note holding the producer's turn open for the attachments `waiting`."""
     unused = " ".join(
-        f"{_owner_file_name(file)}, sent with the Scene "
-        f"{file.note_scene} note, isn't in {_scene_now(file)}"
+        f"{_owner_file_name(file)}, sent with the "
+        f"{_target(file.note_scene, file.ad, numbered_ads=numbered_ads)} note, "
+        f"isn't in {_scene_now(file, numbered_ads=numbered_ads)}"
         for file in waiting
     )
     about = "it" if len(waiting) == 1 else "them"
@@ -211,33 +214,37 @@ def _owner_file_name(file: Attachment) -> str:
     return f"Owner video {messages.owner_video_number(file)}"
 
 
-def _scene_now(file: Attachment) -> str:
+def _target(scene: int | None, ad: int | None, *, numbered_ads: bool) -> str:
+    return f"Ad {ad or 1}, scene {scene}" if numbered_ads else f"Scene {scene}"
+
+
+def _scene_now(file: Attachment, *, numbered_ads: bool) -> str:
     """The note's target by its number now, retaining its number as sent after a reorder."""
     assert file.note_for is not None
     now, then = file.note_for.number, file.note_scene
     moved = "" if now == then else f" (scene {then} is scene {now} now)"
     where = "note to its agent" if file.kind == Attachment.Kind.PICTURE else "video moment"
-    return f"scene {now}'s {where} yet{moved}."
+    return f"{_target(now, file.ad, numbered_ads=numbered_ads).lower()}'s {where} yet{moved}."
 
 
 def _say_unused(session: Session, waiting: list[Attachment]) -> None:
     """Tell the owner which note files were left out after the reminders, and settle them."""
-    job = session.jobs.first()
-    assert job is not None
-    scenes: dict[tuple[int, str], int] = {}
+    scenes: dict[tuple[Job, int, str], int] = {}
     for file in waiting:
-        assert file.note_scene is not None
+        assert file.note_for is not None and file.note_scene is not None
         kind = "photo" if file.kind == Attachment.Kind.PICTURE else "video"
-        key = (file.note_scene, kind)
+        key = (file.note_for.job, file.note_scene, kind)
         scenes[key] = scenes.get(key, 0) + 1
-    for (scene, kind), count in scenes.items():
+    multi = session.jobs.count() > 1
+    for (job, scene, kind), count in scenes.items():
         named = f"The {kind} you sent" if count == 1 else f"The {count} {kind}s you sent"
         were = "wasn't" if count == 1 else "weren't"
         it = "it" if count == 1 else "them"
+        target = _target(scene, job.number, numbered_ads=multi)
         post_notice(
             job,
             notices.REPLY,
-            f"{named} with your Scene {scene} note {were} used in scene {scene}. "
+            f"{named} with your {target} note {were} used in {target.lower()}. "
             f"I'm carrying on without {it}.",
             Message.Level.INFO,
             scene=scene,

@@ -304,6 +304,7 @@ def keep_picture(
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
+                ad=scene.job.number,
                 carrying=[
                     messages.AttachedFile(
                         Attachment.Kind.PICTURE,

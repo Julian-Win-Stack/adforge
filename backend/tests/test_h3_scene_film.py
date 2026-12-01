@@ -5,6 +5,8 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from agents.scene_forms import BROLL_SOUND, LIP_SYNC_LINE
 from gateway.fake import FakeModel, turn
@@ -37,6 +39,38 @@ def h3_agent_ready(
     assert photo is not None
     ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.PORTRAIT, file=photo.file)
     return job
+
+
+def test_a_slow_clip_notice_belongs_to_its_ad(
+    api: APIClient,
+    fake_model: FakeModel,
+    h3_agent_ready: Job,
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    session_id: str,
+    settings: Settings,
+) -> None:
+    settings.CLIP_SLOW_AFTER_SECONDS = 0
+    settings.CLIP_POLL_SECONDS = 0
+    fake_model.respond("collect_clip", {"state": "working"})
+    fake_model.respond("transcribe_line", {"text": h3_agent_ready.scenes.get(number=2).line})
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
+    )
+
+    run(fake_model, steps)
+
+    rows = api.get(f"/api/sessions/{session_id}/messages/").json()
+    [progress] = [row for row in rows if "taking longer than usual" in row["text"]]
+    assert progress["ad"] == h3_agent_ready.number
 
 
 @pytest.mark.parametrize("restart", [False, True])

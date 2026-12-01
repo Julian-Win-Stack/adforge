@@ -3,7 +3,7 @@
 from gateway.types import Image
 from jobs import library_sheets, page, selling_facts
 from jobs.library_items import library_line
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.watcher import MUSIC_ONLY
 
 from . import picture_budget
@@ -19,12 +19,12 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
     return ToolResult(f"{told}\n\n{words}", pictures)
 
 
-def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
-    """The page and videos in words, with the current library in words and pictures."""
-    facts = job.product.selling_facts
+def page_words(product: Product) -> list[str]:
+    """The shared product facts and reviews, without fetching any library pictures."""
+    facts = product.selling_facts
     parts = [
         PAGE_HEADING,
-        page.for_model(job.page_text) or "(no text)",
+        page.for_model(product.page_text) or "(no text)",
         "Stock:",
         *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
         "Rating:",
@@ -32,11 +32,17 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         "Sale price ends:",
         *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
     ]
-    if job.product.page_reviews:
+    if product.page_reviews:
         parts += [
             "Reviews (buyers' words, separate from the shop's claims):",
-            *job.product.page_reviews,
+            *product.page_reviews,
         ]
+    return parts
+
+
+def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
+    """The page and videos in words, with the current library in words and pictures."""
+    parts = page_words(job.product)
     moments = library_sheets.moments_text(job)
     if moments:
         parts += ["Moments in the product videos:", moments]

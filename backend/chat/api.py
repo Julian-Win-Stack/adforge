@@ -18,7 +18,7 @@ from agents import card_picks, page_panel, pause, plan_card
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, step_lines, work
-from jobs.models import PlanCard, ProducedItem, Product, Scene, SceneStep
+from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
@@ -80,6 +80,17 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
     def get_url(self, attachment: Attachment) -> str:
         return file_store.url(attachment.file)
 
+    def to_representation(self, instance: Attachment) -> dict[str, Any]:
+        data = super().to_representation(instance)
+        ad = instance.ad
+        if ad is None and instance.clip is not None:
+            ad = instance.clip.job.number
+        if ad is None and (finished := self._finished_ad(instance)) is not None:
+            ad = finished[0]
+        if ad is not None:
+            data["ad"] = ad
+        return data
+
     def get_sent(self, attachment: Attachment) -> dict[str, object] | None:
         """What the clip a video shows was sent, for the scene's card; null for any other
         file. A scene's clip shown before the chat kept which clip it was carries the empty
@@ -93,11 +104,10 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         """For a finished ad, where each scene plays in it, in seconds, in the order the
         scenes start: a scene cut in several places spans from its first start to its last
         end. Null for any other file, and for an ad made before its cuts were kept."""
-        if attachment.kind != Attachment.Kind.VIDEO or attachment.scene is not None:
+        finished = self._finished_ad(attachment)
+        if finished is None or not finished[1]:
             return None
-        cuts = self._finished_ads(attachment.message.session_id).get(attachment.file)
-        if not cuts:
-            return None
+        _, cuts = finished
         spans: dict[int, tuple[float, float]] = {}
         for cut in cuts:
             scene, start, end = int(cut["scene"]), float(cut["start"]), float(cut["end"])
@@ -108,19 +118,25 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             for scene, (start, end) in sorted(spans.items(), key=lambda span: span[1][0])
         ]
 
-    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
+    def _finished_ad(self, attachment: Attachment) -> tuple[int, list[dict[str, Any]]] | None:
+        if attachment.kind != Attachment.Kind.VIDEO or attachment.scene is not None:
+            return None
+        return self._finished_ads(attachment.message.session_id).get(attachment.file)
+
+    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, tuple[int, list[dict[str, Any]]]]:
         """Each finished ad of the session's jobs, by its file, with its cuts: asked for once
         per session however many messages are shown, and kept on the outermost serializer,
         which shows every message of the answer."""
-        kept: dict[uuid.UUID, dict[str, list[dict[str, Any]]]] = vars(self.root).setdefault(
-            "_finished_ads", {}
-        )
+        kept: dict[uuid.UUID, dict[str, tuple[int, list[dict[str, Any]]]]] = vars(
+            self.root
+        ).setdefault("_finished_ads", {})
         if session_id not in kept:
-            kept[session_id] = dict(
-                ProducedItem.objects.filter(
+            kept[session_id] = {
+                file: (number, cuts)
+                for file, number, cuts in ProducedItem.objects.filter(
                     kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
-                ).values_list("file", "cuts")
-            )
+                ).values_list("file", "job__number", "cuts")
+            }
         return kept[session_id]
 
 
@@ -157,6 +173,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
 
     def to_representation(self, instance: Message) -> dict[str, Any]:
         data = super().to_representation(instance)
+        if instance.step_ad is not None:
+            data["ad"] = instance.step_ad
         if instance.answers_plan_card is not None:
             data["plan_card_answer"] = instance.answers_plan_card.answer
         return data
@@ -186,6 +204,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "scene": message.step_scene,
             "kind": message.step_kind,
             "state": message.step_state,
+            **({"ad": message.step_ad} if message.step_ad is not None else {}),
         }
 
     def get_suggested_note(self, message: Message) -> dict[str, object] | None:
@@ -291,7 +310,7 @@ def session(request: Request, session_id: str) -> Response:
         return Response(SessionSerializer(found).data)
     history = found.messages.select_related(
         "owner_question__scene", "watch_clip__scene"
-    ).prefetch_related("attachments__clip")
+    ).prefetch_related("attachments__clip__job")
     return Response(
         {**SessionSerializer(found).data, "messages": MessageSerializer(history, many=True).data}
     )
@@ -362,10 +381,7 @@ def folder(request: Request, folder_id: str) -> Response:
 def session_warnings(request: Request, session_id: str) -> Response:
     """Each shared warning and each ad's own warnings, in time order (spec #272)."""
     found = get_object_or_404(Session, pk=session_id)
-    shared = Product.objects.filter(session=found).values_list("warnings", flat=True).first() or []
-    by_ad = found.jobs.order_by("created_at").values_list("ad_warnings", flat=True)
-    warnings = [*shared, *(warning for own in by_ad for warning in own)]
-    return Response(sorted(warnings, key=lambda warning: warning.get("at", "")))
+    return Response(sorted(notices.warnings_for(found), key=lambda warning: warning.get("at", "")))
 
 
 class SendSerializer(serializers.Serializer[None]):
@@ -384,6 +400,7 @@ class SendSerializer(serializers.Serializer[None]):
     videos = serializers.ListField(
         child=serializers.FileField(), required=False, max_length=MAX_VIDEOS, default=list
     )
+    ad = serializers.IntegerField(min_value=1, required=False)
     photo_scenes = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
@@ -497,7 +514,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         .select_related(
             "owner_question__scene", "watch_clip__scene", "plan_card", "answers_plan_card"
         )
-        .prefetch_related("attachments__clip")
+        .prefetch_related("attachments__clip__job")
     )
     shown = MessageSerializer(newer, many=True).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
@@ -534,12 +551,25 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         if pasted and (refused_paste := _refuse_paste(session, photos)) is not None:
             return Response({"detail": refused_paste}, status=status.HTTP_400_BAD_REQUEST)
         kept = []
+        ad = sending.validated_data.get("ad") if not pasted else None
+        if ad is not None and not session.jobs.filter(number=ad).exists():
+            return Response(
+                {"ad": f"This chat has no ad {ad}."}, status=status.HTTP_400_BAD_REQUEST
+            )
         try:
             scenes = _scenes_noted(
-                session, sending.validated_data["photo_scenes"], len(photos), "photo_scenes"
+                session,
+                sending.validated_data["photo_scenes"],
+                len(photos),
+                "photo_scenes",
+                ad=ad or 1,
             )
             video_scenes = _scenes_noted(
-                session, sending.validated_data["video_scenes"], len(videos), "video_scenes"
+                session,
+                sending.validated_data["video_scenes"],
+                len(videos),
+                "video_scenes",
+                ad=ad or 1,
             )
         except serializers.ValidationError as refused:
             return Response(refused.detail, status=status.HTTP_400_BAD_REQUEST)
@@ -562,6 +592,7 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             role=Message.Role.USER,
             text=sending.validated_data["text"],
             carrying=kept,
+            ad=ad,
             pasted_page=pasted,
         )
         # Whatever they sent, their message ends the pause: the producer reads it first.
@@ -581,15 +612,19 @@ def _send(session: Session, sending: SendSerializer) -> Response:
 
 
 def _scenes_noted(
-    session: Session, numbers: list[int], files: int, field: str
+    session: Session, numbers: list[int], files: int, field: str, *, ad: int
 ) -> list[Scene | None]:
     """The scene of the note each file was sent with, from the scene numbers the scene cards
     sent: none for each file sent in the chat box. Raises ValidationError for a scene the
     plan doesn't have."""
     if not numbers:
         return [None] * files
-    job = session.jobs.first()
-    planned = {scene.number: scene for scene in job.scenes.all()} if job is not None else {}
+    planned = {
+        scene.number: scene
+        for scene in Scene.objects.filter(
+            job__session=session, job__number=ad, number__in=numbers
+        ).select_related("job")
+    }
     missing = sorted(set(numbers) - set(planned))
     if missing:
         raise serializers.ValidationError(
@@ -632,8 +667,11 @@ def scenes(request: Request, session_id: str) -> Response:
     """Each scene card's saved pictures and clips, including work that has yet to land in
     chat. The clip versions still carry the starting pictures they were filmed from."""
     found = get_object_or_404(Session, pk=session_id)
-    job = found.jobs.first()
-    shown = job.scenes.order_by("number") if job is not None else []
+    shown = (
+        Scene.objects.filter(job__session=found)
+        .select_related("job", "job__product")
+        .order_by("job__number", "number")
+    )
     return Response(
         [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
     )
@@ -644,6 +682,7 @@ def _scene_card(scene: Scene, versions: list[work.Version]) -> dict[str, object]
     current = versions[-1].picture
     pictures = _kept_pictures(scene, clips)
     return {
+        "ad": scene.job.number,
         "scene": scene.number,
         "versions": [_card_version(each) for each in clips],
         **({"pictures": pictures} if pictures else {}),
@@ -739,6 +778,16 @@ class UseVersionSerializer(serializers.Serializer[None]):
     version = serializers.IntegerField(min_value=1, help_text="The version to use: 2 for v2.")
 
 
+class SceneAdSerializer(serializers.Serializer[None]):
+    ad = serializers.IntegerField(min_value=1, default=1)
+
+
+def _ad_number(request: Request) -> int:
+    query = SceneAdSerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    return int(query.validated_data["ad"])
+
+
 @api_view(["POST"])
 def use_version(request: Request, session_id: str, scene: int) -> Response:
     """A tap of "Use this in the ad" on a scene's card: the version is swapped in by code, for
@@ -748,22 +797,20 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
     found = get_object_or_404(Session, pk=session_id)
     using = UseVersionSerializer(data=request.data)
     using.is_valid(raise_exception=True)
+    ad = _ad_number(request)
     with transaction.atomic():
         hold_one_at_a_time_lock()
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
-            card_picks.use(found, scene, using.validated_data["version"])
+            used = card_picks.use(found, scene, using.validated_data["version"], ad=ad)
         except card_versions.CantUse as refused:
             return Response({"detail": str(refused)}, status=status.HTTP_409_CONFLICT)
-    job = found.jobs.first()
-    assert job is not None, "a version was used"
     return Response(
         {
+            "ad": ad,
             "scene": scene,
-            "versions": [
-                _card_version(each) for each in card_versions.shown(job.scenes.get(number=scene))
-            ],
+            "versions": [_card_version(each) for each in card_versions.shown(used)],
         }
     )
 
@@ -797,6 +844,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
     checking = CheckClipSerializer(data=request.data)
     checking.is_valid(raise_exception=True)
     data = checking.validated_data
+    ad = _ad_number(request)
     with transaction.atomic():
         clip = get_object_or_404(
             ProducedItem.objects.select_for_update(),
@@ -805,6 +853,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
             scene__number=scene,
             scene__removed_at__isnull=True,
             job__session=session,
+            job__number=ad,
         )
         assert clip.scene is not None
         previous = owner_checks.choice(clip)
@@ -821,7 +870,8 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
             sent = None
             if data["choice"] == "wrong":
                 response = _send(
-                    session, SendSerializer(data={"text": owner_checks.note(clip, data["note"])})
+                    session,
+                    SendSerializer(data={"text": owner_checks.note(clip, data["note"]), "ad": ad}),
                 )
                 if response.status_code != status.HTTP_201_CREATED:
                     return response
@@ -838,6 +888,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
             sent = None
     return Response(
         {
+            "ad": ad,
             "scene": scene,
             "versions": [_card_version(one) for one in card_versions.shown(clip.scene)],
             "sent": sent,
@@ -880,13 +931,12 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         try:
             message = plan_card.answer(card, choices, answering.validated_data["idea"])
         except plan_card.Replaced:
-            if job := found.jobs.first():
-                post_notice(
-                    job,
-                    notices.PLAN_CARD_REPLACED,
-                    plan_card.ANSWER_THE_NEWEST,
-                    Message.Level.INFO,
-                )
+            post_notice(
+                notices.product_for(found),
+                notices.PLAN_CARD_REPLACED,
+                plan_card.ANSWER_THE_NEWEST,
+                Message.Level.INFO,
+            )
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )

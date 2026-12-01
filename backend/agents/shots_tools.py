@@ -305,6 +305,7 @@ class MakeUpAPerson(Tool):
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
+                ad=job.number,
                 carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, portrait.file)],
             )
         photos = {item.number: item for item in originals(job)}
