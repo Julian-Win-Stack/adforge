@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # can reach the ad, #392's over-target notice and #550's exact-script change explanation.
 # #621 adds the actionable refusal of an owner's presenter photo.
 # #628 tells the owner to try another product after required work stays safety blocked.
-# #664 shows drawn parts and automatic scene recovery as information, without a question.
+# #664 shows drawn parts as information.
 # #768 tells the owner that a plan card they answered was replaced, and #780 that no photo
 # shows the product option they chose.
 # Check failures and outages remain developer-only.
@@ -36,7 +36,6 @@ FOR_THE_OWNER = {
     "agent_asked",
     "tries_to_pick",
     "scene_agent_gave_up",
-    "scene_recovery",
     "check_it_yourself",
     "owner_file_unusable",
     "owner_picture_failed",
@@ -48,7 +47,6 @@ FOR_THE_OWNER = {
     "ad_blocked_by_filter",
     "face_swap_failed",
     "no_presenter_to_swap",
-    "real_photo_not_used",
     "target_length_kept",
     "plan_card_replaced",
     "product_option_without_photo",

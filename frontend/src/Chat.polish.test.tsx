@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
@@ -8,6 +8,7 @@ const NOW = "2026-10-18T10:00:00Z";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -276,6 +277,29 @@ test("before any scene is made, the agent's bubble says it is working, with its 
   expect(within(working).getByText("Agent")).toBeTruthy();
   expect(within(working).getByText("The agent is working")).toBeTruthy();
   expect(working.querySelectorAll(".dots i")).toHaveLength(3);
+});
+
+test("the first page read shows each phase in the waiting bubble before there are scenes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let line: string | null = "Fetching the page";
+  await session([said("user", "https://shop.example/shoes")], () => line);
+
+  const working = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(working).getByText(line)).toBeTruthy();
+  for (const phase of [
+    "Copying text and picking photos",
+    "Noting the photos",
+    "Watching the page's videos",
+  ]) {
+    line = phase;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(within(working).getByText(phase)).toBeTruthy();
+  }
+  expect(document.querySelector(".scene-card")).toBeNull();
+
+  line = null;
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(within(working).getByText("The agent is working")).toBeTruthy();
 });
 
 test(

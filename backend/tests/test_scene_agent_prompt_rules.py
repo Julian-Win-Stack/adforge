@@ -1,6 +1,4 @@
-"""The scene agent describes action; code supplies the spoken words."""
-
-import re
+"""The legacy silent-scene tool detects quotes and allows apostrophes."""
 
 import pytest
 
@@ -26,43 +24,3 @@ def test_quoted_video_words_are_found_but_apostrophes_are_allowed(text: str, quo
     from agents.scene_forms import has_quoted_text
 
     assert has_quoted_text(text) is quoted
-
-
-def test_talking_video_rules_keep_the_product_shape_and_let_the_woman_move() -> None:
-    from agents.scene_forms import VideoForm
-
-    descriptions = {name: field.description or "" for name, field in VideoForm.model_fields.items()}
-    product_move = descriptions["product_move"]
-    assert "one small move" in product_move
-    assert "at the end of the first sentence" in product_move
-    assert "then back" in product_move
-    assert "photographed side stays to the camera" in product_move
-    assert "scene's one action with the product" in product_move
-    assert "not needed here" in product_move and "B-roll" in product_move
-
-    beats = descriptions["beats"]
-    assert "free hand, head and shoulders move as she talks" in beats
-    assert "product_move, without repeating it here" in beats
-    assert "the woman, never the presenter" in beats
-
-    # Negative reminders forbid these poses; no instruction may ask her to do one.
-    for text in descriptions.values():
-        for sentence in re.split(r"[.!?\n]", text.lower()):
-            if re.search(
-                r"hold still|same grip|anchored|\bfreeze\b|stay in place|stays on|same angle"
-                r"|maintains",
-                sentence,
-            ):
-                assert "never" in sentence, sentence
-
-
-def test_scenes_without_her_face_never_freeze_a_hand_or_the_product() -> None:
-    from agents.scene_forms import VideoForm
-
-    beats = VideoForm.model_fields["beats"].description or ""
-    for text in (beats,):
-        assert "In a scene without her face" in text
-        assert "except a planned still shot" in text
-        assert "never tell a hand or the product to hold still" in text
-        assert "describe the real movement" in text
-        assert "The lock line keeps the product's shape, not its stillness" in text

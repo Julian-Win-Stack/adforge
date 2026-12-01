@@ -696,11 +696,8 @@ def _holding(scene: Scene) -> list[Scene]:
 
 
 def _say_it_failed(scene: Scene, name: str, why: str, *, retried: bool = False) -> None:
-    """Record an exhausted drawing so scene recovery can choose another shot."""
-    text = (
-        f"Making the picture of the {name} for scene {scene.number} failed: {why}. "
-        "Its scene will use the normal recovery steps."
-    )
+    """Record why drawing the part failed."""
+    text = f"Making the picture of the {name} for scene {scene.number} failed: {why}."
     logger.warning("Making the picture of the %s for scene %s failed: %s", name, scene.number, why)
     told = {warning["text"] for warning in Job.objects.get(pk=scene.job_id).warnings}
     if text not in told:

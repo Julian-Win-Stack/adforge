@@ -22,7 +22,7 @@ _Avoid_: error message (for a fallback the user can't act on)
 Where every notice is kept for the developer: the job's warnings and Sentry, one issue per kind of failure.
 
 **Step line**:
-The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work and is shown only while the operation runs.
+The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work. Page-reading lines belong to the chat and appear before there are scenes. A Step line is shown only while the operation runs.
 
 **Nudge**:
 A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message.
@@ -138,7 +138,7 @@ A product-shots ad's scene: what it shows, the product photo it starts from, whe
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
-The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. A real-photo scene whose picture can't be fitted, or fails its check twice, becomes an AI scene and the shop owner is told.
+The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the scene agent is told why and the scene stays as planned.
 _Avoid_: Hero photo, original
 
 **Talking scene**:
@@ -222,7 +222,7 @@ A scene's moving picture with H3's own sound, speaking its checked line, filmed 
 _Avoid_: Video, render, shot
 
 **Video form**:
-The scene agent's descriptions that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code owns the speech, voice words and fixed lines.
+The scene agent's descriptions of framing, product, camera, action and sound that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code supplies the spoken line, voice and fixed reference and sound wording. The scene playbooks offer filming tips.
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
