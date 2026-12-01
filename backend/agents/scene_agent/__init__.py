@@ -506,7 +506,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     if fixing.finished_at is not None and run.created_at > fixing.finished_at:
         run = fixing.scene_runs.filter(finished_at__isnull=False).order_by("number").last() or run
     end = "parked for the owner's pause" if fixing.paused_at else f"gave up: {fixing.gave_up}"
-    if run.reason.startswith(HANDED_BACK):
+    handed_back = run.reason.startswith(HANDED_BACK)
+    if handed_back:
         end = (
             run.reason + " If the owner asked for words shown on screen, set them as the overlay "
             "with edit_scene. Otherwise, including readable tiny print or label letters, tell "
@@ -527,13 +528,14 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         end += f" The old clip stays as a version. {stale_reason}"
     if not fixing.paused_at and (clip is None or stale_reason):
         end += f" {NO_USABLE_CLIP}"
-        notices.post_notice(
-            step.scene.job,
-            notices.SCENE_WITHOUT_CLIP,
-            f"Scene {step.scene.number}'s agent {end}",
-            Message.Level.PROBLEM,
-            scene=step.scene.number,
-        )
+        if not handed_back:
+            notices.post_notice(
+                step.scene.job,
+                notices.SCENE_WITHOUT_CLIP,
+                f"Scene {step.scene.number}'s agent {end}",
+                Message.Level.PROBLEM,
+                scene=step.scene.number,
+            )
     elif fixing.gave_up and not fixing.paused_at:
         if run.asked_filing_id is not None:
             end += " The scene keeps the clip it had."
