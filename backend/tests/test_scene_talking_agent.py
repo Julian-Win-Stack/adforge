@@ -9,6 +9,7 @@ from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import Turn
+from jobs.models import Scene
 
 from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, facts_ok, handoffs, results_of
 from .test_h3_planning import h3_plan
@@ -202,12 +203,13 @@ def test_changing_kind_can_reuse_another_scenes_action_without_giving_a_why(
     assert "scene kind: talking" in str(handoffs("scene_agent")[-1])
 
 
-def test_the_opening_scene_cannot_change_to_broll(
+def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond(
         "scene_agent",
         turn(
@@ -227,7 +229,7 @@ def test_the_opening_scene_cannot_change_to_broll(
                 )
             ]
         ),
-        turn(calls=[("give_up", {"reason": "Keep the opening talking."})]),
+        turn(calls=[("give_up", {"reason": "The scene needs another product view."})]),
     )
     calling(
         fake_model,
@@ -242,9 +244,8 @@ def test_the_opening_scene_cannot_change_to_broll(
         ),
     )
     run(fake_model, steps)
-    assert "first scene" in results_of("change_scene")[-1]
-    assert "talking" in results_of("change_scene")[-1]
-    assert "scene kind: talking" in str(handoffs("scene_agent")[-1])
+    assert results_of("change_scene")[-1].startswith("The scene row changed:")
+    assert Scene.objects.get(number=1).kind == Scene.Kind.BROLL
     # The scene agent knows which scene is the hook, to tell a problem hook from a result one.
     plan = str(handoffs("scene_agent")[-1])
     assert "part: hook (the ad" in plan
