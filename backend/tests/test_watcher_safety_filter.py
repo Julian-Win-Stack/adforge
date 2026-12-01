@@ -14,7 +14,9 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
-from gateway.fake import FakeModel
+from agents import tasks
+from agents.page_video_watch import WATCHING
+from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
@@ -22,8 +24,16 @@ from jobs.library_sheets import sheets_of
 from jobs.models import Job
 from jobs.work import plan_handoff
 
-from .conftest import FakeFirecrawl, a_video, paid_for, recorded, results_of
+from .conftest import (
+    FakeFirecrawl,
+    a_video,
+    given_to_the_producer,
+    paid_for,
+    producer_turns,
+    recorded,
+)
 from .test_producer_page import notices
+from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read  # noqa: F401
 from .test_video_watcher import look_frame, made_video, moment, serve, watched
 
@@ -122,14 +132,56 @@ def video_notices(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     return told
 
 
+def watch_evidence(turn_number: int) -> str:
+    """The background watch's result on an actual Producer turn."""
+    [note] = [
+        part
+        for part in given_to_the_producer(turn_number)
+        if part["kind"] == "step_finished"
+        and "Finished watching the page's videos." in part["text"]
+    ]
+    return str(note["text"])
+
+
+@pytest.fixture
+def read_then_watch(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    shampoo_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[], str]:
+    queued: list[int] = []
+    monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
+
+    def read_first() -> str:
+        read(fake_model, say, shampoo_page_url)
+        assert producer_turns() == 2
+        immediate = str(given_tool("read_page")[0]["result"])
+        assert WATCHING in immediate
+
+        [watch_id] = set(queued)
+        tasks.run_page_video_watch(watch_id)
+        assert producer_turns() == 2  # The watch didn't wake the Producer.
+        return immediate
+
+    return read_first
+
+
+def ask_about_watch(fake_model: FakeModel, say: Callable[..., None]) -> str:
+    fake_model.respond("produce", turn(says="I have the video notes."))
+    say("What was in the video?")
+    assert producer_turns() == 3
+    return watch_evidence(3)
+
+
 def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_own_seconds(
     fake_model: FakeModel,
     api: APIClient,
     session_id: str,
     httpserver: HTTPServer,
     firecrawl: FakeFirecrawl,
-    shampoo_page_url: str,
     say: Callable[..., None],
+    read_then_watch: Callable[[], str],
     picks_videos: list[dict[str, Any]],  # noqa: F811
     two_audio_tracks: bytes,
 ) -> None:
@@ -174,7 +226,7 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
-    read(fake_model, say, shampoo_page_url)
+    immediate = read_then_watch()
 
     # Only the audible default track goes to transcription. GPT sees time-labelled pictures.
     (audio,) = fake_model.transcribed
@@ -222,7 +274,9 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     )
     assert video_notices(api, session_id) == [("problem", told)]
     assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
-    assert f"{seen.refused.probes} probes" in results_of("read_page")[0]
+    probes = f"{seen.refused.probes} probes"
+    assert probes not in immediate
+    assert probes in ask_about_watch(fake_model, say)
 
 
 def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
@@ -285,6 +339,7 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     say: Callable[..., None],
+    read_then_watch: Callable[[], str],
     picks_videos: list[dict[str, Any]],  # noqa: F811
 ) -> None:
     serve(
@@ -295,7 +350,8 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
-    read(fake_model, say, shampoo_page_url, times=2)
+    immediate = read_then_watch()
+    read(fake_model, say, shampoo_page_url)
 
     # Two whole watches and four probes for three sheets. Reading the page again does not
     # search a video already thrown out.
@@ -322,7 +378,9 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     )
     assert video_notices(api, session_id) == [("problem", told)]
     assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
-    assert "4 probes" in results_of("read_page")[0]
+    assert "4 probes" not in immediate
+    assert producer_turns() == 4  # Two owner requests, each with a tool call and reply.
+    assert "4 probes" in watch_evidence(3)
 
 
 def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
@@ -331,8 +389,8 @@ def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
     session_id: str,
     httpserver: HTTPServer,
     firecrawl: FakeFirecrawl,
-    shampoo_page_url: str,
     say: Callable[..., None],
+    read_then_watch: Callable[[], str],
     picks_videos: list[dict[str, Any]],  # noqa: F811
 ) -> None:
     serve(httpserver, "/cdn/videos/long.mp4", a_video(32, 32, sound=True, seconds=42), "video/mp4")
@@ -362,7 +420,7 @@ def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
-    read(fake_model, say, shampoo_page_url)
+    immediate = read_then_watch()
 
     job = Job.objects.get()
     seen = watch_of(job.videos.get())
@@ -375,7 +433,10 @@ def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
     assert level == "problem"
     assert "40.8-41.6" in warning
     assert "refused words were left out" in warning
-    assert "refused words were left out" in results_of("read_page")[0]
+    assert "refused words were left out" not in immediate
+    evidence = ask_about_watch(fake_model, say)
+    assert "40.8-41.6" in evidence
+    assert "refused words were left out" in evidence
 
 
 def test_the_search_stops_at_16_probes_and_drops_the_parts_not_probed(
