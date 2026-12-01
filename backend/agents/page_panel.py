@@ -17,7 +17,7 @@ from django.db.models import Max, QuerySet
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
 from jobs import notices, page, photos
@@ -59,6 +59,10 @@ class _Kept:
 
 
 def _take(message: Message) -> None:
+    taken = waiting_messages.take_pasted_page(message)
+    if taken is None:
+        return
+    message = taken
     job = Job.objects.get(session_id=message.session_id)
     if job.page_html_key:
         _refuse(job, message, ALREADY_KEPT, read=True)
@@ -171,7 +175,7 @@ def _told(message: Message, kept: _Kept) -> str:
     listed = listed_numbers(
         [
             number
-            for number, attached in enumerate(messages.owner_photos(message.session), 1)
+            for number, attached in messages.owner_photos(message.session).items()
             if attached.message_id == message.pk and attached.file in files
         ]
     )

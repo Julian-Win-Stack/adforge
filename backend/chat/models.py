@@ -131,6 +131,7 @@ class Message(models.Model):
         USER = "user"
         AGENT = "agent"
         NOTICE = "notice"
+        WITHDRAWN = "withdrawn"
 
     class Level(models.TextChoices):
         PROBLEM = "problem"  # In the chat, marked with a green bar: the ad waits on the owner.
@@ -160,6 +161,16 @@ class Message(models.Model):
         help_text="How a notice is shown. Blank for the user's and the agent's messages.",
     )
     text = models.TextField(blank=True, help_text="Blank when the message only carries files.")
+    change = models.PositiveIntegerField(
+        default=0, db_default=0, help_text="Monotone number of the latest edit or removal."
+    )
+    taken_by_code = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Its text or files were taken outside the Producer's conversation.",
+    )
+    removed_pictures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    removed_videos = models.PositiveSmallIntegerField(default=0, db_default=0)
     step_scene = models.PositiveSmallIntegerField(
         null=True,
         blank=True,

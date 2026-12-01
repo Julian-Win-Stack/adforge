@@ -48,6 +48,9 @@ def _developer(name: str, *, failure: bool = True) -> Kind:
     return Kind(name, for_owner=False, failure=failure)
 
 
+WITHDRAWN_FILE_NOT_REMOVED = _developer("withdrawn_file_not_removed")
+
+
 # What the shop owner is shown: what they must act on, and replies to what they just did.
 PAGE_UNREADABLE = _owner("page_unreadable", asks=True)
 NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True)

@@ -148,10 +148,10 @@ class RemakePerson(Tool):
         if self.photo is not None:
             if not look:
                 raise Refused('a photo changes the presenter\'s look: remake "look" or "both".')
-            attached = messages.owner_photos(call.session)
-            if not 1 <= self.photo <= len(attached):
-                raise Refused(f"the chat has {_owner_photos(len(attached))}.")
-            photo = attached[self.photo - 1].file
+            attached = messages.owner_photos(call.session, through=call.read_up_to)
+            if self.photo not in attached:
+                raise Refused(f"the chat has {_owner_photos(attached)}.")
+            photo = attached[self.photo].file
         changed: dict[str, Any] = {
             field: value.strip() if isinstance(value, str) else value
             for field, value in (

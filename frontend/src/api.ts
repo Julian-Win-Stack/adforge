@@ -116,6 +116,7 @@ export type MessageTries = {
  * owner). A message about a scene's picture or clip has its step. */
 export type Message = {
   seq: number;
+  change?: number;
   role: "user" | "agent" | "notice";
   level: "problem" | "info" | "";
   text: string;
@@ -289,29 +290,57 @@ export async function removeFolder(folderId: string): Promise<void> {
 /** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
   messages: Message[];
+  sessionName: string | null;
   paused: boolean;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: string | null;
+  change: number | null;
+  removed: readonly number[];
+  taken: readonly number[];
 };
 
-const NO_PENDING_PASTED_PAGES: readonly number[] = [];
-
-export async function getMessagesSince(sessionId: string, after: number): Promise<Polled> {
-  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}`);
+export async function getMessagesSince(
+  sessionId: string,
+  after: number,
+  changedAfter: number | null = null,
+): Promise<Polled> {
+  const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
+  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`);
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
-  const pendingPastedPages = response.headers.get("X-Pending-Pasted-Pages");
   const line = response.headers.get("X-Step-Line");
+  const change = response.headers.get("X-Message-Change");
+  const name = response.headers.get("X-Session-Name");
   return {
     messages,
+    sessionName: name === null ? null : decodeURIComponent(name),
     paused: response.headers.get("X-Session-Paused") === "true",
     producerReadUpTo: readUpTo === null ? null : Number(readUpTo),
-    pendingPastedPages: pendingPastedPages
-      ? pendingPastedPages.split(",").map(Number)
-      : NO_PENDING_PASTED_PAGES,
+    pendingPastedPages: numbersIn(response, "X-Pending-Pasted-Pages"),
+    change: change === null ? null : Number(change),
+    removed: numbersIn(response, "X-Removed-Messages"),
+    taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: line === null ? null : (JSON.parse(line) as string),
   };
+}
+
+function numbersIn(response: Response, header: string): readonly number[] {
+  const numbers = response.headers.get(header);
+  return numbers ? numbers.split(",").map(Number) : [];
+}
+
+export async function editWaitingMessage(sessionId: string, seq: number, text: string) {
+  const response = await fetch(
+    `/api/sessions/${sessionId}/messages/${seq}/`,
+    jsonRequest("PATCH", { text }),
+  );
+  return readJson<Message>(response);
+}
+
+export async function removeWaitingMessage(sessionId: string, seq: number) {
+  const response = await fetch(`/api/sessions/${sessionId}/messages/${seq}/`, { method: "DELETE" });
+  if (!response.ok) await refused(response);
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos

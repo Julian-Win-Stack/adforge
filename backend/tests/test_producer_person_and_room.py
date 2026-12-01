@@ -198,7 +198,7 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
     )
     job = Job.objects.get()
     portrait = job.produced.filter(kind="portrait").latest("version")
-    owner_photo = messages.owner_photos(Session.objects.get())[0].file
+    owner_photo = messages.owner_photos(Session.objects.get())[1].file
     assert portrait != old_portrait
     assert handoffs("draw_person")[-1]["pictures"] == [owner_photo]
     assert ("draw_person", "1152x2048") in fake_model.edits_asked
@@ -232,7 +232,7 @@ def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_po
     say("Make her look like this person.", ("person.png", MUG_FRONT))
     job = Job.objects.get()
     portrait = job.produced.filter(kind="portrait").latest("version")
-    owner_photo = messages.owner_photos(Session.objects.get())[0].file
+    owner_photo = messages.owner_photos(Session.objects.get())[1].file
     assert portrait.version == 2
     assert job.person_voice == voice_before
     assert handoffs("draw_person")[-1]["pictures"] == [owner_photo]

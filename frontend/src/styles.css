@@ -918,6 +918,51 @@ button:disabled {
   color: var(--text-2);
 }
 
+.waiting-message {
+  max-width: min(100%, 420px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.waiting-message button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+}
+
+.waiting-message button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.waiting-message-editor {
+  flex-basis: 100%;
+  width: min(75vw, 420px);
+  text-align: right;
+}
+
+.waiting-message-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.waiting-message-editor button + button {
+  margin-left: 6px;
+}
+
 .bubble {
   max-width: 78%;
   padding: 12px 16px;
