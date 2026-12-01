@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import PIL.Image
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import Case, Max, Q, QuerySet, Value, When
+from django.db.models import Max, Q, QuerySet
 from django.utils import timezone
 
 from adforge import file_store
@@ -314,10 +314,13 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
     fresh_check = check_page(job, download, fresh_page)
     if fresh_check.decision == "unreadable":
         return CheckedRead(read, product_page, check)
-    job.firecrawl["files"]["page"] = file_store.save(
+    product = job.product
+    if product.firecrawl.get("url") != link:
+        product.firecrawl = {"url": link}
+    product.firecrawl.setdefault("files", {})["page"] = file_store.save(
         f"jobs/{job.pk}/firecrawl/page.json", json.dumps(answer, ensure_ascii=False).encode()
     )
-    job.product.save(update_fields=["firecrawl"])
+    product.save(update_fields=["firecrawl"])
     post_notice(
         job,
         notices.PAGE_READ_AGAIN,
@@ -5331,9 +5334,7 @@ def end_card_photo(job: Job, *, say: bool = True) -> EndCardPhoto | None:
     photos usable for the chosen product option (jobs.product_options)."""
     usable = product_options.usable_photos(job, job.photos.filter(has_face=False, from_video=None))
     photo = (
-        usable.filter(position__in=job.colour_photo_positions)
-        .order_by("-alone", "position")
-        .first()
+        usable.filter(shows_product_colour=True).order_by("-alone", "position").first()
         or usable.order_by("position").first()
     )
     if photo is not None:
@@ -5360,10 +5361,7 @@ def _cropped_to_the_product(job: Job, *, say: bool = True) -> tuple[EndCardPhoto
     frame of a video is never cropped. With why each photo tried couldn't be used."""
     faced = product_options.usable_photos(
         job, job.photos.filter(has_face=True, from_video=None)
-    ).order_by(
-        Case(When(position__in=job.colour_photo_positions, then=Value(0)), default=Value(1)),
-        "position",
-    )
+    ).order_by("-shows_product_colour", "position")
     on_the_page = [
         (photo, item)
         for photo in faced

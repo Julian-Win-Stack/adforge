@@ -59,7 +59,9 @@ class _Kept:
 
 
 def _take(message: Message) -> None:
-    job = Job.objects.get(session_id=message.session_id)
+    job = message.session.jobs.select_related("product").first()
+    if job is None:
+        raise Job.DoesNotExist("No ad is waiting for this pasted page.")
     if job.page_html_key:
         _refuse(job, message, ALREADY_KEPT, read=True)
         return

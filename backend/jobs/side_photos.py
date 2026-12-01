@@ -1,12 +1,10 @@
 """The side picker and true crops (#524).
 
-One vision call per ad (`pick_side_photos`) is shown every page photo in the library, one
-image each, and answers which sides of the product the photos show (up to three photos for
-each, best first), a box around the product in every photo that shows it, and the photos it
-ranked for no side. It is asked the first time a scene picture is drawn (for its page
-views, #525), under a lock so parallel scenes never pay twice, and its answer is kept on the
-job (`Job.side_photos`), so it is asked once per ad. When it fails or is refused, that is
-kept too: the ad's picks go as the redrawn cut-outs (jobs.product_only) and it isn't asked again.
+One vision call per product (`pick_side_photos`) sees every page photo in the library and
+ranks the views of each side for every option and colour. It boxes the product wherever it
+appears and explains which photos it left out. The first scene that needs views asks under a
+lock and stores the answer on Product. Each ad can then use its own option and colour. A
+failed call is kept too, so the ad's picks go as redrawn cut-outs (jobs.product_only).
 
 A true crop is cut by code from the photo's real pixels, never drawn: the box widened by a
 margin (`cut`). It is made once and kept as a version of its photo in the library
@@ -30,7 +28,6 @@ from gateway.gateway import call_model
 from gateway.types import Handoff, Image
 
 from . import notices, product_only
-from .cut_and_send import ad_colour
 from .job_locks import LIBRARY_LOCK, SIDE_PHOTOS_LOCK, one_at_a_time
 from .library import LibraryEntry, PagePhoto, PictureLabel, TrueCrop, add_to_library, library_of
 from .library_items import MOST_PRODUCT_TEXT, WHY_IT_FAILED, in_the_library, needs_product_only
@@ -46,18 +43,18 @@ product's real shape, parts, printed words and colour from them.
 
 You are shown every photo of the product from its page, one by one, each named "Photo N", \
 and told what the page's labeller wrote about each: what it shows, its kind, side, whether \
-the product is alone in it, and its colour. Some show the product alone; some show it with \
-people, hands or other things. A photo with a person counts as much as one without: it may \
-be the only photo of a side.
+the product is alone in it, its colour and any option it shows. Some show the product alone; \
+some show it with people, hands or other things. A photo with a person counts as much as \
+one without: it may be the only photo of a side.
 
 1. sides: name each side or part of THIS product that the photos show, such as the front, \
 the back, the left side, the top, the bottom, the open lid, the controls or the inside. \
-Only this exact product: never another size, a variant, a bundle, a refill or a different \
-product shown beside it.
-2. For each side, rank up to three photos that show it, best first. Best means that side \
+Keep the page's options of this product. Leave out related products, refills and other \
+products shown beside it.
+2. For each side, rank up to three photos for each option and colour that show it, best \
+first within each option and colour. Best means that side \
 faces the camera, the product is big and sharp in the photo, and little of it is covered. \
-Prefer the ad's colour; take a photo in another colour only when no photo in the ad's \
-colour shows that side. Near-copies of the same view count once: rank only one of them.
+Keep photos of no single option as their own group. Near-copies within a group count once.
 3. For each photo you rank, say in one line what its box shows: the side, and anything \
 else in it, such as "a hand covers the handle".
 4. boxes: draw a box around this product in every photo it shows, ranked or not: the whole \
@@ -66,14 +63,13 @@ such as a hand holding it, stays inside the box. In a photo of several products,
 this one. Give the box as fractions of the photo's width and height, from 0 to 1, with \
 (0, 0) the top-left corner.
 5. left_out: every photo you ranked for no side, with why in a few words, such as "another \
-size", "a copy of photo 3", "the product is too small" or "the product doesn't show"."""
+product", "a copy of photo 3", "the product is too small" or "the product doesn't show"."""
 
 
 class PickerHandoff(Handoff):
-    """The product's own text, the ad's colour, and a line for each photo shown."""
+    """The product's own text and a line for each photo shown."""
 
     product: str
-    ad_colour: str
     photos: list[str]
 
 
@@ -91,7 +87,7 @@ class Ranked(BaseModel):
 
 class SidePick(BaseModel):
     side: str
-    ranked: list[Ranked] = Field(description="Up to three photos, best first.")
+    ranked: list[Ranked] = Field(description="Up to three per option and colour, best first.")
 
 
 class Boxed(BaseModel):
@@ -217,7 +213,7 @@ def true_crop(
 
 
 def answer_of(job: Job) -> Answer | None:
-    """The side picker's answer for `job`, asked now unless it is kept; None when it failed
+    """The side picker's shared answer, asked now unless it is kept; None when it failed
     or was refused, now or before (said for the developer once)."""
     with one_at_a_time(SIDE_PHOTOS_LOCK, str(job.product_id)):
         job.refresh_from_db(fields=["product"])
@@ -267,10 +263,11 @@ def _ask(job: Job) -> Answer:
         instructions=INSTRUCTIONS,
         handoff=PickerHandoff(
             product=job.page_text[:MOST_PRODUCT_TEXT],
-            ad_colour=ad_colour(job),
             photos=[
                 f"Photo {item.number}: {item.label} (kind {item.kind}, side {item.side}, alone "
-                f"{item.alone}, colour {item.colour})"
+                f"{item.alone}, colour {item.colour}"
+                + (f", option {item.option}" if item.option else "")
+                + ")"
                 for item in photos
             ],
         ),

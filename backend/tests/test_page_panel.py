@@ -171,6 +171,28 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert producer_turns() == 4
 
 
+def test_the_pasted_page_reaches_the_active_ad_and_is_shared_with_the_first_ad(
+    fake_model: FakeModel,
+    unreadable: str,
+    paste: Callable[..., Any],
+) -> None:
+    first = Job.objects.get()
+    assert first.session is not None
+    active = Job.start(first.session)
+    fake_model.respond("check_page", READABLE)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I have the page."))
+
+    response = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
+
+    assert response.status_code == 201, response.json()
+    assert handoffs("check_page")[0]["product_url"] == unreadable
+    first.refresh_from_db()
+    active.refresh_from_db()
+    assert active.status == Job.Status.PAGE_READ
+    assert first.page_text == active.page_text == PASTE
+    assert first.photos.count() == active.photos.count() == 2
+
+
 def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_good_one(
     api: APIClient,
     fake_model: FakeModel,

@@ -309,10 +309,10 @@ def post_notice(
     session = job.session
     with transaction.atomic():
         if kind.product_wide:
-            product = Product.objects.select_for_update().get(pk=job.product_id)
+            product = Product.objects.select_for_update().only("warnings").get(pk=job.product_id)
             product.warnings.append(warning)
             product.save(update_fields=["warnings"])
-            job.product = product
+            job.product.warnings = product.warnings
         else:
             locked = Job.objects.select_for_update().get(pk=job.pk)
             locked.ad_warnings.append(warning)

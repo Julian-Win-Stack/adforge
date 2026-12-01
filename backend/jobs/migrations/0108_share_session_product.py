@@ -102,7 +102,7 @@ class Migration(migrations.Migration):
                     "side_photos",
                     models.JSONField(
                         blank=True,
-                        help_text='The side picker\'s one answer for the ad (jobs.side_photos), kept so it is asked once: {"answer": {"sides": ..., "boxes": ..., "left_out": ...}}, or {"failed": why} when it failed or was refused. Null until a scene picture first needs it.',
+                        help_text='The side picker\'s one answer for the product (jobs.side_photos), kept so it is asked once: {"answer": {"sides": ..., "boxes": ..., "left_out": ...}}, or {"failed": why} when it failed or was refused. Null until a scene picture first needs it.',
                         null=True,
                     ),
                 ),
@@ -150,6 +150,15 @@ class Migration(migrations.Migration):
                         blank=True,
                         default=list,
                         help_text="Notices about the product or session, shared by every ad of the product.",
+                    ),
+                ),
+                (
+                    "legacy_job_inputs",
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        editable=False,
+                        help_text="Original page data and media numbering for rollback of old variants.",
                     ),
                 ),
             ],

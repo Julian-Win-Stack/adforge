@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pytest
 from rest_framework.test import APIClient
 
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, Product
@@ -61,6 +61,23 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
     ]
     assert all(warning["at"] for warning in job.warnings)
     assert api.get(f"/api/sessions/{session_id}/warnings/").json() == job.warnings
+
+
+def test_the_session_returns_a_shared_notice_once_along_with_each_ads_notice(
+    api: APIClient,
+) -> None:
+    session = Session.objects.create()
+    first = Job.start(session)
+    second = Job.start(session)
+    answers = {"url": "https://shop.example/mug", "files": {"marked": "marked.json"}}
+    first.product.firecrawl = answers
+    post_notice(first, notices.FIRECRAWL_FAILED, FELL_BACK, Message.Level.PROBLEM)
+    assert first.firecrawl == answers
+    post_notice(first, notices.REPLY, "First ad", Message.Level.INFO)
+    post_notice(second, notices.REPLY, "Second ad", Message.Level.INFO)
+
+    stored = api.get(f"/api/sessions/{session.pk}/warnings/").json()
+    assert [warning["text"] for warning in stored] == [FELL_BACK, "First ad", "Second ad"]
 
 
 def test_a_notice_is_not_in_the_producers_conversation_nor_the_planners(

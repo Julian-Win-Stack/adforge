@@ -18,6 +18,9 @@ class _AdPhotoFields(TypedDict):
     shows_product_colour: bool
 
 
+type PhotoInAd = WithAnnotations[ProductPhoto, _AdPhotoFields]
+
+
 class AdStyle(models.TextChoices):
     """How a job's ad is made (Ad style, CONTEXT.md). The labels are what the shop owner
     reads."""
@@ -109,7 +112,7 @@ class Product(models.Model):
     side_photos = models.JSONField(
         null=True,
         blank=True,
-        help_text="The side picker's one answer for the ad (jobs.side_photos), kept so it is "
+        help_text="The side picker's one answer for the product (jobs.side_photos), kept so it is "
         'asked once: {"answer": {"sides": ..., "boxes": ..., "left_out": ...}}, or '
         '{"failed": why} when it failed or was refused. Null until a scene picture first '
         "needs it.",
@@ -146,6 +149,12 @@ class Product(models.Model):
         default=list,
         blank=True,
         help_text="Notices about the product or session, shared by every ad of the product.",
+    )
+    legacy_job_inputs = models.JSONField(
+        default=dict,
+        blank=True,
+        editable=False,
+        help_text="Original page data and media numbering for rollback of old variants.",
     )
 
     def __str__(self) -> str:
@@ -437,7 +446,7 @@ class Job(models.Model):
         return self.product.product_name
 
     @property
-    def photos(self) -> models.QuerySet[WithAnnotations[ProductPhoto, _AdPhotoFields]]:
+    def photos(self) -> models.QuerySet[PhotoInAd]:
         return self.product.photos.annotate(
             shows_product_colour=Case(
                 When(position__in=self.colour_photo_positions, then=Value(True)),
