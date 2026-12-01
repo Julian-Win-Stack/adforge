@@ -26,7 +26,7 @@ from chat.models import Attachment
 from gateway.fake import DEFAULT_WHY, FakeModel, Outcome, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.page import DECLARED_DATA_HEADING
 from jobs.page_text import MAX_REVIEW_CHARS, MAX_REVIEWS, PRICES_HEADING
 from jobs.work import NO_FIRECRAWL, keep_photo
@@ -1910,7 +1910,9 @@ def test_photos_the_user_attaches_are_kept_from_position_1_with_no_source_link(
 def test_a_job_cant_keep_two_photos_at_the_same_position() -> None:
     # The backstop to a read run again starting its photos over: two photos stored under
     # one number would show the planner "Photo 1" twice. No chat path reaches it.
-    job = Job.objects.create(product_url="https://shop.example/products/mug")
+    job = Job.objects.create(
+        product=Product.objects.create(product_url="https://shop.example/products/mug")
+    )
     keep_photo(job, 1, MUG_FRONT, "image/png", source_url="https://shop.example/front.png")
 
     with pytest.raises(IntegrityError, match='unique constraint "one_photo_per_position"'):

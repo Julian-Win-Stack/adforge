@@ -47,7 +47,7 @@ def big_photo(
         f"jobs/{job.pk}/photo-{position}.png", photo(position, width=WIDE, height=HIGH)
     )
     ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         file=file,
         source_url=f"https://shop.example/{position}.png",

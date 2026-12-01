@@ -100,7 +100,7 @@ def ad(session_id: str) -> Job:
     """The chat's ad, with clips: scene 1 talks to camera; scene 2 shows the product, made
     first, then again for a red press."""
     session = Session.objects.get(pk=session_id)
-    job = Job.objects.create(session=session, product_url="https://shop.example/products/press")
+    job = Job.start(session, product_url="https://shop.example/products/press")
     call = ToolCall.objects.create(
         session=session, job=job, agent="producer", tool="make_clip", call_id="c0", arguments={}
     )

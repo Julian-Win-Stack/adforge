@@ -29,9 +29,9 @@ from chat.models import Message
 from gateway.gateway import call_model
 from gateway.types import Handoff, Image
 
-from . import notices, product_only, product_options
+from . import notices, product_only
 from .cut_and_send import ad_colour
-from .job_locks import LIBRARY_LOCK, SIDE_PHOTOS_LOCK, one_job_at_a_time
+from .job_locks import LIBRARY_LOCK, SIDE_PHOTOS_LOCK, one_at_a_time
 from .library import LibraryEntry, PagePhoto, PictureLabel, TrueCrop, add_to_library, library_of
 from .library_items import MOST_PRODUCT_TEXT, WHY_IT_FAILED, in_the_library, needs_product_only
 from .models import Job
@@ -198,7 +198,7 @@ def true_crop(
     when the box gives no usable crop."""
     if box is None:
         return NO_BOX
-    with one_job_at_a_time(LIBRARY_LOCK, job):
+    with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
         made = in_the_library(job, TrueCrop(of=item.number))
         if made is not None:
             return made
@@ -219,9 +219,10 @@ def true_crop(
 def answer_of(job: Job) -> Answer | None:
     """The side picker's answer for `job`, asked now unless it is kept; None when it failed
     or was refused, now or before (said for the developer once)."""
-    with one_job_at_a_time(SIDE_PHOTOS_LOCK, job):
-        job.refresh_from_db(fields=["side_photos"])
-        kept: dict[str, Any] = job.side_photos or {}
+    with one_at_a_time(SIDE_PHOTOS_LOCK, str(job.product_id)):
+        job.refresh_from_db(fields=["product"])
+        product = job.product
+        kept: dict[str, Any] = product.side_photos or {}
         if "answer" in kept:
             return Answer.model_validate(kept["answer"])
         if "failed" in kept:
@@ -231,8 +232,8 @@ def answer_of(job: Job) -> Answer | None:
         except tuple(WHY_IT_FAILED) as error:
             why = next(text for kind, text in WHY_IT_FAILED.items() if isinstance(error, kind))
             logger.warning("The side picker failed for job %s: %s", job.pk, error)
-            job.side_photos = {"failed": why}
-            job.save(update_fields=["side_photos"])
+            product.side_photos = {"failed": why}
+            product.save(update_fields=["side_photos"])
             notices.post_notice(
                 job,
                 notices.SIDE_PICKER_FAILED,
@@ -243,14 +244,13 @@ def answer_of(job: Job) -> Answer | None:
                 Message.Level.PROBLEM,
             )
             return None
-        job.side_photos = {"answer": answer.model_dump()}
-        job.save(update_fields=["side_photos"])
+        product.side_photos = {"answer": answer.model_dump()}
+        product.save(update_fields=["side_photos"])
         return answer
 
 
 def _ask(job: Job) -> Answer:
-    usable = product_options.usable(job, library_of(job))
-    photos = [item for item in usable if isinstance(item.source, PagePhoto)]
+    photos = [item for item in library_of(job) if isinstance(item.source, PagePhoto)]
     gone = [item.number for item in photos if not file_store.exists(item.file)]
     if gone:
         notices.post_notice(

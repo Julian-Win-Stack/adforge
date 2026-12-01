@@ -27,6 +27,7 @@ from jobs.models import (
     AgentFix,
     Job,
     ProducedItem,
+    Product,
     ProductPhoto,
     ProductVideo,
     Scene,
@@ -553,7 +554,7 @@ def test_a_video_with_no_link_is_kept_once_when_the_page_is_read_again(
 ) -> None:
     job = Job.objects.get()
     player = {"src": "", "poster": "", "kind": "iframe"}
-    ProductVideo.objects.create(job=job, position=1, source_url="", kind="iframe")
+    ProductVideo.objects.create(product=job.product, position=1, source_url="", kind="iframe")
 
     assert (
         save_videos(
@@ -575,15 +576,15 @@ def test_a_colour_photo_beyond_the_old_models_photo_limit_can_be_picked_explicit
     job = Job.objects.get()
     # A page with as many photos as a job keeps, plus video pictures, and the one photo in
     # the ad's colour last.
-    job.photos.update(shows_product_colour=False)
+    job.colour_photo_positions = [55]
+    job.save(update_fields=["colour_photo_positions"])
     front = job.photos.get(position=1)
     for position in range(3, 56):
         ProductPhoto.objects.create(
-            job=job,
+            product=job.product,
             position=position,
             file=front.file,
             source_url=f"https://example.com/{position}.png",
-            shows_product_colour=position == 55,
         )
     for position in range(3, 56):
         add_to_library(
@@ -613,7 +614,8 @@ def test_a_starting_picture_is_made_with_no_photo_marked_in_the_ads_colour(
 ) -> None:
     job = Job.objects.get()
     # Every photo shows the product in a pack or beside its other colours, so none is marked.
-    job.photos.update(shows_product_colour=False)
+    job.colour_photo_positions = []
+    job.save(update_fields=["colour_photo_positions"])
     draw_picture_from(fake_model, steps, say, 2)
     made = ProducedItem.objects.get(kind="starting_picture", scene__number=1)
     assert made.sent is not None
@@ -1027,7 +1029,8 @@ def test_a_paid_answer_rejected_twice_again_is_recorded_once_until_something_els
     names_no_photo = {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [9]}}
     fake_model.respond("plan_ad", *[names_no_photo] * 6)
     # Nothing has fallen back for this ad yet, as when the page was read with Firecrawl.
-    Job.objects.update(warnings=[])
+    Job.objects.update(ad_warnings=[])
+    Product.objects.update(warnings=[])
 
     def reds() -> list[str]:
         return [text for level, text in recorded(api, session_id) if level == "problem"]

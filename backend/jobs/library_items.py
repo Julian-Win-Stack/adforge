@@ -44,7 +44,7 @@ from gateway.types import (
 )
 
 from . import notices, photos, product_options
-from .job_locks import LIBRARY_LOCK, one_job_at_a_time
+from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
     LibraryEntry,
@@ -95,7 +95,7 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
     added: list[LibraryEntry] = []
     labelled_for_the_page = 0
     relabelled: list[int] = []
-    with one_job_at_a_time(LIBRARY_LOCK, job):
+    with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
         for photo in job.photos.filter(from_video=None).order_by("position"):
             on_the_page = _on_the_page(photo)
             source: Source = (
@@ -144,7 +144,7 @@ def add_owner_photo(job: Job, original: str, file: str, shows: str) -> LibraryEn
     photo kept to show `shows`, and give back its item: the one already there for the same
     photo and file, if any. None when the labelling call can't label it, which is said."""
     source = OwnerPhoto(original=original)
-    with one_job_at_a_time(LIBRARY_LOCK, job):
+    with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
         if (had := in_the_library(job, source, file)) is not None:
             return had
         label = label_photo(

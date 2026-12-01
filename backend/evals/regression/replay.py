@@ -201,13 +201,18 @@ def _keep_plan(job: Job, prefix: dict[str, Any]) -> None:
     )
     job.library.exclude(pk__in=ids | parts).delete()
     for row in library:
-        LibraryItem.objects.filter(pk=row["id"], job=job).update(
-            **{key: value for key, value in row.items() if key not in ("id", "job_id")}
+        LibraryItem.objects.filter(pk=row["id"], product_id=job.product_id).update(
+            **{
+                key: value
+                for key, value in row.items()
+                if key not in ("id", "job_id", "product_id")
+            }
         )
-    job.side_photos = prefix["job"]["side_photos"]
+    job.product.side_photos = prefix["job"]["side_photos"]
+    job.product.save(update_fields=["side_photos"])
     job.scenes.update(status=Scene.Status.PLANNED)
     job.status = Job.Status.READY_TO_RENDER
-    job.save(update_fields=["status", "side_photos"])
+    job.save(update_fields=["status"])
     if first is not None:
         SystemNote.objects.filter(session_id=_session(job), created_at__gte=first).delete()
         Message.objects.filter(

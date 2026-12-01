@@ -131,16 +131,19 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
         position = job.photos.aggregate(last=Max("position"))["last"] or 0
         for offset, (attached, has_face) in enumerate(kept.photos, 1):
             ProductPhoto.objects.create(
-                job=job, position=position + offset, file=attached.file, has_face=has_face
+                product=job.product,
+                position=position + offset,
+                file=attached.file,
+                has_face=has_face,
             )
         keep_page(job, kept.download, kept.product_page, kept.text)
         count = len(kept.photos)
-        job.photo_worry = (
+        job.product.photo_worry = (
             f"only {count} product photo was sent with the pasted page."
             if count < FEWEST_SURE_PHOTOS
             else ""
         )
-        job.save(update_fields=["photo_worry"])
+        job.product.save(update_fields=["photo_worry"])
         wants_more = count == 0
         post_notice(
             job,

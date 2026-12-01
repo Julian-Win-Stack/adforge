@@ -26,7 +26,7 @@ from chat.api import (
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter
-from jobs.models import Job
+from jobs.models import Job, Product
 
 from .conftest import (
     PLAN,
@@ -430,7 +430,7 @@ def test_a_paste_found_after_the_page_was_kept_closes_the_panel(
     # As when a worker stopped after keeping the page and before the chat was told.
     session = Session.objects.get(pk=session_id)
     chat_messages.add(session, role=Message.Role.USER, text=PASTE, pasted_page=True)
-    Job.objects.update(page_html_key="jobs/kept/page.html")
+    Product.objects.update(page_html_key="jobs/kept/page.html")
 
     page_panel.take_pastes(session)
 

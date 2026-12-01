@@ -34,7 +34,7 @@ from pydantic import (
 
 from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim, Word
 from jobs import cards
-from jobs.models import Job, LibraryItem, ProducedItem, ProductVideo
+from jobs.models import Job, LibraryItem, ProducedItem, Product, ProductVideo
 
 logger = logging.getLogger(__name__)
 
@@ -505,13 +505,13 @@ def sent_list_of(item: ProducedItem) -> SentList | None:
 def add_to_library(job: Job, file: str, label: PictureLabel, source: Source) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
-        # One item at a time per job, so two items entering at once never share a number.
-        Job.objects.select_for_update().filter(pk=job.pk).first()
-        last = job.library.aggregate(last=Max("number"))["last"] or 0
+        # One item at a time per product, including pictures made by different ads.
+        product = Product.objects.select_for_update().get(pk=job.product_id)
+        last = product.library.aggregate(last=Max("number"))["last"] or 0
         item = LibraryEntry.model_validate(
             {"number": last + 1, "file": file, **label.model_dump(), "source": source.model_dump()}
         )
-        LibraryItem.objects.create(job=job, **item.model_dump())
+        product.library.create(**item.model_dump())
     return item
 
 

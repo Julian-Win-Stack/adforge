@@ -21,7 +21,7 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
-from jobs.models import Job, ProductPhoto
+from jobs.models import Job, Product, ProductPhoto
 
 from .conftest import (
     MUG_FRONT,
@@ -270,8 +270,8 @@ def test_a_page_read_again_after_a_restart_pays_for_no_face_note_twice(
 
 
 def test_the_face_note_is_shown_in_the_admin(admin_client: Client) -> None:
-    job = Job.objects.create(product_url="https://shop.example/mug")
-    ProductPhoto.objects.create(job=job, position=1, file="photo-1.png", has_face=True)
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/mug"))
+    ProductPhoto.objects.create(product=job.product, position=1, file="photo-1.png", has_face=True)
 
     page = admin_client.get(f"/admin/jobs/job/{job.pk}/change/")
 

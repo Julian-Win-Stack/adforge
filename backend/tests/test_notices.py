@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from chat.models import Message
 from gateway.fake import FakeModel, turn
 from jobs import notices
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.notices import post_notice
 from jobs.work import NO_FIRECRAWL
 
@@ -88,7 +88,9 @@ def test_a_notice_is_not_in_the_producers_conversation_nor_the_planners(
 
 
 def test_a_job_with_no_session_keeps_the_notice_without_a_chat_to_post_in() -> None:
-    job = Job.objects.create(product_url="https://shop.example/products/mug")
+    job = Job.objects.create(
+        product=Product.objects.create(product_url="https://shop.example/products/mug")
+    )
 
     post_notice(job, notices.NO_PRODUCT_PHOTO, ASKED, Message.Level.PROBLEM)
 
@@ -98,7 +100,9 @@ def test_a_job_with_no_session_keeps_the_notice_without_a_chat_to_post_in() -> N
 
 
 def test_notices_posted_through_two_copies_of_the_same_job_are_both_kept() -> None:
-    first = Job.objects.create(product_url="https://shop.example/products/mug")
+    first = Job.objects.create(
+        product=Product.objects.create(product_url="https://shop.example/products/mug")
+    )
     second = Job.objects.get(pk=first.pk)
 
     post_notice(first, notices.FIRECRAWL_FAILED, FELL_BACK, Message.Level.PROBLEM)

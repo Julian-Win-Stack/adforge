@@ -15,11 +15,11 @@ One turn in a session, from the user or the producer, or a notice. The only way 
 _Avoid_: Comment, note, activity entry
 
 **Notice**:
-What the code (not the producer) records when a step fell back or failed, or tells the user they can act on. Its kind decides who sees it: the chat shows only what the user must act on or a reply to what they just did; every other kind goes only to the **developer record**. Every notice is kept as one of the job's warnings and never given to a model.
+What the code records after a fallback or failure, or tells the user they can act on. Its kind decides who sees it. The chat shows what the user must act on or a reply to what they just did. Every other kind goes to the **developer record**. Notices stay with the product or the ad they concern and outside model input.
 _Avoid_: error message (for a fallback the user can't act on)
 
 **Developer record**:
-Where every notice is kept for the developer: the job's warnings and Sentry, one issue per kind of failure.
+The product's or ad's warnings, with failures grouped in Sentry by kind.
 
 **Step line**:
 The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work and is shown only while the operation runs.
@@ -88,8 +88,11 @@ _Avoid_: Decider, critic, look_at
 
 ### The work
 
+**Product**:
+The record of the one product a session is about. It holds the page, its photos and videos, the library, product facts, and notices shared by every ad.
+
 **Job**:
-One ad being made. A session holds as many as the user asks for.
+One numbered ad for the session's product, with its own plan, choices, scenes, and finished video.
 _Avoid_: Ad, run, task, order
 
 **Variant**:
