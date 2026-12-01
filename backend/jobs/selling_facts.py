@@ -58,7 +58,11 @@ def read(record: dict[str, Any] | None, page: ProductPage, page_url: str) -> Sel
 
 def _declared_product(page: ProductPage, page_url: str) -> dict[str, Any]:
     listed = page.declared.removeprefix(DECLARED_DATA_HEADING)
-    products = [json.loads(line) for line in listed.split("\n")] if listed else []
+    products = [
+        product
+        for line in listed.split("\n")
+        if line and isinstance(product := json.loads(line), dict)
+    ]
     if len(products) == 1:
         return products[0]
     addresses = {page_url.rstrip("/"), page.canonical.rstrip("/")}
