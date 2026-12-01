@@ -172,6 +172,7 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
     )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_missing_part_picture_does_not_hold_other_notes_and_is_drawn_once(
     fake_model: FakeModel,
     page_read: str,

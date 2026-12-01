@@ -36,6 +36,7 @@ def video_scene_ready(
     steps: HeldSteps,
     say: Callable[..., None],
     request: pytest.FixtureRequest,
+    historical_planning_tools: None,
 ) -> None:
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", PICKED)

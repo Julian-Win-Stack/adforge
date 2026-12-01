@@ -20,6 +20,7 @@ from .conftest import (
     FakeFirecrawl,
     ScriptedProducer,
     chat,
+    checked_plan,
     given_to_the_producer,
     handoffs,
     paid_for,
@@ -161,10 +162,9 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    producer.fake_model.respond("plan_ad", PLAN)
-    producer.told("What is happening?", ("plan_ad", {}), "The plan is ready.")
+    producer.told("What is happening?", ("write_plan", checked_plan()), "The plan is ready.")
 
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert _the_card(api, session_id)["state"] == "open"
 
 
@@ -388,9 +388,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     }
     _card_shown(producer, product_page_url, card=card)
     card_id = _the_card(api, session_id)["id"]
-    producer.fake_model.respond("plan_ad", PLAN)
     producer.fake_model.respond(
-        "produce", turn(calls=[("plan_ad", {"why": "Answered."})]), turn(says="Here's the plan.")
+        "produce",
+        turn(calls=[("write_plan", checked_plan(why="Answered."))]),
+        turn(says="Here's the plan."),
     )
 
     answered = _answer(api, session_id, card_id, **sent)
@@ -405,11 +406,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     shown = _the_card(api, session_id)
     assert shown["state"] == "answered"
     # The producer reads the whole chosen plan with the owner's answer.
-    assert f"built on: What makes {title} different." in str(given_to_the_producer(3))
-    # And the planner is handed it as fixed input (#778).
-    [handoff] = handoffs("plan_ad")
-    assert f"Title: {title}. Built on: What makes {title} different." in handoff["chosen_plan"]
-    assert f"Length: {seconds} seconds." in handoff["chosen_plan"]
+    told = str(given_to_the_producer(3))
+    assert f"built on: What makes {title} different." in told
+    assert f"{seconds} seconds" in told
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
 
 
 def test_a_card_takes_one_answer(
@@ -446,14 +446,13 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
         "product_options": None,
     }
     _card_shown(producer, product_page_url, card={**CARD, "questions": [question]})
-    producer.fake_model.respond("plan_ad", PLAN)
     producer.told(
         words,
         (
             "take_owners_idea",
             {"idea": None, "idea_number": None, "option_named": "", "question_answers": answers},
         ),
-        ("plan_ad", {}),
+        ("write_plan", checked_plan()),
         "Planned.",
     )
 
@@ -472,7 +471,9 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
         ("user", words),
     ]
     assert Job.objects.get().scenes.count() == 3
-    assert f"Add a logo? {answer_text}" in handoffs("plan_ad")[0]["chosen_plan"]
+    assert any(
+        f"Add a logo? {answer_text}" in str(told["conversation"]) for told in handoffs("produce")
+    )
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
@@ -607,7 +608,6 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
 ) -> None:
     _card_shown(producer, product_page_url)
     card_id = _the_card(api, session_id)["id"]
-    producer.fake_model.respond("plan_ad", PLAN)
     producer.fake_model.respond(
         "produce",
         turn(
@@ -615,7 +615,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
                 ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""})
             ]
         ),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(says="Here's the plan."),
     )
 
@@ -669,7 +669,9 @@ def test_an_answer_with_neither_a_plan_nor_an_idea_is_refused(
     assert Job.objects.get().chosen_plan is None
 
 
-def test_a_plan_of_scenes_that_couldnt_keep_the_chosen_plan_is_told(
+@pytest.mark.usefixtures("historical_planning_tools")
+@pytest.mark.usefixtures("historical_planning_tools")
+def test_the_legacy_planner_reports_when_it_couldnt_keep_the_chosen_plan(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)

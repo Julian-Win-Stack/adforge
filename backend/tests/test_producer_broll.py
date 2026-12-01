@@ -30,6 +30,7 @@ from .conftest import (
     drawn_in,
     handoffs,
     paid_for,
+    plan_for_scenes,
     results_of,
     silences,
 )
@@ -87,8 +88,11 @@ DOES_A_JOB: dict[str, Any] = {
 def checked(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
     """A chat whose ad is planned with scene 2 showing the mug, has its person, and whose
     three scenes passed the fact check."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", BROLL_PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan_for_scenes(BROLL_PLAN))]),
+        turn(says="Here's the plan."),
+    )
     say("Plan it")
     fake_model.respond(
         "produce",

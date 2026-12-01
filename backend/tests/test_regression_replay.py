@@ -24,7 +24,10 @@ from .test_regression_runner import saved_scenario  # noqa: F401
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 
 def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(

@@ -12,6 +12,7 @@ from .conftest import HeldSteps, paid_for
 from .test_producer_broll import checked  # noqa: F401
 from .test_producer_fixes import shown  # noqa: F401
 from .test_producer_plan_edits import AS_BROLL, answer_of, owner_says
+from .test_write_plan import MIXED_SCENES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -188,6 +189,7 @@ def test_an_owner_can_choose_the_opening_before_the_first_ad(
 ) -> None:
     before = paid_for()
     line = "Meet our mug."
+    opening = {**MIXED_SCENES[1], "shows": "The mug sits on a windowsill.", "line": line}
     owner_says(
         fake_model,
         say,
@@ -196,25 +198,46 @@ def test_an_owner_can_choose_the_opening_before_the_first_ad(
             "edit_scene",
             {
                 "scene": 1,
-                "shows": "The mug sits on a windowsill.",
-                **AS_BROLL,
-                "line": line,
+                "scene_plan": opening,
                 "owner_asked": True,
             },
         ),
     )
     assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
     scene = Scene.objects.get(number=1)
-    assert (scene.kind, scene.line) == ("broll", line)
+    assert (scene.kind, scene.on_screen, scene.sound, scene.line) == (
+        Scene.Kind.SILENT,
+        "product",
+        "voice_over",
+        line,
+    )
     owner_says(
         fake_model,
         say,
         "Keep the opening words and change the angle.",
-        ("edit_scene", {"scene": 1, "line": "Our mug is ready for your morning tea."}),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": {
+                    **opening,
+                    "shows": "A low angle of the mug on the windowsill.",
+                    "line": "Our stoneware mug is ready for your warm morning tea at home.",
+                },
+            },
+        ),
     )
     assert "line_change_reason" in answer_of("edit_scene")
     scene.refresh_from_db()
     assert scene.line == line
+    assert scene.owner_words == [line]
+    owner_says(
+        fake_model,
+        say,
+        "Keep the opening and swap the last two scenes.",
+        ("reorder_scenes", {"order": [1, 3, 2]}),
+    )
+    assert answer_of("reorder_scenes").startswith("Changed the plan:")
     assert paid_for() == before
 
 
@@ -263,6 +286,7 @@ def test_an_owner_reorder_records_waived_defaults_for_the_developer(
     assert not any(detail in text for _, text in chat(api, session_id))
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     fake_model: FakeModel,
     product_page_url: str,
@@ -272,10 +296,10 @@ def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     session_id: str,
 ) -> None:
     from .conftest import NO_CHOICES, facts_ok
-    from .test_h3_planning import script_plan
+    from .test_h3_planning import script_historical_plan
     from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 
-    script_plan(fake_model, product_page_url, BROLL_PLAN, target=12, checks=True)
+    script_historical_plan(fake_model, product_page_url, BROLL_PLAN, target=12, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     say(f"Make a 12 second ad for {product_page_url}")
     owner_says(fake_model, say, "Make the presenter.", ("create_person", {}))

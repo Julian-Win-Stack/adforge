@@ -27,6 +27,7 @@ from .conftest import (
     HeldSteps,
     broll,
     picture,
+    plan_for_scenes,
 )
 from .part_scene import part_scene_agent  # noqa: F401
 from .test_producer_broll import (
@@ -120,8 +121,11 @@ def where(answer: str) -> dict[str, Any]:
 def checked(fake_model: FakeModel, page_read: str, say: Say) -> None:
     """A chat whose ad is planned with scenes 2 and 3 showing the mug, has its person, and
     whose three scenes passed the fact check."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", TWO_BROLL_PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan_for_scenes(TWO_BROLL_PLAN))]),
+        turn(says="Here's the plan."),
+    )
     say("Plan it")
     fake_model.respond(
         "produce",

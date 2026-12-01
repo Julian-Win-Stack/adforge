@@ -1284,14 +1284,29 @@ FACE_NOT_NOTED = (
 )
 
 
-def plan(job: Job) -> ProducerDecision:
+def plan(job: Job, *, call: ToolCall) -> ProducerDecision:
     """Have the planner plan the ad from the video moments, the library's sheets, the page and
     the conversation, and keep the plan."""
 
     sheets = library_sheets.sheets_of(job, how_to=True)
     library_sheets.tell_not_shown(job, sheets)
+    prior_attempt = call.model_calls.filter(purpose="plan_ad").first()
+    # A restarted checkpoint was planned from the conversation the planner already read.
+    # Use the same handoff so later chat messages don't trigger a new charge for this call.
+    handoff = (
+        PlanHandoff.model_validate(prior_attempt.handoff)
+        if prior_attempt is not None
+        else plan_handoff(job, job.page_text, sheets)
+    )
     library, moments = _library_numbers(job), moments_by_video(job)
-
+    output = presenter_words(job.person_gender).form(
+        producer_decision_for(
+            library=library,
+            moments=moments,
+            colour=colours.answer(job, none=False),
+            target_seconds=handoff.target_seconds,
+        ),
+    )
     decision, left_out = library_sheets.past_the_filter(
         job,
         sheets,
@@ -1300,16 +1315,10 @@ def plan(job: Job) -> ProducerDecision:
             purpose="plan_ad",
             instructions=presenter_words(job.person_gender).render(PLAN_INSTRUCTIONS)
             + colours.instructions(job, none=False),
-            handoff=plan_handoff(job, job.page_text, sheets),
-            output=presenter_words(job.person_gender).form(
-                producer_decision_for(
-                    library=library,
-                    moments=moments,
-                    colour=colours.answer(job, none=False),
-                    target_seconds=job.target_seconds,
-                )
-            ),
+            handoff=handoff,
+            output=output,
             images=images,
+            pay_once="tool",
         ),
     )
     if left_out:

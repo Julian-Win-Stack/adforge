@@ -39,7 +39,6 @@ from .conftest import (
     MUG_SIDE,
     NO_CHOICES,
     NO_FACE,
-    PLAN,
     PRODUCT_PAGE,
     PUBLIC_ADDRESS,
     READABLE,
@@ -48,7 +47,9 @@ from .conftest import (
     SHAMPOO_RECORD_PHOTO_PATH,
     FakeDns,
     FakeFirecrawl,
+    checked_plan,
     facts_ok,
+    given_to_the_producer,
     handoffs,
     labelled_by_the_call,
     openai_answer,
@@ -144,13 +145,12 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     reading(
         fake_model,
         link,
-        ("plan_ad", {}),
+        ("write_plan", checked_plan()),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
     )
     fake_model.respond("check_page", READABLE)
     fake_model.respond("copy_page_text", copy)
-    fake_model.respond("plan_ad", PLAN)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(f"Make an ad for {link}")
@@ -338,9 +338,8 @@ def test_a_long_page_still_hands_the_models_its_product_data(
         MUG_SIDE, content_type="image/png"
     )
     link = httpserver.url_for("/products/long-mug")
-    reading(fake_model, link, ("plan_ad", {}))
+    reading(fake_model, link, ("write_plan", checked_plan()))
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
 
     say(f"Make an ad for {link}")
 
@@ -350,7 +349,7 @@ def test_a_long_page_still_hands_the_models_its_product_data(
     assert sent.startswith("Stoneware Mug | Kiln & Co\nStoneware Mug\n$24.00")
     assert '"availability": "https://schema.org/InStock"' in sent
     # The product's own text keeps its declared data however long the page was.
-    planned_from = ModelCall.objects.get(purpose="plan_ad").handoff["page_text"]
+    planned_from = ToolCall.objects.get(tool="read_page").result
     assert '"availability": "https://schema.org/InStock"' in planned_from
 
 
@@ -370,7 +369,7 @@ DESCRIBED = "Keeps your coffee hot for a whole hour."
     ],
     ids=["og", "meta", "declared differs", "declared same", "on the page"],
 )
-def test_the_shops_own_description_reaches_the_planner_though_the_page_never_shows_it(
+def test_the_shops_own_description_reaches_the_producer_though_the_page_never_shows_it(
     fake_model: FakeModel,
     httpserver: HTTPServer,
     say: Callable[..., None],
@@ -395,15 +394,14 @@ def test_the_shops_own_description_reaches_the_planner_though_the_page_never_sho
         MUG_SIDE, content_type="image/png"
     )
     link = httpserver.url_for("/products/described-mug")
-    reading(fake_model, link, ("plan_ad", {}))
+    reading(fake_model, link, ("write_plan", checked_plan()))
     fake_model.respond("check_page", READABLE)
     # The copy leaves the description out: on the page, that was its choice to make.
     fake_model.respond("copy_page_text", COPIED)
-    fake_model.respond("plan_ad", PLAN)
 
     say(f"Make an ad for {link}")
 
-    planned_from = ModelCall.objects.get(purpose="plan_ad").handoff["page_text"]
+    planned_from = ToolCall.objects.get(tool="read_page").result
     assert planned_from.count(DESCRIBED) == (0 if body else 1)
 
 
@@ -989,6 +987,10 @@ def test_a_failed_copy_call_leaves_the_page_unread_and_says_so(
         f"Failed: picking this product's own text out of the page failed ({why}), so the "
         "page wasn't read. Tell the shop owner they can ask to read it again."
     )
+    # a2-216 reaches the Producer with the failed copy, independently of paste-panel advice.
+    copy_failed = given_to_the_producer(2)[-1]
+    assert copy_failed["tool"] == "read_page"
+    assert copy_failed["result"] == read_page_result()
     job = Job.objects.get()
     assert (job.page_text, job.page_text_full, job.page_html_key) == ("", "", "")
     assert not job.photos.exists()
@@ -1982,8 +1984,7 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
         # Each declared photo is labelled for the library.
         openai_answer(LABELLED),
         openai_answer(LABELLED),
-        openai_turn("", ("call_2", "plan_ad", {"why": DEFAULT_WHY})),
-        openai_answer(PLAN),
+        openai_turn("", ("call_2", "write_plan", checked_plan(why=DEFAULT_WHY))),
         openai_turn("Here's the plan."),
     )
 
@@ -2005,7 +2006,7 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
             "Yours for $24.00, get your Stoneware Mug from Kiln & Co today.",
         ),
     ]
-    _, check, _, _, _, _, _, _, plan, producer = [
+    _, check, _, _, _, _, _, _, producer = [
         request.get_json() for request, _ in httpserver.log if request.path == "/v1/responses"
     ]
     [planned] = [
@@ -2013,27 +2014,14 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
         for item in producer["input"]
         if item.get("type") == "function_call_output" and item["call_id"] == "call_2"
     ]
-    assert (
-        "The script:\n"
-        "1. [talking; style: selfie; product: out of the box] Meet the Stoneware Mug from Kiln "
-        "& Co for your favourite tea. "
-        "(Shows, while the voice says it: The presenter lifts the mug beside her face)\n"
-        "2. [B-roll] Hand-thrown, holds 350 ml, and dishwasher safe for all your everyday "
-        "drinks. (Shows, while the voice says it: A hand turns the mug to show its handle)\n"
-        "3. [talking; style: propped; product: in use] Yours for $24.00, get your "
-        "Stoneware Mug from Kiln & Co today. "
-        "(Shows, while the voice says it: The presenter sips tea from the mug)"
-    ) in planned
+    assert "Saved 3 scenes with a total scene length of 15 seconds." in planned
     assert check["model"] == "gpt-5-mini"
     assert json.loads(check["input"])["page_url"] == product_page_url
     assert "Stoneware Mug" in json.loads(check["input"])["page_text"]
     assert check["text"]["format"]["type"] == "json_schema"
-    assert plan["model"] == "gpt-6.2-sol"
-    # The plan's moments come first in its message, the page's text after the library's sheet.
-    [message] = plan["input"]
-    assert list(json.loads(message["content"][0]["text"]))[0] == "moments"
-    assert "Stoneware Mug" in json.loads(message["content"][-1]["text"])["page_text"]
-    assert plan["text"]["format"]["type"] == "json_schema"
+    tools = {tool["name"]: tool for tool in producer["tools"]}
+    assert "scenes" in tools["write_plan"]["parameters"]["properties"]
+    assert "plan_ad" not in tools
     call = ModelCall.objects.get(purpose="check_page")
     assert (call.provider, call.outcome, call.input_tokens, call.output_tokens) == (
         "openai",

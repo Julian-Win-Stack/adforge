@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn, TurnRequest
 
-from .conftest import PLAN, READABLE, chat, handoffs, results_of
+from .conftest import PLAN, READABLE, chat, checked_plan, handoffs, results_of
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -41,16 +41,17 @@ def test_doubtful_photos_plan_at_once_without_an_owner_question(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
         turn(says="I planned with the product photo on your page."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
     say(shampoo_page_url)
 
-    assert len(handoffs("plan_ad")) == 1
-    assert handoffs("plan_ad")[0]["photo_worry"]
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
+    from jobs.models import Job
+
+    job = Job.objects.get()
+    assert job.photo_worry and job.photo_worry in results_of("read_page")[0]
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert not any("?" in text for role, text in chat(api, session_id) if role != "user")
 
 
@@ -63,17 +64,13 @@ def test_no_clear_product_photo_still_stops_before_keeping_a_plan(
 ) -> None:
     from jobs.models import Job
 
-    from .conftest import a_plan_with
-
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says=""))
-    fake_model.respond(
-        "plan_ad", {**a_plan_with(colour_photos=[], product_photos=[]), "has_product_photo": False}
-    )
+    Job.objects.get().library.update(kind="chart")
+    fake_model.respond("produce", turn(calls=[("write_plan", checked_plan())]), turn(says=""))
     say("Plan the ad")
 
     assert not Job.objects.get().scenes.exists()
     notices = [text for role, text in chat(api, session_id) if role == "notice"]
-    assert any("None of the photos clearly shows the product" in text for text in notices)
+    assert any("I need a clear photo of your product." in text for text in notices)
 
 
 @pytest.mark.parametrize(
@@ -81,6 +78,7 @@ def test_no_clear_product_photo_still_stops_before_keeping_a_plan(
     [("", 1, "350 ml", "$24.00"), ("Use the larger 500 ml mug at $30.00.", 2, "500 ml", "$30.00")],
     ids=["main option", "owner override"],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_main_option_and_its_price_reach_the_producer_without_a_question(
     api: APIClient,
     fake_model: FakeModel,
@@ -138,6 +136,7 @@ def test_main_option_and_its_price_reach_the_producer_without_a_question(
     assert not results_of("ask_owner")
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_page_without_price_plans_without_price_or_an_owner_question(
     api: APIClient,
     fake_model: FakeModel,
@@ -169,6 +168,7 @@ def test_a_page_without_price_plans_without_price_or_an_owner_question(
     assert not any("?" in text for role, text in chat(api, session_id) if role != "user")
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_ordinary_use_is_kept_as_broll_without_approval(
     api: APIClient,
     fake_model: FakeModel,
@@ -200,6 +200,7 @@ def test_ordinary_use_is_kept_as_broll_without_approval(
     assert not results_of("ask_owner")
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_missing_part_is_invented_and_drawn_in_the_first_plan(
     api: APIClient,
     fake_model: FakeModel,

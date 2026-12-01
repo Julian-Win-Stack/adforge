@@ -14,11 +14,13 @@ Paths below are under `backend/`.
 The producer reads the `Hard limit` bullets below. The remaining entries describe habits and
 workarounds.
 
-- **Hard limit:** H3 cannot spell or write reliably readable words in the picture. On-screen words go in the overlay: the producer sets it with edit_scene for free, without refilming.
-- **Hard limit:** H3 cannot make tiny print or label letters reliably readable. Offer the text overlay instead.
+- **Hard limit:** H3 cannot spell or write reliably readable words in the picture.
+- **Hard limit:** H3 cannot make tiny print or label letters reliably readable.
 
-The producer reads these limits through `agents/hard_limits.py:hard_limits` and handles those
-requests itself. The edit playbook also gives tips on lettering. A scene agent can use
+The producer reads these limits through `agents/hard_limits.py:hard_limits`. For a checked plan,
+use `write_words_page` to add readable words, tiny print or label letters during the edit. A
+words-page change needs a new join and no refilm. Saved legacy ads can still use their scene
+overlays. The edit playbook also gives tips on lettering. A scene agent can use
 `hand_back` to give the producer a reason and an alternative. Each call records a developer
 notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
 

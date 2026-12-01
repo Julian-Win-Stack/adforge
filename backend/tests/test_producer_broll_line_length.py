@@ -10,9 +10,12 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Job
 
 from .conftest import chat, facts_ok, paid_for, recorded, results_of
-from .test_h3_planning import h3_plan, script_plan
+from .test_h3_planning import h3_plan, script_historical_plan
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 FITS = "The mug holds your favourite hot drink at home today and every day."
 LONG = " ".join(["mug"] * 40)
@@ -49,7 +52,7 @@ def test_lines_at_both_fixed_speed_boundaries_need_no_rewrite(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], kind: str, line: str
 ) -> None:
     plan = with_line(kind, line)
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", all_facts_ok(plan))
     say(product_page_url)
     assert "lengthen_line" not in paid_for()
@@ -76,7 +79,7 @@ def test_the_check_reports_a_line_that_cannot_fit_without_changing_it(
     reason: str,
 ) -> None:
     plan = with_line(kind, line)
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", all_facts_ok(plan))
 
     say(product_page_url)

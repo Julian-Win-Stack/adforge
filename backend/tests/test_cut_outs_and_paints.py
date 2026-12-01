@@ -38,6 +38,7 @@ from .test_recolour import RECOLOUR_OK
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("side_picker_refused"),
+    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 # The page's added photos are 320 by 400 pixels, 4:5, and its front photo 300 by 400, 3:4. The

@@ -13,21 +13,20 @@ from agents.models import SystemNote, ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
-from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.models import AdStyle, Job, ProducedItem, Scene, SceneStep
 
 from .conftest import (
     NO_CHOICES,
+    PLAN,
     READABLE,
     ScriptedProducer,
-    a_plan_with,
     facts_ok,
     paid_for,
     results_of,
 )
 from .test_assembly import clip
 from .test_mixed_assembly import _finished_clip
-from .test_product_shots import CHOSEN, REAL_PHOTO_SCENE
-from .test_product_shots import plan as shots_plan
+from .test_product_shots import REAL_PHOTO_SCENE
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
@@ -364,19 +363,33 @@ def test_a_saved_replan_leaves_the_producer_waiting_for_the_owner(
     assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).count() == 1
 
 
+def _read_page_for_legacy_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, seconds: int
+) -> Job:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": seconds}),
+        "I have the product page.",
+    )
+    return Job.objects.get()
+
+
 @pytest.mark.real_ffmpeg
 def test_a_replan_keeps_the_original_talking_clip_when_earlier_choices_match(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", a_plan_with(product_colour="green", product_photos=[1, 2]))
-    producer.told(
-        product_page_url,
-        ("read_page", {"link": product_page_url, "target_seconds": 22}),
-        ("plan_ad", {}),
-        "Here is the first plan.",
-    )
-    job = Job.objects.get()
+    job = _read_page_for_legacy_plan(producer, fake_model, product_page_url, seconds=22)
+    saved = PLAN["plan"]
+    job.status = Job.Status.PLANNED
+    job.person_gender = saved["person_gender"]
+    job.person_looks = saved["person_looks"]
+    job.person_voice = saved["person_voice"]
+    job.product_colour = "green"
+    job.product_photos = [1, 2]
+    job.save()
+    for number, shot in enumerate(saved["scenes"], 1):
+        job.scenes.create(number=number, kind=shot["kind"], shows=shot["shows"], line=shot["line"])
     older = job.scenes.get(number=1)
     _finished_clip(older, clip(tmp_path, "legacy", seconds=5), 5, last_word=2)
     filmed = older.produced.get(kind=ProducedItem.Kind.CLIP)
@@ -421,15 +434,18 @@ def test_replanning_a_legacy_real_product_photo_keeps_the_scene(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     source = {**REAL_PHOTO_SCENE, "photo": 1}
-    fake_model.respond("check_page", READABLE)
-    producer.told(
-        product_page_url,
-        ("read_page", {"link": product_page_url, "target_seconds": 8}),
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", shots_plan([source], product_colour="green")),
-        "Here is the first plan.",
+    job = _read_page_for_legacy_plan(producer, fake_model, product_page_url, seconds=8)
+    job.status = Job.Status.PLANNED
+    job.ad_style = AdStyle.PRODUCT_SHOTS
+    job.product_colour = "green"
+    job.product_photos = [1]
+    job.save()
+    original = job.scenes.create(
+        number=1,
+        kind=Scene.Kind.SILENT,
+        shows=source["shows"],
+        silent={field: source[field] for field in ("start", "photo", "move", "seconds")},
     )
-    original = Job.objects.get().scenes.get()
     producer.told(
         "Keep using that same shop photo.",
         (

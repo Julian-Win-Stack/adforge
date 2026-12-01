@@ -115,7 +115,12 @@ One of the 3 ideas for the ad on a plan card: its style, length, title, what it 
 _Avoid_: Option, concept
 
 **Plan form**:
-The Producer's scene-by-scene plan. It holds the ad's saved person, voice, music mood, pack, size or colour, and product photos. Each scene says what is on screen, whether its starting picture is a shop photo or drawn, and whether it has speaking, voice-over, or music. Its length, one free line about who is in the shot and what happens, whether it shows the saved person, and any spoken words are saved with those choices. The choices select an internal filming path. This form lives beside the legacy plan tools during the rebuild.
+The Producer's one way to plan an ad. After the owner chooses an Idea and says go, the Producer
+writes the scenes in order and chooses the ad's own person, voice, music mood and product details.
+Each scene says who appears and what happens, what is shown, whether it starts from a shop photo
+or a drawing, what is heard, and how long it plays. Spoken lines are part of the plan. Once the
+required person, music and clips are ready, the Producer reads the checks, sets any cut windows,
+writes the words page and joins the ad.
 
 **Saved person**:
 The person whose look is kept for a job. A talking scene always shows them. Other scenes can show them or show the people named in the scene's free line.

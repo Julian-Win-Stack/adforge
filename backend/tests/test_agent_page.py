@@ -192,7 +192,7 @@ def test_an_ad_that_made_no_clip_keeps_every_call_and_says_so(
 
     assert json.loads((run / AD / "ad.json").read_text())["first_clip_at"] is None
     calls = json.loads((run / AD / "tool_calls.json").read_text())
-    assert [c["tool"] for c in calls][:2] == ["read_page", "plan_ad"]
+    assert [c["tool"] for c in calls][:2] == ["read_page", "write_plan"]
     assert len(calls) == ToolCall.objects.exclude(tool=TURNS).count()
     page = agent_page.page(run, AD)
     assert "no clip was made, so every call is listed" in page

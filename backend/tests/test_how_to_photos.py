@@ -27,7 +27,10 @@ from .test_broll_sent_list_end_to_end import (
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_product_videos import picks_videos, player  # noqa: F401 (fixtures)
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 HOW_TO = label(
     "I103", 4, "how-to", "none", "A guide: fill the bottle, shake, pump twice.", alone="no"

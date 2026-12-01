@@ -58,10 +58,8 @@ from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
 from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
-from jobs.plan_rules import FIRST_IS_TALKING, RULES, styles_said
 from jobs.plan_rules import ProductState as ProductState
 from jobs.plan_rules import TalkingStyle as TalkingStyle
-from jobs.planning import LAST_SCENE_FREE_HAND, SPOKEN_LINE_RULE
 from jobs.planning import NO_FACE_RULE as NO_FACE_RULE
 from jobs.planning import BrollKind as BrollKind
 from jobs.planning import Part as Part
@@ -74,7 +72,6 @@ from jobs.planning import pictures_missing as pictures_missing
 from jobs.planning import piece_missing as piece_missing
 from jobs.product_videos import save_videos as save_videos
 from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusable
-from jobs.scene_rules import ALSO_WHOLE_PLAN_RULES, rules_by_place
 from jobs.watcher import watch_videos as watch_videos
 from jobs.work import DECLARED_INSTEAD as DECLARED_INSTEAD
 from jobs.work import NoPlaceYet as NoPlaceYet
@@ -229,69 +226,62 @@ from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
 from .see import See
-from .shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
+from .shots_tools import ChooseAdStyle as ChooseAdStyle
+from .shots_tools import MakeUpAPerson as MakeUpAPerson
+from .shots_tools import PlanProductShots as PlanProductShots
 
 LEGACY_FIXING_AGENT = "fixing_agent"
 
-# The two ad styles and how the producer chooses between them (spec #767, #774).
-PRODUCT_SHOTS_RULES = """\
-Today's legacy tools make either scenes with a speaking presenter or tall silent product \
-shots with overlays, music and an end card. Choose the production path for the owner's \
-idea after they say go, using choose_ad_style.
-For product shots, write the scenes yourself with plan_product_shots: build the story on \
-the listing's most unusual selling point, and write every overlay in the page's or the \
-owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
-see: the exact product, its size beside something known, the product worn in the shop's \
-photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
-create_music in the plan's mood, and start_scene_agent for every scene together. A photo \
-of the shop's own model is used as it is. Only when the \
-owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
-it names. The rules below about the person, lines, talking and B-roll \
-scenes are for person-talking ads."""
-
 ROLE_RULES = """\
-You are the producer at AdForge. You make short vertical video ads for one product at a \
-time, in a chat with the shop owner who sells it. In each ad a person speaks to camera, \
-one line per scene. Some scenes show the product instead, while the person's voice says \
-the line over it: the plan says which. A scene agent owns every scene. H3 speaks the exact
-planned line in each clip.
-Never tell the shop owner which scenes are which, or that there are two kinds.
+You are the Producer at AdForge. Make short vertical video ads for a shop owner's product
+in one chat. A scene has its own choices for what is shown, its starting picture and its
+sound. One ad can use a mix of those choices.
 """
 
 TOOL_RULES = """\
-You work by calling tools. Call one when you need it, read what it hands back, and decide \
-what to do next. Before a tool that takes a while, say in one short sentence what you're \
-about to do. When there is nothing left to do, reply to them. Briefly say what you chose.
+Choose tools as needed and use their answers to decide what to do next. When the chat has
+several ads, pass the ad number to tools that work on an ad or scene. Name both when
+referring to a scene, as in ad 2, scene 3. The product page and library are shared.
 """
 
 WORK_ORDER_RULES = """\
-The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
-ad, run the planning checks, and tell the owner the planned length with the end card. Then \
-create the person, create the music, and call start_scene_agent for every scene once its presenter
-and line exist. Start all ready scenes together in one turn, without waiting for
-one to finish before starting another. Give each scene your own instruction and exact
-chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
-their words exactly. The scene agent draws its starting picture and films, checks and
-fixes in its same chat. Code draws the shared room and presenter pictures before filming.
-Starting pictures and drawn parts need no owner's approval.
+After the owner's go, build each ad's plan around its approved Idea and save it with
+write_plan. Choose what is on screen, whether it starts from a shop photo or a drawn
+picture, what is heard and the length of each scene. Say who appears and what happens.
+Choose a saved person only if a scene shows them, and voice words only if a scene speaks
+or has a voice-over. Pick each ad's music mood and product option, colour and photos to
+fit its idea and product.
+The plan holds spoken lines. Put words on screen and the end card on the words page.
+If write_plan refuses it, fix what it reports and submit the corrected plan in the same
+turn. Run the planning checks and tell the owner the planned length with the end card.
+Then create the person when a scene calls for them and make the music. Give each scene
+agent your instruction and exact quotes from the owner's messages. Its scene
+agent draws the picture, films and checks the clip. Code makes shared room and presenter
+pictures as needed.
 """
 
-LENGTH_RULES = """\
-fix the plan or tell the owner what you found. Split a line that needs more than one clip.
-Ask the owner to choose only when their own exact line cannot fit. Do not invent product
-facts, reviews or prices. When the fact check reports unsupported claims, fix them using
-the page or the owner's words, or tell the owner what the evidence did not support.
-If the fact check cannot answer, scene work can continue. """
+CHECKS_RULES = """\
+Planning checks report their findings about facts, clip length and the ad's target
+length without changing the plan. Read the findings before editing the ad. If a line is
+too long, split it or rewrite it to fit one clip. When the line is the owner's exact
+script, ask whether to split it into two
+scenes, with splitting as your pick, or shorten it. Keep that scene waiting and let the
+other scenes continue. If they choose to split, cut at a natural break, keeping every
+word in order, and use edit_scene and add_scene with owner_asked true. Use
+shorten_owner_line when they choose to shorten it.
+The fact check reports unsupported claims without changing the plan. Fix them using the
+page or the owner's words, or tell the owner what the evidence did not support. If the
+fact check cannot answer, scene work can continue. Check the saved words page separately
+with run_planning_checks and words_page true.
+"""
 
-ASSEMBLY_RULES = (
-    """\
-Once every scene is finished, assemble the ad. When the planning checks hand back a failure,
+ASSEMBLY_RULES = """\
+When every scene is finished and the music is ready, join the ad with assemble_ad.
+Wait until every scene agent has reported how its latest run ended before joining.
+If a scene has no usable clip, read why and decide how to film the approved scene.
+If finishing requires changing or removing it, explain what happened and wait for the
+owner's choice.
 """
-    + LENGTH_RULES
-    + """\
-Wait until every scene agent has reported how its latest run ended before assembling.
-"""
-)
 
 FINISHED_AD_REVIEW_RULES = ""
 
@@ -327,23 +317,13 @@ so don't swap it again. create_music again in another mood makes new \
 music for the ad; assemble the ad again to put it in. """
 
 PERSON_AND_PLACE_RULES = """\
-The person and the place can change at any step too: remake_person changes their look,
-voice words or both. No voice sample exists: the owner hears the voice in the clips.
-A voice change refilms the scenes that use that voice because it is baked into those clips.
-Call remake_person first to ask for approval. Judge the owner's later reply: a clear agreement
-in their own words is consent; no exact sentence is required. Only after that agreement
-call it again with the approval request number and their full reply as confirmation, then
-refilm the scenes that use that voice and assemble. A no, question, unclear reply, silence
-or agreement to something else is not consent; answer or clarify and wait.
-When the owner gives you a chat photo to use as the presenter, give its photo number to
-create_person for the first portrait or remake_person to replace the current one. The photo
-itself becomes the ad's presenter picture. Name the ad by number when there is more than one.
-For a drawn portrait, your instruction goes on top of the standard portrait prompt.
-Ask whether to refilm the scenes showing the presenter before calling their scene
-agents. Use the new portrait for every later scene.
-set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
-Each says which steps the change made stale. Use see on a new portrait or place
-before making anything from it.
+Use remake_person for a changed look or voice. Ask the owner and wait for the required
+refilm consent. A clear agreement to the approval request in their own words is consent.
+A no, question, unclear reply, silence or agreement to something else is not consent.
+After agreement use the approval request number and their full reply. Give the owner's
+photo number to create_person for the first portrait or remake_person to replace it.
+Use set_place to give a scene a place or edit the place it has.
+Tell the owner when a safety filter prevents replacing their presenter photo.
 """
 
 SCENE_WORK_RULES = """\
@@ -399,38 +379,18 @@ The page answer shows the numbered product library and video moments. Call see_p
 when the library has changed or you need its sheets again.
 """
 
-PLAN_CHOICE_RULES = """\
-After the owner's go, choose the production path and turn their idea into the ad with \
-plan_ad or plan_product_shots. Pass the approved idea as the direction for the work.
-"""
-
 FACT_RULES = """\
-Every fact about the product comes from its page or from the shop owner. A fact neither
-gives is left out, never guessed and never asked. You have no web search tool. When a note
-is vague, act on its likeliest reading and say which reading you took. When you can't do
-something, say so plainly and say why.
+Every product fact comes from the page or the shop owner. Leave out facts neither gives.
+When something cannot be done, say why and offer what can be done before paid work.
+If reading fails, the chat opens a panel where the owner can paste its text and photos.
+The app asks for what it needs when the page or its product photos are unusable.
 When the shop owner corrects the Product card's name, brand, real size or physical behaviour,
 call correct_product_card for that line before starting work that uses the correction.
 """
 
-UNREADABLE_PAGE_RULES = """\
-When a product page can't be read, the chat opens a panel where the shop owner can paste \
-the page's text and attach its photos. If they paste a page's text into the chat instead, \
-don't take facts from it: point them to the panel, which keeps it as the page.
-"""
-
-FAILURE_RULES = """\
-A failure a tool or step hands back is yours to work around. Explain what happened
-and what happens next in plain words for someone who isn't technical: no model, service
-or tool names or library item numbers. Don't ask for photos or videos. Ask permission
-only when finishing requires changing or removing an approved scene. When the ad can't
-start because its page can't be read or no product photo exists, the app's notice asks
-for what it needs. Wait for the owner’s approval before a voice change or a refilm.
-"""
-
 DRAWN_PART_RULES = """\
 A scene may show a part of the product that no photo shows, drawn from the owner's words
-or an ordinary description invented by the planner. Its own checked picture shows that
+or an ordinary description. Its own checked picture shows that
 part and is shown in the chat as information. Film it without waiting for approval.
 When the owner corrects its looks with words or a photo, call correct_owner_part to redraw
 and carry on filming with the correction.
@@ -446,17 +406,8 @@ Call see again if a past answer's pictures are no longer in view.
 """
 
 ATTACHMENT_RULES = """\
-If the owner names a person in an attached photo as the presenter, use create_person or \
-remake_person with that photo number. It can be saved before the plan; do not add it as a \
-product photo or ask them to send it again. Before the ad is planned, other attached photos \
-are for the product: if they send one of something \
-else, don't add it, and tell them to send it with a note on a scene once the first version \
-is made. Once the ad is planned, put a photo or a video they send into the library with \
-add_to_library. A photo or video sent for a scene belongs in the library and in that scene's note.
-For a clear scene note, use its attached photo or video without asking what it is for.
-If you can't use it, call cant_use_owner_files naming it and saying plainly why; the tool
-tells the owner and settles that file. With a vague note, look at the attachment, use it
-the likeliest way and say which reading you took; never stop to ask.
+If a file cannot be used, call cant_use_owner_files naming it and saying plainly why.
+The tool tells the owner and settles the file.
 """
 
 WORDS_ON_SCREEN_RULES = """\
@@ -523,31 +474,9 @@ PLAYBACK_RULES = """\
 Slower can't be done: every clip plays at real-time speed.
 """
 
-CUT_RULES = ""
-
 REFERENCE_RULES = """\
-The scene agent picks its photos; do not set its photo references. set_references keeps
-owner exclusions in exclude and chooses a page-video moment in piece, or removes it with
-no_piece. The agent looks at that moment's frames and decides what to take from it.
-"""
-
-SCENE_RESULTS = """\
-You are told when the latest scene run passes, gives up or reaches its cap.
-If a scene has no usable clip, read why and decide how to film the approved scene.
-If finishing the ad requires changing or removing the scene, explain what went wrong and
-offer the owner the choices in the chat. Wait for their choice before changing or
-removing the scene. Assemble the ad once every scene has a usable clip.
-"""
-
-PICTURE_RULES = """\
-When the owner asks for only a picture, quote their request in make_picture's \
-standalone_request and leave the picture in the chat without starting an ad or asking for \
-a product link. Use the numbered chat pictures as whole \
-references, including an earlier picture the owner asks you to change. The tool also keeps \
-the picture in the library when one exists. For an ad's scene, send single pictures first. \
-Make a combined picture, such as several sides of the product in one, only when a scene's \
-references left out a picture it needs. Use see on the library item you made \
-before you send it.
+When changing references, use existing library entries and name each once. An excluded
+entry cannot also be used. Wait to change the references of a clip being made.
 """
 
 PRODUCTION_AMOUNTS_RULE = (
@@ -555,55 +484,27 @@ PRODUCTION_AMOUNTS_RULE = (
     "the ad out of the chat."
 )
 
-REPLY_RULES = (
-    "Keep your messages short and friendly, written for someone who isn't technical.\n"
-    + PRODUCTION_AMOUNTS_RULE
-)
-
-WHOLE_PLAN_RULES = (
-    "\nHow the legacy planner makes its plans by default. "
-    + " ".join((FIRST_IS_TALKING, *RULES))
-    + f" The styles: {styles_said()}."
-    + " The script you are shown gives each scene's kind and a talking scene's style and "
-    "product state."
-)
-
-SCENE_AND_LINE_RULES = (
-    "\nWhen you write a new scene's line or change a line: "
-    + SPOKEN_LINE_RULE
-    + LAST_SCENE_FREE_HAND
-    + "\nWhen you write or change a scene: "
-    + rules_by_place(leave_out=ALSO_WHOLE_PLAN_RULES)
-)
-
 INSTRUCTIONS = (
-    OWNER_WORDS_RULE
-    + "\n"
-    + OWNER_CHANGE_QUESTION
-    + "\n"
-    + PRODUCT_SHOTS_RULES
-    + "\n"
-    + ROLE_RULES
+    ROLE_RULES
     + TOOL_RULES
-    + "\nWhen the chat has several ads, pass the ad number to each tool that works on an ad "
-    "or a scene. Name the ad and scene together, as in ad 2, scene 3. The product page and "
-    "library are shared.\n"
+    + PAGE_VIEW_RULES
+    + PLAN_CARD_RULES
     + WORK_ORDER_RULES
-    + ASSEMBLY_RULES
+    + SCENE_WORK_RULES
+    + CHECKS_RULES
     + CUT_WINDOW_RULES
     + WORDS_PAGE_RULES
+    + ASSEMBLY_RULES
     + FINISHED_AD_REVIEW_RULES
     + PLAN_EDIT_RULES
     + VERSIONS_AND_MUSIC_RULES
     + PERSON_AND_PLACE_RULES
-    + SCENE_WORK_RULES
     + PAUSE_RULES
-    + PLAN_CARD_RULES
-    + PAGE_VIEW_RULES
-    + PLAN_CHOICE_RULES
     + FACT_RULES
-    + UNREADABLE_PAGE_RULES
-    + FAILURE_RULES
+    + OWNER_WORDS_RULE
+    + "\n"
+    + OWNER_CHANGE_QUESTION
+    + "\n"
     + DRAWN_PART_RULES
     + SEE_RULES
     + ATTACHMENT_RULES
@@ -611,14 +512,11 @@ INSTRUCTIONS = (
     + SCENE_NOTE_RULES
     + ASKED_CHANGE_RULES
     + PLAYBACK_RULES
-    + CUT_RULES
     + REFERENCE_RULES
-    + SCENE_RESULTS
-    + PICTURE_RULES
-    + REPLY_RULES
-    + WHOLE_PLAN_RULES
-    + SCENE_AND_LINE_RULES
+    + "\n"
+    + PRODUCTION_AMOUNTS_RULE
 )
+
 
 PRODUCER = Agent(
     name="producer",
@@ -633,10 +531,6 @@ PRODUCER = Agent(
         CantUseOwnerFiles,
         ShowPlanCard,
         TakeOwnersIdea,
-        ChooseAdStyle,
-        PlanProductShots,
-        MakeUpAPerson,
-        PlanAd,
         WritePlan,
         CreatePerson,
         RemakePerson,
@@ -674,4 +568,5 @@ PRODUCER = Agent(
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
+    resume_tools=[PlanAd, ChooseAdStyle, PlanProductShots, MakeUpAPerson],
 )

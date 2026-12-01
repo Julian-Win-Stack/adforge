@@ -27,6 +27,7 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     chat,
+    checked_plan,
     given_to_the_producer,
     paid_for,
     producer_turns,
@@ -422,7 +423,7 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
         turn(
             calls=[
                 ("create_music", {"mood": "calm"}),
-                ("plan_ad", {}),
+                ("write_plan", checked_plan()),
                 ("read_ad", {"scene": None}),
             ]
         ),
@@ -430,10 +431,10 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
     the_worker_carries_on(steps)
 
     assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
-    assert [result.split(".")[0] for result in results_of("plan_ad")[-1:]] == ["Refused: paused"]
+    assert [result.split(".")[0] for result in results_of("write_plan")[-1:]] == ["Refused: paused"]
     assert not results_of("read_ad")[-1].startswith("Refused")
     assert "make_music" not in paid_for()
-    assert paid_for().count("plan_ad") == 1
+    assert "plan_ad" not in paid_for()
 
 
 def test_a_step_started_as_the_pause_is_pressed_is_cancelled_by_it_never_paid_for(

@@ -829,6 +829,7 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
 NO_PICTURE_9 = "There's no picture 9 in the library."
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_a_paid_answer_the_validator_rejects_goes_back_to_its_model_once_with_why(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -860,6 +861,7 @@ def test_dead_end_a_paid_answer_the_validator_rejects_goes_back_to_its_model_onc
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_a_paid_plan_the_validator_rejects_three_times_is_a_failed_answer_said_in_red(
     api: APIClient,
     session_id: str,
@@ -904,6 +906,7 @@ def test_dead_end_a_paid_plan_the_validator_rejects_three_times_is_a_failed_answ
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_the_planner_has_three_tries_each_told_the_rule_its_last_plan_broke(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -936,6 +939,7 @@ def test_dead_end_the_planner_has_three_tries_each_told_the_rule_its_last_plan_b
         pytest.param(10, [9, 10], id="a different rule broken is warned too"),
     ],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_each_rule_a_paid_answer_breaks_twice_is_warned_once_naming_it(
     api: APIClient,
     session_id: str,
@@ -966,6 +970,7 @@ def test_dead_end_each_rule_a_paid_answer_breaks_twice_is_warned_once_naming_it(
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_paid_answer_the_model_refused_is_not_asked_again_nor_said_in_red(
     api: APIClient,
     session_id: str,
@@ -1022,6 +1027,7 @@ def test_a_scene_step_a_producer_tool_runs_at_once_never_asks_its_models_again(
     assert again.instructions == first.instructions
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_paid_answer_rejected_twice_again_is_recorded_once_until_something_else_is(
     api: APIClient,
     session_id: str,

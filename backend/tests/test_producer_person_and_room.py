@@ -33,6 +33,7 @@ from .conftest import (
     given_to_the_producer,
     handoffs,
     paid_for,
+    plan_for_scenes,
     producer_turns,
 )
 from .test_producer_broll import (
@@ -453,8 +454,7 @@ def five_shown(
         f"Make a minute-long ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": 60}),
     )
-    fake_model.respond("plan_ad", ROOMS_PLAN)
-    owner_says(fake_model, say, "Plan it", ("plan_ad", {}))
+    owner_says(fake_model, say, "Plan it", ("write_plan", plan_for_scenes(ROOMS_PLAN)))
     # Every scene after the first shows her face, as a plan made before the whole-plan rules
     # can: those rules allow no more than three talking scenes.
     Scene.objects.filter(number__in=ROOMS, kind="broll").update(

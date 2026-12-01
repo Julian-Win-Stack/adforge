@@ -24,23 +24,28 @@ from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway import catalog
-from gateway.fake import FakeModel, turn
+from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import TurnReply, TurnRequest
 from jobs.library import keep_sent_list
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
-    PLAN,
+    COPIED,
+    LABELLED,
+    NO_FACE,
+    READABLE,
     a_producer_last_beat,
     chat,
+    checked_plan,
     given_to_the_producer,
+    openai_answer,
+    openai_turn,
     producer_turns,
     results_of,
     sent_list_in_the_store,
 )
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401 (fixtures)
-from .test_producer_plan import planning_through_openai
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -103,10 +108,9 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     folded = call("read_page")
     assert folded.fold_line.startswith("read_page: made")
     assert "\n" not in folded.fold_line
-    # Reading and checking the page are still recorded for accounting.
     assert "$0.0126" not in folded.fold_line
     assert folded.cost_usd() == Decimal("0.0126")
-    assert call("plan_ad").fold_line.startswith("plan_ad: made")
+    assert call("write_plan").fold_line.startswith("write_plan: made")
     # Nothing is deleted: the row keeps its whole answer.
     assert "Kept 2 product photos" in folded.result
     # Newest kept whole.
@@ -121,8 +125,8 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     assert read["result"] == folded.result
     assert len(read["pictures"]) == 1
     assert playbooks.read("planning") not in snapshot_given(producer_turns())
-    (plan,) = [each for each in given if each.get("tool") == "plan_ad"]
-    assert plan["result"].startswith(call("plan_ad").fold_line)
+    (plan,) = [each for each in given if each.get("tool") == "write_plan"]
+    assert plan["result"].startswith(call("write_plan").fold_line)
     (person,) = [each for each in given if each.get("tool") == "create_person"]
     assert person["result"] == call("create_person").result
     # The turn after the fold fits, so nothing more is folded.
@@ -210,12 +214,12 @@ def test_a_turn_paid_for_past_the_fold_point_before_the_worker_stopped_isnt_paid
     # Folded once, for the turn kept: the oldest half of the four calls it was given whole.
     assert list(
         ToolCall.objects.exclude(fold_line="").order_by("id").values_list("tool", flat=True)
-    ) == ["read_page", "plan_ad"]
+    ) == ["read_page", "write_plan"]
     given = given_to_the_producer(turns + 2)
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"] == call("read_page").result
-    (plan,) = [each for each in given if each.get("tool") == "plan_ad"]
-    assert plan["result"].startswith(call("plan_ad").fold_line)
+    (plan,) = [each for each in given if each.get("tool") == "write_plan"]
+    assert plan["result"].startswith(call("write_plan").fold_line)
 
 
 def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_changed_the_ad(
@@ -304,7 +308,7 @@ def test_a_folded_calls_whole_answer_is_read_again_by_its_call_id(
 ) -> None:
     fake_model.respond("produce", turn(says="The script is checked and ready."))
     say("How is it going?")
-    folded = call("plan_ad")
+    folded = call("write_plan")
     fake_model.respond(
         "produce",
         turn(calls=[("read_earlier_call", {"call_id": folded.call_id})]),
@@ -316,11 +320,11 @@ def test_a_folded_calls_whole_answer_is_read_again_by_its_call_id(
     (read,) = [
         each
         for each in given_to_the_producer(producer_turns() - 1)
-        if each.get("tool") == "plan_ad"
+        if each.get("tool") == "write_plan"
     ]
     assert folded.call_id in read["result"]
     assert ToolCall.objects.get(tool="read_earlier_call").result == (
-        f"Your plan_ad call answered:\n{folded.result}"
+        f"Your write_plan call answered:\n{folded.result}"
     )
 
 
@@ -330,7 +334,19 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     product_page_url: str,
     say: Callable[..., None],
 ) -> None:
-    planning_through_openai(openai_server, product_page_url, PLAN)
+    form = checked_plan(why=DEFAULT_WHY)
+    page = {"link": product_page_url, "target_seconds": None, "why": DEFAULT_WHY}
+    openai_server(
+        openai_turn("", ("call_1", "read_page", page)),
+        openai_answer(READABLE),
+        openai_answer(COPIED),
+        openai_answer(NO_FACE),
+        openai_answer(NO_FACE),
+        openai_answer(LABELLED),
+        openai_answer(LABELLED),
+        openai_turn("", ("call_2", "write_plan", form)),
+        openai_turn("Here's the plan."),
+    )
 
     say(f"Make an ad for {product_page_url}")
 
@@ -343,7 +359,7 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     *_, given = turns[-1]["input"]
     assert given.get("role") == "developer"
     assert given["content"].startswith("From the app, not the shop owner: the ad as it stands")
-    assert PLAN["plan"]["scenes"][0]["line"] in given["content"]
+    assert form["scenes"][0]["line"] in given["content"]
     assert all("ad as it stands" not in json.dumps(each) for each in turns[0]["input"])
 
 

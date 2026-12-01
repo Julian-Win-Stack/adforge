@@ -41,7 +41,10 @@ from .test_producer_checks import failing
 from .test_scene_face_swap import FACE_PASSES
 from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 THREE_SCENES: list[dict[str, Any]] = [
     {

@@ -7,7 +7,7 @@ from agents import playbooks
 from agents.scene_forms import LIP_SYNC_LINE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said, ToolUse
-from jobs import real_photo
+from jobs import colours, real_photo
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
@@ -20,7 +20,7 @@ from .conftest import (
     recorded,
     results_of,
 )
-from .test_product_shots import CHOSEN, SILENT_FILM, SILENT_PICTURE, opened
+from .test_product_shots import SILENT_FILM, SILENT_PICTURE, opened
 from .test_scene_agent_changes import change
 from .test_scene_face_swap import FACE_PASSES, one_side  # noqa: F401 (a fixture)
 from .test_scene_film import FILM
@@ -42,6 +42,43 @@ MIXED_PLAN = [
 ]
 
 
+def test_a_checked_music_only_scene_can_be_filmed_without_a_product_colour(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    scene = {
+        **MIXED_PLAN[2],
+        "on_screen": "product",
+        "starts_from": "drawn",
+        "start_photo": None,
+    }
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        plan(scenes=[scene], person=None, voice=None, product_colour=None),
+    )
+    fake_model.respond("fact_check", facts_ok(1))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        (
+            "start_scene_agent",
+            {"scene": 1, "instruction": "Film the mug.", "quotes": ["Go ahead"]},
+        ),
+    )
+    producer.steps_run()
+    job = Job.objects.get()
+    assert not job.product_colour
+    clip = job.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert clip.sent is not None and clip.sent["colour"] == colours.NONE
+
+
 def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -51,11 +88,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("choose_ad_style", CHOSEN),
         ("write_plan", plan(scenes=MIXED_PLAN)),
         "Here is the plan.",
     )
-    assert Job.objects.get().ad_style == "product_shots"
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(

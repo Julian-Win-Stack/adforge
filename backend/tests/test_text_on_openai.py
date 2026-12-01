@@ -94,6 +94,7 @@ def test_azure_refused_fact_check_is_answered_on_openai(
     ] == notices
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_both_services_refusing_photos_keeps_sheet_splitting_on_openai(
     fake_model: FakeModel,
     five_photos_page: str,  # noqa: F811

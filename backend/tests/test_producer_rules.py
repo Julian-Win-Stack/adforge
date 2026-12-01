@@ -26,9 +26,9 @@ from jobs.models import Job
 from .conftest import (
     FACTS_OK,
     NO_CHOICES,
-    PLAN,
     READABLE,
     chat,
+    checked_plan,
     given_to_the_producer,
     openai_reply,
     paid_for,
@@ -69,11 +69,10 @@ def planned_for_18_seconds(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 18})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(says="Here's the plan."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
     say(f"Make an 18 second ad for {product_page_url}")
 
 
@@ -101,6 +100,7 @@ def nothing_yet() -> None:
         ),
     ],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_tool_that_fails_hands_the_reason_back_to_the_producer(
     api: APIClient,
     fake_model: FakeModel,
@@ -289,6 +289,7 @@ def test_when_the_producers_own_model_fails_the_chat_is_told_why(
     assert chat(api, session_id)[-1] == ("agent", "Sure. What's the link to your product's page?")
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_plan_the_safety_filter_blocks_even_without_photos_stops_the_producer(
     api: APIClient,
     fake_model: FakeModel,
@@ -339,12 +340,11 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(calls=[("create_person", {})]),
         turn(says=told),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
 
     say(f"Make an ad for {product_page_url}")
 
@@ -364,7 +364,6 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
         "note_face",
         "label_photo",
         "label_photo",
-        "plan_ad",
     ]
     assert chat(api, session_id)[-1] == ("agent", told)
 
@@ -373,7 +372,7 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
         "produce", turn(calls=[("create_person", {})]), turn(says="Meet your presenter!")
     )
     say("Go on")
-    assert paid_for(including_card=False)[7:] == ["draw_person"]
+    assert paid_for(including_card=False)[6:] == ["draw_person"]
 
 
 def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
@@ -388,13 +387,12 @@ def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(calls=[("create_person", {})]),
         # Its one turn to tell the user, spent asking for the tool again.
         turn(says="Let me try that again.", calls=[("create_person", {})]),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
 
     say(f"Make an ad for {product_page_url}")
 
@@ -414,7 +412,6 @@ def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
         "note_face",
         "label_photo",
         "label_photo",
-        "plan_ad",
     ]
 
 
@@ -442,14 +439,14 @@ def test_every_agents_tool_calls_count_towards_the_limit(
             a_director_draws_a_scene,
             turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
         ),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(says="I hit my limit of work for one message."),
     )
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {product_page_url}")
 
-    (refused,) = results_of("plan_ad")
+    (refused,) = results_of("write_plan")
     assert refused.startswith("Refused: this would be tool call 3 since the shop owner's")
     assert paid_for(including_card=False) == [
         "check_page",
@@ -832,8 +829,8 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
     [
         pytest.param(
             "nothing_yet",
-            "plan_ad",
-            {},
+            "write_plan",
+            checked_plan(),
             "Refused: the product page hasn't been read yet, and the ad is planned from it.",
             id="plan before the page is read",
         ),
@@ -919,17 +916,16 @@ def test_a_jobs_status_is_only_a_label_and_doesnt_decide_what_a_tool_may_do(
     fake_model.respond(
         "produce",
         turn(calls=[("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(says="Here's the plan."),
     )
-    fake_model.respond("plan_ad", PLAN)
 
     say("Use my photo too, and plan it", ("mine.png", picture(300, 400, (60, 90, 70))))
 
     assert results_of("use_photos") == [
         "Added 1 of the shop owner's photos. The job now has 3 product photos."
     ]
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
 
 
 def test_an_ad_isnt_planned_without_a_product_photo(
@@ -947,14 +943,14 @@ def test_an_ad_isnt_planned_without_a_product_photo(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan())]),
         turn(says="Can you attach a photo of your mug?"),
     )
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {link}")
 
-    (refused,) = results_of("plan_ad")
+    (refused,) = results_of("write_plan")
     assert refused.startswith("Refused:")
     assert not Job.objects.get().scenes.exists()
     owner_notices = [text.lower() for role, text in chat(api, session_id) if role == "notice"]
@@ -965,19 +961,29 @@ def test_an_ad_isnt_planned_without_a_product_photo(
 # --- Redoing finished work ---------------------------------------------------------------
 
 
-def test_planning_again_hands_back_the_plan_and_pays_nothing(
+def test_repeating_a_plan_keeps_the_named_scenes_and_waits_without_paying(
     fake_model: FakeModel, planned: None, say: Callable[..., None]
 ) -> None:
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Same plan as before."))
+    job = Job.objects.get()
+    original = list(job.scenes.order_by("number").values_list("pk", flat=True))
+    repeated = checked_plan()
+    repeated["scenes"] = [
+        {**scene, "same_as": number} for number, scene in enumerate(repeated["scenes"], 1)
+    ]
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", repeated)]),
+        turn(says="The scenes are the same. Shall I go ahead?"),
+    )
 
     say("Plan it again")
 
-    first, again = results_of("plan_ad")
-    assert first.startswith("Planned 3 scenes.")
-    for scene in PLAN["plan"]["scenes"]:
-        assert scene["line"] in first
-        assert scene["shows"] in first
-    assert again == f"The ad was already planned.\n{first}"
+    first, again = results_of("write_plan")
+    assert first.startswith("Saved 3 scenes")
+    assert again.startswith("Saved 3 scenes")
+    for number in range(1, 4):
+        assert f"Scene {number} kept earlier scene {number} and its versions." in again
+    assert "wait for the owner's go" in again
     assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
@@ -985,9 +991,8 @@ def test_planning_again_hands_back_the_plan_and_pays_nothing(
         "note_face",
         "label_photo",
         "label_photo",
-        "plan_ad",
     ]
-    assert Job.objects.get().scenes.count() == 3
+    assert list(job.scenes.order_by("number").values_list("pk", flat=True)) == original
 
 
 def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
@@ -1020,7 +1025,6 @@ def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
         "note_face",
         "label_photo",
         "label_photo",
-        "plan_ad",
         "draw_person",
     ]
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()

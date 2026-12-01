@@ -16,11 +16,11 @@ from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
     MISSING_SHOP_LOGO,
-    PLAN,
     chat,
+    checked_plan,
     given_to_the_producer,
-    handoffs,
     labelled_by_the_call,
+    results_of,
 )
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -87,12 +87,13 @@ def test_the_session_returns_a_shared_notice_once_along_with_each_ads_notice(
     assert [warning["text"] for warning in stored] == [FELL_BACK, "First ad", "Second ad"]
 
 
-def test_a_notice_is_not_in_the_producers_conversation_nor_the_planners(
+def test_a_notice_is_not_in_the_producers_conversation_while_planning(
     fake_model: FakeModel, page_read: str, say: Callable[..., None]
 ) -> None:
     post_notice(Job.objects.get(), notices.NO_PRODUCT_PHOTO, ASKED, Message.Level.PROBLEM)
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PLAN)
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", checked_plan())]), turn(says="Here's the plan.")
+    )
 
     say("Plan it")
 
@@ -103,12 +104,7 @@ def test_a_notice_is_not_in_the_producers_conversation_nor_the_planners(
         "Plan it",
     ]
     assert ASKED not in str(given)
-    [planned] = handoffs("plan_ad")
-    assert [(each["by"], each["text"]) for each in planned["conversation"]] == [
-        ("user", f"Make an ad for {page_read}"),
-        ("producer", "I read your mug's page."),
-        ("user", "Plan it"),
-    ]
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
 
 
 def test_a_job_with_no_session_keeps_the_notice_without_a_chat_to_post_in() -> None:

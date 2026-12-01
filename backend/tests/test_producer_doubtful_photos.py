@@ -17,10 +17,10 @@ from gateway.models import ModelCall
 from jobs.models import Job
 
 from .conftest import (
-    PLAN,
     READABLE,
     SHAMPOO_PICKED,
     FakeFirecrawl,
+    checked_plan,
     recorded,
     results_of,
     shampoo_picked,
@@ -35,11 +35,10 @@ def read_then_plan(fake_model: FakeModel, link: str, *, doubtful: bool = True) -
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
         turn(says="Here is the plan."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
 
 
 def shown_photos(api: APIClient, session_id: str) -> list[list[str]]:
@@ -79,12 +78,12 @@ def test_a_blocked_reader_plans_with_the_pages_declared_photos(
     # Only recorded for the developer: the shop owner sees the photos and the producer's ask.
     assert ("problem", BLOCKED_NOTICE) not in notices(api, session_id)
     assert shown_photos(api, session_id) == []
-    read, planning = results_of("read_page")[0], results_of("plan_ad")[0]
+    read, planning = results_of("read_page")[0], results_of("write_plan")[0]
     assert "blocked" in read and job.photo_worry in read
     assert "Call plan_ad now" not in read
-    assert planning.startswith("Planned 3 scenes.")
+    assert planning.startswith("Saved 3 scenes")
     assert job.scenes.count() == 3
-    assert ModelCall.objects.filter(purpose="plan_ad").count() == 1
+    assert ModelCall.objects.filter(purpose="plan_ad").count() == 0
 
 
 BLOCKED_NOTICE = (
@@ -176,8 +175,8 @@ def test_doubtful_photos_are_planned_without_waiting_for_the_owner(
 
     assert why in results_of("read_page")[0]
     assert shown_photos(api, session_id) == []
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
-    assert ModelCall.objects.filter(purpose="plan_ad").count() == 1
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
+    assert ModelCall.objects.filter(purpose="plan_ad").count() == 0
 
     assert Job.objects.get().scenes.count() == 3
 

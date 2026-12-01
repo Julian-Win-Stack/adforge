@@ -17,6 +17,7 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 from pydantic import ValidationError
 
+from agents.owner_quotes import checked_owner_lines
 from chat.models import Attachment, Message
 
 from . import notices, product_card, stale
@@ -32,6 +33,7 @@ from .models import (
 )
 from .notices import post_notice
 from .owner_direction import (
+    is_owner_line,
     keeps_exact_line,
     remember_line,
     tell_line_change,
@@ -123,6 +125,7 @@ def edit_form_scene(
     line_change_reason: str,
     person: SavedPerson | None,
     voice: str | None,
+    through: int | None = None,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -133,7 +136,7 @@ def edit_form_scene(
         candidate = [scene_plan(each) for each in scenes]
         if replacement is not None:
             candidate[index] = replacement
-        checked = _check_form(job, candidate, person=person, voice=voice)
+        checked = _check_form(job, candidate, person=person, voice=voice, through=through)
         fields = scene_fields(replacement, checked.paths[index]) if replacement is not None else {}
         if overlay is not None:
             fields["overlay"] = " ".join(overlay.split())
@@ -144,10 +147,10 @@ def edit_form_scene(
                 f"scene {number} is still being made. Pass the agent a note or edit it when done."
             )
         old_line = scene.line
-        remember_line(scene)
-        checked_words = words_to_keep(scene)
+        remember_line(scene, through=through)
+        checked_words = words_to_keep(scene, through=through)
         new_line = candidate[index].line or ""
-        new_owner_line = new_line != old_line and keeps_exact_line(scene, new_line)
+        new_owner_line = new_line != old_line and is_owner_line(scene, new_line, through=through)
         if (
             new_line != old_line
             and scene.owner_words
@@ -162,7 +165,7 @@ def edit_form_scene(
             setattr(scene, name, fields[name])
         saved = [*changed, "owner_words"]
         if new_owner_line:
-            remember_line(scene, replace=True)
+            remember_line(scene, replace=True, through=through)
         if "line" in filmed:
             scene.shortened_from = []
             saved.append("shortened_from")
@@ -194,6 +197,7 @@ def add_form_scene(
     *,
     person: SavedPerson | None,
     voice: str | None,
+    through: int | None = None,
 ) -> Edited:
     """Insert a checked scene without replacing or rechecking its neighbours."""
     with transaction.atomic():
@@ -203,14 +207,14 @@ def add_form_scene(
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
         candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
-        checked = _check_form(job, candidate, person=person, voice=voice)
+        checked = _check_form(job, candidate, person=person, voice=voice, through=through)
         added = Scene(
             job=job,
             number=len(scenes) + 1,
             overlay=" ".join((overlay or "").split()),
             **scene_fields(new, checked.paths[at - 1]),
         )
-        remember_line(added, replace=True)
+        remember_line(added, replace=True, through=through)
         added.save()
         _save_form_choices(job, person, voice)
         scenes.insert(at - 1, added)
@@ -247,6 +251,7 @@ def _check_form(
     *,
     person: SavedPerson | None = None,
     voice: str | None = None,
+    through: int | None = None,
 ) -> CheckedPlan:
     saved_person = (
         SavedPerson(looks=job.person_looks, gender="man" if job.person_gender == "man" else "woman")
@@ -269,6 +274,13 @@ def _check_form(
         library_of(job),
         listed_options=job.product_options,
         owner_option=(job.chosen_plan or {}).get("product_option"),
+        exact_owner_lines=(
+            checked_owner_lines(
+                session, (scene.line for scene in scenes if scene.line), through=through
+            )
+            if (session := job.session) is not None
+            else ()
+        ),
     )
     if person is not None and saved_person is not None and saved_person != person:
         checked.problems.append("The ad already has a saved person. Change it with remake_person.")
@@ -397,7 +409,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
     return edited
 
 
-def remove_scene(scene: Scene, *, owner_asked: bool = False) -> Edited:
+def remove_scene(scene: Scene, *, owner_asked: bool = False, through: int | None = None) -> Edited:
     """Take `scene` out of the plan, the scenes after it moved one earlier. What was made and
     paid for it is kept. CantEdit while one of its steps is being made, or when it is the
     plan's only scene."""
@@ -416,7 +428,7 @@ def remove_scene(scene: Scene, *, owner_asked: bool = False) -> Edited:
         number = scene.number
         if scene.on_screen:
             remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
-            _check_form(job, [scene_plan(each) for each in remaining])
+            _check_form(job, [scene_plan(each) for each in remaining], through=through)
             take_out(job, [scene])
             renumber(job, remaining)
             return Edited(changed={number: ["removed"]})
@@ -437,7 +449,9 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 
-def reorder(job: Job, order: Sequence[int], *, owner_asked: bool = False) -> Edited:
+def reorder(
+    job: Job, order: Sequence[int], *, owner_asked: bool = False, through: int | None = None
+) -> Edited:
     """Play the scenes in `order`, each scene by its number now: every scene once."""
     with transaction.atomic():
         scenes = {
@@ -452,7 +466,7 @@ def reorder(job: Job, order: Sequence[int], *, owner_asked: bool = False) -> Edi
         moved = [number for position, number in enumerate(order, start=1) if position != number]
         in_order = [scenes[number] for number in order]
         if in_order and in_order[0].on_screen:
-            _check_form(job, [scene_plan(each) for each in in_order])
+            _check_form(job, [scene_plan(each) for each in in_order], through=through)
             renumber(job, in_order)
             return Edited(changed={number: ["moved"] for number in moved})
         before = Before.of(job)

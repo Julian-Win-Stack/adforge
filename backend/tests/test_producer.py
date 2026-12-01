@@ -37,6 +37,7 @@ from .conftest import (
     PLAN,
     READABLE,
     chat,
+    checked_plan,
     given_to_the_producer,
     labelled_by_the_call,
     openai_answer,
@@ -306,10 +307,6 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "cant_use_owner_files",
         "show_plan_card",
         "take_owners_idea",
-        "choose_ad_style",
-        "plan_product_shots",
-        "make_up_a_person",
-        "plan_ad",
         "write_plan",
         "create_person",
         "remake_person",
@@ -439,13 +436,12 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
             says="I'll read your product page first.",
             calls=[("read_page", {"link": product_page_url, "target_seconds": 18})],
         ),
-        turn(says="Now I'll plan the ad.", calls=[("plan_ad", {})]),
+        turn(says="Now I'll plan the ad.", calls=[("write_plan", checked_plan())]),
         turn(says="Next, the person who presents it.", calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", {})]),
         turn(says="Meet your presenter! The script is checked and ready to make."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
     fake_model.respond("fact_check", FACTS_OK)
 
     say(f"Make me an 18 second ad for {product_page_url}")
@@ -493,7 +489,7 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
                 "label_photo",
             ],
         ),
-        ("plan_ad", job.pk, ["plan_ad"]),
+        ("write_plan", job.pk, []),
         ("create_person", job.pk, ["draw_person"]),
         ("run_planning_checks", job.pk, ["fact_check"]),
     ]

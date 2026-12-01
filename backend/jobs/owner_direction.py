@@ -29,7 +29,7 @@ OWNER_CHANGE_QUESTION = (
 )
 
 
-def words_to_keep(scene: Scene) -> list[str]:
+def words_to_keep(scene: Scene, *, through: int | None = None) -> list[str]:
     """Checked scene notes and any exact line the owner supplied, each kept verbatim."""
     words: list[str] = list(scene.owner_words)
     run = (
@@ -39,16 +39,16 @@ def words_to_keep(scene: Scene) -> list[str]:
     )
     if run is not None:
         words.extend(quote["text"] for quote in run.quotes)
-    if is_owner_line(scene, scene.line):
+    if is_owner_line(scene, scene.line, through=through):
         words.append(scene.line)
     return list(dict.fromkeys(words))
 
 
-def remember_line(scene: Scene, *, replace: bool = False) -> None:
+def remember_line(scene: Scene, *, replace: bool = False, through: int | None = None) -> None:
     """Keep a checked exact line across rewrites; a new owner script replaces the old one."""
     if scene.owner_words and not replace:
         return
-    scene.owner_words = [scene.line] if is_owner_line(scene, scene.line) else []
+    scene.owner_words = [scene.line] if is_owner_line(scene, scene.line, through=through) else []
 
 
 def tell_line_change(
@@ -85,13 +85,13 @@ def owner_changed_scene(scene: Scene) -> bool:
     return run is not None and any(quote.get("owner_asked") for quote in run.quotes)
 
 
-def is_owner_line(scene: Scene, line: str) -> bool:
+def is_owner_line(scene: Scene, line: str, *, through: int | None = None) -> bool:
     """Whether this exact line can be checked against an owner message."""
     session = scene.job.session
     if session is None:
         return False
     try:
-        check_session_quotes(session, [line])
+        check_session_quotes(session, [line], through=through)
     except QuoteNotFound:
         return False
     return True

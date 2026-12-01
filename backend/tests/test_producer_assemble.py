@@ -30,6 +30,7 @@ from .conftest import (
     drawn_in,
     loudness,
     paid_for,
+    plan_for_scenes,
     recorded,
     results_of,
     served,
@@ -93,9 +94,23 @@ def finish(
 
 @pytest.fixture
 def finished(
-    fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    request: pytest.FixtureRequest,
 ) -> None:
-    """A chat whose three scenes are finished: each has its clip."""
+    """Three finished scenes, including words from an ad saved before words pages."""
+    saved = getattr(request, "param", PLAN)["plan"]
+    job = Job.objects.get()
+    job.product.product_name = saved["product_name"]
+    job.product.save(update_fields=["product_name"])
+    job.end_card_line = saved["end_card_line"]
+    job.end_card_price = saved["end_card_price"]
+    job.colour_photo_positions = [1]
+    job.save(update_fields=["end_card_line", "end_card_price", "colour_photo_positions"])
+    for number, scene in enumerate(saved["scenes"], 1):
+        job.scenes.filter(number=number).update(overlay=scene["overlay"] or "")
     finish(fake_model, steps, say)
 
 
@@ -543,7 +558,8 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
     assert "the end card from 15 to 18" in results_of("assemble_ad")[0]
 
 
-@pytest.mark.parametrize("the_plan", [_without_a_price()])
+@pytest.mark.parametrize("the_plan", [plan_for_scenes(_without_a_price(), seconds=5)])
+@pytest.mark.parametrize("finished", [_without_a_price()], indirect=True)
 def test_the_end_card_shows_no_price_when_the_plan_has_none(
     fake_model: FakeModel, finished: None, say: Callable[..., None]
 ) -> None:
