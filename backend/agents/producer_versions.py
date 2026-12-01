@@ -571,10 +571,15 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
 def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
     """Show the finished ad in the chat, unless it already is, as after a restart: with
     what it was made for, if given, so two of them can be told apart."""
-    if not Attachment.objects.filter(message__session=session, file=ad.file).exists():
+    prior = Attachment.objects.filter(message__session=session, file=ad.file)
+    same_ad = Q(ad=ad.job.number)
+    if ad.job.number == 1:
+        same_ad |= Q(ad__isnull=True)
+    if not prior.filter(same_ad).exists():
         messages.add(
             session,
             role=Message.Role.AGENT,
+            ad=ad.job.number,
             text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
             carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
         )

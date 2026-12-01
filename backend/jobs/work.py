@@ -3329,6 +3329,7 @@ def show_once(job: Job, made: list[ProducedItem]) -> None:
         messages.add(
             job.session,
             role=Message.Role.AGENT,
+            ad=job.number,
             carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, item.file) for item in unseen],
         )
 
@@ -4054,6 +4055,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
             messages.add(
                 scene.job.session,
                 role=Message.Role.AGENT,
+                ad=scene.job.number,
                 carrying=[
                     messages.AttachedFile(
                         Attachment.Kind.VIDEO,
@@ -4220,6 +4222,7 @@ def _make_clip(
         messages.add(
             step.tool_call.session,
             role=Message.Role.AGENT,
+            ad=job.number,
             text=(
                 f"Scene {scene.number}'s clip is taking longer than usual. It's still being "
                 "made, and I'll tell you when it's ready."
@@ -4691,6 +4694,7 @@ def _bring_back(scene: Scene, number: int, *, show: bool) -> GoneBack:
             messages.add(
                 scene.job.session,
                 role=Message.Role.AGENT,
+                ad=scene.job.number,
                 text=restored_version_message(scene, number, changed=changed) if free else "",
                 carrying=[
                     messages.AttachedFile(
@@ -4734,6 +4738,7 @@ def version_scene_row(version: Version) -> dict[str, Any]:
     filmed = AgentFixTry.objects.filter(clip__file=made.file, clip__scene=made.scene).first()
     if filmed is not None:
         row.update(filmed.scene_row)
+    row.update(step.plan_choices)
     # Before whole-version restores, a try kept the talking style but not the explicit
     # kind. Older talking steps instead left their action or B-roll labels blank.
     if "kind" not in row:

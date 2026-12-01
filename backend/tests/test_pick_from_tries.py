@@ -142,7 +142,7 @@ def test_the_chat_shows_every_try_with_the_judges_problem_and_the_agents_pick_an
     )
     assert notice["attachments"] == []
     # The notice ends the clip's step in the chat.
-    assert notice["step"] == {"scene": 2, "kind": "clip", "state": "made"}
+    assert notice["step"] == {"ad": 1, "scene": 2, "kind": "clip", "state": "made"}
     shown_first = notice["tries"]["clips"][0]["problem"]
     assert shown_first == FLOATS
     assert notice["tries"] == {
