@@ -1,0 +1,40 @@
+{
+ "file": "backend/gateway/creatify_adapter.py",
+ "rules": [
+  {
+   "id": "a3-279",
+   "rule": "Creatify's hidden prompt rewrite is always turned off; clips are 768p; reference-mode clips are set to 9:16.",
+   "where": [
+    "backend/gateway/creatify_adapter.py:CreatifyProvider.submit_broll (line 70)",
+    "docs/h3-limits.md item 13"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Video model settings the clips depend on."
+  },
+  {
+   "id": "a3-280",
+   "rule": "The video model gets either one starting picture (plus optional end picture) or up to 9 example pictures, never both; reference videos only with example pictures.",
+   "where": [
+    "backend/gateway/creatify_adapter.py:CreatifyProvider.submit_broll (line 77)",
+    "docs/h3-limits.md item 12"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "What the video model accepts as inputs."
+  },
+  {
+   "id": "a3-281",
+   "rule": "Page-video reference pieces are 2 to 15 seconds each and no more than 15 seconds in all.",
+   "where": [
+    "backend/gateway/creatify_adapter.py module docstring (line 14)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video model's limits on reference video length."
+  }
+ ]
+}

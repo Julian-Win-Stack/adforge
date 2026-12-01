@@ -1,0 +1,261 @@
+{
+ "file": "backend/agents/scene_agent/picture_check.py",
+ "rules": [
+  {
+   "id": "a3-111",
+   "rule": "Never show a side or part of the product that no photo shows.",
+   "example": "A phone flipped to show a back no photo shows.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "backend/agents/scene_forms.py:PictureForm.pose, VideoForm.camera",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q4)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports when a side no photo shows appears."
+  },
+  {
+   "id": "a3-180",
+   "rule": "The product is shown opened or ready for its action (pack torn, cap off) only when a page photo shows what it looks like open.",
+   "example": "A sealed stick pack 'poured' without opening.",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_forms.py:PictureForm.pose",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q3)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports an opened product the page never shows."
+  },
+  {
+   "id": "a3-229",
+   "rule": "Picture check question 1: the product and its contents look the same as its photos; very tiny letters don't fail it, but brand name and main logo words must match.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 25)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports when the product doesn't match its photos."
+  },
+  {
+   "id": "a3-230",
+   "rule": "Picture check question 2: nothing breaks physics (headless brushing, unjoined hand, floating object, pass-through); a slightly wrong hand doesn't fail.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 33)"
+   ],
+   "enforced": "a model checks it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "A check reports pictures that break physics."
+  },
+  {
+   "id": "a3-231",
+   "rule": "Picture check: the owner's chat is used only for how the product looks; an appearance correction beats the page.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 29)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Your look corrections beat the page in the check."
+  },
+  {
+   "id": "a3-232",
+   "rule": "Starting picture check question 3: the product is ready for the action (pack torn, cap off); a problem-only scene or an action that doesn't open it passes.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 46)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports when the product isn't ready for its action."
+  },
+  {
+   "id": "a3-233",
+   "rule": "A picture fails if any check question fails; a failing answer must name every wrong part and where it is.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:verdict (line 153), CHECK_INSTRUCTIONS"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A failed check names every wrong part and where."
+  },
+  {
+   "id": "a3-234",
+   "rule": "End picture check asks only questions 1 and 2; an unseen part drawn plausibly doesn't fail; from a passed starting picture, only changed parts can fail.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:END_PICTURE_UNSEEN_PARTS, END_PICTURE_FROM_PASSED_START (line 41, 61)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "What the end picture check looks at."
+  },
+  {
+   "id": "a3-236",
+   "rule": "A picture the check can't answer is 'unchecked' and may be filmed; the owner is asked to look at a starting picture, the agent must inspect an end picture.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:check (line 238)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unchecked picture is flagged for you or the agent to look at."
+  },
+  {
+   "id": "a3-237",
+   "rule": "With quality checks switched off, every picture counts as passed.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:check (line 188)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "With checks off, pictures aren't judged."
+  },
+  {
+   "id": "a4-171",
+   "rule": "The QUALITY_CHECKS setting (on unless set to 0) switches on: the clip judge and its remakes, the leading-false-start trim, the scene picture check, and the owner-photo clean-picture check.",
+   "where": [
+    "backend/adforge/settings.py:QUALITY_CHECKS (line 107)",
+    "backend/agents/scene_agent/film.py (line 336)",
+    "backend/agents/scene_agent/picture_check.py:check (line 168)",
+    "backend/jobs/work.py:owner_photo_check (line 2708)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "One switch turns the paid checks on or off."
+  },
+  {
+   "id": "a4-172",
+   "rule": "Scene picture check sees picture, source product photos, name, ad colour, page words; owner's chat counts only for looks, and beats the page there.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 23)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-173",
+   "rule": "Picture check Q1: does the product (with contents) match its photos in shape, colours, parts, printed words and contents? Unseen parts follow the page's words.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 32)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-174",
+   "rule": "Picture check Q1: very tiny letters (label fine print) don't fail; big letters (brand name, main logo words) must match.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 33)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-175",
+   "rule": "Picture check Q2: does anything break physics (hair brushed with no head, hand not joined to arm, floating object, thing passing through another)? A slightly wrong hand doesn't fail.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 37)"
+   ],
+   "enforced": "a model checks it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-176",
+   "rule": "Picture check fails only for what is visible, and a fail names every wrong part and where it is, not only the first.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:CHECK_INSTRUCTIONS (line 27, 40)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-177",
+   "rule": "Starting picture Q3: is the product ready for the action in frame one (pack torn, cap off)? Closed when it must be open fails; others pass.",
+   "example": "A sealed stick pack 'poured' unopened fails",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 50)"
+   ],
+   "enforced": "a model checks it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The picture check reports a wrong product or broken physics."
+  },
+  {
+   "id": "a4-178",
+   "rule": "The product is shown opened/ready only when a page photo shows what it looks like open (dropper, pump, powder).",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 50)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents how an unseen open product looks."
+  },
+  {
+   "id": "a4-179",
+   "rule": "Starting picture check Q4: never show a side or part no photo shows; a back, inside, or open dropper/pump/powder no photo shows fails.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 54)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents sides no photo shows."
+  },
+  {
+   "id": "a4-180",
+   "rule": "A starting picture passes only if all 4 questions pass; an end picture is asked only Q1 and Q2, and a part no photo shows, drawn plausibly, doesn't fail it.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:verdict (line 142)",
+    "backend/agents/scene_agent/picture_check.py:END_PICTURE_UNSEEN_PARTS (line 45)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Says which questions each picture check asks."
+  },
+  {
+   "id": "a4-181",
+   "rule": "An end picture edited from a passed starting picture fails Q1 only for parts that changed from it, or newly shown parts not matching photos.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:END_PICTURE_FROM_PASSED_START (line 61)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An edited picture is judged only on what changed."
+  },
+  {
+   "id": "a4-183",
+   "rule": "A scene picture the check can't answer on is kept unchecked; the owner is asked to look at a starting picture, the scene agent at an end picture.",
+   "where": [
+    "backend/agents/scene_agent/picture_check.py:check (line 236)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unchecked picture is shown for someone to check."
+  }
+ ]
+}

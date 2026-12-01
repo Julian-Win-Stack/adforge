@@ -1,0 +1,182 @@
+{
+ "file": "backend/jobs/watcher.py",
+ "rules": [
+  {
+   "id": "a4-091",
+   "rule": "Every model that names a colour (labeller, planner's ad colour, video watcher) must pick from the picker's colour list, or 'none' where the product body isn't seen.",
+   "where": [
+    "backend/jobs/colours.py:answer (line 35)",
+    "backend/jobs/photos.py:photo_label_for (line 363)",
+    "backend/jobs/watcher.py:_answer_for (line 207)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-115",
+   "rule": "A video over 180 seconds long is not watched and is left out of the ad, with a notice.",
+   "where": [
+    "backend/adforge/settings.py:WATCH_VIDEO_MOST_SECONDS (line 257)",
+    "backend/jobs/watcher.py:watch_videos (line 249)",
+    "backend/jobs/watcher.py:_too_long (line 714)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Over-long videos are left out, with a notice."
+  },
+  {
+   "id": "a4-116",
+   "rule": "A model watches each video (with sound) and first says whether it shows the product the page sells.",
+   "where": [
+    "backend/jobs/watcher.py:INSTRUCTIONS (line 87)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-117",
+   "rule": "A video that doesn't show this product is thrown out, unless the owner sent it with words describing its purpose.",
+   "where": [
+    "backend/jobs/watcher.py:_keep (line 623)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Videos of other products stay out unless the owner sent them."
+  },
+  {
+   "id": "a4-118",
+   "rule": "For an owner video with a note, the watcher keeps moments matching the note's purpose even when no product is shown (hands or movements alone).",
+   "example": "Owner sends a hand-motion video 'copy this pour'",
+   "where": [
+    "backend/jobs/watcher.py:INSTRUCTIONS (line 90)",
+    "backend/jobs/watcher.py:_merged (line 491)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Follows what the owner said a video is for."
+  },
+  {
+   "id": "a4-119",
+   "rule": "Watcher lists every moment the product is shown doing something or being used: one action each, start/end second, what happens, what is on screen.",
+   "where": [
+    "backend/jobs/watcher.py:INSTRUCTIONS (line 97)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-120",
+   "rule": "A video moment lasts at most 15 seconds; longer actions must be split at a natural point.",
+   "where": [
+    "backend/jobs/watcher.py:LONGEST_MOMENT (line 78)",
+    "backend/jobs/watcher.py:SeenMoment (line 163)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "The video model takes at most 15 seconds of video."
+  },
+  {
+   "id": "a4-121",
+   "rule": "Watcher gives one 'look frame' per product state shown (closed, open, in use, result), at the second it's seen best, with the same label fields as photos.",
+   "where": [
+    "backend/jobs/watcher.py:INSTRUCTIONS (line 102)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-122",
+   "rule": "Watcher gives the product's colour in the video in one word, and the transcript word for word (empty if nothing said).",
+   "where": [
+    "backend/jobs/watcher.py:INSTRUCTIONS (line 108)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-123",
+   "rule": "No moment may start at or after the video's end, and nothing may end more than 1 s past it; such answers are refused and asked once more.",
+   "where": [
+    "backend/jobs/watcher.py:_answer_for (line 207)",
+    "backend/jobs/watcher.py:ASKED_AGAIN (line 66)",
+    "backend/jobs/watcher.py:PAST_THE_END_SECONDS (line 76)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Video moments must lie inside the real video."
+  },
+  {
+   "id": "a4-124",
+   "rule": "Each look frame enters the library as a picture and also as a product photo; a video whose frames can't be pulled keeps nothing.",
+   "where": [
+    "backend/jobs/watcher.py:_keep (line 642)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-125",
+   "rule": "A video with no speech gets the transcript 'music only'; one watched without sound gets none.",
+   "where": [
+    "backend/jobs/watcher.py:MUSIC_ONLY (line 64)",
+    "backend/jobs/watcher.py:_keep (line 662)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-126",
+   "rule": "A safety-refused video is asked again, then without sound, then halved into parts (down to 5 s, at most 16 probes); refused parts dropped, owner told.",
+   "where": [
+    "backend/jobs/watcher.py:_watch (line 325)",
+    "backend/jobs/watcher.py:LEAST_PART_SECONDS (line 69)",
+    "backend/gateway/gateway.py:MOST_REFUSED_PROBES (line 571)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Safety refusals drop only refused parts; the owner is told."
+  },
+  {
+   "id": "a4-127",
+   "rule": "When a video is watched in parts, only parts showing this product count (unless an owner note); colour is the one seen longest.",
+   "where": [
+    "backend/jobs/watcher.py:_merged (line 482)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-128",
+   "rule": "A video that can't be watched is recorded and the ad is planned without it.",
+   "where": [
+    "backend/jobs/watcher.py:watch_videos (line 286)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "An unwatchable video is recorded, never dropped quietly."
+  }
+ ]
+}

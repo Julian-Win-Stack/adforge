@@ -1,0 +1,441 @@
+{
+ "file": "backend/jobs/photos.py",
+ "rules": [
+  {
+   "id": "a4-044",
+   "rule": "A model picks this product's photos off the numbered page screenshot, with the shop's record and official photos as a reference.",
+   "where": [
+    "backend/jobs/work.py:pick_photos (line 532)",
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 52)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-045",
+   "rule": "Picker first decides which ONE product the page sells: the one with the title, price and buy button at the top; colour/size choices are the same product.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 65)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-046",
+   "rule": "Keep every picture in the product's own gallery whatever it shows: angles, close-ups, packaging, in use, worn, contents, results, before/after, charts, how-tos, beside other things.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 70)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-047",
+   "rule": "A gallery picture showing another colour, shade, size or version is kept and labelled with the colour it really shows.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 75)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-048",
+   "rule": "Leave out gallery cards made of words alone, and pictures showing only a different product.",
+   "example": "A 'Free shipping' text tile is dropped",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 76)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-049",
+   "rule": "Pictures elsewhere on the page are kept only when they clearly show this same product.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 79)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-050",
+   "rule": "Never pick pictures of other products ('you may also like', 'shop the look', bundles, kits, other flavours or models, accessories), even same brand and look-alike.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 85)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-051",
+   "rule": "A picture that links to another product's page is another product, even inside the gallery.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 89, 97)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-052",
+   "rule": "A picture of this product beside others (line-up, set, routine) is kept as a 'line-up' only when this exact product is in it, noting where it stands.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 90)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-053",
+   "rule": "Photo picker also leaves out reviews, Q&A, navigation, cart, promotions and footer pictures/text.",
+   "example": "Customer review photos are not picked",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 92)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-054",
+   "rule": "Outside the gallery, when unsure a picture is exactly this product, leave it out.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 93)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-055",
+   "rule": "Outside the gallery, a picture counts as this product only if it matches one of the shop record's official photos; different shape, label, model or design is another product.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 103)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-056",
+   "rule": "The picker lists which picked pictures show a recognisable face; a body, hand, arm, lips, or a face turned away, cut off or too small doesn't count.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 109)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Knows which photos show a real person's face."
+  },
+  {
+   "id": "a4-057",
+   "rule": "The picker says when the screenshot shows a block, error, login or 'verify you're human' page; then no photos are picked off it and the declared photos are used.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 113)",
+    "backend/jobs/work.py:pick_photos (line 597)",
+    "backend/jobs/work.py:PAGE_BLOCKED (line 506)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A blocked page doesn't give fake photos; falls back."
+  },
+  {
+   "id": "a4-058",
+   "rule": "Picker labels each picked picture with a 'copy group' number shared by copies of one shot (other size, crop or file); only one copy is kept.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 119)",
+    "backend/jobs/work.py:save_photos (line 906)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops the same photo being kept twice."
+  },
+  {
+   "id": "a4-059",
+   "rule": "Each photo gets one 'kind' from a fixed list: side, state, content, in-use, result, line-up, chart, how-to (how-to wins over chart).",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 31)",
+    "backend/jobs/library.py:Kind"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-060",
+   "rule": "Each photo gets a 'side' facing the camera: front, back, side, top, or none.",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 39)",
+    "backend/jobs/library.py:Side"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-061",
+   "rule": "Each photo is marked 'alone' yes only when the product is alone on a plain background.",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 41)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-062",
+   "rule": "Each photo's colour must be one of the product's colours listed by the picker, or none when the product's body isn't in it; a photo breaking this loses its labels.",
+   "where": [
+    "backend/jobs/photos.py:PickedPicture.label_of (line 242)",
+    "backend/jobs/photos.py:LABEL_FIELDS (line 43)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-063",
+   "rule": "Only a line-up photo names a 'target' (where this product stands); every other kind has none.",
+   "where": [
+    "backend/jobs/photos.py:PhotoLabel._a_target_for_a_line_up_only (line 338)",
+    "backend/jobs/photos.py:LABEL_FIELDS (line 46)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-064",
+   "rule": "Each photo gets a one-sentence label of what it shows; a before/after says which part is before and which after.",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 48)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-065",
+   "rule": "Hidden pictures (inside scroll boxes or behind carousels) are shown to the picker separately and judged by the same rules; one sharing the gallery's box is usually a gallery photo.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 126)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-066",
+   "rule": "An official record photo showing this product, with no picked page picture of the same shot, is added to the photos.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 133)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-067",
+   "rule": "Pick every video sitting in the product's own photo gallery, by where it sits, never by what its first frame shows.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 138)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Picks this product's own videos, not others'."
+  },
+  {
+   "id": "a4-068",
+   "rule": "Never pick a video from reviews, customer, creator, 'shop the look', social or shoppable-video sections, or a muted background banner; say why each video was left out.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 145)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Picks this product's own videos, not others'."
+  },
+  {
+   "id": "a4-069",
+   "rule": "The picker lists the colours the shop sells the product in, in the page's own names, each once.",
+   "where": [
+    "backend/jobs/photos.py:PickedPhotos.colours (line 277)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gives every step the product's real colour names."
+  },
+  {
+   "id": "a4-070",
+   "rule": "The picker sees at most 14 screenshot parts (1,200 px), 24 official photos, 40 hidden pictures (100 px+ a side), 20 videos; 50 pictures total.",
+   "where": [
+    "backend/jobs/photos.py:MOST_PARTS (line 179)",
+    "backend/jobs/photos.py:MOST_RECORD_PHOTOS (line 168)",
+    "backend/jobs/photos.py:MOST_HIDDEN (line 171)",
+    "backend/jobs/photos.py:MOST_VIDEOS (line 174)",
+    "backend/jobs/work.py:MOST_PICKER_IMAGES (line 825)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-071",
+   "rule": "Page text pieces over 2,000 characters are cut to their first 900 and last 300 characters for the picker.",
+   "where": [
+    "backend/jobs/photos.py:LONGEST_TEXT_PIECE (line 183)",
+    "backend/jobs/photos.py:handoff (line 387)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-072",
+   "rule": "Pictures under 100 px on either side are never treated as product photos: not offered to the picker and skipped when downloaded.",
+   "where": [
+    "backend/jobs/photos.py:SMALLEST_PHOTO (line 187)",
+    "backend/jobs/photos.py:too_small (line 422)",
+    "backend/jobs/work.py:save_photos (line 986)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-073",
+   "rule": "A picked photo is fetched at its biggest size: widest srcset entry, with Shopify, Amazon, BigCommerce and WordPress size parts removed from the link.",
+   "where": [
+    "backend/jobs/photos.py:best_url (line 621)",
+    "backend/jobs/photos.py:full_size (line 647)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-077",
+   "rule": "A downloaded photo that isn't a readable picture is skipped; any picture format other than PNG, JPEG, WebP or GIF is turned upright and saved as PNG.",
+   "example": "An AVIF photo becomes PNG",
+   "where": [
+    "backend/jobs/photos.py:readable (line 695)",
+    "backend/jobs/work.py:save_photos (line 972)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-078",
+   "rule": "Two photos count as copies when their links differ only in size or their 256-bit fingerprints differ in at most 12 bits; only one is kept.",
+   "where": [
+    "backend/jobs/photos.py:MOST_BITS_APART (line 185)",
+    "backend/jobs/photos.py:alike (line 752)",
+    "backend/jobs/work.py:_alike_kept (line 1023)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-079",
+   "rule": "A picked photo the picker saw drawn under 150 px a side (or not at all) is labelled again from its own file, and its copies found by comparing files.",
+   "where": [
+    "backend/jobs/photos.py:SEEN_BIG (line 191)",
+    "backend/jobs/photos.py:seen_small (line 478)",
+    "backend/jobs/work.py:save_photos (line 927)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-081",
+   "rule": "A kept page photo under 400 px on its longest side is flagged for the developer.",
+   "where": [
+    "backend/jobs/photos.py:TINY_SIDE (line 678)",
+    "backend/jobs/work.py:keep_photo (line 1148)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Warns the developer about very small photos."
+  },
+  {
+   "id": "a4-082",
+   "rule": "A photo the picker never saw gets its own face check: does it show a recognisable face (body, hand, lips, turned-away or tiny faces don't count).",
+   "where": [
+    "backend/jobs/photos.py:NOTE_FACE_INSTRUCTIONS (line 151)",
+    "backend/jobs/work.py:note_face (line 1180)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels photos the picker never saw, including faces."
+  },
+  {
+   "id": "a4-084",
+   "rule": "A photo the picker never saw (owner's or declared) is labelled by its own call with the same kind/side/alone/colour/target/label rules; a reply breaking a rule is refused and asked again.",
+   "where": [
+    "backend/jobs/photos.py:LABEL_INSTRUCTIONS (line 158)",
+    "backend/jobs/photos.py:PhotoLabel (line 311)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels photos the picker never saw, including faces."
+  },
+  {
+   "id": "a4-091",
+   "rule": "Every model that names a colour (labeller, planner's ad colour, video watcher) must pick from the picker's colour list, or 'none' where the product body isn't seen.",
+   "where": [
+    "backend/jobs/colours.py:answer (line 35)",
+    "backend/jobs/photos.py:photo_label_for (line 363)",
+    "backend/jobs/watcher.py:_answer_for (line 207)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  }
+ ]
+}

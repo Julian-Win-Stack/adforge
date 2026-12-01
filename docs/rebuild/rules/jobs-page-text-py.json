@@ -1,0 +1,213 @@
+{
+ "file": "backend/jobs/page_text.py",
+ "rules": [
+  {
+   "id": "a4-023",
+   "rule": "A cheap model copies out, word for word, every passage describing this one product; only that copied text (plus prices and declared data) reaches the planner.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 46)",
+    "backend/jobs/work.py:copy_page_text (line 424)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-024",
+   "rule": "Copy: name, what it is, materials/ingredients, sizes, fit, dimensions, how to use, benefits, claims, research, awards, specs, box contents, warranty, shipping, returns, and its FAQ.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 52)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-025",
+   "rule": "Colour, flavour, shade or size choices on the page count as part of this product and are copied.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 55)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-026",
+   "rule": "Text in tabs, accordions and 'read more' blocks counts and is copied.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 56)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-027",
+   "rule": "Copy exactly: never fix, shorten, join or rephrase; one passage per paragraph or list item.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 57)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-028",
+   "rule": "The copy model skips the price.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 58)",
+    "backend/jobs/page_text.py:PRICES_HEADING (line 34)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-029",
+   "rule": "Never copy text about other products, even single sentences: 'you may also like', 'shop the look', 'pairs well with', bundles, kits, rest of collection, other flavours/models sold separately.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 60)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-030",
+   "rule": "Never copy accessories sold separately, recipes or tips built around another product, or comparisons with the brand's other products.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 63)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-031",
+   "rule": "Customer reviews are left out of the page text.",
+   "example": "A 5-star review saying 'cured my acne' never reaches the script",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 65)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "remove",
+   "pick_why": "You approved keeping reviews so the agent can read them."
+  },
+  {
+   "id": "a4-032",
+   "rule": "Shoppers' own questions and answers are left out, but the shop's or brand's answers about this product are copied.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 65)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "remove",
+   "pick_why": "Shoppers' questions are read like reviews now; the agent may use them."
+  },
+  {
+   "id": "a4-033",
+   "rule": "Navigation, cart, promotions, newsletter, cookie and footer text are left out.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 66)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-034",
+   "rule": "A passage whose link goes to another product's page counts as about that other product.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 71)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-035",
+   "rule": "Judge each passage by what it says and who wrote it, not by its heading; shop/brand text between reviews is still copied.",
+   "example": "An FAQ under 'Shop the Collection' is still copied",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 74)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-036",
+   "rule": "Each copied sentence is matched to the page: kept if found as is or at least 85% alike (page wording kept); otherwise dropped.",
+   "example": "A sentence the model reworded or made up is thrown away",
+   "where": [
+    "backend/jobs/page_text.py:match_back (line 144)",
+    "backend/jobs/page_text.py:NEAR (line 24)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Stops the model making up or rewording product facts."
+  },
+  {
+   "id": "a4-037",
+   "rule": "Bits shorter than 12 characters (normalised) don't count as sentences and are dropped; runs over 300 characters without a full stop are cut up.",
+   "example": "'Add to cart', '$34' are dropped",
+   "where": [
+    "backend/jobs/page_text.py:SHORTEST_SENTENCE (line 32)",
+    "backend/jobs/page_text.py:LONGEST_SENTENCE (line 30)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gets the product's words off the page cleanly."
+  },
+  {
+   "id": "a4-039",
+   "rule": "The only prices the planner gets come from Firecrawl's shop record (each variant's price, sale 'was' price, up to 10 option names), else the page's single declared price.",
+   "where": [
+    "backend/jobs/page_text.py:prices (line 177)",
+    "backend/jobs/page_text.py:record_prices (line 222)",
+    "backend/jobs/page_text.py:OPTIONS_NAMED (line 40)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only this product's real price reaches the script."
+  },
+  {
+   "id": "a4-040",
+   "rule": "A declared price is used only if it is the page's one price; several prices, a real range, or no declared price give no price.",
+   "where": [
+    "backend/jobs/page_text.py:declared_price (line 183)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only this product's real price reaches the script."
+  },
+  {
+   "id": "a4-041",
+   "rule": "Every field with 'price' in its name is removed from the declared product data given to the planner.",
+   "where": [
+    "backend/jobs/page_text.py:without_prices (line 278)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only this product's real price reaches the script."
+  }
+ ]
+}

@@ -1,0 +1,1734 @@
+{
+ "tips": [
+  {
+   "id": "a1-040",
+   "rule": "Numbers are spelled out as words in lines, but the product name is kept exactly, including digits in it.",
+   "example": "\"twelve bucks\", but \"WD-40\" stays.",
+   "where": [
+    "backend/jobs/planning.py:SPOKEN_LINE_RULE (line 202)"
+   ],
+   "about": "script and words",
+   "pick_why": "A tip: the voice says numbers better written as words."
+  },
+  {
+   "id": "a1-098",
+   "rule": "A talking scene with a 'shows to lens' action holds the product close to the lens so its printed letters are big; a product in use has no size rule.",
+   "where": [
+    "backend/jobs/picture_rules.py:LABEL_RULE (line 8)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 479)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: label letters come out garbled when held far away."
+  },
+  {
+   "id": "a1-104",
+   "rule": "Box states ('in its box', 'beside its box') need a page photo showing the packaging, given by number; 'out of the box' means product alone, no box.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_NEEDS_PACKAGING, _box_with_no_packaging (lines 124, 321)",
+    "backend/jobs/plan_rules.py:STATE_LOOKS (line 76)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents packaging it has never seen."
+  },
+  {
+   "id": "a1-108",
+   "rule": "A B-roll scene's action appears in no other scene (words compared ignoring case, punctuation, articles); talking scenes may share one.",
+   "example": "First and last scene may both show the product to the lens.",
+   "where": [
+    "backend/jobs/planning.py:ACTION_IN_NO_OTHER_SCENE, repeated_action, Plan._a_different_action_in_each_broll_scene (lines 867, 874, 1141)",
+    "backend/jobs/plan_edits.py:_check_the_actions (line 464)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A proven B-roll tip from graded ads; not enforced."
+  },
+  {
+   "id": "a1-110",
+   "rule": "'Shows the problem' B-roll: the problem as the page names it, as it is before use, with the product in view; only a problem visible at a glance or shown in a photo.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 519)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: problems you can't see at a glance film as nothing."
+  },
+  {
+   "id": "a1-111",
+   "rule": "A 'shows the problem' scene never shows the problem getting worse or building up over time.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 522)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model can't film things changing over time."
+  },
+  {
+   "id": "a1-113",
+   "rule": "Every B-roll scene does something that sells the product; merely holding, placing, setting down, standing up or pointing at it isn't B-roll (with two exceptions).",
+   "example": "Exceptions: still shot about fit/looks; product next to its result on her body.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE (line 59)",
+    "backend/jobs/scene_rules.py:BROLL_RULES (line 28)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A proven B-roll tip from graded ads; not enforced."
+  },
+  {
+   "id": "a1-117",
+   "rule": "A B-roll scene never shows her face; any other body part may appear, her voice off camera (one exception: one-sided brush on her hair).",
+   "example": "Feet walking in clogs is fine.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 426, 530)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip from a graded ad: faces in product shots went wrong."
+  },
+  {
+   "id": "a1-119",
+   "rule": "A B-roll scene films one action: one movement of the product in real use, on the line's topic, without having to act out the line's words.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 120)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails clips with several steps."
+  },
+  {
+   "id": "a1-120",
+   "rule": "When usage has steps, film only the main step that shows it working, even for steps that flow together.",
+   "example": "The cloth wiping a stain, not spraying, waiting and rinsing.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 123)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model skips the middle of multi-step uses."
+  },
+  {
+   "id": "a1-122",
+   "rule": "Putting the product on, taking it off, attaching, fitting or adjusting is its own movement: a scene films it or what comes after, never both.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 129)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: putting on and taking off in one clip fails."
+  },
+  {
+   "id": "a1-123",
+   "rule": "A hand never turns, flips or spins the product to show another side; the side facing camera at start faces it at end. Another side gets its own scene.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 130)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: turning the product makes the model invent unseen sides."
+  },
+  {
+   "id": "a1-124",
+   "rule": "Never show a side or part of the product no photo shows (other than an invented 'owner part').",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 135)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 473)",
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents sides it has not seen."
+  },
+  {
+   "id": "a1-125",
+   "rule": "Write the scene's action with one verb for what moves, never two joined by 'and'/'then'; a page-stated simultaneous part may join with 'while'.",
+   "example": "\"a hand pours the sauce\", not \"lifts and pours\".",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 136)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: one action per clip prompt films more reliably."
+  },
+  {
+   "id": "a1-126",
+   "rule": "A camera move may accompany the hand/product action but never replaces it; write the action the way the page words it.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 138)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a camera move alone leaves the product still."
+  },
+  {
+   "id": "a1-127",
+   "rule": "Each clip's action fills the clip and ends with an action after the last word.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 444)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: clips go dead when the action ends early."
+  },
+  {
+   "id": "a1-128",
+   "rule": "A B-roll scene films a use only in a way it is shown how (photo, or page/owner words on hand, movement, contact); naming a use isn't enough.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 449)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model guesses wrong uses it was never shown."
+  },
+  {
+   "id": "a1-129",
+   "rule": "An ordinary use anyone can picture needs no proof: film its plain visible part; for unclear uses, pick the most ordinary way to hold and move it.",
+   "example": "Pouring from a bottle, zipping a jacket.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 453, 591)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: plain, ordinary handling films most reliably."
+  },
+  {
+   "id": "a1-131",
+   "rule": "A B-roll scene films only what a still outside camera could watch the whole time; things inside a closed/running thing or out of sight are never a scene.",
+   "example": "Say that claim over another visible action, or in a talking scene.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 456)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model can't film what a camera can't see."
+  },
+  {
+   "id": "a1-133",
+   "rule": "Two-state claims film each way already set up, never the change between; a dropped item lies same side up and the next scene starts on the other side.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 466)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails filming the change between two states."
+  },
+  {
+   "id": "a1-135",
+   "rule": "Never show before-and-after pictures of bodies or skin.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 471)",
+    "backend/jobs/planning.py:CONTENTS_RULE (line 95)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: before-and-after body shots are risky for ad rules."
+  },
+  {
+   "id": "a1-136",
+   "rule": "Never show a screen whose content would have to be invented; apps and software only screens the owner supplies.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 472, 508)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model invents screen content and garbles it."
+  },
+  {
+   "id": "a1-137",
+   "rule": "Products with contents (cream, gel, powder, drink mix...) show contents only coming out or already finished, never changing: never rubbed, spread, melting, dissolving, foaming.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 70)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model invents how creams and powders change."
+  },
+  {
+   "id": "a1-138",
+   "rule": "A scene shows contents either coming out or finished, not both; start and end pictures match. If the line needs both, two back-to-back B-roll scenes.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 85)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: show contents coming out or finished, not both."
+  },
+  {
+   "id": "a1-139",
+   "rule": "A finished result on the body shows only where the product touched, visibly different, framed on that spot; never product next to untouched skin, no pointing.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 80)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: results on skin only read when framed on the spot."
+  },
+  {
+   "id": "a1-140",
+   "rule": "Wiping a mark off a surface with a cleaner, and a pour of drink or sauce spreading as it lands, stay allowed under the contents rule.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 88)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: these contents shots do film fine."
+  },
+  {
+   "id": "a1-141",
+   "rule": "Body-use contents B-roll films only: the finished spot (product in one hand, free hand near), or contents coming onto fingertip/palm/applicator; else make it talking.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 90)",
+    "backend/jobs/plan_rules.py:SPREAD_WHILE_TALKING (line 60)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: these are the body-use shots that film well."
+  },
+  {
+   "id": "a1-142",
+   "rule": "Hair tools: a one-sided brush shows her face, bristles into hair, back to camera; with no photo of its back, film the finished hair instead.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 476)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip from graded hair ads: what films well with brushes."
+  },
+  {
+   "id": "a1-143",
+   "rule": "Hair tools the hair wraps around (round brush, curler, curling iron) never film the wrapping; she shows the after hair, clearly different from earlier scenes.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 77)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails filming hair wrapping around a tool."
+  },
+  {
+   "id": "a1-144",
+   "rule": "Product is shown opened (pack torn, cap off) only when a page photo shows it open; otherwise pick an action not needing it open; opening filmed only if it's the line's point.",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE, PLAN_OPEN_RULE (lines 15, 21)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model opens sealed packs wrongly unless a photo shows it."
+  },
+  {
+   "id": "a1-146",
+   "rule": "A thin film, haze, cloudiness or water spots is shown only with a photo of it among the scene's needs; else no scene shows it and the voice says it over other B-roll.",
+   "example": "A coloured mark visible at a glance can be shown.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 543, 595)",
+    "backend/jobs/planning.py:ScriptScene.check_broll_details (line 800)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: thin films and haze look the same before and after."
+  },
+  {
+   "id": "a1-161",
+   "rule": "An object other than the product appearing in several scenes is described once concretely (count, material, colour, size) and in identical words in every scene.",
+   "example": "\"a white ceramic bowl, about 15 cm across\" each time.",
+   "where": [
+    "backend/jobs/planning.py:SAME_WORDS_RULE (line 309)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model changes repeated objects unless described the same."
+  },
+  {
+   "id": "a1-167",
+   "rule": "The voice speaks at a lively conversational pace: never described as slow, unhurried, leisurely or taking its time.",
+   "where": [
+    "backend/jobs/planning.py:NEVER_SLOW (line 149)"
+   ],
+   "about": "other",
+   "pick_why": "A tip: a voice described as slow talks too slowly for clips."
+  },
+  {
+   "id": "a2-116",
+   "rule": "An owner photo enters the library only as a clean redrawn picture of the one thing named, never as sent.",
+   "where": [
+    "backend/agents/producer.py:AddToLibrary docstring (line 1272)",
+    "backend/agents/producer.py:OwnerPhotoShows.shows (line 1265)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: raw owner photos confuse the picture model; clean redraws work."
+  },
+  {
+   "id": "a2-123",
+   "rule": "Video-model hard limit told to the agent: H3 cannot write reliably readable words in the picture; on-screen words go in the overlay.",
+   "where": [
+    "backend/agents/hard_limits.py:hard_limits (line 8)",
+    "docs/h3-limits.md (line 17)"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: the video model garbles words in the picture."
+  },
+  {
+   "id": "a2-124",
+   "rule": "Video-model hard limit: H3 cannot make tiny print or label letters readable; offer the text overlay instead.",
+   "where": [
+    "backend/agents/hard_limits.py:hard_limits (line 8)",
+    "docs/h3-limits.md (line 18)"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: the video model can't make tiny print readable."
+  },
+  {
+   "id": "a2-125",
+   "rule": "When the owner asks for readable tiny print or label letters, tell them once right away the video can't, offer the overlay, and don't pass it to a scene agent.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 284)"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: tiny print comes out unreadable; offer text on top."
+  },
+  {
+   "id": "a2-157",
+   "rule": "Making a new library picture: send single pictures first; a combined picture only when a scene's references left out one it needs; look before using it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 336)",
+    "backend/agents/producer.py:MakePicture (line 1195)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: single pictures come out cleaner than combined ones."
+  },
+  {
+   "id": "a2-159",
+   "rule": "A page's how-to photo is never sent to the picture model; its steps are followed in words only.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo (line 48)",
+    "backend/agents/producer.py:MakePicture.run (line 1229)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the picture model copies posed hands from how-to photos."
+  },
+  {
+   "id": "a2-163",
+   "rule": "An ad of 3+ scenes has at least one product (B-roll) scene; if a real demo is hard, film before/after, the feature close up, or the feeling after.",
+   "where": [
+    "backend/jobs/plan_rules.py:AT_LEAST_ONE_BROLL (line 93)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A graded-ads tip: hard demos work as before/after or close-ups."
+  },
+  {
+   "id": "a2-165",
+   "rule": "Only the first or the last scene may simply show the product to the lens (flagged as such).",
+   "where": [
+    "backend/jobs/plan_rules.py:LENS_FIRST_OR_LAST (line 107)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A proven tip from graded ads, not a block."
+  },
+  {
+   "id": "a2-168",
+   "rule": "Box states need a library photo of the packaging, named by number; a packaging photo the library lacks is refused.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_NEEDS_PACKAGING (line 124)",
+    "backend/jobs/plan_edits.py:packaging_missing (line 327)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: without a box photo the model invents the packaging."
+  },
+  {
+   "id": "a2-171",
+   "rule": "In a talking-while-doing-it scene, creams, gels, makeup etc. are never applied: show the finished spot or contents coming out onto a fingertip.",
+   "where": [
+    "backend/jobs/plan_rules.py:SPREAD_WHILE_TALKING (line 60)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model can't show creams being applied."
+  },
+  {
+   "id": "a2-179",
+   "rule": "A product scene never shows her face (any body part is fine, voice off camera); the exception is a one-sided brush working on her hair.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/agents/producer.py:_SceneFields.kind (line 1571)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: faces drift in product close-ups."
+  },
+  {
+   "id": "a2-185",
+   "rule": "Numbers are spelled out as words, but the product name is kept exactly, digits included.",
+   "example": "'twelve bucks' but 'Model X200'.",
+   "where": [
+    "backend/jobs/planning.py:SPOKEN_LINE_RULE (line 202)"
+   ],
+   "about": "script and words",
+   "pick_why": "A tip: the voice reads numbers better written as words."
+  },
+  {
+   "id": "a2-194",
+   "rule": "Contents that come out (cream, gel, drink mix...) are shown only coming out or already finished, never rubbed, spread, melting or mixing; no before/after of skin.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 70)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model can't show contents rubbed in or changing."
+  },
+  {
+   "id": "a2-195",
+   "rule": "Hair brushes and styling tools: one-sided brush shows her face, bristles into hair, back to camera, or film the result; never film hair wrapping a round tool.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model fails hair wrapping round tools."
+  },
+  {
+   "id": "a2-197",
+   "rule": "A product scene films one action, only the main step that shows it working, one verb, no turning or flipping the product to show another side.",
+   "example": "'a hand pours the sauce', not 'lifts and pours'.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 120)",
+    "backend/jobs/scene_rules.py:BROLL_RULES (line 30)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: turning the product makes the model invent unseen sides."
+  },
+  {
+   "id": "a2-199",
+   "rule": "When the library has how-to photos, scenes using the product follow their method (contents, steps, order), never their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/planning.py:HOW_TO_METHOD (line 281)",
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the picture model copies how-to photos' poses and hands."
+  },
+  {
+   "id": "a2-204",
+   "rule": "Can't do: logos or non-English. Offer the brand name on screen.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: logos come out garbled; the brand name on screen works."
+  },
+  {
+   "id": "a2-246",
+   "rule": "Starting picture prompts always end: don't alter the product design; no retouching, beauty filter, text on props, studio lighting, ring light or bokeh.",
+   "where": [
+    "backend/agents/scene_forms.py:PICTURE_ENDING (line 20)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the picture model alters or retouches products unless told."
+  },
+  {
+   "id": "a2-247",
+   "rule": "A small product is shown whole inside the frame; a big spread-out product may be cut by the frame, and the clip never moves into the cut part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 28)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: shrinking a big product stretches it oddly."
+  },
+  {
+   "id": "a2-248",
+   "rule": "Every video prompt starts 'Film this in real-time speed.' then 'Movement starts from the very first frame, never a still opening.'",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36)",
+    "backend/agents/scene_forms.py:FIRST_FRAME_LINE (line 62)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model drifts to slow motion unless told real time."
+  },
+  {
+   "id": "a2-250",
+   "rule": "Talking clips add 'Her mouth moves in sync with every word'; product clips have the presenter speak the line off camera; sound is room tone, no music.",
+   "where": [
+    "backend/agents/scene_forms.py:LIP_SYNC_LINE (line 68)",
+    "backend/agents/scene_forms.py:video_prompt (line 450)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: asking for mouth sync keeps lips matching the words."
+  },
+  {
+   "id": "a2-252",
+   "rule": "Hook face stays natural and relaxed: at most one small cue (slight smile, light laugh, head tilt); no wide eyes, big grin, smirk, eyebrow raise, or nod after.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_FACE (line 42)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model overacts faces unless kept to one small cue."
+  },
+  {
+   "id": "a2-254",
+   "rule": "A planned still shot moves only the camera (pull back or push in); nothing in the scene opens, slides, turns or lifts.",
+   "where": [
+    "backend/agents/scene_forms.py:STILL_SHOT_CAMERA (line 79)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: moving parts in still shots make the product drift."
+  },
+  {
+   "id": "a2-255",
+   "rule": "Picture form: everything the clip shows must take its look from a library photo or page words; 'nothing on the page' means it stays out of sight.",
+   "where": [
+    "backend/agents/scene_forms.py:Thing (line 126)",
+    "backend/agents/scene_forms.py:PictureForm.everything_shown (line 154)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents what no photo shows."
+  },
+  {
+   "id": "a2-257",
+   "rule": "Worn products copy outfit and styling from a page photo of it worn; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 87)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 170)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: made-up outfits drift from how the product really looks worn."
+  },
+  {
+   "id": "a2-258",
+   "rule": "Hide printed words the photos don't show clearly by turning the plain side to camera, never by placing a hand over them.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 174)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: hands over labels make unnatural grips."
+  },
+  {
+   "id": "a2-259",
+   "rule": "Picture moment: repeating action starts mid-action; single move at its start; a problem scene shows the problem with no product in it.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: start pictures mid-action so the clip moves naturally."
+  },
+  {
+   "id": "a2-260",
+   "rule": "Picture form also states light direction from the shared picture and exact body-part counts joined to arms.",
+   "example": "'Exactly two hands, each joined to its arm.'",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.light (line 199)",
+    "backend/agents/scene_forms.py:PictureForm.bodies (line 203)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: stating body-part counts stops extra hands and arms."
+  },
+  {
+   "id": "a2-261",
+   "rule": "A picture edit changes one thing and keeps everything else; draw again when more than one part is wrong.",
+   "where": [
+    "backend/agents/scene_forms.py:EditForm (line 210)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: picture edits go wrong when changing several things at once."
+  },
+  {
+   "id": "a2-262",
+   "rule": "Video prompt: describe it as real, no style words; never write spoken words or quoted speech; don't spell on-screen text; call her 'the woman'; about 106 to 150 words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm (line 227)",
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: how to word a video prompt so it films cleanly."
+  },
+  {
+   "id": "a2-264",
+   "rule": "Talking beats: she moves like a real person; never told to hold still or freeze; the product move goes only in its own box.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 257)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: told to hold still, the video model freezes people."
+  },
+  {
+   "id": "a2-267",
+   "rule": "In faceless scenes (not still shots), never tell a hand or the product to hold still; describe the real movement and what it touches reacting.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 281)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: told to hold still, hands and products freeze unnaturally."
+  },
+  {
+   "id": "a2-268",
+   "rule": "With an end picture, finish the change at an early counted beat and describe the result as a finished state backed by a short 'no X'.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 286)",
+    "backend/agents/scene_forms.py:VideoForm.shows_up_later (line 292)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: how to word a change so it finishes cleanly."
+  },
+  {
+   "id": "a2-269",
+   "rule": "Talking delivery: few casual words matched to the feeling; never ad, announcer, presenter or energy words, nor 'clear', 'articulation', 'unhurried', 'precise'.",
+   "example": "'warm and pleased'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.delivery (line 300)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: announcer words make the video model's delivery stiff."
+  },
+  {
+   "id": "a2-272",
+   "rule": "Talking scene's one product action: one small move (closer, small shake, tilt) tied to a sentence, then back; photographed side stays to camera.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.product_move (line 326)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: keep the photographed side to camera so no side is invented."
+  },
+  {
+   "id": "a2-273",
+   "rule": "Talking sounds: one or two quiet concrete room sounds; no music, no other voices.",
+   "example": "'a fridge humming softly'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.sounds (line 335)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the video model adds music or voices unless told not to."
+  },
+  {
+   "id": "a2-274",
+   "rule": "Every clip ends on an action after the last word, and with the lock line 'The [product] keeps its exact shape, colour and printed words', growing after failures.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.after_last_word (line 348)",
+    "backend/agents/scene_forms.py:VideoForm.lock_line (line 354)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: this wording helps the product keep its shape."
+  },
+  {
+   "id": "a2-276",
+   "rule": "Silent clip: premium vertical close-up; only a slow camera push or pull; nothing turns, swings, opens or lifts; no sound at all.",
+   "where": [
+    "backend/agents/scene_forms.py:silent_video_prompt (line 563)",
+    "backend/agents/scene_forms.py:SILENT_SOUND (line 560)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: moving parts make the product drift in close-ups."
+  },
+  {
+   "id": "a3-008",
+   "rule": "When changing the last scene's talking style: if its 'after' is a result on her body that her free hand shows, the style is never selfie (both hands are busy).",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 35)",
+    "backend/jobs/planning.py:LAST_SCENE_FREE_HAND"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a selfie needs a free hand, so avoid it then."
+  },
+  {
+   "id": "a3-012",
+   "rule": "A worn product is drawn as a page photo shows it worn: copy the outfit, styling and how it is worn from that photo; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 86)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)",
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents outfits; copy the photo's worn look."
+  },
+  {
+   "id": "a3-015",
+   "rule": "A talking scene's starting picture is drawn in its planned talking style (camera setup) and product state; code puts those words first in the picture prompt so they set the camera.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 44)",
+    "backend/agents/scene_agent/draw_starting_picture.py:talking_jobs (line 347)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: camera words first help the model follow the camera."
+  },
+  {
+   "id": "a3-021",
+   "rule": "A small product (bottle, wallet, shoe, gadget) is shown whole from one side in every starting picture, its whole outline inside the frame; the frame edge never cuts any part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 67)",
+    "backend/agents/scene_forms.py:PictureForm.size (line 185)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model invents parts cut off by the frame."
+  },
+  {
+   "id": "a3-022",
+   "rule": "A big product spread out in the scene (sheet on a bed, rug on a floor) may be cut by the frame, but the clip never moves into the cut-off part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 31)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the clip invents what lies beyond the frame edge."
+  },
+  {
+   "id": "a3-023",
+   "rule": "The agent judges product size from the scene itself, not from the plan's size field.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE comment (line 25)",
+    "docs/h3-limits.md item 21"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: judge product size from the scene itself."
+  },
+  {
+   "id": "a3-024",
+   "rule": "A hand may cover part of the product with a natural grip.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 33)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a natural grip may cover part of the product."
+  },
+  {
+   "id": "a3-025",
+   "rule": "The whole-product rule applies to talking and B-roll scenes and every first draw, redraw and edit, but not to end pictures.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 68)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip on where the whole-product advice applies."
+  },
+  {
+   "id": "a3-026",
+   "rule": "Never plan a product turn, lift, hand move or camera move that uncovers or turns toward a part the starting picture hides, including a part under a hand.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:NO_REVEAL_RULE (line 18)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model invents sides it has not seen."
+  },
+  {
+   "id": "a3-027",
+   "rule": "A close view of one part is never a starting picture; even for a detail line, start on the whole product. A closer view comes only from a still shot's push-in crop.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:CLOSE_VIEW_RULE (line 24)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: starting close up makes the model invent the rest."
+  },
+  {
+   "id": "a3-029",
+   "rule": "A talking scene's starting picture is drawn from her portrait (face and hair only) and the empty room picture, not from the shared picture; camera, framing and pose come from the words.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:PORTRAIT_JOB, ROOM_JOB, _place_photos (line 320)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: these inputs stop the model copying the shared pose."
+  },
+  {
+   "id": "a3-030",
+   "rule": "A B-roll starting picture is drawn from the shared picture, told to keep its look and light, except a worn product's outfit comes from its page photo.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: drawing from the shared picture keeps look and light."
+  },
+  {
+   "id": "a3-033",
+   "rule": "Never invent an unseen product side or unseen contents; keep contents the page doesn't show out of sight.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 74)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: the model invents sides and contents it has not seen."
+  },
+  {
+   "id": "a3-059",
+   "rule": "An end picture (clip's last frame, edited from the starting picture) may be made from try one: for a result, label push-in, drift, or a set stopping point; examples only.",
+   "example": "A press that stops part way down.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:END_PICTURE_CASES (line 81)",
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture (line 24)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 102)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: end pictures help results and camera moves land."
+  },
+  {
+   "id": "a3-060",
+   "rule": "An end picture's edit keeps everything else as in the starting picture; for a result, the product or hand stays on the spot that changes.",
+   "where": [
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture.keep, change (line 33)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model drifts unless the edit keeps everything else."
+  },
+  {
+   "id": "a3-064",
+   "rule": "A clip the judge failed is never filmed again from the same starting and end picture; draw a new starting picture or make an end picture. Code only logs it if broken.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 108)",
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER (line 137)",
+    "backend/agents/scene_agent/film.py:_note_a_judge_failed_pair (line 385)"
+   ],
+   "about": "tries and money",
+   "pick_why": "A tip: the same pictures give the same failed clip."
+  },
+  {
+   "id": "a3-081",
+   "rule": "The agent is told the clip length and to describe the action without clock times.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:_conversation (line 177)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model mishandles clock times in action words."
+  },
+  {
+   "id": "a3-091",
+   "rule": "For a product whose contents come out (cream, gel, liquid, powder), every scene shows contents only coming out or already finished, never changing: never rubbed, spread, melting or soaking in.",
+   "example": "Balm scooped on a fingertip, not massaged.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (told to scene agents via scene_rules)",
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "docs/h3-limits.md item 5"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model botches contents being rubbed or melting."
+  },
+  {
+   "id": "a3-092",
+   "rule": "For contents used on the body, the order is: the finished spot as a page photo shows it, then contents coming out, then talking; never applying.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "backend/jobs/planning.py:CONTENTS_RULE"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model botches applying; show before and after states."
+  },
+  {
+   "id": "a3-093",
+   "rule": "An applied spot must look visibly different and be clearly framed, never pointed at; the free hand stays near it, never rubbing.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: show applied spots clearly; rubbing comes out badly."
+  },
+  {
+   "id": "a3-094",
+   "rule": "One state per clip: starting and end pictures show contents in the same state; if both states are needed, use two B-roll scenes joined by a cut.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "docs/h3-limits.md item 5"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails a state change inside one clip."
+  },
+  {
+   "id": "a3-095",
+   "rule": "Finished-result scenes move the product, glass or spoon, never the contents; cleaners wiping marks and drink or sauce pours stay allowed.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: move the product, not the contents, in result shots."
+  },
+  {
+   "id": "a3-098",
+   "rule": "One product action per clip, except movements the owner explicitly asks for in order; every redo keeps every step the owner asked for.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 127)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails several actions in one clip."
+  },
+  {
+   "id": "a3-099",
+   "rule": "A product action moves the product or changes its shape or state; her face, head and free-hand moves and camera moves don't count as actions.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 129)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip on what counts as one product action."
+  },
+  {
+   "id": "a3-100",
+   "rule": "A two-state claim needs two one-action clips joined by a cut.",
+   "example": "Before and after: two scenes.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 130)",
+    "docs/agents/proven-broll-rules.md (line 10)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A tip: split a two-state claim into two clips."
+  },
+  {
+   "id": "a3-102",
+   "rule": "Photos are for looks only; copying their pose is not their job.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 134)",
+    "docs/agents/proven-broll-rules.md (line 13)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model copies photo poses unless told not to."
+  },
+  {
+   "id": "a3-103",
+   "rule": "The page's how-to photos are followed only for their method (what goes in, the steps, their order); never copy their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 135)",
+    "backend/agents/scene_agent/media.py:HOW_TO_RULE"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: how-to photos give the method, not the pose."
+  },
+  {
+   "id": "a3-104",
+   "rule": "A how-to photo (or a version of one) is never sent to the picture model; picking it is refused.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 97)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the picture model copies how-to photos too closely."
+  },
+  {
+   "id": "a3-107",
+   "rule": "Every video prompt opens with only 'Film this in real-time speed.'; no seconds, no 'slowly/gently'.",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36), video_prompt",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 136)",
+    "docs/agents/proven-broll-rules.md (line 11)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: speed words make the video model film in slow motion."
+  },
+  {
+   "id": "a3-109",
+   "rule": "In a talking scene she moves while she talks (face, head, free hand, one small product move); never tell her to hold still, keep the same grip, stay anchored or freeze.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 139)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 263)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model freezes people told to hold still."
+  },
+  {
+   "id": "a3-110",
+   "rule": "Without her face (except a planned still shot), never tell a hand or the product to hold still, stay in place or freeze; describe the real movement and what it touches reacting.",
+   "example": "A hand pouring sauce tilts the bottle further and the sauce spreads.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 141)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 281)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model freezes hands told to hold still."
+  },
+  {
+   "id": "a3-113",
+   "rule": "A result shows only where the product touched.",
+   "example": "A stain vanishes only where the cloth wiped.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "docs/agents/proven-broll-rules.md (line 15)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: show results only where the product touched."
+  },
+  {
+   "id": "a3-114",
+   "rule": "Before-and-after pictures of bodies or skin stay banned.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 15)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: before-and-after body shots are risky for ad rules."
+  },
+  {
+   "id": "a3-116",
+   "rule": "Pick an action that fills the whole clip, or write its reach, action and natural settling second by second.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 148)",
+    "backend/agents/scene_forms.py:VideoForm.beats"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: short actions leave the model filling time oddly."
+  },
+  {
+   "id": "a3-117",
+   "rule": "Describe what should happen in the video form; a short 'no X' may back it up. No ban lists, no contradicting orders.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 150)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model follows what to do better than bans."
+  },
+  {
+   "id": "a3-119",
+   "rule": "Every video prompt's second line is 'Movement starts from the very first frame, never a still opening.'",
+   "where": [
+    "backend/agents/scene_forms.py:FIRST_FRAME_LINE (line 62), video_prompt"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model otherwise opens clips on a still frame."
+  },
+  {
+   "id": "a3-120",
+   "rule": "A planned still shot (B-roll showcase with no hand, for where it fits or how it looks) is never filmed with nothing moving: it is a small camera move.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 153)",
+    "backend/agents/scene_agent/still_shot.py"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a clip with nothing moving looks frozen."
+  },
+  {
+   "id": "a3-122",
+   "rule": "Code cuts the still shot's other end from the starting picture's own pixels, keeping 2/3 of its width and height; any end picture is ignored.",
+   "where": [
+    "backend/agents/scene_agent/still_shot.py:CROP_SHARE, crop, frames (line 19)",
+    "backend/agents/scene_agent/film.py:Film.run (line 161)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a cropped end frame gives a clean camera move."
+  },
+  {
+   "id": "a3-124",
+   "rule": "Never write 'slowly' or 'gently' for a still shot: H3 slows the whole clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 158)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: 'slowly' makes the video model slow the whole clip."
+  },
+  {
+   "id": "a3-125",
+   "rule": "A still shot's prompt adds: 'Only the camera moves ... The product and everything around it stay exactly where they are; nothing opens, slides, turns or lifts.'",
+   "where": [
+    "backend/agents/scene_forms.py:STILL_SHOT_CAMERA (line 79)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: these words keep the product still in camera-only shots."
+  },
+  {
+   "id": "a3-126",
+   "rule": "A still shot's beats have no hand and no product move: its one beat is the camera's small pull back or push in; never write that nothing moves.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 278)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: in camera-only shots, only the camera moves."
+  },
+  {
+   "id": "a3-128",
+   "rule": "Use the library's photos and video moments; when none shows what's needed, make the most ordinary version or take the ladder's next step.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 161)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: use library photos; otherwise draw the most ordinary version."
+  },
+  {
+   "id": "a3-132",
+   "rule": "Hard limit: the video model can't spell readable words in the picture; on-screen words go in the producer's overlay drawn by code.",
+   "where": [
+    "docs/h3-limits.md (line 17)",
+    "backend/agents/hard_limits.py:hard_limits",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 167)"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: the video model garbles words in the picture."
+  },
+  {
+   "id": "a3-133",
+   "rule": "Hard limit: the video model can't make tiny print or label letters readable; offer the text overlay instead.",
+   "where": [
+    "docs/h3-limits.md (line 18)",
+    "backend/agents/hard_limits.py:hard_limits"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: tiny print comes out unreadable; offer text on screen."
+  },
+  {
+   "id": "a3-137",
+   "rule": "The video form refuses any quoted text (paired quotation marks) in any box: on-screen words belong in the overlay and code supplies the spoken line.",
+   "where": [
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)",
+    "backend/agents/scene_agent/film.py:Film.run (line 146)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: quoted text in prompts confuses the video model."
+  },
+  {
+   "id": "a3-140",
+   "rule": "Ladder step 1: from the first failed picture (starting or end), make a bigger change than a small edit.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 96)"
+   ],
+   "about": "tries and money",
+   "pick_why": "A tip: small edits rarely fix a failed picture."
+  },
+  {
+   "id": "a3-141",
+   "rule": "Ladder step 1: an unneeded wrong part is hidden at once by turning a plain side to camera or redrawing without it; never covered by a hand, invented or spot-edited.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 97)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: hide an unneeded wrong part by turning the product."
+  },
+  {
+   "id": "a3-142",
+   "rule": "Ladder step 1: a wrong part the scene needs (line names it or action uses it) is never hidden.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 101)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: don't hide a part the line or action needs."
+  },
+  {
+   "id": "a3-143",
+   "rule": "Ladder step 1: a needed non-text mark that came out wrong is fixed by drawing the product closer to the camera, still whole inside the frame.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 102)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: drawing closer fixes a wrong mark on the product."
+  },
+  {
+   "id": "a3-144",
+   "rule": "Ladder step 1: a wrong shape or assembly gets a fresh drawing, not an edit.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 104)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: a wrong shape needs a fresh drawing, not an edit."
+  },
+  {
+   "id": "a3-145",
+   "rule": "Ladder step 2: an action that can't physically happen is replaced by the nearest version that can.",
+   "example": "Put the product down, support it, or use the other hand.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[1] (line 105)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: swap an impossible action for the nearest possible one."
+  },
+  {
+   "id": "a3-146",
+   "rule": "Ladder step 3: when the movement fails, switch at once to a different action proving the line, in which the part that broke never moves.",
+   "example": "A cover that broke while opening is filmed already open.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[2] (line 107)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: when movement fails, pick an action where that part stays put."
+  },
+  {
+   "id": "a3-147",
+   "rule": "The same move made shorter, slower, smaller or started part way through does not count as a different action.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[2] (line 109)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a slower or smaller same move fails the same way."
+  },
+  {
+   "id": "a3-148",
+   "rule": "Ladder step 4: still failing, show the result instead of the process: product in hand or beside the spot it touched, result visible, little motion.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[3] (line 111)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: show the result when the process keeps failing."
+  },
+  {
+   "id": "a3-153",
+   "rule": "At the run's first judge-failed clip the agent gets the fix order: wrong first frame, new starting picture; wrong during the move, step 3; wrong ending, end picture.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER, CLIP_STEPS (line 137)",
+    "backend/agents/scene_agent/lifecycle.py:_told (line 402)"
+   ],
+   "about": "tries and money",
+   "pick_why": "A tip: match the fix to where the clip went wrong."
+  },
+  {
+   "id": "a3-170",
+   "rule": "Picture form: first list everything the clip shows (product, parts, contents, result), each with where its look comes from: a library photo first, else quoted page words.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.everything_shown, Thing (line 126)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: name where each thing's look comes from, so nothing's invented."
+  },
+  {
+   "id": "a3-171",
+   "rule": "A thing no page photo or page words show stays out of sight, or the action changes; nothing is guessed.",
+   "where": [
+    "backend/agents/scene_forms.py:Thing.looks_from, PictureForm.everything_shown, inside (line 137)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: keep unseen things out of sight; the model invents them."
+  },
+  {
+   "id": "a3-172",
+   "rule": "What is there at the start is drawn visible; what shows up later goes in the video form, not the picture.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.everything_shown (line 157)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the picture shows the start; later things go in the clip."
+  },
+  {
+   "id": "a3-175",
+   "rule": "Picture form pose box: state the pose, the grip, and which side of the product faces the camera, with the reason.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 174)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: name the side facing camera so nothing's invented."
+  },
+  {
+   "id": "a3-176",
+   "rule": "Grip: held as a real person does; small product between thumb and two fingers; big one gripped in the whole hand, fingers wrapped round its side.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 41)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model draws odd grips; describe a natural one."
+  },
+  {
+   "id": "a3-177",
+   "rule": "Never balance the product on a fingertip, pinch it by one edge, or hold it up by one finger.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 46)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: odd grips come out wrong in the model."
+  },
+  {
+   "id": "a3-178",
+   "rule": "A natural grip matters more than a fully readable label; fingers may cover part of it.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 47)",
+    "backend/agents/scene_forms.py:PictureForm.pose (line 178)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: a natural grip matters more than a readable label."
+  },
+  {
+   "id": "a3-179",
+   "rule": "Printed words the photos don't show clearly are hidden by turning the plain side to the camera, never by placing a hand over them.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 176)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: unclear printed words come out garbled; turn them away."
+  },
+  {
+   "id": "a3-181",
+   "rule": "One-sided hair brush: her face in shot, brush covers the hair being done, done hair shows the result; bristles into the hair, back to the camera.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip from graded ads on filming one-sided brushes."
+  },
+  {
+   "id": "a3-182",
+   "rule": "With no page photo of the brush's back, film the result instead (she holds the brush and shows finished hair), never the brush turned round.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 74)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model invents a brush back it hasn't seen."
+  },
+  {
+   "id": "a3-183",
+   "rule": "Tools the hair wraps around (round brush, volumizer, curler, curling iron): never film the wrapping; show the after hair, clearly different from earlier scenes.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 77)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model fails hair wrapping around tools."
+  },
+  {
+   "id": "a3-184",
+   "rule": "The hair-tool rule never drops a use on her hair from the plan, and applies unless the shop owner says otherwise.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 69, 76)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A tip: the hair-tool advice never drops a planned use."
+  },
+  {
+   "id": "a3-185",
+   "rule": "Picture form inside box: contents visible at the start, each with its look from a page photo, else page words; nothing guessed.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.inside (line 180)"
+   ],
+   "about": "truth and claims",
+   "pick_why": "A tip: take contents' look from photos or page words only."
+  },
+  {
+   "id": "a3-187",
+   "rule": "Describe the whole product inside the frame even when held close to the lens.",
+   "example": "The jar held close to the lens, its label to the camera.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.size (line 187)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: keep the whole product in frame, even close up."
+  },
+  {
+   "id": "a3-188",
+   "rule": "The agent is given the product's real size and told to draw it that size.",
+   "where": [
+    "backend/agents/scene_agent/media.py:the_product (line 287)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: give the model the real size so scale looks right."
+  },
+  {
+   "id": "a3-189",
+   "rule": "Picture moment: a repeating action starts mid-action; a single move starts at its start.",
+   "example": "Paint roller already halfway up the wall.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip on which moment of the action the picture shows."
+  },
+  {
+   "id": "a3-191",
+   "rule": "Picture bodies box: say how many of each body part show and what each joins to.",
+   "example": "Exactly two hands, each joined to its arm.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.bodies (line 203)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: counting body parts stops extra limbs being drawn."
+  },
+  {
+   "id": "a3-193",
+   "rule": "Every starting picture prompt ends: 'Do not alter the product design. No retouching, no beauty filter, no text on props, no studio lighting, no ring light, no bokeh.'",
+   "where": [
+    "backend/agents/scene_forms.py:PICTURE_ENDING (line 20)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: tell the model not to change the product's design."
+  },
+  {
+   "id": "a3-198",
+   "rule": "Every new starting picture must pick at least one of the plan's product photos, so it is the same product at the same size in every scene; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_refuse_without_a_product_photo (line 362)",
+    "backend/agents/scene_agent/media.py:the_product"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: use a product photo so the product stays the same."
+  },
+  {
+   "id": "a3-240",
+   "rule": "Video form: written once the picture passed, with it in view; describe the scene as real, with no picture labels and no style words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 228)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: describe the scene as real, without style words."
+  },
+  {
+   "id": "a3-242",
+   "rule": "Describe on-screen text and visible printing without spelling out its words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 233), VideoForm.product"
+   ],
+   "about": "text on screen and end card",
+   "pick_why": "A tip: spelled-out words get garbled in the clip."
+  },
+  {
+   "id": "a3-243",
+   "rule": "Keep spoken-style numbers and clock times out of the action description; a counted beat such as 'after the third bounce' is allowed.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 234)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model mishandles numbers and clock times."
+  },
+  {
+   "id": "a3-244",
+   "rule": "In a talking scene the video form calls her 'the woman', never 'the presenter', in every box.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 236), VideoForm.beats"
+   ],
+   "about": "script and words",
+   "pick_why": "A tip: 'the presenter' confuses the video model."
+  },
+  {
+   "id": "a3-245",
+   "rule": "The video form should total about 106 to 150 words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 237)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: video prompts work best around 106 to 150 words."
+  },
+  {
+   "id": "a3-246",
+   "rule": "Video form boxes: shot size; what the frame shows in the picture form's words; the product in one phrase of colour, material and shape.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.shot_size, frame_shows, product (line 240)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip on what the video prompt should describe."
+  },
+  {
+   "id": "a3-247",
+   "rule": "Camera box: a camera word, then what the camera does in plain words, never showing an unseen side.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.camera (line 251)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: camera moves must not reveal unseen sides."
+  },
+  {
+   "id": "a3-248",
+   "rule": "In a talking scene the phone stays perfectly steady, even in a selfie: never sway, shake, wobble, drift or handheld movement; a slow push in is the only camera move.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.camera (line 253)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the model adds shake unless told the phone is steady."
+  },
+  {
+   "id": "a3-249",
+   "rule": "Talking prompts open 'Live-action vertical phone footage, UGC, filmed on a steady phone' and add 'The phone stays perfectly steady the whole time: no sway, no shake.'",
+   "where": [
+    "backend/agents/scene_forms.py:TALKING_OPENER, STEADY_PHONE_LINE (line 66)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: these words keep talking clips steady."
+  },
+  {
+   "id": "a3-250",
+   "rule": "B-roll prompts open 'Live-action vertical phone footage, UGC', never 'handheld'.",
+   "where": [
+    "backend/agents/scene_forms.py:BROLL_OPENER (line 65)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: 'handheld' makes the video model shake the clip."
+  },
+  {
+   "id": "a3-251",
+   "rule": "Beats fill the whole clip in order, joined by 'then'; a repeating action says it repeats.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 258), video_prompt"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: fill the clip with ordered beats so nothing stalls."
+  },
+  {
+   "id": "a3-252",
+   "rule": "In B-roll the beats are its one action with the product.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 260)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: keep B-roll to one product action."
+  },
+  {
+   "id": "a3-253",
+   "rule": "In a talking scene beats are her face, head and free-hand moves; the product move goes only in its own box, and the hand holding the product makes no other move.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 262)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: the product hand doing extra moves comes out wrong."
+  },
+  {
+   "id": "a3-257",
+   "rule": "With an end picture, the hand keeps working at the changing spot, the change finishes at an early counted beat, then say what happens after.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 286)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: finish the change early in clips with an end picture."
+  },
+  {
+   "id": "a3-258",
+   "rule": "What shows up later is in the page's words; with an end picture, describe the result as a finished state backed by a short 'no X', not a gradual quality.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.shows_up_later (line 289)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: describe results as a finished state, not gradual."
+  },
+  {
+   "id": "a3-259",
+   "rule": "Small life (blinks, breath, weight shift) is written when a person is in shot; in talking scenes it is left out because feeling replaces it.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.small_life (line 295), video_prompt (line 474)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: small life movements make people look real."
+  },
+  {
+   "id": "a3-266",
+   "rule": "Tie a face or product move to a moment by its sentence, never by a quoted word.",
+   "example": "'at the end of the first sentence'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling, product_move (line 322)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: quoted words in prompts get spelled or spoken oddly."
+  },
+  {
+   "id": "a3-267",
+   "rule": "Talking product move: one small move tied to a sentence, then back (lift closer, small shake, tilt toward camera); its photographed side stays to the camera.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.product_move (line 326)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: keep the photographed side to camera when she moves it."
+  },
+  {
+   "id": "a3-269",
+   "rule": "After the last word: write what she does so the clip ends on an action, never words; with an end picture, end in its pose.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.after_last_word (line 348)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: end on an action so the clip doesn't add words."
+  },
+  {
+   "id": "a3-271",
+   "rule": "The lock line comes last: 'The [product] keeps its exact shape, colour and printed words.'; after a failed clip it grows to name every part that must keep its shape.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.lock_line (line 354)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the lock line helps the model keep the product's shape."
+  },
+  {
+   "id": "a3-272",
+   "rule": "The lock line keeps the product's shape, not its stillness: only the product is locked.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 140, 145)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: lock the product's shape, not its stillness."
+  },
+  {
+   "id": "a3-278",
+   "rule": "Every clip of the ad gets the same voice words (gender first).",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 180)",
+    "backend/jobs/work.py:voice_words"
+   ],
+   "about": "script and words",
+   "pick_why": "A tip: the same voice words keep one person sounding the same."
+  },
+  {
+   "id": "a3-298",
+   "rule": "A silent clip's prompt is fixed around the boxes: real-time speed, first-frame motion, 'Premium vertical product video, close-up', lock line keeping shape, colour and details, 'Sound: none. No speech, no voices, no music.'",
+   "where": [
+    "backend/agents/scene_forms.py:silent_video_prompt, SILENT_SOUND (line 560)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: these prompt words worked for silent product clips."
+  },
+  {
+   "id": "a3-300",
+   "rule": "When a silent clip fails, fix the cause (new picture, different crop centre or move, shorter light description) and film again.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 71)"
+   ],
+   "about": "tries and money",
+   "pick_why": "A tip on fixing a failed silent clip."
+  },
+  {
+   "id": "a4-155",
+   "rule": "A photo with a hidden part that no other library picture shows gets no cut-out; it is left out of clips (sent whole to other picture steps).",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 172)",
+    "backend/jobs/product_only.py (module docstring)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents parts no photo shows."
+  },
+  {
+   "id": "a4-178",
+   "rule": "The product is shown opened/ready only when a page photo shows what it looks like open (dropper, pump, powder).",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 50)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents how an unseen open product looks."
+  },
+  {
+   "id": "a4-179",
+   "rule": "Starting picture check Q4: never show a side or part no photo shows; a back, inside, or open dropper/pump/powder no photo shows fails.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 54)"
+   ],
+   "about": "photos and the product's look",
+   "pick_why": "A tip: the model invents sides no photo shows."
+  },
+  {
+   "id": "a4-237",
+   "rule": "Each clip plays at most 0.5 s after its last spoken word, picture and sound; a clip with no usable word time plays to its end.",
+   "example": "A clip with 1.6 s of silence after the line is cut to 0.5 s",
+   "where": [
+    "backend/jobs/assembly.py:AFTER_LAST_WORD_SECONDS (line 248)",
+    "backend/jobs/assembly.py:closing_silence_end (line 251)",
+    "backend/jobs/work.py:_cuts_and_captions (line 5076)"
+   ],
+   "about": "shape of the ad",
+   "pick_why": "A tip: passed clips ended within half a second of speech."
+  },
+  {
+   "id": "a4-272",
+   "rule": "One 'before-picture' of the B-roll place is drawn per ad and every B-roll starting picture is drawn from it, so scenes match.",
+   "where": [
+    "backend/jobs/work.py:_before_picture (line 2740)",
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 16)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: drawing scenes from one place picture keeps them matching."
+  },
+  {
+   "id": "a4-274",
+   "rule": "Before-picture names each thing the scenes act on as a real, ordinary shop item, and every problem shown, with colour, size, count and left/right position.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 25)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: naming colour, size and position keeps scenes matching."
+  },
+  {
+   "id": "a4-275",
+   "rule": "Before-picture: camera position, height and angle so each thing is seen whole; no product, person or hand; no action.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 30)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: add product and people from their own pictures later."
+  },
+  {
+   "id": "a4-276",
+   "rule": "Before-picture: make nothing up the scenes don't need; no added text, captions or logos; follow the owner's wishes on looks.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 34)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: made-up text and logos come out garbled."
+  },
+  {
+   "id": "a4-278",
+   "rule": "Presenter-in-room picture: real everyday customer, face and hair from the portrait, lived-in room in its own light, no ring light, filter or blur, relaxed, nothing happening.",
+   "where": [
+    "backend/jobs/scenes.py:PERSON_IN_ROOM_PROMPT (line 68)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a pasted-in portrait looks fake; draw the person in the room."
+  },
+  {
+   "id": "a4-280",
+   "rule": "Talking scenes' starting pictures are drawn from the portrait and room alone, not the presenter-in-room picture; camera setup comes from words.",
+   "where": [
+    "backend/jobs/work.py:talking_portrait_and_room (line 2919)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: drawing from portrait and empty room gave better camera angles."
+  },
+  {
+   "id": "a4-281",
+   "rule": "Talking pose by size: tiny held between finger and thumb; handheld at chest beside face; large on the floor, hand on it; label to camera, top and bottom clear.",
+   "where": [
+    "backend/jobs/scenes.py:POSES (line 112)",
+    "backend/jobs/scenes.py:pose_for (line 132)"
+   ],
+   "about": "how a shot is filmed",
+   "pick_why": "A tip: a mismatched pose makes the model invent extra limbs."
+  }
+ ]
+}

@@ -1,0 +1,146 @@
+{
+ "file": "backend/jobs/page.py",
+ "rules": [
+  {
+   "id": "a4-001",
+   "rule": "A product link that points to this machine or a private network address is refused before anything is fetched or paid for.",
+   "example": "http://localhost/... or a cloud settings address is never opened",
+   "where": [
+    "backend/jobs/page.py:check_where_it_points (line 184)",
+    "backend/jobs/work.py:fetch_page (line 246)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A pasted link can't make the server reach private places."
+  },
+  {
+   "id": "a4-002",
+   "rule": "Only http and https links are read; anything else is refused as 'not a web link'.",
+   "where": [
+    "backend/jobs/page.py:check_where_it_points (line 192)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-003",
+   "rule": "A page that redirects more than 10 times is refused as unreadable; every redirect hop is checked for private addresses.",
+   "where": [
+    "backend/jobs/page.py:MAX_REDIRECTS (line 27)",
+    "backend/jobs/page.py:_fetched (line 152)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-004",
+   "rule": "A product page bigger than 5,000,000 bytes is refused as too big to be a product page.",
+   "where": [
+    "backend/jobs/page.py:MAX_PAGE_BYTES (line 23)",
+    "backend/jobs/work.py:_plain_download (line 343)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A huge page can't be a product page and would waste money."
+  },
+  {
+   "id": "a4-005",
+   "rule": "A photo file bigger than 15,000,000 bytes is refused and skipped.",
+   "where": [
+    "backend/jobs/page.py:MAX_PHOTO_BYTES (line 24)",
+    "backend/jobs/work.py:_photo_at (line 1103)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Oversized photos can't be sent to the models."
+  },
+  {
+   "id": "a4-006",
+   "rule": "A page answering with a 4xx error (other than 429) is unreadable and not retried; 429 and 5xx are retried as 'site down'.",
+   "example": "A 404 page stops the read at once",
+   "where": [
+    "backend/jobs/page.py:_fetched (line 167)",
+    "backend/jobs/firecrawl.py:read_page (line 159)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-007",
+   "rule": "Plain downloads pretend to be a Chrome browser on a Mac with English as the language.",
+   "where": [
+    "backend/jobs/page.py:HEADERS (line 41)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-019",
+   "rule": "At most 200,000 characters of page text are sent to any model; a long page loses the end of its visible words, never the declared product data.",
+   "where": [
+    "backend/jobs/page.py:PAGE_TEXT_FOR_MODEL (line 29)",
+    "backend/jobs/page.py:for_model (line 276)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gets the product's words and photos off the page."
+  },
+  {
+   "id": "a4-020",
+   "rule": "Page text = the words a visitor sees (scripts, styles, noscript, templates and SVGs removed) followed by the schema.org Product data the page declares for search engines.",
+   "where": [
+    "backend/jobs/page.py:parse (line 221)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gets the product's words and photos off the page."
+  },
+  {
+   "id": "a4-021",
+   "rule": "The product's name is the declared product name, else the page title; its description is the declared description, else og:description, else meta description.",
+   "where": [
+    "backend/jobs/page.py:parse (line 228)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gets the product's words and photos off the page."
+  },
+  {
+   "id": "a4-022",
+   "rule": "Fallback photos ('declared photos') are the schema.org Product images then og:image, at most 50, http(s) only, each once.",
+   "where": [
+    "backend/jobs/page.py:_photo_urls (line 298)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gets the product's words and photos off the page."
+  },
+  {
+   "id": "a4-076",
+   "rule": "A job keeps at most 50 photos from its page; an owner may attach at most 50 to one message.",
+   "where": [
+    "backend/jobs/page.py:MAX_PHOTOS (line 26)",
+    "backend/jobs/work.py:save_photos (line 954)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Model limit: 50 pictures in one call."
+  }
+ ]
+}

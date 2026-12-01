@@ -1,0 +1,30 @@
+{
+ "file": "backend/chat/api.py",
+ "rules": [
+  {
+   "id": "a2-103",
+   "rule": "A pasted page is accepted only while the panel is open, no other paste is being checked, with at least one photo, and before any page is read.",
+   "where": [
+    "backend/chat/api.py:_refuse_paste (line 686)",
+    "backend/agents/page_panel.py:_take (line 63)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops broken pastes; an ad needs at least one product photo."
+  },
+  {
+   "id": "a2-242",
+   "rule": "Only one ad is made at a time on the machine: messages and card swaps to another chat are refused while one is busy (switchable off).",
+   "where": [
+    "backend/agents/tasks.py:another_session_is_busy (line 483)",
+    "backend/chat/api.py:send (line 501)",
+    "backend/adforge/settings.py:ONE_AD_AT_A_TIME (line 96)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The machine makes one ad at a time."
+  }
+ ]
+}

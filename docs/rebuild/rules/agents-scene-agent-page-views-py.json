@@ -1,0 +1,108 @@
+{
+ "file": "backend/agents/scene_agent/page_views.py",
+ "rules": [
+  {
+   "id": "a3-208",
+   "rule": "Code adds, beside the agent's picks, one page view per side the picks don't show (its first usable ranked photo, as a true crop) to the picture model and the picture check.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:added, _chosen (line 70)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Adds photos of unshown sides so the model doesn't invent them."
+  },
+  {
+   "id": "a3-209",
+   "rule": "Added page views are labelled 'take only its shape, parts and sides, never its colour', with a note when the view is in another colour.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:_drawing_line, _other_colour (line 360)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Extra views give shape only, so colour stays right."
+  },
+  {
+   "id": "a3-210",
+   "rule": "A page view is labelled only with the side picker's line on what its crop shows, not also the page label and side.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:_words (line 375)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How each extra view is labelled for the model."
+  },
+  {
+   "id": "a3-211",
+   "rule": "Short of room, views are kept in order: one in the ad colour per unshown side, then any colour per still-unshown side, then the rest; dropped ones get a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:in_kept_order (line 247), added"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Which views fit when space runs out, with a notice."
+  },
+  {
+   "id": "a3-212",
+   "rule": "When the side picker failed, every page photo of the product alone (not picked, not excluded) goes as an extra view instead, with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:_every_alone_view (line 223)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fallback views when side finding fails, with a notice."
+  },
+  {
+   "id": "a3-213",
+   "rule": "The clip judge gets the same page views the starting picture was drawn and checked with.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:drawn_with (line 324)",
+    "backend/agents/scene_agent/film.py:Film.run (line 194)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge sees the same photos the picture used."
+  },
+  {
+   "id": "a3-214",
+   "rule": "Strangers' faces in any photo or view sent for a scene picture are first redrawn as the presenter's face: every face, keeping product, pose, hands and background.",
+   "where": [
+    "backend/jobs/face_swap.py:SWAP_PROMPT, for_clip (line 61)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped",
+    "backend/agents/scene_agent/page_views.py:added"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Strangers' faces in photos are replaced with the presenter's."
+  },
+  {
+   "id": "a3-235",
+   "rule": "Picture check judges colour only against the agent's picked photos, never against the extra views.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:CHECK_COLOUR_RULE (line 34)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check judges colour only against the chosen photos."
+  },
+  {
+   "id": "a4-182",
+   "rule": "Extra page views of the product teach shape, parts and sides only; colour is judged only against the photos picked to draw it (and the starting picture for clips).",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:CHECK_COLOUR_RULE (line 34)",
+    "backend/jobs/clip_judge.py:JUDGE_COLOUR_RULE (line 1137)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Colour is judged against the right photos."
+  }
+ ]
+}

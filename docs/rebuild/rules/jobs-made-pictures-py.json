@@ -1,0 +1,17 @@
+{
+ "file": "backend/jobs/made_pictures.py",
+ "rules": [
+  {
+   "id": "a3-225",
+   "rule": "A picture the producer makes is checked once by a model; failing or unchecked, it isn't stored; it is sent only where named, from owner parts only to scenes holding them.",
+   "where": [
+    "backend/jobs/made_pictures.py:make_picture",
+    "backend/jobs/cut_out.py:MADE_PICTURE_CHECK"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports on pictures the producer makes."
+  }
+ ]
+}

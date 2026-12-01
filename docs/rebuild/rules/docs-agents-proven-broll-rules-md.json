@@ -1,0 +1,249 @@
+{
+ "file": "docs/agents/proven-broll-rules.md",
+ "rules": [
+  {
+   "id": "a3-014",
+   "rule": "In a talking scene, just showing the product to the lens counts as its action only in the first or last scene, except as the last fallback for a failing talking clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 42)",
+    "backend/jobs/plan_rules.py:LENS_ONLY",
+    "docs/agents/proven-broll-rules.md (line 7)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Where showing to the lens is allowed is an opinion."
+  },
+  {
+   "id": "a3-089",
+   "rule": "B-roll must sell: every B-roll scene does something with the product that sells it; a hand only holding, placing, setting down, standing up or pointing isn't B-roll.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 125)",
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "What B-roll must show is an opinion about ads."
+  },
+  {
+   "id": "a3-090",
+   "rule": "B-roll-must-sell exceptions: a still shot when the line is about exactly where it fits or how it looks, or the product held next to its result on her body.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE",
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Exception to a B-roll rule that is being removed."
+  },
+  {
+   "id": "a3-091",
+   "rule": "For a product whose contents come out (cream, gel, liquid, powder), every scene shows contents only coming out or already finished, never changing: never rubbed, spread, melting or soaking in.",
+   "example": "Balm scooped on a fingertip, not massaged.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (told to scene agents via scene_rules)",
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "docs/h3-limits.md item 5"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model botches contents being rubbed or melting."
+  },
+  {
+   "id": "a3-092",
+   "rule": "For contents used on the body, the order is: the finished spot as a page photo shows it, then contents coming out, then talking; never applying.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "backend/jobs/planning.py:CONTENTS_RULE"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model botches applying; show before and after states."
+  },
+  {
+   "id": "a3-093",
+   "rule": "An applied spot must look visibly different and be clearly framed, never pointed at; the free hand stays near it, never rubbing.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: show applied spots clearly; rubbing comes out badly."
+  },
+  {
+   "id": "a3-094",
+   "rule": "One state per clip: starting and end pictures show contents in the same state; if both states are needed, use two B-roll scenes joined by a cut.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)",
+    "docs/h3-limits.md item 5"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model fails a state change inside one clip."
+  },
+  {
+   "id": "a3-095",
+   "rule": "Finished-result scenes move the product, glass or spoon, never the contents; cleaners wiping marks and drink or sauce pours stay allowed.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: move the product, not the contents, in result shots."
+  },
+  {
+   "id": "a3-096",
+   "rule": "B-roll may show a result the page states in words, where the product touched.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 6)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only results the page states are shown; nothing made up."
+  },
+  {
+   "id": "a3-097",
+   "rule": "Finishing steps such as putting the product away or wiping up get no clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 125)",
+    "docs/agents/proven-broll-rules.md (line 8)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Which steps get a clip is a taste choice."
+  },
+  {
+   "id": "a3-098",
+   "rule": "One product action per clip, except movements the owner explicitly asks for in order; every redo keeps every step the owner asked for.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 127)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model fails several actions in one clip."
+  },
+  {
+   "id": "a3-099",
+   "rule": "A product action moves the product or changes its shape or state; her face, head and free-hand moves and camera moves don't count as actions.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 129)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip on what counts as one product action."
+  },
+  {
+   "id": "a3-100",
+   "rule": "A two-state claim needs two one-action clips joined by a cut.",
+   "example": "Before and after: two scenes.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 130)",
+    "docs/agents/proven-broll-rules.md (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A tip: split a two-state claim into two clips."
+  },
+  {
+   "id": "a3-101",
+   "rule": "Always draw a starting picture; the starting picture (and end picture) is an order the clip must follow.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 132)",
+    "docs/agents/proven-broll-rules.md (line 12)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A clip needs a starting picture to film from."
+  },
+  {
+   "id": "a3-102",
+   "rule": "Photos are for looks only; copying their pose is not their job.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 134)",
+    "docs/agents/proven-broll-rules.md (line 13)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model copies photo poses unless told not to."
+  },
+  {
+   "id": "a3-107",
+   "rule": "Every video prompt opens with only 'Film this in real-time speed.'; no seconds, no 'slowly/gently'.",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36), video_prompt",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 136)",
+    "docs/agents/proven-broll-rules.md (line 11)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: speed words make the video model film in slow motion."
+  },
+  {
+   "id": "a3-112",
+   "rule": "A drawn part's own picture counts as a photo that shows it, so it may be filmed without the owner's yes.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 14)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A part already drawn counts as shown, so no extra approval."
+  },
+  {
+   "id": "a3-113",
+   "rule": "A result shows only where the product touched.",
+   "example": "A stain vanishes only where the cloth wiped.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "docs/agents/proven-broll-rules.md (line 15)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: show results only where the product touched."
+  },
+  {
+   "id": "a3-114",
+   "rule": "Before-and-after pictures of bodies or skin stay banned.",
+   "where": [
+    "docs/agents/proven-broll-rules.md (line 15)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: before-and-after body shots are risky for ad rules."
+  },
+  {
+   "id": "a3-115",
+   "rule": "In a problem scene nobody touches the product; its starting picture shows the problem with no product in it.",
+   "example": "A tangled cable on a desk, nobody touching it.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 147)",
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)",
+    "docs/agents/proven-broll-rules.md (line 16)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "What a problem scene shows is an opinion about ads."
+  }
+ ]
+}

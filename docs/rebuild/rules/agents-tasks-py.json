@@ -1,0 +1,136 @@
+{
+ "file": "backend/agents/tasks.py",
+ "rules": [
+  {
+   "id": "a2-084",
+   "rule": "The app tells the agent when a step fails, and once nothing is running, of every step that finished; then tell the owner what was made.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 237)",
+    "backend/agents/tasks.py:_a_result_wakes_it (line 274)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Failures and finished work are reported, never silent."
+  },
+  {
+   "id": "a2-085",
+   "rule": "When a step fails, take a way on (make it again or another way named) and tell the owner only what they can act on.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 240)",
+    "backend/agents/tasks.py:_fail (line 825)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Failures are reported and handled, never silent."
+  },
+  {
+   "id": "a2-106",
+   "rule": "Cost consent for a paid change the owner requested still must be asked and waited for.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 263)",
+    "backend/agents/tasks.py:_nudge (line 339)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Money is spent only on the owner's clear yes."
+  },
+  {
+   "id": "a2-234",
+   "rule": "Safety-filter-refused pictures are dropped and the agent carries on without them; a blocked turn is retried after 30 s and 120 s, the last with 'carry on'.",
+   "where": [
+    "backend/agents/loop.py:take_a_turn (line 412)",
+    "backend/agents/tasks.py:_work_until_it_stops (line 166)",
+    "backend/adforge/settings.py:PRODUCER_FILTER_RETRY_SECONDS (line 322)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Safety-filter blocks are handled instead of stopping the ad."
+  },
+  {
+   "id": "a2-236",
+   "rule": "After such a stop, nothing wakes the agent until the owner writes again.",
+   "where": [
+    "backend/agents/tasks.py:_filter_stop_waits_for_owner (line 444)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A stopped ad stays stopped until the owner writes."
+  },
+  {
+   "id": "a2-237",
+   "rule": "If the agent goes to stop with the ad unfinished and nothing running or waiting, it is nudged: carry on, or say in one message why it can't.",
+   "where": [
+    "backend/agents/tasks.py:_nudge (line 287)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An agent can't stop silently with the ad unfinished."
+  },
+  {
+   "id": "a2-238",
+   "rule": "Only the unreadable page, missing product photo, a pause, or owner-requested paid-change consent may leave the agent waiting on the owner.",
+   "where": [
+    "backend/agents/tasks.py:_nudge (line 339)",
+    "backend/agents/tasks.py:_something_will_wake_it (line 380)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Agent may wait for go and ask what the page can't answer."
+  },
+  {
+   "id": "a2-239",
+   "rule": "At most 2 nudges per owner message, none if it called no tool after the last; then the owner is told 'I stopped before X. Send me any message'.",
+   "where": [
+    "backend/adforge/settings.py:PRODUCER_MOST_NUDGES (line 323)",
+    "backend/agents/tasks.py:_nudge (line 304)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Limits nudges, then tells the owner how to continue."
+  },
+  {
+   "id": "a2-241",
+   "rule": "The agent is woken by an owner message, a failed step, the last running step finishing, a pause, a card swap, a pasted page, or a waiting note.",
+   "where": [
+    "backend/agents/tasks.py:_stop_unless_theres_more_to_read (line 240)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "These are the events that wake the agent up."
+  },
+  {
+   "id": "a2-242",
+   "rule": "Only one ad is made at a time on the machine: messages and card swaps to another chat are refused while one is busy (switchable off).",
+   "where": [
+    "backend/agents/tasks.py:another_session_is_busy (line 483)",
+    "backend/chat/api.py:send (line 501)",
+    "backend/adforge/settings.py:ONE_AD_AT_A_TIME (line 96)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The machine makes one ad at a time."
+  },
+  {
+   "id": "a2-244",
+   "rule": "A scene step silent for 300 seconds is failed; the agent is told to start it again or skip it (keep its clip or remove the scene).",
+   "where": [
+    "backend/agents/tasks.py:fail_dead_steps (line 968)",
+    "backend/agents/tasks.py:_ended_partway_ways_on (line 855)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A stuck step is failed and reported, not left hanging."
+  }
+ ]
+}

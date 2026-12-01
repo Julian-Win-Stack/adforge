@@ -1,0 +1,61 @@
+{
+ "file": "backend/jobs/owner_answers.py",
+ "rules": [
+  {
+   "id": "a4-161",
+   "rule": "Photos the owner sends in chat are never used raw: each enters the library only as a checked clean picture of the thing.",
+   "where": [
+    "backend/jobs/owner_answers.py:into_the_library (line 349)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Owner photos are checked so the right thing reaches the film."
+  },
+  {
+   "id": "a4-162",
+   "rule": "An owner answer with words alone (no photo or video) closes the question and changes nothing.",
+   "example": "Owner says 'no' and the clip stays",
+   "where": [
+    "backend/jobs/owner_answers.py:answer (line 85)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Owner's words should count; they may now change anything."
+  },
+  {
+   "id": "a4-163",
+   "rule": "An owner's answer goes to the scene agent as their answer 'whether or not it is what you asked for'; it must open it and use it next try.",
+   "where": [
+    "backend/jobs/owner_answers.py:take_the_answer (line 322)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The agent uses the owner's answer."
+  },
+  {
+   "id": "a4-164",
+   "rule": "A step re-run with the owner's answer that stops partway is re-queued at most once; then it ends keeping its earlier clip.",
+   "where": [
+    "backend/jobs/owner_answers.py:MOST_RUNS_AGAIN (line 214)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Stops a resumed step looping forever."
+  },
+  {
+   "id": "a4-165",
+   "rule": "When a scene starts being changed, its unanswered question to the owner is withdrawn and the owner told.",
+   "where": [
+    "backend/jobs/owner_answers.py:withdraw (line 246)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is told when their question is withdrawn."
+  }
+ ]
+}

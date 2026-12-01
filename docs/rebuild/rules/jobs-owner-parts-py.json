@@ -1,0 +1,158 @@
+{
+ "file": "backend/jobs/owner_parts.py",
+ "rules": [
+  {
+   "id": "a4-133",
+   "rule": "A product part that no photo shows (an 'owner part') gets its own picture: the owner's photo cleaned, or drawn from one sentence beside a product photo.",
+   "example": "A lid no photo shows is drawn from 'a flat black lid'",
+   "where": [
+    "backend/jobs/owner_parts.py:draw_part_picture (line 453)",
+    "backend/jobs/owner_parts.py:_drawn (line 523)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gives the product a picture of a part no photo shows."
+  },
+  {
+   "id": "a4-134",
+   "rule": "Owner-part picture prompt: draw only that part as the sentence says; no unstated colour, shape, material or mark; nothing else; plain light grey, soft light.",
+   "where": [
+    "backend/jobs/owner_parts.py:drawn_from_its_sentence (line 428)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gives the product a picture of a part no photo shows."
+  },
+  {
+   "id": "a4-135",
+   "rule": "When the owner sent a photo of the part with words, the cleaned picture is changed exactly as the words say and nothing else, same side, plain grey background.",
+   "where": [
+    "backend/jobs/owner_parts.py:changed_as_said (line 442)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gives the product a picture of a part no photo shows."
+  },
+  {
+   "id": "a4-136",
+   "rule": "The owner part is drawn beside the library's front look photo, else first look photo, else first photo (its cut-out version if it has one).",
+   "where": [
+    "backend/jobs/owner_parts.py:_product_photo (line 608)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Gives the product a picture of a part no photo shows."
+  },
+  {
+   "id": "a4-137",
+   "rule": "A model checks the owner-part picture: pass only if the part is alone on plain background with every stated look and nothing contradicting it.",
+   "example": "Whole product drawn with the part fails",
+   "where": [
+    "backend/jobs/owner_parts.py:PART_PICTURE_CHECK (line 353)",
+    "backend/jobs/owner_parts.py:check_part_picture (line 567)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if the part picture is wrong."
+  },
+  {
+   "id": "a4-138",
+   "rule": "Owner-part check fails: whole product or other part, another object, a background, missing or changed look, wrong colour/shape/finish; small light, sharpness, size differences pass.",
+   "where": [
+    "backend/jobs/owner_parts.py:PART_PICTURE_CHECK (line 367)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if the part picture is wrong."
+  },
+  {
+   "id": "a4-139",
+   "rule": "Picture checks describe what they see first, then judge; a fail must say what is wrong in one sentence.",
+   "where": [
+    "backend/jobs/owner_parts.py:PartPictureVerdict (line 385)",
+    "backend/jobs/cut_out.py:CutOutVerdict (line 87)",
+    "backend/jobs/picture_check.py:StartingPictureVerdict (line 70)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Checks must say what they saw and what's wrong."
+  },
+  {
+   "id": "a4-140",
+   "rule": "An owner-part picture whose check gives no answer is still used, shown to the owner unchecked.",
+   "where": [
+    "backend/jobs/owner_parts.py:_redrawn (line 561)",
+    "backend/jobs/owner_parts.py:check_part_picture (line 593)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An unchecked picture is shown to the owner to check."
+  },
+  {
+   "id": "a4-141",
+   "rule": "The owner part is one thing for the whole ad: one sentence, one picture; every scene showing it without a clip yet takes the same picture and any correction.",
+   "where": [
+    "backend/jobs/owner_parts.py:_one_sentence (line 663)",
+    "backend/jobs/owner_parts.py:_sharing (line 180)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "One part looks the same in every scene."
+  },
+  {
+   "id": "a4-142",
+   "rule": "The drawn owner-part picture is shown to the owner as information; scenes film without waiting for the owner's approval.",
+   "where": [
+    "backend/jobs/owner_parts.py (module docstring)",
+    "backend/jobs/owner_parts.py:draw_part_picture (line 512)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The agent decides whether to wait for the owner."
+  },
+  {
+   "id": "a4-143",
+   "rule": "The owner part's picture is always labelled as a look picture: kind side or state, else forced to 'side'.",
+   "where": [
+    "backend/jobs/owner_parts.py:_a_look (line 655)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The part picture is labelled so it can be sent."
+  },
+  {
+   "id": "a4-144",
+   "rule": "An owner part's picture, or one made from it, may only be sent to scenes that hold that part.",
+   "where": [
+    "backend/jobs/owner_parts.py:part_not_held (line 113)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A part picture only goes to scenes that hold it."
+  },
+  {
+   "id": "a4-145",
+   "rule": "When a starting picture draws an owner part, the check treats its sentence like a shop photo; fails only if a real one built so can't look that way.",
+   "where": [
+    "backend/jobs/owner_parts.py:CHECK_RULE (line 252)",
+    "backend/jobs/work.py:judge_starting_picture (line 3362)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if the part is drawn impossibly."
+  }
+ ]
+}

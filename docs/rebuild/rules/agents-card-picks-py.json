@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/card_picks.py",
+ "rules": [
+  {
+   "id": "a2-067",
+   "rule": "When the owner swaps a version from a scene's card, the app swaps and re-assembles and tells the agent; the agent must not swap it again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 213)",
+    "backend/agents/card_picks.py:use (line 30)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's own swap is not undone by the agent."
+  }
+ ]
+}

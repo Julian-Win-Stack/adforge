@@ -1,0 +1,38 @@
+{
+ "file": "backend/agents/scene_agent/product_logo.py",
+ "rules": [
+  {
+   "id": "a3-226",
+   "rule": "For each draw or edit, a vision call describes the printed logo on the side facing the camera; the picture prompt is told to draw it there, in that colour and size.",
+   "where": [
+    "backend/agents/scene_agent/product_logo.py:INSTRUCTIONS, LOGO_SENTENCE, describe (line 25)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Describes the logo so the picture draws it right."
+  },
+  {
+   "id": "a3-227",
+   "rule": "When room allows, a close-up of the logo cut from the product photo (padded by a quarter, enlarged to 1024 px) is sent with 'copy it onto the product'.",
+   "where": [
+    "backend/agents/scene_agent/product_logo.py:CROP_LINE, MIN_CROP_SIDE, crop_logo (line 39)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Sends a logo close-up so the picture copies it."
+  },
+  {
+   "id": "a3-228",
+   "rule": "If the logo step fails (refusal, bad box, no room), the picture gets only the description or no logo addition, with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/product_logo.py:_fallback (line 197)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The developer is told when the logo step fails."
+  }
+ ]
+}

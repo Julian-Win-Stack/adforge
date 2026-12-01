@@ -1,0 +1,447 @@
+{
+ "file": "backend/agents/scene_agent/lifecycle.py",
+ "rules": [
+  {
+   "id": "a3-005",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the video model's shortest clip, 5 seconds.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/lifecycle.py:_validate_line (line 435)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Your own short line is filmed as written, never padded."
+  },
+  {
+   "id": "a3-032",
+   "rule": "A scene whose own place picture needed for this face setting hasn't been made is refused; the agent must give up so the producer prepares that place.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_refuse_a_missing_own_place (line 415)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A scene can't use a place picture that hasn't been made."
+  },
+  {
+   "id": "a3-037",
+   "rule": "Each run gets 6 starting-picture tries; drawing and editing share them. A seventh is refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 83)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 82)",
+    "backend/agents/scene_agent/lifecycle.py:picture_tries_used_up (line 472)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Try counts other than the agreed cap are removed."
+  },
+  {
+   "id": "a3-039",
+   "rule": "Each run may film 6 clips.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:MOST_TRIES (line 151)",
+    "backend/agents/scene_agent/film.py:Film.run (line 141)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "The agreed cap is 2 clips per scene, not 6."
+  },
+  {
+   "id": "a3-040",
+   "rule": "A B-roll scene switched to talking (ladder step 5) gets 2 extra clips of its own, once per run: its limit becomes the larger of 6 and clips used at switch plus 2.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:TALKING_SWITCH_CLIPS, clip_limit (line 538)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 84)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Extra clips for switching styles; pointless with 2 clips per scene."
+  },
+  {
+   "id": "a3-041",
+   "rule": "Switching back and forth between B-roll and talking adds no more clips; a scene switched back to B-roll can't use the talking clips.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:switched_to_talking, clip_limit (line 546)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Style-switch clip accounting; styles and long retries go away."
+  },
+  {
+   "id": "a3-042",
+   "rule": "A B-roll run that has used all 6 clips stays open for one more step: switch to talking or give up. Only then does the clip cap end it.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:TALKING_STEP, talking_step_open, clips_used_up (line 539)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Exists only for the switch-to-talking ladder step; goes with it."
+  },
+  {
+   "id": "a3-043",
+   "rule": "A scene switched to talking with no starting-picture tries left is told to give up (step 6).",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:switched_to_talking (line 601)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Ladder step accounting; goes with the long retry ladder."
+  },
+  {
+   "id": "a3-045",
+   "rule": "A B-roll scene never films a starting or end picture that failed its check.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:FAILED_PICTURE_RULE, NEVER_FILMS_A_FAILED_PICTURE (line 124)",
+    "backend/agents/scene_agent/film.py:Film.run (line 97, 171)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to film."
+  },
+  {
+   "id": "a3-046",
+   "rule": "When a scene's action or kind changes after a picture budget is used up, the run gets 3 more tries of each picture kind, never past 12 of each kind.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:NEW_PICTURE_TRIES, MOST_PICTURES_EVER, more_picture_tries (line 464)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Extra try counts beyond the agreed cap are removed."
+  },
+  {
+   "id": "a3-059",
+   "rule": "An end picture (clip's last frame, edited from the starting picture) may be made from try one: for a result, label push-in, drift, or a set stopping point; examples only.",
+   "example": "A press that stops part way down.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:END_PICTURE_CASES (line 81)",
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture (line 24)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 102)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: end pictures help results and camera moves land."
+  },
+  {
+   "id": "a3-063",
+   "rule": "A talking scene that has used all its end-picture tries films with its last end picture even if it failed (developer notice); a B-roll scene can't.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 171, 243)",
+    "backend/agents/scene_agent/lifecycle.py:picture_tries_used_up (line 484)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Splits by style, which goes away; needs one rule for all scenes."
+  },
+  {
+   "id": "a3-064",
+   "rule": "A clip the judge failed is never filmed again from the same starting and end picture; draw a new starting picture or make an end picture. Code only logs it if broken.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 108)",
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER (line 137)",
+    "backend/agents/scene_agent/film.py:_note_a_judge_failed_pair (line 385)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip: the same pictures give the same failed clip."
+  },
+  {
+   "id": "a3-078",
+   "rule": "An app-written line needs at least 12 words (4 seconds at 2.8 words a second) before it can be changed to or filmed; owner exact lines are exempt.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_validate_line (line 435)",
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS, fewest_words_in_a_broll_line"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "A minimum line length is a preference, not a model limit."
+  },
+  {
+   "id": "a3-079",
+   "rule": "A line taking over 14 seconds to say at 2.8 words a second (40+ words) is refused before filming, never cut.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds, LONGEST_BROLL_LINE_SECONDS",
+    "backend/agents/scene_agent/lifecycle.py:_validate_line",
+    "backend/agents/scene_agent/film.py:Film.run (line 156)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds."
+  },
+  {
+   "id": "a3-139",
+   "rule": "Before giving up, work down the six-step try-another-way ladder from what is failing; every step keeps the line's claim.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 173)",
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS (line 95)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A six-step ladder can't fit in 2 clips."
+  },
+  {
+   "id": "a3-140",
+   "rule": "Ladder step 1: from the first failed picture (starting or end), make a bigger change than a small edit.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 96)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip: small edits rarely fix a failed picture."
+  },
+  {
+   "id": "a3-141",
+   "rule": "Ladder step 1: an unneeded wrong part is hidden at once by turning a plain side to camera or redrawing without it; never covered by a hand, invented or spot-edited.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 97)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: hide an unneeded wrong part by turning the product."
+  },
+  {
+   "id": "a3-142",
+   "rule": "Ladder step 1: a wrong part the scene needs (line names it or action uses it) is never hidden.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 101)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: don't hide a part the line or action needs."
+  },
+  {
+   "id": "a3-143",
+   "rule": "Ladder step 1: a needed non-text mark that came out wrong is fixed by drawing the product closer to the camera, still whole inside the frame.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 102)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: drawing closer fixes a wrong mark on the product."
+  },
+  {
+   "id": "a3-144",
+   "rule": "Ladder step 1: a wrong shape or assembly gets a fresh drawing, not an edit.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[0] (line 104)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: a wrong shape needs a fresh drawing, not an edit."
+  },
+  {
+   "id": "a3-145",
+   "rule": "Ladder step 2: an action that can't physically happen is replaced by the nearest version that can.",
+   "example": "Put the product down, support it, or use the other hand.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[1] (line 105)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: swap an impossible action for the nearest possible one."
+  },
+  {
+   "id": "a3-146",
+   "rule": "Ladder step 3: when the movement fails, switch at once to a different action proving the line, in which the part that broke never moves.",
+   "example": "A cover that broke while opening is filmed already open.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[2] (line 107)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: when movement fails, pick an action where that part stays put."
+  },
+  {
+   "id": "a3-147",
+   "rule": "The same move made shorter, slower, smaller or started part way through does not count as a different action.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[2] (line 109)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a slower or smaller same move fails the same way."
+  },
+  {
+   "id": "a3-148",
+   "rule": "Ladder step 4: still failing, show the result instead of the process: product in hand or beside the spot it touched, result visible, little motion.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[3] (line 111)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: show the result when the process keeps failing."
+  },
+  {
+   "id": "a3-149",
+   "rule": "Ladder step 5: still failing, switch to a talking scene with the same line, a style and state the plan accepts, and a camera setup and state differing from the previous talking scene.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[4] (line 113)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Long ladder step; 2 clips leave no room."
+  },
+  {
+   "id": "a3-150",
+   "rule": "Ladder step 6: if no talking version passes the plan's rules or its clips fail too, give up; the scene keeps its last try and the owner can swap in any try.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS[5] (line 117)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Ladder end step goes; keeping the last try is separate."
+  },
+  {
+   "id": "a3-152",
+   "rule": "At the run's first failed picture, the agent is told the ladder's picture steps (1 and 2) and the failed-picture rule, once.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:PICTURE_STEPS, _picture_steps (line 129)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Teaches the ladder, which goes."
+  },
+  {
+   "id": "a3-153",
+   "rule": "At the run's first judge-failed clip the agent gets the fix order: wrong first frame, new starting picture; wrong during the move, step 3; wrong ending, end picture.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER, CLIP_STEPS (line 137)",
+    "backend/agents/scene_agent/lifecycle.py:_told (line 402)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip: match the fix to where the clip went wrong."
+  },
+  {
+   "id": "a3-154",
+   "rule": "For a fault during the move, the 1st judge failure of a run sends the agent to ladder step 3, the 2nd to step 4, the 3rd and later to step 5.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_told (line 404)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Maps failures to ladder steps 3-5; pointless with 2 clips."
+  },
+  {
+   "id": "a3-155",
+   "rule": "A new owner or producer note opens a new run and resets the judge-failure count and the picture and clip budgets.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_told (line 392)",
+    "docs/h3-limits.md (line 240)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A new ask from you gets fresh tries."
+  },
+  {
+   "id": "a3-156",
+   "rule": "Every picture and film result tells the agent how many starting pictures, end pictures and clips the run has used of its limits.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:tries_used (line 154)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The agent knows how many tries it has used."
+  },
+  {
+   "id": "a3-163",
+   "rule": "A clip the judge couldn't check is kept unchecked as a pass.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:passes (line 355)",
+    "backend/agents/scene_agent/__init__.py:finished (line 463)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A check outage doesn't block the scene."
+  },
+  {
+   "id": "a3-164",
+   "rule": "On give-up, the scene row is put back as before try 1, its last clip stays in the ad, and the owner sees 'Scene N couldn't be filmed as planned'.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:finish (line 109)",
+    "backend/agents/scene_agent/lifecycle.py:_finish, give_up"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You are told when a scene couldn't be filmed as planned."
+  },
+  {
+   "id": "a3-165",
+   "rule": "An unsuccessful owner-asked remake brings back the scene's earlier clip without filming.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:keep_owner_clip (line 274)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A failed remake keeps the earlier clip instead of losing it."
+  },
+  {
+   "id": "a3-166",
+   "rule": "While the owner has paused the ad, a scene's fix is parked between tries (ended like a give-up, last try kept) until the producer carries it on.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_parked_by_the_pause (line 246)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Your pause stops scene fixes until work carries on."
+  },
+  {
+   "id": "a3-282",
+   "rule": "After each failed clip the agent is shown that try's starting picture, its frames (5 a second, 4 to a picture), and the judge's product faults first in fixed form.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_told (line 361)",
+    "backend/agents/scene_agent/media.py:judge_words, _product_faults, _frames"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent sees what went wrong in a failed clip."
+  },
+  {
+   "id": "a4-211",
+   "rule": "A clip passes its try unless the judge's verdict is 'fail'; unsure and not-checked clips count as passing.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:passes (line 355)",
+    "backend/jobs/work.py:what_the_judge_did (line 4053)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Only a clear fail counts against a clip."
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "file": "backend/agents/scene_agent/still_shot.py",
+ "rules": [
+  {
+   "id": "a3-120",
+   "rule": "A planned still shot (B-roll showcase with no hand, for where it fits or how it looks) is never filmed with nothing moving: it is a small camera move.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 153)",
+    "backend/agents/scene_agent/still_shot.py"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a clip with nothing moving looks frozen."
+  },
+  {
+   "id": "a3-122",
+   "rule": "Code cuts the still shot's other end from the starting picture's own pixels, keeping 2/3 of its width and height; any end picture is ignored.",
+   "where": [
+    "backend/agents/scene_agent/still_shot.py:CROP_SHARE, crop, frames (line 19)",
+    "backend/agents/scene_agent/film.py:Film.run (line 161)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a cropped end frame gives a clean camera move."
+  }
+ ]
+}

@@ -1,0 +1,390 @@
+{
+ "file": "backend/agents/shots_tools.py",
+ "rules": [
+  {
+   "id": "a1-183",
+   "rule": "Ad style is chosen from the buyer's top doubt: 'is it beautiful, do I want it?' means product shots; 'can I trust it, is it worth it?' means person talking.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle (line 72)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 151)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two ad styles go away, so no style picker."
+  },
+  {
+   "id": "a1-184",
+   "rule": "Name 2 or 3 first-time-buyer doubts and pick one of them; assume new buyers unless the owner says otherwise.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.doubts, run (lines 81, 101)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Part of the style picker; buyers' reviews now guide ideas."
+  },
+  {
+   "id": "a1-185",
+   "rule": "A style the owner asked for in any message is the style; a chat pinned to one style only makes that style. Demo ads are not offered.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 104)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 160)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Ad styles and style-pinned chats go away."
+  },
+  {
+   "id": "a1-187",
+   "rule": "Product-shots story is built on the listing's most unusual selling point.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots (line 136)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-188",
+   "rule": "Product-shots starting point: about 15 seconds including 2 s end card, 3 or 4 scenes, longest scene shows the product; 30 s when the owner asks.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots (line 137)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed length and scene count of a style that goes."
+  },
+  {
+   "id": "a1-189",
+   "rule": "A product-shots plan has 1 to 10 scenes, each lasting 1 to 15 seconds; otherwise refused.",
+   "where": [
+    "backend/agents/shots_tools.py:MOST_SCENES, PlanProductShots.run (lines 24, 168, 182)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-190",
+   "rule": "Each product-shots scene starts from a shop or owner product photo (refused otherwise), either the real photo with a slow camera move or an AI-drawn new scene.",
+   "where": [
+    "backend/agents/shots_tools.py:SilentScenePlan, PlanProductShots.run (lines 27, 175)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-192",
+   "rule": "Product-shots overlays and end card line use the page's or owner's own words; overlays and end card are fact-checked, failures handed to the producer (no auto rewrite).",
+   "where": [
+    "backend/agents/shots_tools.py:SilentScenePlan.overlay (line 40)",
+    "backend/jobs/product_shots.py:check_overlays (line 104)"
+   ],
+   "enforced": "a model checks it",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-193",
+   "rule": "Product-shots: no person is created; the shop's model photo is used as is, unless the owner asks for a made-up person, swapped into scenes showing the model.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 168)",
+    "backend/agents/shots_tools.py:MakeUpAPerson (line 244)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Each scene picks who is on screen; no style-wide person rule."
+  },
+  {
+   "id": "a2-001",
+   "rule": "Only two ad styles exist, shown to the owner only as 'Product shots' and 'Person talking'; the chat agent must never call them anything else.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 152)",
+    "backend/agents/shots_tools.py:STYLES (line 69)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.style (line 88)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-002",
+   "rule": "A 'Product shots' ad is tall silent scenes of the product: no presenter, no spoken line, no voice; on-screen words carry the message, music plays, end card last.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 153)",
+    "backend/agents/shots_tools.py:PlanProductShots docstring (line 134)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-003",
+   "rule": "Right after the product page is read, the agent must choose the ad style (before planning).",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 100)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-004",
+   "rule": "Style is chosen by naming 2 or 3 first-time-buyer doubts and picking the most important; code requires 2-3 doubts and the pick must match one exactly.",
+   "example": "Three doubts named, 'is it worth it?' chosen.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.doubts (line 81)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 101)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-005",
+   "rule": "Doubt-to-style map: 'is it beautiful, do I want it?' means Product shots; 'can I trust it, is it worth it?' means Person talking.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 157)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.style (line 88)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-008",
+   "rule": "A style the owner asked for in any message is the style; a newer ask changes it.",
+   "example": "Owner writes 'just show the product' -> Product shots.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 161)",
+    "backend/agents/shots_tools.py:ChooseAdStyle docstring (line 75)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-010",
+   "rule": "After choosing, tell the owner the style and why in one short sentence, then carry on planning without waiting for an answer.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 161)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 127)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Style step goes; you approved proposing ideas, then waiting for go."
+  },
+  {
+   "id": "a2-011",
+   "rule": "Choosing a different style after the ad is planned throws out the old plan (paid work kept) so it is planned again; refused while any scene is being made.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 107)",
+    "backend/agents/shots_tools.py:take_out_the_scenes (line 49)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-012",
+   "rule": "A chat can be pinned to one style; then choosing any other style is refused.",
+   "example": "Regression eval runs pin Person talking.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 104)",
+    "backend/chat/models.py:Session.pinned_ad_style (line 45)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-013",
+   "rule": "For Product shots the chat agent writes the scenes itself with its product-shots planning tool; that tool is refused unless the style is Product shots.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 163)",
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 166)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Style-only tool rule; one plan form for every ad."
+  },
+  {
+   "id": "a2-015",
+   "rule": "Build a Product shots story on the listing's most unusual selling point (the tool requires naming it).",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 164)",
+    "backend/agents/shots_tools.py:PlanProductShots.built_on (line 146)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style that is going away."
+  },
+  {
+   "id": "a2-016",
+   "rule": "Every on-screen word in a Product shots ad, and the end-card line, uses the page's or the owner's own words.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 164)",
+    "backend/agents/shots_tools.py:SilentScenePlan.overlay (line 40)",
+    "backend/agents/shots_tools.py:PlanProductShots.end_card_line (line 157)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style; the fact check already guards truth."
+  },
+  {
+   "id": "a2-017",
+   "rule": "Start on the shop's real photo wherever the buyer must trust what they see (exact product, size, worn look); AI-drawn scenes only for moods no photo shows.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 165)",
+    "backend/agents/shots_tools.py:SilentScenePlan.start (line 34)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Julian, Nov 30 2026 6:20 PM and 6:22 PM PT: 'i don't like this rule because i don't know the real rule yet' and 'drop it there too'. Not in the starting guide and not a tip: the chat agent and the scene helper decide per shot between the shop's real photo and a drawn picture."
+  },
+  {
+   "id": "a2-018",
+   "rule": "Product shots order: plan, run the planning checks, make music in the plan's mood, then start every scene's agent together.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 167)",
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 238)",
+    "backend/agents/producer.py:_overlays_checked (line 1124)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Fixed order for one style; the agent decides the order."
+  },
+  {
+   "id": "a2-020",
+   "rule": "Only when the owner asks for a made-up person instead of the shop's model: make one, then send a note only to the scenes whose photo shows the model's face.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 169)",
+    "backend/agents/shots_tools.py:MakeUpAPerson (line 244)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Style-only rule; agent decides when a made-up person is needed."
+  },
+  {
+   "id": "a2-021",
+   "rule": "Making up a person needs the owner's exact words asking for it (checked against the chat), a planned Product shots ad, and is refused if one was already made.",
+   "where": [
+    "backend/agents/shots_tools.py:MakeUpAPerson.run (line 270)",
+    "backend/agents/shots_tools.py:MakeUpAPerson.run (line 275)",
+    "backend/agents/shots_tools.py:MakeUpAPerson.run (line 280)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Style-only guard; agent may make a person when an idea needs one."
+  },
+  {
+   "id": "a2-022",
+   "rule": "After making up a person, tell the owner which scenes are made again (or that none show the model's face).",
+   "where": [
+    "backend/agents/shots_tools.py:MakeUpAPerson.run (line 316)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner learns which scenes change after a new person is made."
+  },
+  {
+   "id": "a2-024",
+   "rule": "Product shots starting point: about 15 seconds including a 2-second end card, 3 or 4 scenes, the product-showing scene longest; 30 seconds when the owner asks.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots docstring (line 137)",
+    "backend/jobs/planning.py:END_CARD_SECONDS (line 146)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed length and scene count for one style; agent decides."
+  },
+  {
+   "id": "a2-025",
+   "rule": "A Product shots plan has 1 to 10 scenes.",
+   "where": [
+    "backend/agents/shots_tools.py:MOST_SCENES (line 24)",
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 168)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Your idea decides how many scenes, not a fixed range."
+  },
+  {
+   "id": "a2-026",
+   "rule": "Each silent scene lasts 1 to 15 seconds.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 181)",
+    "backend/jobs/pace.py:LONGEST_CLIP_SECONDS (line 26)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds."
+  },
+  {
+   "id": "a2-027",
+   "rule": "Each silent scene must start from an original product photo (page or owner photo), not a video frame or a made picture.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 170)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "New plan form lets a scene start from a drawn picture."
+  },
+  {
+   "id": "a2-028",
+   "rule": "A silent scene starts either on the real photo (its pixels kept) or an AI scene, and its camera move is only 'push in' or 'pull back'.",
+   "where": [
+    "backend/agents/shots_tools.py:SilentScenePlan (line 34)",
+    "backend/agents/scene_forms.py:CameraMove (line 491)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Style-only camera rule; scenes now say what they are."
+  },
+  {
+   "id": "a2-029",
+   "rule": "Product shots end card: product name, one line in the page's words, price as the page gives it or none; colour one word from the page or 'none'.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots fields (line 153)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card contents are a style choice."
+  }
+ ]
+}

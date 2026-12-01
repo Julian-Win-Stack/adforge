@@ -1,0 +1,75 @@
+{
+ "file": "backend/agents/scene_recovery.py",
+ "rules": [
+  {
+   "id": "a2-153",
+   "rule": "That extra idea is allowed once per scene per owner message; a second is refused, and restarting the scene after a give-up must use a note.",
+   "where": [
+    "backend/agents/scene_recovery.py:retry_quotes (line 40)",
+    "backend/agents/scene_tools.py:StartSceneAgent.run (line 77)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Forced extra tries; the agreed cap is 2 clips per scene."
+  },
+  {
+   "id": "a2-154",
+   "rule": "After the extra run, keep whatever clip exists and assemble; if none, code re-films it as a propped talking scene with the same line, even the only product scene.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 332)",
+    "backend/agents/scene_recovery.py:finish_recovery (line 115)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code shouldn't turn a scene into another kind; the agent decides."
+  },
+  {
+   "id": "a2-155",
+   "rule": "If that talking re-film also fails, or the scene is silent, code removes the scene so the rest finishes, and tells the owner.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 333)",
+    "backend/agents/scene_recovery.py:finish_recovery (line 98)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code shouldn't delete scenes on its own; the agent decides."
+  },
+  {
+   "id": "a3-167",
+   "rule": "After a give-up with no clip, the producer is told to give the scene one different idea; only one producer retry per scene per owner message, a second is refused.",
+   "where": [
+    "backend/agents/scene_recovery.py:retry_quotes (line 41)",
+    "backend/agents/scene_agent/__init__.py:finished (line 439)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Extra retry beyond the 2-clips-per-scene limit."
+  },
+  {
+   "id": "a3-168",
+   "rule": "If the producer's extra try still leaves no usable clip, the scene is automatically remade as talking: same line to camera, propped camera, product 'out of the box', no packaging photo.",
+   "where": [
+    "backend/agents/scene_recovery.py:finish_recovery (line 115)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "A forced recovery turning a scene into another kind."
+  },
+  {
+   "id": "a3-169",
+   "rule": "If that automatic talking recovery also fails, or the scene is silent, the scene is removed from the ad and the rest finishes; the owner is told.",
+   "where": [
+    "backend/agents/scene_recovery.py:finish_recovery (line 95)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "A forced recovery deleting a scene."
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "file": "backend/chat/models.py",
+ "rules": [
+  {
+   "id": "a2-012",
+   "rule": "A chat can be pinned to one style; then choosing any other style is refused.",
+   "example": "Regression eval runs pin Person talking.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 104)",
+    "backend/chat/models.py:Session.pinned_ad_style (line 45)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  }
+ ]
+}

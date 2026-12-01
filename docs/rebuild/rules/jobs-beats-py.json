@@ -1,0 +1,43 @@
+{
+ "file": "backend/jobs/beats.py",
+ "rules": [
+  {
+   "id": "a1-195",
+   "rule": "Product-shots scene cuts are moved to land on the music's beats nearest their planned place, each scene at least about one beat long.",
+   "where": [
+    "backend/jobs/beats.py:on_the_beat, ONE_BEAT_SHARE (lines 91, 38)",
+    "backend/jobs/product_shots.py:cuts (line 163)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a4-246",
+   "rule": "Product-shots ads cut each scene on the music beat nearest its planned length; with no clear beat, at the planned length; no captions.",
+   "where": [
+    "backend/jobs/product_shots.py:cuts (line 163)",
+    "backend/jobs/beats.py:on_the_beat (line 91)",
+    "backend/jobs/work.py:assemble_ad (line 4987)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-247",
+   "rule": "A beat counts only at 60 to 160 beats a minute with a clearly dominant tempo; a scene lasts at least about one beat.",
+   "where": [
+    "backend/jobs/beats.py:FASTEST_BPM, SLOWEST_BPM (line 23)",
+    "backend/jobs/beats.py:CLEAR_BEAT (line 25)",
+    "backend/jobs/beats.py:ONE_BEAT_SHARE (line 38)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Beat cutting belongs to an ad style being removed."
+  }
+ ]
+}

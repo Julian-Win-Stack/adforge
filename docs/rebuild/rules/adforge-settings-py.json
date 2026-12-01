@@ -1,0 +1,133 @@
+{
+ "file": "backend/adforge/settings.py",
+ "rules": [
+  {
+   "id": "a2-136",
+   "rule": "Each asked change gets at most 3 paid scene runs per scene; after that it is closed on that scene and further notes for it are refused.",
+   "where": [
+    "backend/adforge/settings.py:ASKED_CHANGE_TRY_LIMIT (line 234)",
+    "backend/agents/asked_changes.py:_closed_refusal (line 334)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-227",
+   "rule": "All agents together may make at most 100 tool calls per owner message (scene agents' calls excluded); past that, refused.",
+   "where": [
+    "backend/adforge/settings.py:MAX_TOOL_CALLS_PER_MESSAGE (line 317)",
+    "backend/agents/loop.py:settle (line 623)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A looping agent can't run up a bill."
+  },
+  {
+   "id": "a2-232",
+   "rule": "Once the conversation passes 50% of the model's window, the oldest 50% of tool calls fold to one line; full answers stay readable via read tools.",
+   "where": [
+    "backend/adforge/settings.py:FOLD_PAST_SHARE_OF_WINDOW (line 309)",
+    "backend/agents/snapshot.py (line 25)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Long chats fit the model's memory without losing answers."
+  },
+  {
+   "id": "a2-234",
+   "rule": "Safety-filter-refused pictures are dropped and the agent carries on without them; a blocked turn is retried after 30 s and 120 s, the last with 'carry on'.",
+   "where": [
+    "backend/agents/loop.py:take_a_turn (line 412)",
+    "backend/agents/tasks.py:_work_until_it_stops (line 166)",
+    "backend/adforge/settings.py:PRODUCER_FILTER_RETRY_SECONDS (line 322)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Safety-filter blocks are handled instead of stopping the ad."
+  },
+  {
+   "id": "a2-239",
+   "rule": "At most 2 nudges per owner message, none if it called no tool after the last; then the owner is told 'I stopped before X. Send me any message'.",
+   "where": [
+    "backend/adforge/settings.py:PRODUCER_MOST_NUDGES (line 323)",
+    "backend/agents/tasks.py:_nudge (line 304)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Limits nudges, then tells the owner how to continue."
+  },
+  {
+   "id": "a2-242",
+   "rule": "Only one ad is made at a time on the machine: messages and card swaps to another chat are refused while one is busy (switchable off).",
+   "where": [
+    "backend/agents/tasks.py:another_session_is_busy (line 483)",
+    "backend/chat/api.py:send (line 501)",
+    "backend/adforge/settings.py:ONE_AD_AT_A_TIME (line 96)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The machine makes one ad at a time."
+  },
+  {
+   "id": "a4-105",
+   "rule": "The planner sees the library as sheets of 4 pictures (2 by 2, each tile 600 px) with number and label under each; at most 50 images per call.",
+   "where": [
+    "backend/jobs/library_sheets.py:sheets_of (line 79)",
+    "backend/jobs/library_sheets.py:SHEET_TILE (line 43)",
+    "backend/adforge/settings.py:LIBRARY_SHEET_ACROSS (line 260)",
+    "backend/jobs/clip_judge.py:MOST_PICTURES (line 582)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Shows the planner the whole picture library within model limits."
+  },
+  {
+   "id": "a4-115",
+   "rule": "A video over 180 seconds long is not watched and is left out of the ad, with a notice.",
+   "where": [
+    "backend/adforge/settings.py:WATCH_VIDEO_MOST_SECONDS (line 257)",
+    "backend/jobs/watcher.py:watch_videos (line 249)",
+    "backend/jobs/watcher.py:_too_long (line 714)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Over-long videos are left out, with a notice."
+  },
+  {
+   "id": "a4-129",
+   "rule": "A clip is sent at most 1 page-video piece; each piece is at least 2 s, never sped up; pieces add up to at most 15 s.",
+   "where": [
+    "backend/adforge/settings.py:BROLL_MOST_PIECES (line 231)",
+    "backend/jobs/product_videos.py:cut_pieces (line 471)",
+    "backend/gateway/types.py:LEAST_PIECE_SECONDS (line 457)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Fits what the video model accepts from page video."
+  },
+  {
+   "id": "a4-171",
+   "rule": "The QUALITY_CHECKS setting (on unless set to 0) switches on: the clip judge and its remakes, the leading-false-start trim, the scene picture check, and the owner-photo clean-picture check.",
+   "where": [
+    "backend/adforge/settings.py:QUALITY_CHECKS (line 107)",
+    "backend/agents/scene_agent/film.py (line 336)",
+    "backend/agents/scene_agent/picture_check.py:check (line 168)",
+    "backend/jobs/work.py:owner_photo_check (line 2708)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "One switch turns the paid checks on or off."
+  }
+ ]
+}

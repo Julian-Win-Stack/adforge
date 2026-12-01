@@ -1,0 +1,110 @@
+{
+ "file": "backend/agents/scene_agent/media.py",
+ "rules": [
+  {
+   "id": "a3-103",
+   "rule": "The page's how-to photos are followed only for their method (what goes in, the steps, their order); never copy their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 135)",
+    "backend/agents/scene_agent/media.py:HOW_TO_RULE"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: how-to photos give the method, not the pose."
+  },
+  {
+   "id": "a3-105",
+   "rule": "When a scene uses the product, the page's how-to photos are put in front of its agent at the start.",
+   "where": [
+    "backend/agents/scene_agent/media.py:how_to_shown, uses_product (line 470)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The agent sees the page's how-to photos when needed."
+  },
+  {
+   "id": "a3-157",
+   "rule": "Every agent turn must call a tool; a turn without one gets the reminder 'Answer with a tool call: a look, a move or give_up.'",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 178)",
+    "backend/agents/scene_agent/media.py:REMINDER, _said"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent must act each turn or the work stalls."
+  },
+  {
+   "id": "a3-188",
+   "rule": "The agent is given the product's real size and told to draw it that size.",
+   "where": [
+    "backend/agents/scene_agent/media.py:the_product (line 287)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: give the model the real size so scale looks right."
+  },
+  {
+   "id": "a3-198",
+   "rule": "Every new starting picture must pick at least one of the plan's product photos, so it is the same product at the same size in every scene; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_refuse_without_a_product_photo (line 362)",
+    "backend/agents/scene_agent/media.py:the_product"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: use a product photo so the product stays the same."
+  },
+  {
+   "id": "a3-282",
+   "rule": "After each failed clip the agent is shown that try's starting picture, its frames (5 a second, 4 to a picture), and the judge's product faults first in fixed form.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_told (line 361)",
+    "backend/agents/scene_agent/media.py:judge_words, _product_faults, _frames"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent sees what went wrong in a failed clip."
+  },
+  {
+   "id": "a3-283",
+   "rule": "The agent sees at most 50 pictures per turn, at most half of them library pictures it opened; opening more is refused.",
+   "where": [
+    "backend/agents/scene_agent/media.py:MOST_PICTURES, LIBRARY_SHARE (line 59)",
+    "backend/agents/scene_agent/look_at_library.py:_within_the_room"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Caps how many pictures the agent sees per turn."
+  },
+  {
+   "id": "a3-284",
+   "rule": "The first scene's facts say its starting picture shows the product, or the problem the line names.",
+   "where": [
+    "backend/agents/scene_agent/media.py:_scene_facts (line 337)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed opening rule; the agent decides each scene."
+  },
+  {
+   "id": "a3-285",
+   "rule": "The last scene's facts say it is the after (how it feels now, answering the hook) then the casual ask.",
+   "where": [
+    "backend/agents/scene_agent/media.py:_scene_facts (line 343)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed ending shape; the agent decides."
+  }
+ ]
+}

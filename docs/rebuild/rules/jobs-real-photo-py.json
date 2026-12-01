@@ -1,0 +1,52 @@
+{
+ "file": "backend/jobs/real_photo.py",
+ "rules": [
+  {
+   "id": "a3-287",
+   "rule": "A real-photo silent scene starts on the shop's own photo fitted to the tall frame by code, pixels kept, cropped around the product's centre given by the agent.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:UseRealPhoto (line 133)",
+    "backend/jobs/real_photo.py:fit"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the shop's own photo is fitted to the tall frame."
+  },
+  {
+   "id": "a3-288",
+   "rule": "A real photo under 400 px wide, or so tall a crop keeps under 60% of its height, can't be used; the scene becomes an AI-drawn scene and the owner is told.",
+   "where": [
+    "backend/jobs/real_photo.py:SMALLEST_WIDTH, LEAST_HEIGHT_KEPT, fit (line 32)",
+    "backend/agents/scene_agent/silent.py:_drawn_instead"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "A forced recovery turning a scene into another kind."
+  },
+  {
+   "id": "a3-289",
+   "rule": "A wide photo is cropped if the crop keeps at least 80% of its width; wider, the picture model extends the background above and below and the photo's pixels are pasted back.",
+   "example": "A square gallery photo is extended.",
+   "where": [
+    "backend/jobs/real_photo.py:LEAST_WIDTH_KEPT, _extended (line 28)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How a wide photo is fitted to the tall frame."
+  },
+  {
+   "id": "a3-290",
+   "rule": "Background-extension prompt: fill only the bands, continue background and light; add no new objects, text, people or second product; leave the photo exactly as is.",
+   "where": [
+    "backend/jobs/real_photo.py:EXTEND_PROMPT (line 43)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Extending a photo must not add new things."
+  }
+ ]
+}

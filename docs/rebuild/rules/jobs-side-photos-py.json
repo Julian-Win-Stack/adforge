@@ -1,0 +1,73 @@
+{
+ "file": "backend/jobs/side_photos.py",
+ "rules": [
+  {
+   "id": "a3-202",
+   "rule": "A picked page photo that isn't the product alone is sent to the picture model as a true crop cut by code from its real pixels around the product.",
+   "where": [
+    "backend/jobs/side_photos.py:for_a_pick (line 192)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The photo is cut from real pixels so nothing else leaks in."
+  },
+  {
+   "id": "a3-203",
+   "rule": "True crop margins: box widened by 8% of the box (at least 2% of photo); box covering 60%+ goes whole; crop under 320 px or empty box goes whole, developer notice.",
+   "where": [
+    "backend/jobs/side_photos.py:FILLS_PHOTO, MARGIN, SMALLEST_MARGIN, SMALLEST_PIXELS, SMALLEST_BOX, cut (line 147)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the photo crop is cut, with a notice when it fails."
+  },
+  {
+   "id": "a3-204",
+   "rule": "If the side picker failed, or the pick is an owner's photo, a not-alone pick goes as the picture model's redrawn product-only cut-out instead.",
+   "where": [
+    "backend/jobs/side_photos.py:for_a_pick (line 199)",
+    "backend/jobs/product_only.py:to_send"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A fallback product cut-out when the crop can't be made."
+  },
+  {
+   "id": "a3-205",
+   "rule": "One vision call per ad names each side of this exact product the page photos show (never another size, variant, bundle or refill) and ranks up to 3 photos per side.",
+   "where": [
+    "backend/jobs/side_photos.py:INSTRUCTIONS, answer_of (line 49)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Finds which sides of the product the photos show."
+  },
+  {
+   "id": "a3-206",
+   "rule": "Side picker ranking: best is that side facing camera, product big, sharp and little covered; prefer the ad's colour; photos with people count equally; near-copies count once.",
+   "where": [
+    "backend/jobs/side_photos.py:INSTRUCTIONS (line 59)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the best photo of each side is chosen."
+  },
+  {
+   "id": "a3-207",
+   "rule": "Side picker boxes the whole product in every photo, keeping whatever covers it (a hand) inside; in a multi-product photo, only this product. A failure isn't retried for the ad.",
+   "where": [
+    "backend/jobs/side_photos.py:INSTRUCTIONS (line 67), answer_of"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Marks where the product is in each photo."
+  }
+ ]
+}

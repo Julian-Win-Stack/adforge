@@ -1,0 +1,137 @@
+{
+ "file": "backend/jobs/scene_rules.py",
+ "rules": [
+  {
+   "id": "a1-081",
+   "rule": "Every scene's rewrite step (fact rewrite, shorteners, lengthener, producer, scene agent) is re-told the place-based rules: hook rule, last-scene rule, B-roll rules, contents and hair rules.",
+   "where": [
+    "backend/jobs/scene_rules.py:rules_for, rules_by_place, scene_rules_of (lines 53, 79, 116)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Place-based rules mostly become tips; rewrites need truth and limits only."
+  },
+  {
+   "id": "a1-113",
+   "rule": "Every B-roll scene does something that sells the product; merely holding, placing, setting down, standing up or pointing at it isn't B-roll (with two exceptions).",
+   "example": "Exceptions: still shot about fit/looks; product next to its result on her body.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE (line 59)",
+    "backend/jobs/scene_rules.py:BROLL_RULES (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A proven B-roll tip from graded ads; not enforced."
+  },
+  {
+   "id": "a1-137",
+   "rule": "Products with contents (cream, gel, powder, drink mix...) show contents only coming out or already finished, never changing: never rubbed, spread, melting, dissolving, foaming.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 70)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model invents how creams and powders change."
+  },
+  {
+   "id": "a2-188",
+   "rule": "The first line stays the hook: the product's main problem as her everyday moment (or promised result if none), then the product as her answer, with one reason.",
+   "where": [
+    "backend/jobs/planning.py:HOOK_RULE (line 209)",
+    "backend/jobs/scene_rules.py:rules_by_place (line 84)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Hook rules are a taste choice."
+  },
+  {
+   "id": "a2-191",
+   "rule": "The last scene's line keeps two beats: the 'after' answering the hook (problem gone or why she's won over), then a casual ask to get it.",
+   "where": [
+    "backend/jobs/planning.py:LAST_SCENE_LINE (line 228)",
+    "backend/jobs/scene_rules.py:rules_by_place (line 85)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Closing line shape is a taste choice."
+  },
+  {
+   "id": "a2-194",
+   "rule": "Contents that come out (cream, gel, drink mix...) are shown only coming out or already finished, never rubbed, spread, melting or mixing; no before/after of skin.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 70)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model can't show contents rubbed in or changing."
+  },
+  {
+   "id": "a2-195",
+   "rule": "Hair brushes and styling tools: one-sided brush shows her face, bristles into hair, back to camera, or film the result; never film hair wrapping a round tool.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model fails hair wrapping round tools."
+  },
+  {
+   "id": "a2-196",
+   "rule": "Every product scene does something with the product that sells it; merely holding, placing or pointing isn't enough (except a still shot of fit/look).",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE (line 59)",
+    "backend/jobs/scene_rules.py:BROLL_RULES (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "What a product scene does is a style choice."
+  },
+  {
+   "id": "a2-197",
+   "rule": "A product scene films one action, only the main step that shows it working, one verb, no turning or flipping the product to show another side.",
+   "example": "'a hand pours the sauce', not 'lifts and pours'.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 120)",
+    "backend/jobs/scene_rules.py:BROLL_RULES (line 30)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: turning the product makes the model invent unseen sides."
+  },
+  {
+   "id": "a2-200",
+   "rule": "The owner-words rule is repeated a second time inside the per-scene rules block of the prompt.",
+   "where": [
+    "backend/jobs/scene_rules.py:_said (line 108)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "remove",
+   "pick_why": "Duplicate of the owner-words rule; say it once."
+  },
+  {
+   "id": "a3-088",
+   "rule": "When changing its scene, the agent is told that scene's plan rules for its place (any scene, hook, last scene, B-roll, middle talking).",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:instructions_for (line 183)",
+    "backend/jobs/scene_rules.py:rules_for"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Rules per fixed slot go with the fixed ad shape."
+  }
+ ]
+}

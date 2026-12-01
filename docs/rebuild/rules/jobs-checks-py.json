@@ -1,0 +1,479 @@
+{
+ "file": "backend/jobs/checks.py",
+ "rules": [
+  {
+   "id": "a1-013",
+   "rule": "With no target length, aim for about 30 seconds and never over 35 seconds, counting whole clips plus the end card.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 435)",
+    "backend/jobs/checks.py:DEFAULT_AD_SECONDS, DEFAULT_AD_MAX_SECONDS (lines 37-38)",
+    "backend/jobs/checks.py:default_length_fit (line 61)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "You named about 30 seconds as a rule to drop."
+  },
+  {
+   "id": "a1-015",
+   "rule": "A script fits the owner's target if its whole clips plus end card run at most 2 seconds over it; shorter always fits.",
+   "example": "Target 30 s: up to 32 s passes.",
+   "where": [
+    "backend/jobs/checks.py:LENGTH_ALLOWANCE_SECONDS (line 36)",
+    "backend/jobs/checks.py:target_length_fit (line 67)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips come in whole seconds, so your length needs a little slack."
+  },
+  {
+   "id": "a1-016",
+   "rule": "Over the target, the whole script is sent to a shortening model up to 2 times since the owner last spoke; still over, the ad is kept longer and the owner told.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2075)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Agent replans length itself now; no separate automatic shortening step."
+  },
+  {
+   "id": "a1-017",
+   "rule": "Ad length is counted as: each clip lasts its words divided by 2.8, plus 0.6 s, rounded up, at least 5 and at most 15 s; then 2 s end card.",
+   "example": "14 words -> 5 + 0.6 = 5.6 -> 6 s clip.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:SECONDS_AFTER_THE_LINE, SHORTEST_CLIP_SECONDS, LONGEST_CLIP_SECONDS (lines 24-26)",
+    "backend/jobs/checks.py:h3_script_seconds (line 46)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 2303)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips must be 5 to 15 seconds; this sizes each clip."
+  },
+  {
+   "id": "a1-021",
+   "rule": "A line over 14 seconds is rewritten shorter by a model, up to 3 times; still too long, it is handed back to the producer to split the scene or rewrite.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _line_too_long (lines 2118, 2140)",
+    "backend/jobs/checks.py:MOST_BROLL_SHORTENINGS (line 43)",
+    "backend/jobs/checks.py:SHORTEN_LINE_INSTRUCTIONS (line 151)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "The agent decides how to fit a long line, not an automatic rewrite."
+  },
+  {
+   "id": "a1-022",
+   "rule": "A line under 4 seconds is rewritten longer by a model, up to 2 times; still too short, planning stops with an error for the producer.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _fit_length (lines 2131, 2043)",
+    "backend/jobs/checks.py:MOST_LENGTHENINGS (line 42)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Short lines need no forced rewrite; the agent decides."
+  },
+  {
+   "id": "a1-023",
+   "rule": "Lengthening a line may never add a new product fact, even a true one: only say the same point more fully, or add her feeling or everyday words.",
+   "where": [
+    "backend/jobs/checks.py:LENGTHEN_LINE_INSTRUCTIONS (line 173)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Stops the agent making up product facts when lengthening."
+  },
+  {
+   "id": "a1-024",
+   "rule": "A shortened or lengthened line must still say the price if it said one, and still go with what the scene shows.",
+   "where": [
+    "backend/jobs/checks.py:SHORTEN_LINE_INSTRUCTIONS, LENGTHEN_LINE_INSTRUCTIONS (lines 165, 189)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Saying the price in a line is taste, not a need."
+  },
+  {
+   "id": "a1-025",
+   "rule": "A rewritten line keeps its place in the script: follows from earlier scenes, leads into later ones, never repeats another line, and keeps saying what the product is.",
+   "where": [
+    "backend/jobs/checks.py:KEEPS_ITS_PLACE (line 83)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "How lines are written is the agent's choice, not a fixed rule."
+  },
+  {
+   "id": "a1-026",
+   "rule": "When shortening the whole script for a target, trim lines or drop scenes, but never drop the first (hook) or last (call to action) scene; lines come back in order.",
+   "where": [
+    "backend/jobs/checks.py:SHORTEN_INSTRUCTIONS (line 193)",
+    "backend/jobs/checks.py:shortened_script_for._scenes_kept_in_order (line 512)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to automatic shortening and fixed first and last scenes."
+  },
+  {
+   "id": "a1-027",
+   "rule": "When shortening a default-length ad (no target), keep every scene, only shorten lines; each line keeps at least 12 words; total must be at most 35 s.",
+   "where": [
+    "backend/jobs/checks.py:shortened_script_for (line 530)",
+    "backend/jobs/work.py:_shorten (line 2318)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Belongs to the 35-second default, which goes away."
+  },
+  {
+   "id": "a1-028",
+   "rule": "A script shortening keeps a price in one line if the script had one, and never introduces a price the script left out.",
+   "where": [
+    "backend/jobs/checks.py:SHORTEN_INSTRUCTIONS (line 211)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Part of the automatic shortening step, which goes; truth rules remain."
+  },
+  {
+   "id": "a1-052",
+   "rule": "Any rewrite, shortening or edit of the last line that drops the brand it said is refused.",
+   "where": [
+    "backend/jobs/checks.py:rewritten_line_for, rewritten_scene_for._the_last_line_says_the_brand, shortened_script_for (lines 333, 437, 523)",
+    "backend/jobs/planning.py:brand_dropped (line 1411)",
+    "backend/jobs/plan_edits.py:_check_the_brand (line 437)",
+    "backend/jobs/work.py:brand_to_keep (line 1786)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Code forcing the brand into the last line goes with the fixed ending."
+  },
+  {
+   "id": "a1-060",
+   "rule": "Every claim in the ad must come from the page or the shop owner's own words; never infer, guess or invent a price, size, material, benefit or colour.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 337, 342)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 129)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Product facts come only from the page or you, never invented."
+  },
+  {
+   "id": "a1-061",
+   "rule": "What the shop's product videos say counts as the shop's own words, like page text; \"music only\" means it says nothing.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 338)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 97)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The shop's videos count as the shop's own words."
+  },
+  {
+   "id": "a1-062",
+   "rule": "The producer's own past chat messages are never a source of product facts, except a 'shows' the producer proposed and the owner approved.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 339)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 132)",
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent's own old messages aren't a source of product facts."
+  },
+  {
+   "id": "a1-063",
+   "rule": "Photos are only for the product's colour and looks: never read any other fact from them, such as label text, price, number or size.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 340)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 124)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Photos can't be trusted for facts like price or size."
+  },
+  {
+   "id": "a1-064",
+   "rule": "The viewer's problem in everyday words and her own opinion or excitement are not claims and need no source; only product facts do.",
+   "example": "\"I'm obsessed\" needs no source.",
+   "where": [
+    "backend/jobs/planning.py:NOT_A_CLAIM (line 255)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 131)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only product facts need a source, so the agent can speak freely."
+  },
+  {
+   "id": "a1-067",
+   "rule": "The shop owner's stated facts and corrections win over the page, videos and old plan; never replace them with the page's value.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 142)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Your facts and corrections win over the page."
+  },
+  {
+   "id": "a1-068",
+   "rule": "Before rendering, a model fact-checks every line, what each scene shows (with its usage and result), each overlay and the end card against the page, videos and owner.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 90)",
+    "backend/jobs/work.py:run_checks, _fact_check (lines 1633, 1655)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A model checks facts before money is spent on filming."
+  },
+  {
+   "id": "a1-069",
+   "rule": "Fact check: a line is 'ok' only if the page or owner states everything it claims; a claim nobody states is wrong even if probably true.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 129)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The fact check flags any claim nobody states."
+  },
+  {
+   "id": "a1-070",
+   "rule": "Fact check: using the product the normal everyday way, and normal styling, is not a claim in what a scene shows; how the product looks still is.",
+   "example": "Wearing a watch on the wrist is never wrong.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 105)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Normal use isn't a claim, so the fact check won't flag it."
+  },
+  {
+   "id": "a1-071",
+   "rule": "Fact check: where the page or videos tell how to use it, a different method in a scene is wrong unless the owner stated it.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 110)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A different method than the page shows could mislead buyers."
+  },
+  {
+   "id": "a1-072",
+   "rule": "Fact check: a use or result in a scene may be supported by the shop's videos or photos plainly showing it; numbers, sizes and prices only by page or owner words.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 116)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Says what proof counts for uses and for numbers."
+  },
+  {
+   "id": "a1-073",
+   "rule": "Fact check: any detail of a result nobody states or shows, such as how long it lasts or how fast it works, is wrong.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 122)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Invented details like how long it lasts get flagged."
+  },
+  {
+   "id": "a1-074",
+   "rule": "Fact check: a price must be the price a buyer pays today; same-meaning words (ml vs millilitres) aren't a problem.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 136)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The price shown must be today's real price."
+  },
+  {
+   "id": "a1-075",
+   "rule": "The fact check never asks the shop owner to settle a check, and must give a verdict for every scene sent.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 145)",
+    "backend/jobs/checks.py:fact_check_for._one_verdict_per_scene (line 289)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The check must report on every scene so nothing slips past."
+  },
+  {
+   "id": "a1-076",
+   "rule": "A scene failing the fact check is rewritten by a model up to 2 times; still failing, it goes back to the producer to replace or remove the claim.",
+   "where": [
+    "backend/jobs/work.py:_fact_check, _about_line (lines 1667, 1996)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to change."
+  },
+  {
+   "id": "a1-079",
+   "rule": "A fact-check rewrite keeps the scene's kind: a talking scene can't become one that shows something else, and both kinds keep an action.",
+   "where": [
+    "backend/jobs/checks.py:rewritten_scene_for._keeps_its_h3_kind, _talking_stays_talking (lines 404, 418)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Forced scene kinds are going away; the agent decides."
+  },
+  {
+   "id": "a1-082",
+   "rule": "The ad ends on a 2-second end card after the last scene, and its time counts toward the ad length.",
+   "where": [
+    "backend/jobs/planning.py:END_CARD_SECONDS (line 146)",
+    "backend/jobs/checks.py:h3_script_seconds (line 46)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card length is taste, not a need."
+  },
+  {
+   "id": "a1-087",
+   "rule": "An overlay is at most 30 characters; longer is refused.",
+   "where": [
+    "backend/jobs/planning.py:MOST_OVERLAY_CHARACTERS, overlay_of_a_few_words (lines 616, 619)",
+    "backend/jobs/checks.py:RewrittenScene._a_few_words (line 370)"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Longer text wraps onto a second line, over her face."
+  },
+  {
+   "id": "a1-088",
+   "rule": "An overlay states only what the page or owner states, like a line, and is fact-checked with its scene.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 394)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 126)"
+   ],
+   "enforced": "a model checks it",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Text on screen is fact-checked like the spoken lines."
+  },
+  {
+   "id": "a1-089",
+   "rule": "Only the last scene carries the end card in a rewrite; other scenes must give none.",
+   "where": [
+    "backend/jobs/checks.py:rewritten_scene_for._only_the_last_scene_has_the_end_card (line 432)"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "Where the end card goes is a style choice."
+  },
+  {
+   "id": "a1-092",
+   "rule": "Every B-roll scene must give a reason why it can't be shown at arm's length; missing reason is refused.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 426)",
+    "backend/jobs/planning.py:H3PlannedScene._kind_matches_the_shot (line 1224)",
+    "backend/jobs/checks.py:rewritten_scene_for._keeps_its_h3_kind (line 411)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Justifying cutaways belongs to the old two-kind scheme."
+  },
+  {
+   "id": "a1-152",
+   "rule": "Every picture, packaging photo and video moment a plan names must exist in the job's library/videos; otherwise the plan is refused.",
+   "where": [
+    "backend/jobs/planning.py:producer_decision_for._real_photos (line 1292)",
+    "backend/jobs/planning.py:pictures_missing, picture_missing, packaging_missing, piece_missing (lines 892-1470)",
+    "backend/jobs/checks.py:rewritten_scene_for._its_needed_photos_exist (line 425)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A missing photo would break picture making."
+  },
+  {
+   "id": "a1-179",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the minimum clip length.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/work.py:_fit_for (line 2131)",
+    "backend/jobs/checks.py:shortened_script_for (line 526)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact line is never padded or refused for being short."
+  },
+  {
+   "id": "a4-256",
+   "rule": "Each line must take 4 to 14 s to say at 2.8 words a second; short ones lengthened (2 tries), long ones shortened (3 tries), then producer decides.",
+   "where": [
+    "backend/jobs/work.py:_fit_for (line 116)",
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS (line 15)",
+    "backend/jobs/checks.py:MOST_LENGTHENINGS (line 42)",
+    "backend/jobs/checks.py:MOST_BROLL_SHORTENINGS (line 43)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line length is the agent's choice within the 15-second clip limit."
+  },
+  {
+   "id": "a4-258",
+   "rule": "With no target length, whole clips plus end card must be at most 35 s; otherwise lines are shortened toward 30 s, keeping every scene.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2058)",
+    "backend/jobs/work.py:_shorten (line 2322)",
+    "backend/jobs/checks.py:DEFAULT_AD_SECONDS (line 37)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "About 30 seconds is an ad-shape limit you named for removal."
+  },
+  {
+   "id": "a4-259",
+   "rule": "With an owner's target length, the ad may run 2 s over; it is shortened up to 2 times since the owner last spoke, then kept with a notice.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2073)",
+    "backend/jobs/checks.py:LENGTH_ALLOWANCE_SECONDS (line 36)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Keeps the ad near your asked length, with a notice."
+  }
+ ]
+}

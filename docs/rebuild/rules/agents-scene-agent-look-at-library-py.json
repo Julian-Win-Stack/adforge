@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/scene_agent/look_at_library.py",
+ "rules": [
+  {
+   "id": "a3-283",
+   "rule": "The agent sees at most 50 pictures per turn, at most half of them library pictures it opened; opening more is refused.",
+   "where": [
+    "backend/agents/scene_agent/media.py:MOST_PICTURES, LIBRARY_SHARE (line 59)",
+    "backend/agents/scene_agent/look_at_library.py:_within_the_room"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Caps how many pictures the agent sees per turn."
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "file": "backend/agents/version_refilms.py",
+ "rules": [
+  {
+   "id": "a2-065",
+   "rule": "Restoring a version made with an older voice or presenter quotes a refilm cost; code needs the quote and the owner's later reply verbatim before restoring.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 210)",
+    "backend/agents/producer.py:UseVersion.run (line 2153)",
+    "backend/agents/version_refilms.py:consent (line 16)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "No refilm money is spent without the owner agreeing to the cost."
+  }
+ ]
+}

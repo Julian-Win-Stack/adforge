@@ -1,0 +1,98 @@
+{
+ "file": "backend/agents/hard_list.py",
+ "rules": [
+  {
+   "id": "a2-110",
+   "rule": "A drawn part's picture may only be used by scenes holding that part.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_part_picture_elsewhere (line 32)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps a drawn part from leaking into scenes without it."
+  },
+  {
+   "id": "a2-159",
+   "rule": "A page's how-to photo is never sent to the picture model; its steps are followed in words only.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo (line 48)",
+    "backend/agents/producer.py:MakePicture.run (line 1229)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model copies posed hands from how-to photos."
+  },
+  {
+   "id": "a2-210",
+   "rule": "One ad, one product: once a page is read, another product's link is refused; tell the owner to start a new ad with the 'New session' button.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_another_product (line 63)",
+    "backend/agents/producer.py:ReadPage._read (line 411)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Each chat holds one product's ad."
+  },
+  {
+   "id": "a2-211",
+   "rule": "Links count as the same product despite scheme, 'www.', trailing slash, page anchor or tracking parameters (utm_, fbclid, gclid, ref...); any other difference is another product.",
+   "where": [
+    "backend/agents/hard_list.py:same_product (line 94)",
+    "backend/agents/hard_list.py:_TRACKING (line 29)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Tidies links so the same page isn't taken as another product."
+  },
+  {
+   "id": "a2-212",
+   "rule": "If the new link can't be opened to compare, it is refused too: keep the ad on its first product and tell the owner.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_another_product (line 74)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unreadable new link can't be checked, so the ad stays put."
+  },
+  {
+   "id": "a2-213",
+   "rule": "Only these three things are code refusals of a wish (another product, how-to photos to the picture model, video API limits); a new guard needs a graded failure first.",
+   "where": [
+    "backend/agents/hard_list.py module docstring (line 1)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Code blocks only real limits; new blocks need a graded failure."
+  },
+  {
+   "id": "a3-104",
+   "rule": "A how-to photo (or a version of one) is never sent to the picture model; picking it is refused.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 97)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model copies how-to photos too closely."
+  },
+  {
+   "id": "a3-201",
+   "rule": "A picture of an owner's own part (or one made from it) may be used only in scenes that hold that part; refused elsewhere.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_part_picture_elsewhere",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 96)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Your own part's picture is used only where that part appears."
+  }
+ ]
+}

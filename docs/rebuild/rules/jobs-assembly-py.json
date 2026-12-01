@@ -1,0 +1,248 @@
+{
+ "file": "backend/jobs/assembly.py",
+ "rules": [
+  {
+   "id": "a4-227",
+   "rule": "Every ad is a portrait 1080 by 1920 video at 25 frames a second; every clip is scaled to that.",
+   "where": [
+    "backend/jobs/assembly.py:FRAME_WIDTH, FRAME_HEIGHT, FRAME_RATE (line 30)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Every clip is scaled to one vertical video size."
+  },
+  {
+   "id": "a4-228",
+   "rule": "Text stays inside the area TikTok and Reels leave uncovered: not in the top 220 px or bottom 380 px.",
+   "where": [
+    "backend/jobs/assembly.py:SAFE_TOP, SAFE_BOTTOM (line 36)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "App buttons cover the top and bottom of the screen."
+  },
+  {
+   "id": "a4-229",
+   "rule": "Captions are the script's own written words (not the transcript's spelling), timed from when each word was heard; extra heard words are not shown.",
+   "example": "Shows 'Beardbrand' even if heard as 'Beard Brand'",
+   "where": [
+    "backend/jobs/assembly.py:timed_script (line 315)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Captions show the script's words at the right moment."
+  },
+  {
+   "id": "a4-230",
+   "rule": "A caption shows at most 3 words at once, split as evenly as possible, never running from one scene into the next.",
+   "where": [
+    "backend/jobs/assembly.py:CAPTION_WORDS (line 27)",
+    "backend/jobs/assembly.py:captions (line 403)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "How many caption words show is a style choice."
+  },
+  {
+   "id": "a4-231",
+   "rule": "Captions follow the voice timing, not the picture.",
+   "where": [
+    "backend/jobs/assembly.py:captions (line 403)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Captions stay in time with the voice."
+  },
+  {
+   "id": "a4-232",
+   "rule": "Captions: DejaVu Sans, size 84, bold, white with a 5 px black outline, centred along the bottom, just above the bottom safe line.",
+   "where": [
+    "backend/jobs/assembly.py:TEXT_STYLES (line 442)",
+    "backend/jobs/assembly.py:CAPTION_MARGIN (line 433)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "Caption font and look are a style choice."
+  },
+  {
+   "id": "a4-233",
+   "rule": "A scene's overlay text: DejaVu Sans, size 72, bold, white in a half-dark box, centred along the top just below the top safe line, shown while its picture plays.",
+   "where": [
+    "backend/jobs/assembly.py:TEXT_STYLES (line 455)",
+    "backend/jobs/assembly.py:OVERLAY_MARGIN (line 434)",
+    "backend/jobs/assembly.py:write_text_to_draw (line 465)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "On-screen text look is a style choice."
+  },
+  {
+   "id": "a4-234",
+   "rule": "Braces and backslashes are stripped from on-screen text; overlay spacing is collapsed to single spaces.",
+   "where": [
+    "backend/jobs/assembly.py:_shown (line 495)",
+    "backend/jobs/work.py:plan (line 1255)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Those characters would break the text drawing."
+  },
+  {
+   "id": "a4-235",
+   "rule": "A talking ad's scenes keep their own clip sound; product-shots ads (no voice) play every clip silent with music alone.",
+   "where": [
+    "backend/jobs/work.py:assemble_ad (line 4987)",
+    "backend/jobs/assembly.py:join (line 603)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-236",
+   "rule": "The ad opens on the first spoken word: if the first word comes later than 0.3 s, the silence is cut leaving 0.05 s before it.",
+   "where": [
+    "backend/jobs/assembly.py:FIRST_WORD_WITHIN_SECONDS (line 231)",
+    "backend/jobs/assembly.py:OPENING_BREATH_SECONDS (line 232)",
+    "backend/jobs/assembly.py:opening_silence (line 235)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "When the ad starts is a style choice."
+  },
+  {
+   "id": "a4-237",
+   "rule": "Each clip plays at most 0.5 s after its last spoken word, picture and sound; a clip with no usable word time plays to its end.",
+   "example": "A clip with 1.6 s of silence after the line is cut to 0.5 s",
+   "where": [
+    "backend/jobs/assembly.py:AFTER_LAST_WORD_SECONDS (line 248)",
+    "backend/jobs/assembly.py:closing_silence_end (line 251)",
+    "backend/jobs/work.py:_cuts_and_captions (line 5076)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A tip: passed clips ended within half a second of speech."
+  },
+  {
+   "id": "a4-238",
+   "rule": "A clip whose picture runs short of its sound holds its last frame; one whose sound runs out is padded with silence.",
+   "where": [
+    "backend/jobs/assembly.py:join (line 584)",
+    "backend/jobs/assembly.py:CLIP_SHORT_BY_AT_MOST_SECONDS (line 60)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Keeps pictures in time with voices."
+  },
+  {
+   "id": "a4-239",
+   "rule": "Music plays under the voice at 0.2 of its own volume (about 14 dB down), the same for every ad; levels are not evened out.",
+   "where": [
+    "backend/jobs/assembly.py:MUSIC_VOLUME (line 21)",
+    "backend/jobs/assembly.py:join (line 638)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Music volume is a taste choice the agent and owner make."
+  },
+  {
+   "id": "a4-241",
+   "rule": "Music longer than the ad is cut at the ad's end; music that runs out early fades out over its last 2 seconds.",
+   "where": [
+    "backend/jobs/assembly.py:MUSIC_FADE_SECONDS (line 24)",
+    "backend/jobs/assembly.py:music_filters (line 544)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Music must stop when the ad ends."
+  },
+  {
+   "id": "a4-242",
+   "rule": "The ad lasts as long as its pictures plus end card; the voice is padded so the last line is never cut early by the music mix.",
+   "where": [
+    "backend/jobs/assembly.py:join (line 633)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Stops the last line being cut off early."
+  },
+  {
+   "id": "a4-248",
+   "rule": "The ad ends on an end card lasting 2 seconds, over the music alone.",
+   "where": [
+    "backend/jobs/planning.py:END_CARD_SECONDS (line 146)",
+    "backend/jobs/work.py:end_card_of (line 5112)",
+    "backend/jobs/assembly.py:EndCard (line 95)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card length is a style choice."
+  },
+  {
+   "id": "a4-249",
+   "rule": "End card shows: product name, the plan's end-card line, price (if any), and the website (link's host without 'www.'), under a large product photo on white.",
+   "where": [
+    "backend/jobs/work.py:end_card_of (line 5112)",
+    "backend/jobs/assembly.py:website_of (line 170)",
+    "backend/jobs/assembly.py:end_card_text (line 176)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card contents are a style choice."
+  },
+  {
+   "id": "a4-250",
+   "rule": "End card sizes: name 64 bold (2 rows), line 50 (3 rows), price 60 bold, website 44 (1 row each); shrinks 2 px at a time to 28.",
+   "where": [
+    "backend/jobs/assembly.py:NAME_TEXT, LINE_TEXT, PRICE_TEXT, WEBSITE_TEXT (line 134)",
+    "backend/jobs/assembly.py:SMALLEST_TEXT (line 139)",
+    "backend/jobs/assembly.py:_wrapped (line 208)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card text sizes are a style choice."
+  },
+  {
+   "id": "a4-251",
+   "rule": "End card laid out from safe-area bottom up (website, price, line, name), 40 px padding, 24 px gaps, 60 px side margins, dark grey text; photo above.",
+   "where": [
+    "backend/jobs/assembly.py:END_CARD_PADDING, END_CARD_GAP, END_CARD_TEXT_WIDTH (line 128)",
+    "backend/jobs/assembly.py:end_card_photo_box (line 198)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card layout is a style choice."
+  },
+  {
+   "id": "a4-253",
+   "rule": "See-through parts of the end card photo become white; an unreadable photo means a card without a photo, with a warning.",
+   "where": [
+    "backend/jobs/assembly.py:flat_photo (line 153)",
+    "backend/jobs/work.py:assemble_ad (line 5037)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "A broken end card photo posts a warning."
+  }
+ ]
+}

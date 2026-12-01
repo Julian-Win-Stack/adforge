@@ -1,0 +1,18 @@
+{
+ "file": "backend/jobs/cut_and_send.py",
+ "rules": [
+  {
+   "id": "a3-055",
+   "rule": "A page-video scene's product is drawn in the page video's colour; the video's colour wins over the ad colour, and other photos are recoloured to it.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:_conversation (line 180)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 166), swapped (line 486)",
+    "backend/jobs/cut_and_send.py:planned_colour"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The product must match the page video's colour in the clip."
+  }
+ ]
+}

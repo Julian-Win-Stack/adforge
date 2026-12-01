@@ -1,0 +1,41 @@
+{
+ "file": "backend/agents/snapshot.py",
+ "rules": [
+  {
+   "id": "a2-069",
+   "rule": "When telling the owner the total cost, write the placeholder [total cost]; code puts in the exact figure; never write a figure of your own.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 216)",
+    "backend/agents/loop.py:with_the_total (line 1076)",
+    "backend/agents/snapshot.py:ad_as_it_stands (line 42)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The agent no longer tells the ad's total cost."
+  },
+  {
+   "id": "a2-232",
+   "rule": "Once the conversation passes 50% of the model's window, the oldest 50% of tool calls fold to one line; full answers stay readable via read tools.",
+   "where": [
+    "backend/adforge/settings.py:FOLD_PAST_SHARE_OF_WINDOW (line 309)",
+    "backend/agents/snapshot.py (line 25)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Long chats fit the model's memory without losing answers."
+  },
+  {
+   "id": "a2-233",
+   "rule": "Each turn ends with the ad as it stands: plan, each scene's versions and cost, and total spent.",
+   "where": [
+    "backend/agents/snapshot.py:ad_as_it_stands (line 33)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The owner sees the ad's state and total spent each turn."
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "file": "backend/jobs/picker_grids.py",
+ "rules": [
+  {
+   "id": "a4-131",
+   "rule": "Video players the picker is shown: at most 20, each once, drawn players preferred; a video over 50 MB is listed without its frame.",
+   "where": [
+    "backend/jobs/picker_grids.py:videos (line 147)",
+    "backend/jobs/picker_grids.py:FRAME_VIDEO_BYTES (line 49)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-132",
+   "rule": "Picker grids: official photos and video frames 2 by 2 at 600 px; hidden pictures 3 by 3 at 400 px.",
+   "where": [
+    "backend/jobs/picker_grids.py:RECORD_GRID (line 34)",
+    "backend/jobs/picker_grids.py:HIDDEN_GRID (line 35)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  }
+ ]
+}

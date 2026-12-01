@@ -1,0 +1,150 @@
+{
+ "file": "backend/agents/loop.py",
+ "rules": [
+  {
+   "id": "a2-069",
+   "rule": "When telling the owner the total cost, write the placeholder [total cost]; code puts in the exact figure; never write a figure of your own.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 216)",
+    "backend/agents/loop.py:with_the_total (line 1076)",
+    "backend/agents/snapshot.py:ad_as_it_stands (line 42)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The agent no longer tells the ad's total cost."
+  },
+  {
+   "id": "a2-086",
+   "rule": "While the owner's pause holds, every tool that costs money answers 'paused' and does nothing.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 244)",
+    "backend/agents/loop.py:_held_by_the_pause (line 1014)",
+    "backend/agents/producer.py:_start_step (line 2656)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The owner's pause stops all spending."
+  },
+  {
+   "id": "a2-087",
+   "rule": "Free tools that still run while paused: see page, can't-use-files, assemble, use version, keep try, cost so far, read ad, read earlier call.",
+   "where": [
+    "backend/agents/loop.py:Tool.runs_while_paused (line 184)",
+    "backend/agents/producer.py (lines 659, 1369, 2060, 2128, 2209, 2291, 2343, 2370)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Free tools keep working so the agent can still answer."
+  },
+  {
+   "id": "a2-120",
+   "rule": "Code won't let the turn end while a file sent with a scene note hasn't reached that scene: up to 2 reminders, then the owner is told it wasn't used.",
+   "where": [
+    "backend/agents/note_photos.py:MOST_REMINDERS (line 23)",
+    "backend/agents/note_photos.py:hold_the_turn (line 26)",
+    "backend/agents/loop.py:_work (line 387)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An owner's file is never quietly dropped."
+  },
+  {
+   "id": "a2-227",
+   "rule": "All agents together may make at most 100 tool calls per owner message (scene agents' calls excluded); past that, refused.",
+   "where": [
+    "backend/adforge/settings.py:MAX_TOOL_CALLS_PER_MESSAGE (line 317)",
+    "backend/agents/loop.py:settle (line 623)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A looping agent can't run up a bill."
+  },
+  {
+   "id": "a2-228",
+   "rule": "At the call limit, tell the owner plainly you hit the work limit, what's done, and that a message lets you continue; calling another tool stops the agent.",
+   "where": [
+    "backend/agents/loop.py:settle (line 624)",
+    "backend/agents/loop.py:_work (line 353)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner learns the work limit was hit and how to continue."
+  },
+  {
+   "id": "a2-229",
+   "rule": "Every tool call must include a one-sentence 'why'; a call without one is refused once per tool, then runs and is logged.",
+   "where": [
+    "backend/agents/loop.py:WHY (line 206)",
+    "backend/agents/loop.py:NO_WHY (line 662)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Each step's reason is logged so problems can be traced."
+  },
+  {
+   "id": "a2-231",
+   "rule": "A model answer that breaks its output rules inside a tool is told why and asked again.",
+   "where": [
+    "backend/agents/loop.py:Agent.asks_again (line 243)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "A broken model answer is retried instead of failing silently."
+  },
+  {
+   "id": "a2-234",
+   "rule": "Safety-filter-refused pictures are dropped and the agent carries on without them; a blocked turn is retried after 30 s and 120 s, the last with 'carry on'.",
+   "where": [
+    "backend/agents/loop.py:take_a_turn (line 412)",
+    "backend/agents/tasks.py:_work_until_it_stops (line 166)",
+    "backend/adforge/settings.py:PRODUCER_FILTER_RETRY_SECONDS (line 322)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Safety-filter blocks are handled instead of stopping the ad."
+  },
+  {
+   "id": "a2-235",
+   "rule": "If required work (reading the page, planning, planning checks) is blocked by the safety filter, the whole ad stops and the owner is told to try another product.",
+   "where": [
+    "backend/agents/loop.py:FILTER_STOPPED (line 904)",
+    "backend/agents/producer.py:ReadPage.stops_ad_when_filter_blocks (line 365)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The ad can't go on without the page and plan; owner told."
+  },
+  {
+   "id": "a2-240",
+   "rule": "When the agent stops for an error, the owner sees 'I had to stop for a moment. Send me any message', never 'start a new session'.",
+   "where": [
+    "backend/agents/loop.py:STOPPED (line 903)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner learns how to continue after an error."
+  },
+  {
+   "id": "a2-245",
+   "rule": "Failure explanations to the agent: not set up or out of money means 'trying again won't help'; safety filter means change what is asked or go on without it.",
+   "where": [
+    "backend/agents/loop.py:why_it_failed (line 786)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The agent learns which failures a retry can't fix."
+  }
+ ]
+}

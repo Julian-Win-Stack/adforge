@@ -1,0 +1,28 @@
+{
+ "file": "backend/agents/voice_changes.py",
+ "rules": [
+  {
+   "id": "a2-071",
+   "rule": "A voice change must refilm every scene; first call returns a quote (H3 price x predicted clip seconds, one try each) posted to the owner as a question.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 222)",
+    "backend/agents/voice_changes.py:_quote (line 35)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The voice is baked into each clip, so changing it costs money."
+  },
+  {
+   "id": "a2-073",
+   "rule": "Applying a voice change needs the quote's number and the owner's latest message, word for word; a changed plan or proposal since the quote forces a new quote.",
+   "where": [
+    "backend/agents/voice_changes.py:consent (line 60)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "No refilm money is spent without a fresh, matching yes."
+  }
+ ]
+}

@@ -1,0 +1,39 @@
+{
+ "file": "backend/jobs/reference_photos.py",
+ "rules": [
+  {
+   "id": "a3-221",
+   "rule": "Cut-out prompt: only the product exactly as it looks, nothing else, never any person's face, never an unseen side, plain light grey background, even soft light; hidden part's shape only from helpers.",
+   "where": [
+    "backend/jobs/reference_photos.py:clean_photo_of (line 43)",
+    "backend/jobs/product_only.py:_prompt"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the product cut-out is asked for."
+  },
+  {
+   "id": "a4-148",
+   "rule": "Clean/cut-out prompt: only the thing, exactly as it looks (shape, colours, materials, print, parts); no background; photo's side only; plain light grey, soft light.",
+   "where": [
+    "backend/jobs/reference_photos.py:clean_photo_of (line 45)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Makes and checks the product-alone picture sent to the video model."
+  },
+  {
+   "id": "a4-149",
+   "rule": "A clean picture made from an owner's photo never copies any person's face (a hand holding the thing may stay).",
+   "where": [
+    "backend/jobs/reference_photos.py:clean_photo_of (line 51)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A cleaned owner photo never copies a person's face."
+  }
+ ]
+}

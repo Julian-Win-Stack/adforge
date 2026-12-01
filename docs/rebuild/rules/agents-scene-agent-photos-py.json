@@ -1,0 +1,28 @@
+{
+ "file": "backend/agents/scene_agent/photos.py",
+ "rules": [
+  {
+   "id": "a3-195",
+   "rule": "At most 15 photos may be picked for one picture (the picture model takes 16 incl. the edited picture); counting a code-added packaging photo; 14 for a talking scene.",
+   "where": [
+    "backend/agents/scene_agent/photos.py:MOST_EDIT_PHOTOS (line 12)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 87, 101, 108)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture model takes at most 16 pictures."
+  },
+  {
+   "id": "a3-196",
+   "rule": "An edit resends the edit chain's earlier product photos; past 15, the oldest are dropped with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/photos.py:edit_photos (line 95)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The developer is told when old photos are dropped."
+  }
+ ]
+}

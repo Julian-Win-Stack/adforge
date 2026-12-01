@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/scene_agent/give_up.py",
+ "rules": [
+  {
+   "id": "a3-151",
+   "rule": "Give up only once the ladder is done, or the owner's words rule out the steps left, with a plain reason naming the steps tried; an empty reason is refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 176)",
+    "backend/agents/scene_agent/give_up.py:GiveUp.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Giving up needs a plain reason so failures aren't hidden."
+  }
+ ]
+}

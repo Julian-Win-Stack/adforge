@@ -1,0 +1,97 @@
+{
+ "file": "backend/jobs/library_items.py",
+ "rules": [
+  {
+   "id": "a3-218",
+   "rule": "A product-only cut-out is made only when a photo shows the product with other things (or is a line-up), once, when first sent; never up front.",
+   "where": [
+    "backend/jobs/product_only.py:for_clip",
+    "backend/jobs/library_items.py:needs_product_only"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A cut-out is made only when a photo needs one."
+  },
+  {
+   "id": "a4-098",
+   "rule": "A photo gets a 'product-only' cut-out version when it is a side/state photo where the product isn't alone, or any line-up (keeping only the target).",
+   "where": [
+    "backend/jobs/library_items.py:needs_product_only (line 256)",
+    "backend/jobs/library_items.py:LOOK_KINDS (line 253)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Sends the product alone so other things don't reach the film."
+  },
+  {
+   "id": "a4-099",
+   "rule": "Content, in-use, result, chart and how-to photos are always sent whole, never cut out.",
+   "where": [
+    "backend/jobs/library_items.py:LOOK_KINDS (line 250)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Sends the product alone so other things don't reach the film."
+  },
+  {
+   "id": "a4-100",
+   "rule": "When a picture has a product-only version, the version is sent instead of the original; senders choose only among originals.",
+   "where": [
+    "backend/jobs/library_items.py:version_of (line 277)",
+    "backend/jobs/library_items.py:originals (line 270)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Sends the product alone so other things don't reach the film."
+  },
+  {
+   "id": "a4-101",
+   "rule": "Crops made by code (true crops) and their versions are hidden from the planner and scene agent; code sends them for the photo.",
+   "where": [
+    "backend/jobs/library_items.py:shown_to_pick (line 290)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Sends the product alone so other things don't reach the film."
+  },
+  {
+   "id": "a4-102",
+   "rule": "A photo whose label can't be made is left out of the library (can't be sent to the video model) and tried again when photos are next added.",
+   "where": [
+    "backend/jobs/library_items.py:label_photo (line 161)",
+    "backend/jobs/library_items.py:add_kept_photos (line 87)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A photo that can't be labelled can't be sent; retried later."
+  },
+  {
+   "id": "a4-103",
+   "rule": "When an owner's photo can't be labelled, the owner is asked in plain words to send it again.",
+   "where": [
+    "backend/jobs/library_items.py:label_photo (line 192)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is told when their photo can't be used."
+  },
+  {
+   "id": "a4-104",
+   "rule": "The labelling model is given at most 4,000 characters of the product's page text.",
+   "where": [
+    "backend/jobs/library_items.py:MOST_PRODUCT_TEXT (line 74)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the labelling call small."
+  }
+ ]
+}

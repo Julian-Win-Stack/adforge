@@ -1,0 +1,144 @@
+{
+ "file": "backend/jobs/cut_out.py",
+ "rules": [
+  {
+   "id": "a3-222",
+   "rule": "A cut-out passes its model check only when the thing is alone on plain background and unchanged in shape, colour, print and side.",
+   "where": [
+    "backend/jobs/cut_out.py:CUT_OUT_CHECK (line 39)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports when a cut-out changed the product."
+  },
+  {
+   "id": "a3-223",
+   "rule": "A failing cut-out or similar checked picture is redrawn at most 2 more times; a second safety refusal ends the tries.",
+   "where": [
+    "backend/jobs/checked_pictures.py:MOST_REDRAWS, MOST_REFUSALS, made_and_checked (line 19)",
+    "backend/jobs/cut_out.py:redraw_with_check"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Stops endless paid redraws of a product cut-out."
+  },
+  {
+   "id": "a3-225",
+   "rule": "A picture the producer makes is checked once by a model; failing or unchecked, it isn't stored; it is sent only where named, from owner parts only to scenes holding them.",
+   "where": [
+    "backend/jobs/made_pictures.py:make_picture",
+    "backend/jobs/cut_out.py:MADE_PICTURE_CHECK"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports on pictures the producer makes."
+  },
+  {
+   "id": "a4-139",
+   "rule": "Picture checks describe what they see first, then judge; a fail must say what is wrong in one sentence.",
+   "where": [
+    "backend/jobs/owner_parts.py:PartPictureVerdict (line 385)",
+    "backend/jobs/cut_out.py:CutOutVerdict (line 87)",
+    "backend/jobs/picture_check.py:StartingPictureVerdict (line 70)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Checks must say what they saw and what's wrong."
+  },
+  {
+   "id": "a4-147",
+   "rule": "Cut-outs are drawn at the original photo's shape (aspect ratio).",
+   "where": [
+    "backend/jobs/cut_out.py:redraw_with_check (line 254)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Makes and checks the product-alone picture sent to the video model."
+  },
+  {
+   "id": "a4-150",
+   "rule": "A model checks each cut-out once (no vote): pass only if the thing is alone, plain background, unchanged, hidden parts drawn as helper photos show.",
+   "where": [
+    "backend/jobs/cut_out.py:CUT_OUT_CHECK (line 40)",
+    "backend/jobs/cut_out.py:check_cut_out (line 120)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Makes and checks the product-alone picture sent to the video model."
+  },
+  {
+   "id": "a4-151",
+   "rule": "Cut-out check fails: other thing or object left, a background, missing or made-up part, changed shape/colour/print; position, size, framing don't fail.",
+   "where": [
+    "backend/jobs/cut_out.py:CUT_OUT_CHECK (line 57)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Makes and checks the product-alone picture sent to the video model."
+  },
+  {
+   "id": "a4-152",
+   "rule": "If the cut-out check can't see the original photo, it judges only whether the thing is alone and could be the thing named.",
+   "where": [
+    "backend/jobs/cut_out.py:CUT_OUT_CHECK (line 64)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Makes and checks the product-alone picture sent to the video model."
+  },
+  {
+   "id": "a4-153",
+   "rule": "A product-only cut-out's check must see the original photo; if it can't, the cut-out counts as unchecked and is not used.",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 191)",
+    "backend/jobs/cut_out.py:check_cut_out (line 139)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An unchecked cut-out could change the product; it isn't used."
+  },
+  {
+   "id": "a4-168",
+   "rule": "A model checks a producer-made picture: pass only if it shows what it should and the product matches its references (shape, colours, print each side).",
+   "where": [
+    "backend/jobs/cut_out.py:MADE_PICTURE_CHECK (line 286)",
+    "backend/jobs/cut_out.py:check_made_picture (line 345)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if a made picture shows the product wrong."
+  },
+  {
+   "id": "a4-169",
+   "rule": "Made-picture check fails: a part missing or added, changed shape or colour, print changed, missing, mirrored or invented, a side no reference shows, something asked for missing.",
+   "where": [
+    "backend/jobs/cut_out.py:MADE_PICTURE_CHECK (line 299)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if a made picture shows the product wrong."
+  },
+  {
+   "id": "a4-170",
+   "rule": "A made picture with no references is judged only on showing what it should and nothing impossible.",
+   "where": [
+    "backend/jobs/cut_out.py:MADE_PICTURE_CHECK (line 305)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if a made picture shows the product wrong."
+  }
+ ]
+}

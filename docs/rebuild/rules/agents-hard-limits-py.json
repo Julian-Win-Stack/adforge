@@ -1,0 +1,54 @@
+{
+ "file": "backend/agents/hard_limits.py",
+ "rules": [
+  {
+   "id": "a2-123",
+   "rule": "Video-model hard limit told to the agent: H3 cannot write reliably readable words in the picture; on-screen words go in the overlay.",
+   "where": [
+    "backend/agents/hard_limits.py:hard_limits (line 8)",
+    "docs/h3-limits.md (line 17)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: the video model garbles words in the picture."
+  },
+  {
+   "id": "a2-124",
+   "rule": "Video-model hard limit: H3 cannot make tiny print or label letters readable; offer the text overlay instead.",
+   "where": [
+    "backend/agents/hard_limits.py:hard_limits (line 8)",
+    "docs/h3-limits.md (line 18)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: the video model can't make tiny print readable."
+  },
+  {
+   "id": "a3-132",
+   "rule": "Hard limit: the video model can't spell readable words in the picture; on-screen words go in the producer's overlay drawn by code.",
+   "where": [
+    "docs/h3-limits.md (line 17)",
+    "backend/agents/hard_limits.py:hard_limits",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 167)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: the video model garbles words in the picture."
+  },
+  {
+   "id": "a3-133",
+   "rule": "Hard limit: the video model can't make tiny print or label letters readable; offer the text overlay instead.",
+   "where": [
+    "docs/h3-limits.md (line 18)",
+    "backend/agents/hard_limits.py:hard_limits"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: tiny print comes out unreadable; offer text on screen."
+  }
+ ]
+}

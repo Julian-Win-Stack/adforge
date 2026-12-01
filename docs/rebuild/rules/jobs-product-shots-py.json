@@ -1,0 +1,134 @@
+{
+ "file": "backend/jobs/product_shots.py",
+ "rules": [
+  {
+   "id": "a1-186",
+   "rule": "Product-shots ads: silent scenes of the product, no presenter, no spoken line, no voice; overlays carry the words, music plays alone, end card last.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 153)",
+    "backend/jobs/product_shots.py (module docstring)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The silent product-shots style goes away."
+  },
+  {
+   "id": "a1-192",
+   "rule": "Product-shots overlays and end card line use the page's or owner's own words; overlays and end card are fact-checked, failures handed to the producer (no auto rewrite).",
+   "where": [
+    "backend/agents/shots_tools.py:SilentScenePlan.overlay (line 40)",
+    "backend/jobs/product_shots.py:check_overlays (line 104)"
+   ],
+   "enforced": "a model checks it",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-194",
+   "rule": "Product-shots music is instrumental with a steady clear beat from the first second, no vocals, in the plan's mood, 3 s longer than the ad.",
+   "where": [
+    "backend/jobs/product_shots.py:MUSIC_FOR_THE_STYLE, MUSIC_SPARE_SECONDS (lines 21, 30)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-195",
+   "rule": "Product-shots scene cuts are moved to land on the music's beats nearest their planned place, each scene at least about one beat long.",
+   "where": [
+    "backend/jobs/beats.py:on_the_beat, ONE_BEAT_SHARE (lines 91, 38)",
+    "backend/jobs/product_shots.py:cuts (line 163)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-196",
+   "rule": "Only a product-shots scene's overlay and 'shows' can be edited; anything else means planning the ad again.",
+   "where": [
+    "backend/jobs/product_shots.py:SILENT_EDITABLE, edit_silent_scene (lines 73, 76)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Owner can ask to change anything after the videos."
+  },
+  {
+   "id": "a2-031",
+   "rule": "A silent scene can only have its on-screen words or what it shows edited; any other field needs the whole ad planned again.",
+   "where": [
+    "backend/jobs/product_shots.py:SILENT_EDITABLE (line 73)",
+    "backend/agents/producer.py:_edit_silent_scene (line 1715)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Plan-once rule; the agent can plan again any time."
+  },
+  {
+   "id": "a2-220",
+   "rule": "Music is made only after the planning checks pass, from a mood only; always instrumental; as long as the script plus a few seconds (product shots: ad + 3 s).",
+   "where": [
+    "backend/agents/producer.py:CreateMusic (line 1135)",
+    "backend/jobs/product_shots.py:MUSIC_SPARE_SECONDS (line 30)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "When and what music to make is the agent's choice."
+  },
+  {
+   "id": "a4-240",
+   "rule": "In a product-shots ad (no voice) the music plays at 0.9 volume.",
+   "where": [
+    "backend/jobs/product_shots.py:MUSIC_ALONE_VOLUME (line 28)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-244",
+   "rule": "Product-shots music prompt asks for instrumental music with a steady clear beat from the first second, no vocals or spoken words.",
+   "where": [
+    "backend/jobs/product_shots.py:MUSIC_FOR_THE_STYLE (line 21)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-245",
+   "rule": "Music length = the end card plus each scene's clip length (finished, or predicted from words), rounded up; product-shots music is planned length plus 3 s.",
+   "where": [
+    "backend/jobs/work.py:music_seconds (line 554)",
+    "backend/jobs/product_shots.py:MUSIC_SPARE_SECONDS (line 30)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "So the music doesn't run out before the ad ends."
+  },
+  {
+   "id": "a4-246",
+   "rule": "Product-shots ads cut each scene on the music beat nearest its planned length; with no clear beat, at the planned length; no captions.",
+   "where": [
+    "backend/jobs/product_shots.py:cuts (line 163)",
+    "backend/jobs/beats.py:on_the_beat (line 91)",
+    "backend/jobs/work.py:assemble_ad (line 4987)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  }
+ ]
+}

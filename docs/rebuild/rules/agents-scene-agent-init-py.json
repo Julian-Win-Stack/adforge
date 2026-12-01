@@ -1,0 +1,160 @@
+{
+ "file": "backend/agents/scene_agent/__init__.py",
+ "rules": [
+  {
+   "id": "a2-126",
+   "rule": "When a scene agent hands back a request as impossible, set an overlay for on-screen words, otherwise explain once and offer its alternative; never retry it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 286)",
+    "backend/agents/scene_agent/__init__.py:finished (line 444)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner hears plainly when a change can't be made."
+  },
+  {
+   "id": "a2-152",
+   "rule": "First ad: a scene that gives up gets one different idea of the agent's own (simpler action, another setting or body area, or the result), not owner-asked.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 328)",
+    "backend/agents/scene_agent/__init__.py:finished (line 439)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Forced extra tries; the agreed cap is 2 clips per scene."
+  },
+  {
+   "id": "a3-016",
+   "rule": "The scene agent reads the scene's kind and the planner's reason in the plan, and works from the page, the whole plan, the library and the planner's note on how the product behaves.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 46)",
+    "backend/agents/scene_agent/__init__.py:_conversation (line 158)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Planner call is gone; the chat agent's plan replaces this procedure."
+  },
+  {
+   "id": "a3-019",
+   "rule": "Photos the owner sent with a scene's note are library photos to pick; in a talking scene use them for the product she holds or for the action asked.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 52)",
+    "backend/agents/scene_agent/__init__.py:_runs_so_far (line 246)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Photos you send with a note are used as you asked."
+  },
+  {
+   "id": "a3-028",
+   "rule": "Every starting picture matches the shared person-and-room picture's person and room; a no-face scene uses the room alone.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 69)",
+    "backend/agents/scene_agent/__init__.py:_conversation (line 190)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Who appears and where is your idea, not a fixed rule."
+  },
+  {
+   "id": "a3-055",
+   "rule": "A page-video scene's product is drawn in the page video's colour; the video's colour wins over the ad colour, and other photos are recoloured to it.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:_conversation (line 180)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 166), swapped (line 486)",
+    "backend/jobs/cut_and_send.py:planned_colour"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The product must match the page video's colour in the clip."
+  },
+  {
+   "id": "a3-081",
+   "rule": "The agent is told the clip length and to describe the action without clock times.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:_conversation (line 177)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model mishandles clock times in action words."
+  },
+  {
+   "id": "a3-130",
+   "rule": "A note that arrives while the scene is busy opens a new run in the same chat; pending tool calls of the old run are refused until it is read.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 165)",
+    "backend/agents/scene_agent/__init__.py:run (line 417)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Your new note is read before old work carries on."
+  },
+  {
+   "id": "a3-136",
+   "rule": "After a hand-back the producer sets requested on-screen words as the overlay, or tells the owner once in plain words why and offers the alternative.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:finished (line 442)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You get your words as text on screen or a plain reason."
+  },
+  {
+   "id": "a3-163",
+   "rule": "A clip the judge couldn't check is kept unchecked as a pass.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:passes (line 355)",
+    "backend/agents/scene_agent/__init__.py:finished (line 463)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A check outage doesn't block the scene."
+  },
+  {
+   "id": "a3-164",
+   "rule": "On give-up, the scene row is put back as before try 1, its last clip stays in the ad, and the owner sees 'Scene N couldn't be filmed as planned'.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:finish (line 109)",
+    "backend/agents/scene_agent/lifecycle.py:_finish, give_up"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You are told when a scene couldn't be filmed as planned."
+  },
+  {
+   "id": "a3-167",
+   "rule": "After a give-up with no clip, the producer is told to give the scene one different idea; only one producer retry per scene per owner message, a second is refused.",
+   "where": [
+    "backend/agents/scene_recovery.py:retry_quotes (line 41)",
+    "backend/agents/scene_agent/__init__.py:finished (line 439)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Extra retry beyond the 2-clips-per-scene limit."
+  },
+  {
+   "id": "a3-286",
+   "rule": "A silent scene (product-shots ad) has no presenter, no line, no voice; the ad is product shots, code overlays and music; it uses its own tool set.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 50)",
+    "backend/agents/scene_agent/__init__.py:SILENT_TOOLS"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Product-shots style goes; such scenes join the one plan form."
+  }
+ ]
+}

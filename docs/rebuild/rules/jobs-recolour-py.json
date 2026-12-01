@@ -1,0 +1,29 @@
+{
+ "file": "backend/jobs/recolour.py",
+ "rules": [
+  {
+   "id": "a3-056",
+   "rule": "Every photo sent for a picture is one colour: a photo in another colour is recoloured by the picture model ('make the product the exact colour of picture 2, change nothing else').",
+   "where": [
+    "backend/jobs/recolour.py:RECOLOUR_PROMPT, recolour (line 47)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped (line 486)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Mixed colours in photos would draw the wrong product colour."
+  },
+  {
+   "id": "a3-057",
+   "rule": "A recolour is never checked; if the picture model refuses it twice, the original colour photo goes instead, with a red notice. No colour reference: original kept, developer notice.",
+   "where": [
+    "backend/jobs/recolour.py:recolour, _say_it_fell_back",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped (line 500)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "You and the developer are told when recolouring fails."
+  }
+ ]
+}

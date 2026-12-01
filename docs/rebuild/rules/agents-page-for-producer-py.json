@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/page_for_producer.py",
+ "rules": [
+  {
+   "id": "a2-112",
+   "rule": "Exception: the agent does see the page's product photos itself, up to 12, as labelled pictures, with the page text and video words.",
+   "where": [
+    "backend/agents/page_for_producer.py:MOST_PHOTOS (line 24)",
+    "backend/agents/page_for_producer.py:page_view (line 36)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The agent sees the product photos directly, up to 12."
+  }
+ ]
+}
