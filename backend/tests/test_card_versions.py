@@ -286,7 +286,7 @@ def test_a_swap_before_the_first_ad_tells_the_producer_and_assembles_nothing(
     assert sent.status_code == 200, sent.json()
     assert ads() == []
     (note,) = SystemNote.objects.filter(kind=SystemNote.Kind.VERSION_USED)
-    assert note.text.endswith("It is done: don't swap it again.")
+    assert note.text.endswith("It is done. Don't swap it again.")
     assert note.read_at is not None
 
 
