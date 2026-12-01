@@ -141,6 +141,44 @@ test("kept starting and end pictures reach their scene during a remake without a
   }
 });
 
+test("a starting picture appears beside a legacy clip filmed without one", async () => {
+  vi.stubGlobal(
+    "fetch",
+    async () =>
+      new Response(
+        JSON.stringify([
+          {
+            scene: 1,
+            pictures: [{ number: 1, url: "/new-start.png", clips: [], ends: [] }],
+            versions: [
+              {
+                number: 1,
+                label: "v1 first version",
+                url: "/legacy.mp4",
+                picture: null,
+                verdict: "not_checked",
+                problem: "",
+                in_ad: true,
+                free: false,
+              },
+            ],
+          },
+        ]),
+      ),
+  );
+  const messages = [
+    said([file("video", "/legacy.mp4", 1, "v1")]),
+    { ...said([]), step: { scene: 1, kind: "clip", state: "started" } } satisfies Message,
+  ];
+
+  render(<Panel sessionId="one" messages={messages} />);
+
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  const picture = await card.findByRole("link", { name: "Starting picture 1" });
+  expect(picture.querySelector("img")?.getAttribute("src")).toBe("/new-start.png");
+  expect(card.getByLabelText("Scene 1's clip").getAttribute("poster")).toBeNull();
+});
+
 test("on a phone, the scene cards start folded once the ad is finished, with each scene's picture small in the bar", async () => {
   showPanel([...SCENES, FINISHED_AD], 390);
 

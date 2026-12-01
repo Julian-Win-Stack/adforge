@@ -179,7 +179,12 @@ export function SceneCardView({
   const versions = work.versions.get(card.scene) ?? EMPTY;
   const pictures = work.pictures.get(card.scene) ?? [];
   const firstPicture = pictures[0];
-  const showPictures = pictures.length > 1 || (firstPicture?.ends.length ?? 0) > 0;
+  const startingPicture = card.picture?.url ?? firstPicture?.url;
+  const hasClip = versions.length > 0 || card.clips.length > 0;
+  const showPictures =
+    pictures.length > 1 ||
+    (firstPicture?.ends.length ?? 0) > 0 ||
+    (hasClip && firstPicture?.clips.length === 0);
   const onUse = (version: number) => work.putInAd(card.scene, version);
   const note = work.notes.get(card.scene) ?? "";
   const onNote = (text: string) => work.setNote(card.scene, text);
@@ -315,9 +320,9 @@ export function SceneCardView({
             <p className="scene-empty" role="status">
               Loading this clip…
             </p>
-          ) : card.picture ? (
-            <a href={card.picture.url} target="_blank" rel="noreferrer">
-              <img src={card.picture.url} alt={`${name}'s starting picture`} loading="lazy" />
+          ) : startingPicture ? (
+            <a href={startingPicture} target="_blank" rel="noreferrer">
+              <img src={startingPicture} alt={`${name}'s starting picture`} loading="lazy" />
             </a>
           ) : (
             <div className="scene-empty" />

@@ -1,8 +1,17 @@
-"""Current inputs and owner visibility of scene-agent starting pictures."""
+"""Current scene-picture inputs and the pictures the owner can name."""
+
+from typing import Literal
 
 from . import cut_and_send, library_items
 from .library import PagePhoto
 from .models import ProducedItem, Scene, SceneStep
+
+type PictureKind = Literal["starting_picture", "end_picture"]
+
+
+def numbered(scene: Scene, kind: PictureKind, number: int) -> ProducedItem | None:
+    """Find a picture by its per-kind scene-card number."""
+    return scene.produced.filter(kind=kind, version=number).exclude(file="").first()
 
 
 def from_agent(picture: ProducedItem) -> bool:
