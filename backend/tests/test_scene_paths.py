@@ -9,7 +9,6 @@ ON_CAMERA = "A person talking on screen needs their speaking voice."
 DRAWN_START = "A person talking on screen needs a drawn starting picture."
 PERSON_SPEAKS = "To hear someone speak on screen, choose a person talking for the shot."
 SHOP_PHOTO_VOICE = "Voice-over on a shot starting from a shop photo cannot be filmed yet."
-DRAWN_PERSON_MUSIC = "Filming a drawn person using the product with only music isn't available yet."
 TEXT_VOICE = "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
 TEXT_MUSIC = "Only-text scenes with music cannot be made yet."
 
@@ -22,7 +21,11 @@ type Expected = tuple[str, str, str | None] | str
         ("talking", "real_photo", (DRAWN_START, ON_CAMERA, ON_CAMERA)),
         ("talking", "drawn", (("talking", "", None), ON_CAMERA, ON_CAMERA)),
         ("using", "real_photo", (PERSON_SPEAKS, SHOP_PHOTO_VOICE, ("silent", "", "real photo"))),
-        ("using", "drawn", (PERSON_SPEAKS, ("broll", "has face", None), DRAWN_PERSON_MUSIC)),
+        (
+            "using",
+            "drawn",
+            (PERSON_SPEAKS, ("broll", "has face", None), ("broll", "has face", None)),
+        ),
         ("product", "real_photo", (PERSON_SPEAKS, SHOP_PHOTO_VOICE, ("silent", "", "real photo"))),
         (
             "product",

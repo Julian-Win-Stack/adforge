@@ -24,6 +24,10 @@ TYPICAL_LINE_SECONDS = (4.8, 6.4)
 SECONDS_AFTER_THE_LINE = 0.6
 SHORTEST_CLIP_SECONDS = 5
 LONGEST_CLIP_SECONDS = 15
+# The end card counts toward the ad's length. The extra three seconds allow a 15-second
+# request to fit three of H3's shortest clips and the three-second end card.
+END_CARD_SECONDS = 3
+LENGTH_ALLOWANCE_SECONDS = 3
 # A short ad's hook lands its point within this many seconds of the ad starting (TikTok's
 # guidance: the main point in the first 3 seconds).
 HOOK_POINT_SECONDS = 3
@@ -42,9 +46,29 @@ def h3_clip_seconds(word_count: int) -> int:
     return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, whole))
 
 
+def h3_planned_clip_seconds(seconds: float) -> int:
+    """Whole seconds H3 can supply for a clip that will be cut to its planned length."""
+    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
+
+
 def fewest_words_in_a_broll_line(words_per_second: float) -> int:
     """The fewest words a B-roll line can have and take SHORTEST_BROLL_LINE_SECONDS to say."""
     return math.ceil(round(SHORTEST_BROLL_LINE_SECONDS * words_per_second, 6))
+
+
+def h3_line_problem(words: int, *, owner_exact: bool = False) -> str:
+    """The reasons a spoken line cannot be filmed, shared by planning and filming."""
+    minimum = fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)
+    if words < minimum and not owner_exact:
+        return (
+            f"The line needs at least {minimum} words ({SHORTEST_BROLL_LINE_SECONDS} seconds of "
+            "speech) before it can be filmed."
+        )
+    try:
+        h3_clip_seconds(words)
+    except ValueError as error:
+        return str(error)
+    return ""
 
 
 def words_said_in(seconds: float, words_per_second: float) -> int:

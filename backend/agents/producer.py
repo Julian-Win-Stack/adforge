@@ -249,8 +249,8 @@ the listing's most unusual selling point, and write every overlay in the page's 
 owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
 see: the exact product, its size beside something known, the product worn in the shop's \
 photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
-create_music in the plan's mood, and start_scene_agent for every scene together. No person \
-is created for product shots: a photo of the shop's own model is used as it is. Only when the \
+create_music in the plan's mood, and start_scene_agent for every scene together. A photo \
+of the shop's own model is used as it is. Only when the \
 owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
 it names. The rules below about the person, lines, talking and B-roll \
 scenes are for person-talking ads."""
@@ -529,10 +529,14 @@ changed and what it cost. Never offer a photo or video or relay a give-up as a r
 """
 
 PICTURE_RULES = """\
-make_picture makes a new picture for the ad's library from your prompt and library items. \
-Send single pictures first. Make a combined picture, such as several sides of the product \
-in one, only when a scene's references left out a picture the scene needs. Look at what \
-you made, with look on its library item, before you send it.
+When the owner asks for only a picture, quote their request in make_picture's \
+standalone_request and leave the picture in the chat without starting an ad or asking for \
+a product link. Use the numbered chat pictures as whole \
+references, including an earlier picture the owner asks you to change. The tool also keeps \
+the picture in the library when one exists. For an ad's scene, send single pictures first. \
+Make a combined picture, such as several sides of the product in one, only when a scene's \
+references left out a picture it needs. Look at what you made with look on its library item \
+before you send it.
 """
 
 REPLY_RULES = """\
