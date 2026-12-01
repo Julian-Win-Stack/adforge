@@ -1,14 +1,19 @@
-"""Keep the Producer's latest library and look in view within the image limit (#822)."""
+"""Keep the Producer's latest library and media in view within the image limit."""
 
 import json
+import re
 from collections.abc import Iterable, Sequence
 from typing import Literal
 
 from gateway.types import Happened, ToolUse
+from jobs.clip_judge import MOST_PICTURES
 
 from .models import ToolCall
 
 MOST_OLDER_PICTURES = 30
+# Each fresh answer fits beside the other at the model's image limit.
+MOST_LIBRARY_SHEETS = MOST_PICTURES // 2
+MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
 type PictureGroup = Literal["library", "see"]
 
@@ -32,18 +37,18 @@ def newest_picture_answers[Call: ToolCall | ToolUse](
 
 
 def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happened]:
-    """Keep the latest library, latest look, then older pictures newest first."""
+    """Keep the latest library and media answers, then older pictures newest first."""
     newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
     reserved: dict[str, int] = {}
     room = most_pictures
-    library, look = newest.get("library"), newest.get("see")
-    if library is not None:
-        count = min(len(library.pictures), max(0, room - int(look is not None)))
-        reserved[library.call_id] = count
+    library, see = newest.get("library"), newest.get("see")
+    if see is not None:
+        count = min(len(see.pictures), max(0, room - int(library is not None)))
+        reserved[see.call_id] = count
         room -= count
-    if look is not None:
-        count = min(len(look.pictures), room)
-        reserved[look.call_id] = count
+    if library is not None:
+        count = min(len(library.pictures), room)
+        reserved[library.call_id] = count
         room -= count
     older_room = min(room, MOST_OLDER_PICTURES)
 
@@ -72,13 +77,38 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
 
 def recovery_hint(call: ToolCall | ToolUse) -> str:
     """How the Producer can show a visual answer again after it loses its pictures."""
+    if call.tool == "see":
+        arguments = {name: value for name, value in call.arguments.items() if name != "why"}
+        return f"Call see again with {json.dumps(arguments)} to show the pictures again."
     if _group(call) == "library":
         first = call.arguments.get("from_library_number") or 1
         return (
             f"Call see_page with from_library_number {first} to show this library range again. "
             "Start at the library number you need to see only later pictures."
         )
-    if call.tool == "see":
-        arguments = {name: value for name, value in call.arguments.items() if name != "why"}
-        return f"Call see again with {json.dumps(arguments)} to show the pictures again."
     return f"Call {call.tool} with the same arguments to show the pictures again."
+
+
+def saved_answer(tool: str, text: str) -> str:
+    """Update the directions in a saved answer when it is shown to the Producer again."""
+    if tool == "look":
+        text = re.sub(r"^look(?=[,:])", "Earlier media inspection", text)
+        return text.replace("The look at ", "Earlier media inspection of ", 1)
+    if tool == "make_picture":
+        return re.sub(
+            r"Look at it \(look, library_item (\d+)\)",
+            r"Call see with what library_item and number \1",
+            text,
+        )
+    if tool == "add_to_library":
+        return text.replace(
+            "Look at one first (look, library_item N)",
+            "Call see on a library_item by its number",
+        )
+    if tool == "set_place":
+        return re.sub(
+            r'Look at it \(look, scene (\d+), what "place"\)',
+            r'Use see with scene \1 and what "place"',
+            text,
+        )
+    return text

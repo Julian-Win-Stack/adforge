@@ -3,23 +3,48 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import timedelta
+from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from chat.models import Message, Session, StepLine
 
 from . import notices
-from .models import Job, SceneStep
+from .models import Job, Scene, SceneStep
 
 logger = logging.getLogger(__name__)
 
 MAKING_STARTING_PICTURE = "making the starting picture"
 CHECKING_PICTURE = "checking the picture"
+MAKING_PERSON = "Making the person"
+MAKING_PLACE = "making the place"
+MAKING_MUSIC = "Making the music"
+JOINING_AD = "Joining the ad"
+
+
+_producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
 
 
 @contextmanager
-def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> Iterator[None]:
+def for_producer(copy: UUID) -> Iterator[None]:
+    """Give the Producer's Step lines the same lifetime as its claim on the session."""
+    token = _producer_copy.set(copy)
+    try:
+        yield
+    finally:
+        _producer_copy.reset(token)
+
+
+@contextmanager
+def showing(
+    job: Job, action: str, *, scene_step: SceneStep | None = None, scene: Scene | None = None
+) -> Iterator[None]:
     """Give this operation its own line for as long as it runs."""
     if job.session_id is None:
         yield
@@ -43,8 +68,10 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
             line = StepLine.objects.create(
                 job=job,
                 action=action,
+                scene=scene,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
+                producer_copy=_producer_copy.get() if scene_step is None else None,
             )
     except Exception as error:
         _failed(job, action, "record", error)
@@ -58,8 +85,17 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
 
 def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
+    live_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
     latest = (
         StepLine.objects.filter(job__session=session, active=True)
+        .filter(
+            Q(producer_copy__isnull=True)
+            | Q(
+                producer_copy=F("job__session__producer_copy"),
+                job__session__producer_running=True,
+                job__session__producer_beat_at__gte=live_since,
+            )
+        )
         .filter(
             Q(scene_step__isnull=True)
             | Q(
@@ -68,13 +104,13 @@ def current(session: Session) -> str | None:
             )
         )
         .order_by("-started_at", "-id")
-        .values_list("action", "scene_step__scene__number")
+        .values_list("action", Coalesce("scene_step__scene__number", "scene__number"))
         .first()
     )
     if latest is None:
         return None
     action, number = latest
-    return f"Scene {number}: {action}" if number is not None else action
+    return f"Scene {number}: {action}" if number is not None else action[:1].upper() + action[1:]
 
 
 def _clear(line: StepLine) -> None:

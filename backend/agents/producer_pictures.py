@@ -138,8 +138,8 @@ class MakePicture(Tool):
             return shown
         return (
             f"Made library item {item.number}, checked once and passed: "
-            f"{library_line(item)} Look at it (look, library_item {item.number}) before a "
-            f"scene's references name it.\n{shown}"
+            f"{library_line(item)} Call see with what library_item and number {item.number} "
+            f"before a scene's references name it.\n{shown}"
         )
 
 
@@ -301,7 +301,7 @@ class AddToLibrary(Tool):
             raise Failed(f"nothing was added to the library.\n{said}")
         return (
             f"{said}\nPass any scene its note with pass_note; its agent picks photos "
-            "from the library, talking or B-roll. Look at one first (look, library_item N) "
+            "from the library, talking or B-roll. Call see on a library_item by its number "
             "when you need to know what it shows. For a file you can't use, call "
             "cant_use_owner_files with a plain reason. With a vague note, use the likeliest "
             "reading and say what you chose."

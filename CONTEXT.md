@@ -83,9 +83,8 @@ _Avoid_: Director, fixing agent, worker
 **Playbook**:
 Advice for one kind of scene or one step of the Producer's work. The shop owner's ask wins over the tips.
 
-**Look**:
-A call the producer makes on its own model to see a picture, a clip's frames, a version, a library item or a sent list. It answers in words only (what is wrong, root cause, a direction) and decides nothing. The producer's conversation holds only the product photos it is given with the page (ADR 0016); every other picture, clip or version it sees through a look.
-_Avoid_: Decider, critic, look_at
+**See**:
+The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
 
 ### The work
 
@@ -428,7 +427,7 @@ The scene agent's own next try after the picture check or clip judge fails its w
 _Avoid_: Retry, redo (a redo is made for a fix), round (a round is one batch of owner notes)
 
 **Clip version picker**:
-A scene card's strip of saved clips. Each clip has its version number and check result, and the clip in the ad is outlined. A new clip appears while its check runs. "Use this in the ad" swaps it in for free. The one place the owner picks a clip.
+A scene card's strip of saved clips. Each clip has its version number and check result, and the clip in the ad is outlined. A new clip appears while its check runs. "Use this in the ad" swaps it in for free. The owner can also ask to keep a clip in chat using the number on the card.
 _Avoid_: Previous/Latest, "Use this one"
 
 **Try**:

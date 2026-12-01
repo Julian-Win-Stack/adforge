@@ -477,10 +477,10 @@ def test_each_ads_library_is_exported_as_a_text_list_to_read_without_the_chat(
 
     # The page's two photos, labelled as the page declares them, then the two added here.
     assert (run / AD / "library.txt").read_text() == (
-        "1. The product from the front, alone on a plain background. Kind side, side front, "
-        "alone yes. Colour green. From the page, product photo 1.\n"
-        "2. The product from the front, alone on a plain background. Kind side, side front, "
-        "alone yes. Colour green. From the page, product photo 2.\n"
+        "1. The product from the front, alone on a plain background. (400 x 300 px, soft) "
+        "Kind side, side front, alone yes. Colour green. From the page, product photo 1.\n"
+        "2. The product from the front, alone on a plain background. (1600 x 1200 px, soft) "
+        "Kind side, side front, alone yes. Colour green. From the page, product photo 2.\n"
         "3. The mug from the front, handle on the right. Kind side, side front, alone yes. "
         "Colour sage. From the page, product photo 1.\n"
         "4. Three mugs on a shelf. Kind line-up (the tallest mug), side front, alone no. "

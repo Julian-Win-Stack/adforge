@@ -12,36 +12,72 @@ from typing import Any
 from chat import messages
 from chat.models import Message
 from gateway.catalog import PRICE_PER_SECOND_OF_VIDEO
-from jobs.models import Job
-from jobs.pace import h3_clip_seconds
+from jobs.models import Job, Scene
+from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
 from .loop import Refused
 from .models import ToolCall
 from .money import dollars
+from .producer_common import _scenes
 
 _QUOTE = "voice-change-quote:v1 "
 _APPLIED = "voice-change-applied:v1 "
 
 
-def _fingerprint(job: Job, proposal: dict[str, Any]) -> str:
+def affected_scenes(job: Job, *, look: bool, voice: bool) -> list[Scene]:
+    """Scenes that use a changed voice or show a changed saved person."""
+    return [
+        scene
+        for scene in job.scenes.order_by("number")
+        if (voice and scene.sound != "music")
+        or (look and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None))
+    ]
+
+
+def refilm_scope(job: Job, scenes: list[Scene]) -> str:
+    if len(scenes) == job.scenes.count():
+        return "every scene"
+    return _scenes([scene.number for scene in scenes])
+
+
+def _fingerprint(job: Job, proposal: dict[str, Any], scenes: list[Scene]) -> str:
+    scene_state = []
+    for scene in sorted(scenes, key=lambda scene: scene.pk):
+        kept: dict[str, Any] = {"pk": scene.pk, "line": scene.line, "kind": scene.kind}
+        if scene.on_screen:
+            kept.update(
+                sound=scene.sound,
+                seconds=scene.seconds,
+                saved_person_in_shot=scene.saved_person_in_shot,
+            )
+        scene_state.append(kept)
     state = {
         "proposal": proposal,
         "person": [job.person_gender, job.person_looks, job.person_voice],
-        "scenes": list(job.scenes.order_by("pk").values("pk", "line", "kind")),
+        "scenes": scene_state,
     }
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _quote(job: Job, call: ToolCall, fingerprint: str, *, reason: str = "") -> str:
+def _quote(
+    job: Job, call: ToolCall, scenes: list[Scene], fingerprint: str, *, reason: str = ""
+) -> str:
     try:
-        seconds = sum(h3_clip_seconds(len(scene.line.split())) for scene in job.scenes.all())
+        seconds = sum(
+            h3_planned_clip_seconds(scene.seconds)
+            if scene.sound == "music" and scene.seconds is not None
+            else h3_clip_seconds(len(scene.line.split()))
+            for scene in scenes
+        )
     except ValueError as error:
         raise Refused(
             f"{error} Run the planning checks for shorter lines before quoting a voice change."
         ) from error
     estimate = dollars(PRICE_PER_SECOND_OF_VIDEO["creatify/boreal-h3"] * seconds)
+    scope = refilm_scope(job, scenes)
+    change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
     question = (
-        reason + f"Changing the voice means filming every scene again. The estimated clip cost is "
+        reason + f"Changing the {change} means filming {scope} again. The estimated clip cost is "
         f"{estimate} for one try per scene; pictures, checks and retries can add to it. "
         "Do you agree to that cost?"
     )
@@ -53,7 +89,7 @@ def _quote(job: Job, call: ToolCall, fingerprint: str, *, reason: str = "") -> s
         _QUOTE
         + json.dumps({"fingerprint": fingerprint, "question": question, "quote": call.pk})
         + "\nNothing changed. Ask the owner and wait; after consent call remake_person "
-        "with this cost_quote and their full confirmation to refilm every scene."
+        f"with this cost_quote and their full confirmation to refilm {scope}."
     )
 
 
@@ -61,6 +97,7 @@ def consent(
     job: Job,
     call: ToolCall,
     proposal: dict[str, Any],
+    scenes: list[Scene],
     *,
     quote_id: int | None,
     confirmation: str | None,
@@ -70,9 +107,9 @@ def consent(
     There is no new approval model: the quote's immutable result and arguments are its
     checkpoint, and the later call keeps the owner's full confirmation in its arguments.
     """
-    fingerprint = _fingerprint(job, proposal)
+    fingerprint = _fingerprint(job, proposal, scenes)
     if quote_id is None:
-        return _quote(job, call, fingerprint)
+        return _quote(job, call, scenes, fingerprint)
     quoted = ToolCall.objects.filter(
         pk=quote_id,
         session=call.session,
@@ -89,6 +126,7 @@ def consent(
         return _quote(
             job,
             call,
+            scenes,
             fingerprint,
             reason="The voice change or the scenes being filmed changed since that quote. "
             "Here is the updated price. ",

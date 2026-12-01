@@ -194,6 +194,7 @@ CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
 PART_TRIED_AGAIN = _developer("part_tried_again")
 PHOTO_NOT_LABELLED = _developer("photo_not_labelled")
+PHOTO_NOT_MEASURED = _developer("photo_not_measured")
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker")
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

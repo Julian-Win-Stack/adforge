@@ -14,6 +14,7 @@ from jobs.models import (
     SceneStep,
 )
 
+from . import picture_budget
 from .loop import Refused, Tool
 from .models import ToolCall
 
@@ -86,7 +87,10 @@ class ReadEarlierCall(Tool):
         ).first()
         if earlier is None:
             raise Refused(f"none of your finished tool calls has the call id {self.call_id}.")
-        return f"Your {earlier.tool} call answered:\n{earlier.result}"
+        answer = picture_budget.saved_answer(earlier.tool, earlier.result)
+        if earlier.tool == "look":
+            return answer
+        return f"Your {earlier.tool} call answered:\n{answer}"
 
 
 def _photos_in_use(scene: Scene) -> QuerySet[ReferencePhoto]:

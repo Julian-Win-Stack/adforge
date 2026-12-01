@@ -77,12 +77,14 @@ from . import (
     page,
     page_source,
     page_text,
+    photo_quality,
     photos,
     picker_grids,
     product_options,
     reference_photos,
     selling_facts,
     side_photos,
+    step_lines,
 )
 from .beats import on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind
@@ -94,6 +96,7 @@ from .checks import (
     MOST_BROLL_SHORTENINGS,
     MOST_LENGTHENINGS,
     MOST_REWRITES,
+    PLAN_FORM_FACT_RULES,
     SHORTEN_INSTRUCTIONS,
     SHORTEN_LINE_INSTRUCTIONS,
     FactCheck,
@@ -1147,6 +1150,7 @@ def save_video_pictures(
                 from_video=video,
                 at_second=float(frame["second"]),
                 note=str(moment["shows"]),
+                pixel_note=frame.get("pixel_note"),
             )
         )
     return saved
@@ -1184,6 +1188,7 @@ def keep_photo(
     from_video: ProductVideo | None = None,
     at_second: float | None = None,
     note: str = "",
+    pixel_note: str | None = None,
     picked_as: PictureLabel | None = None,
     copy_links: Sequence[str] = (),
     seen_small: bool = False,
@@ -1209,6 +1214,8 @@ def keep_photo(
         # A video's pictures share its link, so each is named by its second too.
         source = source_url if from_video is None else f"{source_url} at {at_second:g} s"
         has_face = note_face(job, source, key)
+    if pixel_note is None:
+        pixel_note = photo_quality.pixel_note(job, key, content)
     return ProductPhoto.objects.create(
         job=job,
         position=position,
@@ -1218,6 +1225,7 @@ def keep_photo(
         from_video=from_video,
         at_second=at_second,
         note=note,
+        pixel_note=pixel_note,
         kind=picked_as.kind if picked_as else "",
         side=picked_as.side if picked_as else "",
         alone=picked_as.alone if picked_as else "",
@@ -1227,6 +1235,17 @@ def keep_photo(
         label=picked_as.label if picked_as else "",
         copy_links=list(copy_links),
         seen_small=seen_small,
+    )
+
+
+def keep_attached_photo(job: Job, position: int, file: str, *, has_face: bool) -> ProductPhoto:
+    """Keep an already stored owner upload as a product photo at its existing file key."""
+    return ProductPhoto.objects.create(
+        job=job,
+        position=position,
+        file=file,
+        has_face=has_face,
+        pixel_note=photo_quality.pixel_note(job, file),
     )
 
 
@@ -1609,18 +1628,19 @@ def create_person(job: Job) -> ProducedItem:
     portrait = latest(job, ProducedItem.Kind.PORTRAIT)
     if portrait is None:
         paid_for = _paid_for_before(job, "draw_person")
-        portrait = ProducedItem.objects.create(
-            job=job,
-            kind=ProducedItem.Kind.PORTRAIT,
-            file=(
-                paid_for["file"]
-                if paid_for
-                else draw_picture(
+        if paid_for:
+            file = paid_for["file"]
+        else:
+            with step_lines.showing(job, step_lines.MAKING_PERSON):
+                file = draw_picture(
                     job=job,
                     purpose="draw_person",
                     prompt=PORTRAIT_PROMPT.format(who=_who_the_person_is(job)),
                 )
-            ),
+        portrait = ProducedItem.objects.create(
+            job=job,
+            kind=ProducedItem.Kind.PORTRAIT,
+            file=file,
         )
     return portrait
 
@@ -1652,11 +1672,12 @@ def remake_person(
             file = paid_for["file"]
         else:
             prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
-            file = (
-                edit_picture(job=job, purpose="draw_person", prompt=prompt, pictures=[photo])
-                if photo is not None
-                else draw_picture(job=job, purpose="draw_person", prompt=prompt)
-            )
+            with step_lines.showing(job, step_lines.MAKING_PERSON):
+                file = (
+                    edit_picture(job=job, purpose="draw_person", prompt=prompt, pictures=[photo])
+                    if photo is not None
+                    else draw_picture(job=job, purpose="draw_person", prompt=prompt)
+                )
         portrait = _job_version(job, ProducedItem.Kind.PORTRAIT, file=file)
     return portrait
 
@@ -1813,13 +1834,26 @@ def _ask_fact_check(
         video_transcripts=_video_transcripts(job),
         video_moments=library_sheets.moments_text(job),
     )
-    output = fact_check_for([line.scene for line in lines], showing=showing)
+    numbers = [line.scene for line in lines]
+    output = fact_check_for(numbers, showing=showing)
+    planned_scenes = list(
+        job.scenes.filter(number__in=numbers)
+        .exclude(on_screen="")
+        .order_by("number")
+        .values_list("number", flat=True)
+    )
+    instructions = FACT_CHECK_INSTRUCTIONS
+    if planned_scenes:
+        named = ", ".join(map(str, planned_scenes))
+        instructions += f"\nFor scenes {named} from the plan form, also apply these rules.\n"
+        instructions += PLAN_FORM_FACT_RULES
+    instructions = presenter_words(job.person_gender).render(instructions)
 
     def ask(images: list[Image]) -> FactCheck:
         return call_model(
             job=job,
             purpose="fact_check",
-            instructions=presenter_words(job.person_gender).render(FACT_CHECK_INSTRUCTIONS),
+            instructions=instructions,
             handoff=handoff,
             output=output,
             images=images,
@@ -2188,6 +2222,8 @@ def _a_line_to_fit(job: Job, words_per_second: float) -> tuple[Scene, Fit] | Non
 
 def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
     """Lengthen short lines, shorten long lines, then hand remaining problems to the producer."""
+    if scene.sound == "music":
+        return None
     seconds = line_seconds(scene.line, words_per_second)
     if seconds > LONGEST_BROLL_LINE_SECONDS:
         shortened = job.model_calls.filter(
@@ -2695,7 +2731,8 @@ def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
     if not any(_keeps_clip_sound(scene) for scene in job.scenes.all()):
         seconds += MUSIC_BEAT_ROOM_SECONDS
     prompt = prompts[0]
-    file = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
+    with step_lines.showing(job, step_lines.MAKING_MUSIC):
+        file = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
     return _keep_music(job, file, prompt, seconds)
 
 
@@ -2856,39 +2893,42 @@ def _before_picture(step: SceneStep) -> ProducedItem:
         made = latest(job, ProducedItem.Kind.BEFORE_PICTURE)
         if made is not None:
             return made
-        plan = call_model(
-            job=job,
-            purpose="plan_before_picture",
-            instructions=BEFORE_PICTURE_INSTRUCTIONS,
-            handoff=BeforePictureHandoff(
-                script=list(job.scenes.values_list("line", flat=True)),
-                broll_scenes=[
-                    BrollSceneToDraw(
-                        scene=scene.number,
-                        line=scene.line,
-                        shows=scene.shows,
-                        broll_kind=scene.broll_kind,
-                        usage=scene.usage,
-                        result=scene.result,
-                    )
-                    for scene in job.scenes.exclude(broll_kind="")
-                ],
-                conversation=_conversation(job, until=step.started_at),
-            ),
-            output=BeforePicturePlan,
-            pay_once=True,
-        )
-        paid_for = (
-            _paid_calls(job, "make_before_picture").filter(handoff={"prompt": plan.prompt}).last()
-        )
-        file = (
-            paid_for.output["file"]
-            if paid_for is not None and paid_for.output is not None
-            else draw_picture(job=job, purpose="make_before_picture", prompt=plan.prompt)
-        )
-        return ProducedItem.objects.create(
-            job=job, kind=ProducedItem.Kind.BEFORE_PICTURE, file=file, text=plan.prompt
-        )
+        with step_lines.showing(job, step_lines.MAKING_PLACE, scene_step=step):
+            plan = call_model(
+                job=job,
+                purpose="plan_before_picture",
+                instructions=BEFORE_PICTURE_INSTRUCTIONS,
+                handoff=BeforePictureHandoff(
+                    script=list(job.scenes.values_list("line", flat=True)),
+                    broll_scenes=[
+                        BrollSceneToDraw(
+                            scene=scene.number,
+                            line=scene.line,
+                            shows=scene.shows,
+                            broll_kind=scene.broll_kind,
+                            usage=scene.usage,
+                            result=scene.result,
+                        )
+                        for scene in job.scenes.exclude(broll_kind="")
+                    ],
+                    conversation=_conversation(job, until=step.started_at),
+                ),
+                output=BeforePicturePlan,
+                pay_once=True,
+            )
+            paid_for = (
+                _paid_calls(job, "make_before_picture")
+                .filter(handoff={"prompt": plan.prompt})
+                .last()
+            )
+            file = (
+                paid_for.output["file"]
+                if paid_for is not None and paid_for.output is not None
+                else draw_picture(job=job, purpose="make_before_picture", prompt=plan.prompt)
+            )
+            return ProducedItem.objects.create(
+                job=job, kind=ProducedItem.Kind.BEFORE_PICTURE, file=file, text=plan.prompt
+            )
 
 
 # Which Postgres advisory lock stands for "one person-in-room picture and one room alone per
@@ -2919,18 +2959,22 @@ def person_and_room(step: SceneStep, person_shown: str) -> tuple[ProducedItem | 
     job = step.scene.job
     before = _before_picture(step)
     with _one_job_at_a_time(PERSON_AND_ROOM_LOCK, job):
-        portrait = latest(job, ProducedItem.Kind.PORTRAIT)
+        portrait = (
+            latest(job, ProducedItem.Kind.PORTRAIT)
+            if step.scene.saved_person_in_shot is not False
+            else None
+        )
         if portrait is None:
             if person_shown == Scene.PersonShown.HAS_FACE:
                 # Nobody to draw in it: said in red, and the clip is sent no such picture.
                 raise PlaceNotDrawn(ProducedItem.Kind.PERSON_IN_ROOM)
             room = latest(job, ProducedItem.Kind.ROOM_ALONE) or _draw_once(
-                job, ProducedItem.Kind.ROOM_ALONE, "make_room_alone", ROOM_ALONE_PROMPT, before
+                step, ProducedItem.Kind.ROOM_ALONE, "make_room_alone", ROOM_ALONE_PROMPT, before
             )
             show_once(job, [room])
             return None, room
         person = ad_place(job, "person_in_room") or _draw_once(
-            job,
+            step,
             ProducedItem.Kind.PERSON_IN_ROOM,
             "make_person_in_room",
             _person_in_room_prompt(job, AD_ROOM_WORDS.format(before=before.text)),
@@ -2938,7 +2982,7 @@ def person_and_room(step: SceneStep, person_shown: str) -> tuple[ProducedItem | 
             portrait=portrait,
         )
         room = latest(job, ProducedItem.Kind.ROOM_ALONE) or _draw_once(
-            job, ProducedItem.Kind.ROOM_ALONE, "make_room_alone", ROOM_FROM_PERSON_PROMPT, person
+            step, ProducedItem.Kind.ROOM_ALONE, "make_room_alone", ROOM_FROM_PERSON_PROMPT, person
         )
         show_once(job, [person, room])
         scene = Scene.objects.get(pk=step.scene_id)
@@ -2948,7 +2992,8 @@ def person_and_room(step: SceneStep, person_shown: str) -> tuple[ProducedItem | 
             and own_place(scene, "person_in_room") is None
         ):
             try:
-                presenter_in_place(scene)
+                with step_lines.showing(job, step_lines.MAKING_PLACE, scene_step=step):
+                    presenter_in_place(scene)
             except Exception as error:
                 raise PlaceNotDrawn(ProducedItem.Kind.SCENE_PERSON_IN_ROOM) from error
     return person, room
@@ -2993,6 +3038,13 @@ def person_shown_for(kind: str, asked: str = "") -> Scene.PersonShown:
     return Scene.PersonShown.NO_FACE
 
 
+def person_shown_in(scene: Scene) -> Scene.PersonShown:
+    """Whether to send the saved person's reference, including for older plans."""
+    if scene.saved_person_in_shot is None:
+        return person_shown_for(scene.kind, scene.person_shown)
+    return Scene.PersonShown.HAS_FACE if scene.saved_person_in_shot else Scene.PersonShown.NO_FACE
+
+
 def face_kept(was_kind: str, was_shown: str, kind: str, asked: str) -> Scene.PersonShown:
     """Who a scene of kind `was_kind` showing `was_shown` shows once it is of kind `kind`,
     asked `asked`: a B-roll scene keeps her face only when it already showed it (the planner
@@ -3014,7 +3066,7 @@ def scene_place(scene: Scene, person_shown: str) -> tuple[Drawn, ProducedItem | 
     place_edit's), else of the ad's; the presenter in it drawn from the portrait as it
     stands. None when that picture isn't drawn yet: never the picture of another place or
     of the person as they were."""
-    person_shown = person_shown_for(scene.kind, scene.person_shown)
+    person_shown = person_shown_in(scene)
     drawn = drawn_for(person_shown)
     return drawn, place_of(scene, drawn)
 
@@ -3195,18 +3247,19 @@ def edit_scene_place(scene: Scene, drawn: Drawn, edit: str) -> ProducedItem:
     that scene only, and its place from now on (Scene.place). NoPlaceYet when there is
     nothing to edit. Run again, as after a worker stopped, it pays for nothing already paid
     for."""
-    base = place_of(scene, drawn)
-    if base is None and drawn == "person_in_room" and scene.place_id is not None:
-        base = presenter_in_place(scene)
-    if base is None:
-        raise NoPlaceYet(drawn)
-    prompt = SCENE_PLACE_EDIT_PROMPT.format(edit=edit.strip())
-    file = _edited_once(scene.job, "edit_scene_place", prompt, [base.file])
-    made = _kept_place(
-        scene, _SCENE_PLACE[drawn], file, made_from=base, prompt=prompt, person=base.person
-    )
-    _set_place(scene, made)
-    return made
+    with step_lines.showing(scene.job, step_lines.MAKING_PLACE, scene=scene):
+        base = place_of(scene, drawn)
+        if base is None and drawn == "person_in_room" and scene.place_id is not None:
+            base = presenter_in_place(scene)
+        if base is None:
+            raise NoPlaceYet(drawn)
+        prompt = SCENE_PLACE_EDIT_PROMPT.format(edit=edit.strip())
+        file = _edited_once(scene.job, "edit_scene_place", prompt, [base.file])
+        made = _kept_place(
+            scene, _SCENE_PLACE[drawn], file, made_from=base, prompt=prompt, person=base.person
+        )
+        _set_place(scene, made)
+        return made
 
 
 def new_scene_place(scene: Scene, drawn: Drawn, place: str) -> list[ProducedItem]:
@@ -3221,29 +3274,30 @@ def new_scene_place(scene: Scene, drawn: Drawn, place: str) -> list[ProducedItem
     portrait = latest(job, ProducedItem.Kind.PORTRAIT)
     if drawn == "person_in_room" and portrait is None:
         raise NoPresenterYet()
-    if drawn == "person_in_room":
-        assert portrait is not None
-        person = _presenter_drawn(scene, portrait, place, made_from=None)
-        file = _edited_once(job, "make_scene_room", ROOM_FROM_PERSON_PROMPT, [person.file])
-        room = _kept_place(
-            scene,
-            ProducedItem.Kind.SCENE_ROOM,
-            file,
-            made_from=person,
-            prompt=ROOM_FROM_PERSON_PROMPT,
+    with step_lines.showing(job, step_lines.MAKING_PLACE, scene=scene):
+        if drawn == "person_in_room":
+            assert portrait is not None
+            person = _presenter_drawn(scene, portrait, place, made_from=None)
+            file = _edited_once(job, "make_scene_room", ROOM_FROM_PERSON_PROMPT, [person.file])
+            room = _kept_place(
+                scene,
+                ProducedItem.Kind.SCENE_ROOM,
+                file,
+                made_from=person,
+                prompt=ROOM_FROM_PERSON_PROMPT,
+            )
+            _set_place(scene, person)
+            return [room, person]
+        prompt = SCENE_NEW_PLACE_PROMPT.format(place=place.strip())
+        paid_for = _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": prompt}).last()
+        file = (
+            paid_for.output["file"]
+            if paid_for is not None and paid_for.output is not None
+            else draw_picture(job=job, purpose="draw_scene_room", prompt=prompt)
         )
-        _set_place(scene, person)
-        return [room, person]
-    prompt = SCENE_NEW_PLACE_PROMPT.format(place=place.strip())
-    paid_for = _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": prompt}).last()
-    file = (
-        paid_for.output["file"]
-        if paid_for is not None and paid_for.output is not None
-        else draw_picture(job=job, purpose="draw_scene_room", prompt=prompt)
-    )
-    room = _kept_place(scene, ProducedItem.Kind.SCENE_ROOM, file, made_from=None, prompt=prompt)
-    _set_place(scene, room)
-    return [room]
+        room = _kept_place(scene, ProducedItem.Kind.SCENE_ROOM, file, made_from=None, prompt=prompt)
+        _set_place(scene, room)
+        return [room]
 
 
 def presenter_in_place(scene: Scene) -> ProducedItem:
@@ -3363,7 +3417,7 @@ def say_the_place_wasnt_drawn(step: SceneStep, failed: PlaceNotDrawn) -> None:
 
 
 def _draw_once(
-    job: Job,
+    step: SceneStep,
     kind: ProducedItem.Kind,
     purpose: str,
     prompt: str,
@@ -3374,14 +3428,15 @@ def _draw_once(
     """Have the picture model draw `kind` as `prompt` orders, from the portrait alone when
     given (the presenter in a place, drawn in one go from words), else as an edit of
     `made_from`, unless it was drawn before the worker stopped, and keep it."""
+    job = step.scene.job
     pictures = [portrait.file] if portrait else [made_from.file]
     paid_for = _paid_calls(job, purpose).filter(handoff={"prompt": prompt, "pictures": pictures})
     drawn = paid_for.last()
-    file = (
-        drawn.output["file"]
-        if drawn is not None and drawn.output is not None
-        else _drawn(kind, purpose, prompt, pictures, job)
-    )
+    if drawn is not None and drawn.output is not None:
+        file = drawn.output["file"]
+    else:
+        with step_lines.showing(job, step_lines.MAKING_PLACE, scene_step=step):
+            file = _drawn(kind, purpose, prompt, pictures, job)
     newest = latest(job, kind)
     return ProducedItem.objects.create(
         job=job,
@@ -4359,8 +4414,8 @@ def _make_clip(
 
 
 def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
-    """Send the scene agent's picture and optional page-video piece. H3's length comes
-    from the written line."""
+    """Send the scene agent's picture and optional page-video piece, at the saved length
+    or the length calculated from the written line."""
     if sent.mode not in {"start_frame", "reference"} or sent.starting_picture is None:
         raise ClipFailed("A B-roll clip needs its scene agent's starting picture and filming mode.")
     seconds = sent.seconds or h3_clip_seconds(len(step.line.split()))
@@ -4885,6 +4940,8 @@ def clip_voice_is_current(scene: Scene, clip: ProducedItem) -> bool:
     """
     from agents import voice_changes
 
+    if scene.sound == "music":
+        return True
     started = clip.step.started_at if clip.step is not None else clip.created_at
     if voice_changes.changed_after(scene.job, started):
         return False
