@@ -11,6 +11,7 @@ from .models import (
     STEP_BROLL_FIELDS,
     Job,
     ProducedItem,
+    Product,
     ProductPhoto,
     Scene,
     SceneStep,
@@ -43,10 +44,10 @@ class ShowsFile:
         return format_html('{}<br><a href="{}" target="_blank">{}</a>', shown, url, item.file)
 
 
-class ProductPhotoInline(ShowsFile, admin.TabularInline[ProductPhoto, Job]):
+class ProductPhotoInline(ShowsFile, admin.TabularInline[ProductPhoto, Product]):
     model = ProductPhoto
-    fields = ["position", "source_url", "file_preview", "shows_product_colour", "has_face"]
-    readonly_fields = ["position", "source_url", "file_preview", "shows_product_colour", "has_face"]
+    readonly_fields = ("position", "source_url", "file_preview", "colour", "has_face")
+    fields = readonly_fields
     extra = 0
     can_delete = False
 
@@ -132,6 +133,7 @@ class JobAdmin(admin.ModelAdmin[Job]):
     list_display = [
         "product_url",
         "session",
+        "number",
         "variant_of",
         "status",
         "product_name",
@@ -139,15 +141,22 @@ class JobAdmin(admin.ModelAdmin[Job]):
         "created_at",
     ]
     list_filter = ["status"]
-    list_select_related = ["session", "variant_of"]
-    search_fields = ["product_url"]
+    list_select_related = ["session", "variant_of", "product"]
+    search_fields = ["product__product_url"]
     readonly_fields = ["id", "created_at"]
     inlines = [
-        ProductPhotoInline,
         SceneInline,
         ProducedItemInline,
         ModelCallInline,
     ]
+
+
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin[Product]):
+    list_display = ["product_url", "product_name", "session"]
+    list_select_related = ["session"]
+    search_fields = ["product_url", "product_name"]
+    inlines = [ProductPhotoInline]
 
 
 class SceneStepInline(admin.TabularInline[SceneStep, Scene]):

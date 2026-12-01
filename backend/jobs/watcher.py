@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Annotated, Any, Self
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
@@ -933,16 +934,20 @@ def _keep(
 
 def _owner_attachment(video: ProductVideo) -> Attachment | None:
     """The owner attachment this kept video came from, when it came from the chat."""
-    return owner_video_attachment(video.job, video.file)
+    return _attachment_in(video.product.session_id, video.file)
 
 
 def owner_video_attachment(job: Job, file: str) -> Attachment | None:
     """The owner's original attachment for a stored video, before or after probing it."""
-    if job.session_id is None:
+    return _attachment_in(job.session_id, file)
+
+
+def _attachment_in(session_id: UUID | None, file: str) -> Attachment | None:
+    if session_id is None:
         return None
     return (
         Attachment.objects.filter(
-            message__session_id=job.session_id,
+            message__session_id=session_id,
             message__role=Message.Role.USER,
             kind=Attachment.Kind.VIDEO,
             file=file,

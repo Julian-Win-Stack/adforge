@@ -4,6 +4,7 @@ from typing import Literal
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
+from django.db import transaction
 from django.db.models import Max
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -127,17 +128,13 @@ class ReadPage(Tool):
 
     def _read(self, call: ToolCall) -> str:
         job = _the_job(call)
-        # Before anything is read again. A page that wasn't read, with no product photo kept,
-        # had nothing made from it: a new link is read for the same ad.
-        if job is not None and _page_read(job):
-            hard_list.refuse_another_product(job, self.link)
+        existing_ad = job is not None
         if job is None:
-            job = Job.objects.create(
-                session=call.session, product_url=self.link, target_seconds=self.target_seconds
-            )
+            job = Job.start(call.session, product_url=self.link, target_seconds=self.target_seconds)
             call.job = job
             call.save(update_fields=["job"])
-        elif _page_read(job):
+        if _page_read(job):
+            hard_list.refuse_another_product(job, self.link)
             # A read that stopped once the page was kept may have left photos out of the
             # job's library: they join it now.
             add_kept_photos(job)
@@ -146,29 +143,30 @@ class ReadPage(Tool):
                 f"again. Reading it cost {dollars(_spent(job, self.name))}. The ad has "
                 f"{_photos(job.photos.filter(from_video=None).count())}."
             )
-        else:
+        if existing_ad:
             # The page before wasn't read successfully, so nothing has been made from it: the
             # ad is the same one, from this link, and has no page until this one is read.
-            job.product_url = self.link
-            job.target_seconds = self.target_seconds
-            job.page_text = ""
-            job.page_reviews = []
-            job.selling_facts = {}
-            job.page_text_full = ""
-            job.page_html_key = ""
-            job.status = Job.Status.READING_PAGE
-            job.save(
-                update_fields=[
-                    "product_url",
-                    "target_seconds",
-                    "page_text",
-                    "page_reviews",
-                    "selling_facts",
-                    "page_text_full",
-                    "page_html_key",
-                    "status",
-                ]
-            )
+            with transaction.atomic():
+                product = job.product
+                product.product_url = self.link
+                product.page_text = ""
+                product.page_reviews = []
+                product.selling_facts = {}
+                product.page_text_full = ""
+                product.page_html_key = ""
+                product.save(
+                    update_fields=[
+                        "product_url",
+                        "page_text",
+                        "page_reviews",
+                        "selling_facts",
+                        "page_text_full",
+                        "page_html_key",
+                    ]
+                )
+                job.target_seconds = self.target_seconds
+                job.status = Job.Status.READING_PAGE
+                job.save(update_fields=["target_seconds", "status"])
         try:
             with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
                 checked = read_and_check_page(job, self.link)
@@ -208,12 +206,12 @@ class ReadPage(Tool):
             post_notice(job, notices.PHOTO_PICKER, notice, level)
         # The product's colour list, before any photo is labelled from it (#273 point 2).
         if picked.colours:
-            job.colours = list(picked.colours)
-            job.save(update_fields=["colours"])
+            job.product.colours = list(picked.colours)
+            job.product.save(update_fields=["colours"])
         # The product options too, before any photo is labelled with one (#780).
         if picked.options:
-            job.product_options = list(picked.options)
-            job.save(update_fields=["product_options"])
+            job.product.product_options = list(picked.options)
+            job.product.save(update_fields=["product_options"])
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
@@ -291,8 +289,8 @@ class ReadPage(Tool):
                 "Every scene is made from a product photo, so ask the shop owner to attach "
                 "at least one."
             )
-        job.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
-        job.save(update_fields=["photo_worry"])
+        job.product.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
+        job.product.save(update_fields=["photo_worry"])
         if job.photo_worry:
             told.append(f"The photos are in doubt: {job.photo_worry}")
         return "\n".join(told)

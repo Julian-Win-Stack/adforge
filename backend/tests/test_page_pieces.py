@@ -572,7 +572,7 @@ def test_more_pictures_than_the_picker_takes_is_refused_before_it_is_asked(
 
     from .conftest import FIRECRAWL_SCREENSHOT
 
-    job = Job.objects.create(session=Session.objects.create(), product_url="https://shop.example/p")
+    job = Job.start(Session.objects.create(), product_url="https://shop.example/p")
     # Three screenshot parts and 48 grids: one more than the model takes.
     monkeypatch.setattr(
         picker_grids,

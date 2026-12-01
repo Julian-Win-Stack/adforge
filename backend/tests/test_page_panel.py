@@ -26,7 +26,7 @@ from chat.api import (
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter
-from jobs.models import Job
+from jobs.models import Job, Product
 
 from .conftest import (
     PLAN,
@@ -169,6 +169,28 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert "Free shipping on orders over $50." not in told
     assert "sent the product page's text (22 words) and 2 photos through the page panel" in told
     assert producer_turns() == 4
+
+
+def test_the_pasted_page_reaches_the_active_ad_and_is_shared_with_the_first_ad(
+    fake_model: FakeModel,
+    unreadable: str,
+    paste: Callable[..., Any],
+) -> None:
+    first = Job.objects.get()
+    assert first.session is not None
+    active = Job.start(first.session)
+    fake_model.respond("check_page", READABLE)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I have the page."))
+
+    response = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
+
+    assert response.status_code == 201, response.json()
+    assert handoffs("check_page")[0]["product_url"] == unreadable
+    first.refresh_from_db()
+    active.refresh_from_db()
+    assert active.status == Job.Status.PAGE_READ
+    assert first.page_text == active.page_text == PASTE
+    assert first.photos.count() == active.photos.count() == 2
 
 
 def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_good_one(
@@ -430,7 +452,7 @@ def test_a_paste_found_after_the_page_was_kept_closes_the_panel(
     # As when a worker stopped after keeping the page and before the chat was told.
     session = Session.objects.get(pk=session_id)
     chat_messages.add(session, role=Message.Role.USER, text=PASTE, pasted_page=True)
-    Job.objects.update(page_html_key="jobs/kept/page.html")
+    Product.objects.update(page_html_key="jobs/kept/page.html")
 
     page_panel.take_pastes(session)
 

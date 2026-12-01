@@ -23,7 +23,7 @@ from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import work
 from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto, library_of
 from jobs.library_items import MOST_PRODUCT_TEXT, add_kept_photos, add_owner_photo
-from jobs.models import Job, ProductPhoto, ReferencePhoto, Scene
+from jobs.models import Job, Product, ProductPhoto, ReferencePhoto, Scene
 from jobs.photos import PICK_INSTRUCTIONS
 from jobs.product_only import to_send
 from jobs.threads import closing_its_connection
@@ -132,7 +132,7 @@ def test_a_thing_from_the_owners_photo_cut_out_already_is_cut_out_on_its_own_for
     # The photo's product-only version keeps only the product: a thing the product's name
     # holds, as a rack's towel, is another thing, cut out of the photo on its own.
     first_message(fake_model, say, labelled_page)
-    Job.objects.update(product_name="Bamboo Towel Rack")
+    Product.objects.update(product_name="Bamboo Towel Rack")
     job = Job.objects.get()
     product_only = to_send(job, library_of(job)[5])
     assert product_only.source.came_from == "product_only"
@@ -406,7 +406,7 @@ def test_a_page_read_again_puts_a_photo_its_labelling_left_out_into_the_library(
 def test_two_steps_adding_the_same_owner_photo_at_once_add_it_once(
     fake_model: FakeModel,
 ) -> None:
-    job = Job.objects.create(product_url="https://shop.example/p")
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
     key = file_store.save(f"jobs/{job.pk}/owner.png", photo(203))
     both_asking = threading.Barrier(2)
 
@@ -430,10 +430,10 @@ def test_two_steps_adding_the_same_owner_photo_at_once_add_it_once(
 def test_a_page_photo_whose_stored_fields_no_longer_fit_is_labelled_again(
     fake_model: FakeModel,
 ) -> None:
-    job = Job.objects.create(product_url="https://shop.example/p")
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
     key = file_store.save(f"jobs/{job.pk}/photos/1.png", photo(204))
     ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=1,
         source_url="https://shop.example/1.png",
         file=key,
@@ -452,11 +452,11 @@ def test_a_page_photo_whose_stored_fields_no_longer_fit_is_labelled_again(
 def test_a_photo_sent_as_is_enters_beside_a_clean_picture_drawn_from_it(
     fake_model: FakeModel,
 ) -> None:
-    job = Job.objects.create(product_url="https://shop.example/p")
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
     sent = file_store.save(f"jobs/{job.pk}/sent.png", photo(205))
     clean = file_store.save(f"jobs/{job.pk}/clean.png", photo(206))
     add_owner_photo(job, sent, clean, "the shop owner's black mug")
-    ProductPhoto.objects.create(job=job, position=1, file=sent)
+    ProductPhoto.objects.create(product=job.product, position=1, file=sent)
 
     add_kept_photos(job)
 

@@ -113,7 +113,7 @@ def for_clip(job: Job, item: LibraryEntry) -> LibraryEntry | Unusable:
     if not needs_product_only(item):
         return item
     # Only the same photo waits: the ad's other cut-outs go on.
-    with one_at_a_time(PRODUCT_ONLY_LOCK, f"{job.pk}:{item.number}"):
+    with one_at_a_time(PRODUCT_ONLY_LOCK, f"{job.product_id}:{item.number}"):
         if (made := version_of(job, item)) is not item:
             return made
         row = job.library.get(number=item.number)

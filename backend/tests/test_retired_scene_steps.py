@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.tasks import run_scene_step
+from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, SceneStep
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_retired_producer_step_fails_without_another_payment(
     api: APIClient, session_id: str, fake_model: FakeModel, kind: str
 ) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     scene = job.scenes.create(number=1, line="See our mug.")
     call = ToolCall.objects.create(
         session_id=session_id,

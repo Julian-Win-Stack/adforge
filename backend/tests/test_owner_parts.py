@@ -31,7 +31,7 @@ APPLICATOR = {
 @pytest.fixture
 def call() -> ToolCall:
     session = Session.objects.create()
-    job = Job.objects.create(session=session, product_url="https://shop.example/products/tint")
+    job = Job.start(session, product_url="https://shop.example/products/tint")
     return ToolCall.objects.create(
         session=session,
         job=job,

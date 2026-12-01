@@ -324,7 +324,7 @@ class RenderBoundary(PlansBoundary):
             session_id,
             prefix_state=_json_fields(
                 {
-                    "job": _fields(job),
+                    "job": {**_fields(job), "side_photos": job.side_photos},
                     "library": list(job.library.order_by("number").values()),
                     "produced_ids": list(job.produced.values_list("pk", flat=True)),
                 }

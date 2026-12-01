@@ -29,6 +29,14 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # 3 more.
 MUSIC_SECONDS = 18
 MUSIC_PROMPT = music_prompt("Light upbeat lo-fi")
+FORMER_UNIFIED_PROMPT = (
+    "Light upbeat lo-fi. Instrumental background music for a short video ad, with a clear "
+    "beat. No vocals or spoken words."
+)
+FORMER_SPOKEN_AD_PROMPT = (
+    "Light upbeat lo-fi. Background music for a short video ad, played under a person "
+    "speaking. Instrumental only, no vocals, no singing."
+)
 
 
 def make_music(fake_model: FakeModel, say: Callable[..., None], mood: str) -> None:
@@ -65,7 +73,7 @@ def test_the_music_covers_every_whole_scene_clip(
     # Sonilo is billed by the second of music made, at $0.0025 a second.
     assert (paid.audio_seconds, paid.cost_usd) == (MUSIC_SECONDS, Decimal("0.045"))
     assert results_of("create_music") == [
-        "Made the music (version 1, 18 seconds): Light upbeat lo-fi, instrumental. It isn't "
+        "Made the music (version 1, 18 seconds): Light upbeat lo-fi. It isn't "
         "shown to the shop owner: they hear it in the finished ad."
     ]
     # The shop owner sees the portrait, the voice and the finished ad, never the music alone.
@@ -75,10 +83,16 @@ def test_the_music_covers_every_whole_scene_clip(
     ]
 
 
+@pytest.mark.parametrize("saved_prompt", [MUSIC_PROMPT, FORMER_UNIFIED_PROMPT])
 def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_again(
-    fake_model: FakeModel, checked: None, say: Callable[..., None]
+    fake_model: FakeModel, checked: None, say: Callable[..., None], saved_prompt: str
 ) -> None:
     make_music(fake_model, say, "light upbeat lo-fi")
+    # The kept track and its paid call can both predate the current music prompt.
+    ProducedItem.objects.filter(kind="music").update(text=saved_prompt)
+    ModelCall.objects.filter(purpose="make_music").update(
+        handoff={"prompt": saved_prompt, "seconds": MUSIC_SECONDS}
+    )
 
     make_music(fake_model, say, "Light upbeat lo-fi")
 
@@ -132,8 +146,20 @@ def test_the_mood_is_told_back_whole_even_with_a_full_stop_inside_it(
     make_music(fake_model, say, "calm. slow piano.")
 
     assert results_of("create_music")[0].startswith(
-        "Made the music (version 1, 18 seconds): Calm. slow piano, instrumental."
+        "Made the music (version 1, 18 seconds): Calm. slow piano."
     )
+
+
+def test_an_owner_can_request_music_with_vocals(
+    fake_model: FakeModel, checked: None, say: Callable[..., None]
+) -> None:
+    make_music(fake_model, say, "warm piano with soft sung vocals")
+
+    (request,) = handoffs("make_music")
+    assert request["prompt"].startswith("Warm piano with soft sung vocals. ")
+    assert "no vocals" not in request["prompt"].casefold()
+    assert "instrumental only" not in request["prompt"].casefold()
+    assert request["seconds"] == MUSIC_SECONDS
 
 
 def test_music_is_refused_before_the_ad_has_a_plan(
@@ -170,13 +196,15 @@ def test_music_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_k
     assert not Job.objects.get().produced.filter(kind="music").exists()
 
 
-@pytest.mark.parametrize("old_prompt", [False, True])
+@pytest.mark.parametrize(
+    "saved_prompt", [MUSIC_PROMPT, FORMER_UNIFIED_PROMPT, FORMER_SPOKEN_AD_PROMPT]
+)
 def test_music_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     fake_model: FakeModel,
     checked: None,
     session_id: str,
     say: Callable[..., None],
-    old_prompt: bool,
+    saved_prompt: str,
 ) -> None:
     fake_model.respond("produce", turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]))
     not_kept = the_worker_stops(
@@ -186,18 +214,14 @@ def test_music_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
         say("Make the music")
     paid = ModelCall.objects.get(purpose="make_music")
     assert paid.output is not None
-    if old_prompt:
-        # A worker stopped at this checkpoint before the music prompts were unified.
-        paid.handoff["prompt"] = (
-            "Light upbeat lo-fi. Background music for a short video ad, played under a person "
-            "speaking. Instrumental only, no vocals, no singing."
-        )
-        paid.save(update_fields=["handoff"])
+    paid.handoff["prompt"] = saved_prompt
+    paid.save(update_fields=["handoff"])
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="Music's ready."))
 
     restart_dead_producers()
 
     assert paid_for().count("make_music") == 1
-    assert Job.objects.get().produced.get(kind="music").file == paid.output["file"]
+    music = Job.objects.get().produced.get(kind="music")
+    assert (music.file, music.text) == (paid.output["file"], saved_prompt)
     assert ToolCall.objects.get(tool="create_music").result.startswith("Made the music")

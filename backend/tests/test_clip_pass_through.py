@@ -194,7 +194,7 @@ def test_old_rulings_and_retired_move_records_still_load_and_export(
     clip.save(update_fields=["ruling"])
     job = step.scene.job
     # Stored history uses string names, independent of today's catalog and notice Kinds.
-    job.warnings = [
+    job.ad_warnings = [
         {
             "kind": "move_unchecked",
             "level": "problem",
@@ -202,7 +202,7 @@ def test_old_rulings_and_retired_move_records_still_load_and_export(
             "at": timezone.now().isoformat(),
         }
     ]
-    job.save(update_fields=["warnings"])
+    job.save(update_fields=["ad_warnings"])
     ModelCall.objects.create(
         job=job,
         session=job.session,
