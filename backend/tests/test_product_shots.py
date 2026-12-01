@@ -15,6 +15,7 @@ from agents.models import ToolCall
 from agents.scene_forms import SILENT_PICTURE_OPENING, SilentVideoForm, silent_video_prompt
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed
 from jobs import assembly, product_shots, real_photo
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -198,6 +199,35 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     (music,) = handoffs("make_music")
     assert music["prompt"].endswith(product_shots.MUSIC_FOR_THE_STYLE)
     assert music["seconds"] >= 4 + 5 + 4 + 2
+
+    prompts = ModelCall.objects.filter(purpose="scene_agent").select_related("system_prompt")
+    for call in prompts:
+        assert call.system_prompt is not None
+        words = call.system_prompt.instructions
+        assert "# Product-shot playbook" in words
+        assert "# Checking playbook" in words
+        assert "# People playbook" not in words
+        assert "# Talking-scene playbook" not in words
+
+    before, page, *later = handoffs("produce")
+    assert "# Planning playbook" not in before.get("snapshot", "")
+    assert "# Planning playbook" in page["snapshot"]
+    assert "First name the buyer's main doubt" in page["snapshot"]
+    assert (
+        "When the shop has photos of its own model with the product, prefer them."
+        in (page["snapshot"])
+    )
+    assert "# Edit playbook" not in page["snapshot"]
+    assert "# Edit playbook" not in later[-2]["snapshot"]
+    assert "# Edit playbook" in later[-1]["snapshot"]
+    for words in (
+        ModelCall.objects.filter(purpose="produce")
+        .values_list("system_prompt__instructions", flat=True)
+        .distinct()
+    ):
+        assert words is not None
+        assert "# Planning playbook" not in words
+        assert "# Edit playbook" not in words
 
 
 def test_no_person_is_created_for_a_product_shots_ad(

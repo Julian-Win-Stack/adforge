@@ -119,6 +119,9 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"].startswith(folded.fold_line)
+    snapshot = snapshot_given(producer_turns())
+    assert snapshot.count("# Planning playbook") == 1
+    assert snapshot.count("# Starting guide") == 1
     assert "pictures" not in read
     (person,) = [each for each in given if each.get("tool") == "create_person"]
     assert person["result"] == call("create_person").result

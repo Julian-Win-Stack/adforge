@@ -1,0 +1,11 @@
+# Checking playbook
+
+This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
+
+- The video model tends to make the same mistake from the same start and end pictures, so change an input when trying a failed clip again.
+- Small edits tend to preserve a failed picture's underlying problem, so redraw a wrong shape or assembly. Bring a needed non-text mark closer while keeping the whole product in frame.
+- The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.
+- The same broken move tends to fail when shortened or slowed, so try a physically possible version, a different action that leaves the breaking part alone, or the result at the spot the product touched.
+- A clip tends to repeat the fault that its inputs left in place, so match the fix to the failure: redraw for a wrong first frame, change the motion for a problem during the action, or give it an end picture for a wrong ending.
+- A silent remake tends to inherit its first try's problem, so change what caused it, such as the picture, crop centre, move or light description.
+- The model tends to invent unseen parts, so check the starting picture's back, inside and any opened parts against the photos.

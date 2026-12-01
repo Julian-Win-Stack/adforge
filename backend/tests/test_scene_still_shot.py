@@ -12,6 +12,7 @@ from adforge import file_store
 from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.types import ClipFailed
 from jobs import notices
 from jobs.models import Job
 
@@ -148,3 +149,37 @@ def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
     (clip,) = handoffs("make_broll_clip")
     assert all(STILL_SHOT_CAMERA[shot] not in clip["prompt"] for shot in (PULL_BACK, PUSH_IN))
     assert clip.get("end_picture") is None
+
+
+def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_move(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("make_clip", ClipFailed("The render did not finish."), {})
+    still = {**FILM, "still_shot": PUSH_IN}
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", still)]),
+        turn(calls=[("film", {**still, "crop_x": 60})]),
+        GIVE_UP,
+    )
+
+    started(fake_model, say, 2)
+    run(fake_model, steps)
+
+    prompts = list(
+        ModelCall.objects.filter(purpose="scene_agent")
+        .order_by("id")
+        .values_list("system_prompt__instructions", flat=True)
+    )
+    _, first_shot, retry, *_ = prompts
+    assert first_shot is not None and retry is not None
+    assert "# People playbook" in first_shot
+    assert "# Product-shot playbook" in retry
+    assert "# Checking playbook" in retry
+    assert "# People playbook" not in retry
+    assert "# Talking-scene playbook" not in retry

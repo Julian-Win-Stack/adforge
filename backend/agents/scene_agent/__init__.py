@@ -31,7 +31,6 @@ from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
 from .silent import (
-    SILENT_INSTRUCTIONS,
     DrawSilentPicture,
     FilmSilent,
     UseRealPhoto,
@@ -373,14 +372,13 @@ def run(step: SceneStep) -> ProducedItem | None:
         # change_scene saves its own copy of the scene: the rules follow its kind and place now.
         step.scene.refresh_from_db(fields=["kind", "number"])
         with charged_to(lifecycle._turns(fixing, window)):
+            conversation = _conversation(fixing)
             turn = loop.take_a_turn(
                 session=step.tool_call.session,
                 job=step.scene.job,
                 purpose=PURPOSE,
-                instructions=SILENT_INSTRUCTIONS
-                if is_silent(step.scene)
-                else instructions_for(step.scene),
-                conversation=_conversation(fixing),
+                instructions=instructions_for(step.scene, conversation),
+                conversation=conversation,
                 tools=[
                     presenter_words(step.scene.job.person_gender).tool(tool.spec())
                     for tool in _tools_for(step.scene)
