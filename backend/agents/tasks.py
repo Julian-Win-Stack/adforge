@@ -1018,6 +1018,7 @@ def carry_on_after_the_worker_starts() -> None:
     started while the worker was down."""
     with transaction.atomic():
         hold_one_at_a_time_lock()
+        step_lines.clear_abandoned_chat_lines()
         sessions = set(Session.objects.filter(producer_running=True).values_list("pk", flat=True))
         _scene_agent_children().filter(status=SceneStep.Status.RUNNING).update(
             status=SceneStep.Status.FINISHED
