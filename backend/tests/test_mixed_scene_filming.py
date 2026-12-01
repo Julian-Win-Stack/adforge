@@ -196,7 +196,7 @@ def test_a_scene_agent_cannot_switch_a_plan_form_scene_off_its_approved_path(
     write_through_chat(
         producer, fake_model, product_page_url, plan(scenes=[MIXED_PLAN[1], MIXED_PLAN[0]])
     )
-    fake_model.respond("fact_check", facts_ok(1, 2), facts_ok(2))
+    fake_model.respond("fact_check", facts_ok(1, 2))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
         "scene_agent",
