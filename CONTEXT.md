@@ -83,7 +83,7 @@ _Avoid_: Director, fixing agent, worker
 Advice for one kind of scene or one step of the Producer's work. The shop owner's ask wins over the tips.
 
 **See**:
-The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
+The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
 
 ### The work
 

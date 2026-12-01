@@ -425,7 +425,8 @@ and carry on filming with the correction.
 
 SEE_RULES = """\
 When you need to inspect a clip, a try, a scene's version, the person, the place, or a \
-library picture, call see. Its pictures or time-labelled frames are shown to you directly. \
+library picture, call see. Give the card's number when the owner names a starting or end \
+picture. The tool shows you the pictures or time-labelled frames directly. \
 Use what you see with the shop owner's words, the scene's plan and its check findings. \
 Call see again if a past answer's pictures are no longer in view.
 """

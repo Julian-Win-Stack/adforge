@@ -9,12 +9,13 @@ a summary without the whole conversation, so the Producer had to decide what to 
 secondhand account.
 
 The Producer calls `see` to bring a clip's time-labelled frames, a scene version, a fix try,
-the presenter, a place, a whole library picture or the library sheets into its own conversation.
+a numbered starting or end picture from a scene card, the presenter, a place, a whole library
+picture or the library sheets into its own conversation.
 Clip and try answers include their references, prompt and check findings when available. Code
 assembles these answers from the saved media. The Producer decides what it sees in the owner's
 context.
 
-The model takes at most 50 images. A new page or library view has up to 25 sheets; larger libraries
+The model takes at most 50 images. A new page or library view has up to 25 sheets. Larger libraries
 give the number to request next. A direct media answer fits its frames side by side into up to
 25 pictures. The latest answer of each kind stays in view. Up to 30 older pictures fill remaining
 space, newest first. When an older answer loses its pictures, the answer says how to show them

@@ -346,6 +346,7 @@ def _work(agent: Agent, session: Session) -> int:
         if agent.most_pictures is not None:
             conversation = picture_budget.fit(conversation, most_pictures=agent.most_pictures)
         if agent.shows_each_picture_once:
+            # Only pictures that survive the budget can stand in for an earlier answer.
             conversation = each_picture_once(conversation)
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # Its last turn was given all of them, before a worker stopped past its reply.

@@ -325,31 +325,15 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     new_start, _ = after["pictures"]
     [new_end] = new_start["ends"]
     fake_model.respond(
-        "look",
-        {
-            "sees": "The owner can see the new angle.",
-            "wrong": "Nothing",
-            "root_cause": "",
-            "direction": "",
-        },
-        {
-            "sees": "The owner can see the final frame.",
-            "wrong": "Nothing",
-            "root_cause": "",
-            "direction": "",
-        },
-    )
-    fake_model.respond(
         "produce",
         turn(
             calls=[
                 (
-                    "look",
+                    "see",
                     {
                         "scene": 2,
                         "what": kind,
                         "number": number,
-                        "question": "Which angle of the mug does this picture show?",
                     },
                 )
                 for kind, number in [
@@ -362,14 +346,17 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
         turn(says="I found the two pictures."),
     )
     say("See scene 2's Starting picture 2 and End picture 1.")
-    [start_call, end_call] = [asked for asked in fake_model.asked if asked.purpose == "look"]
-    [seen_start] = start_call.images
-    [seen_end] = end_call.images
-    assert seen_start.label == "Scene 2, starting picture 2"
-    assert seen_end.label == "Scene 2, end picture 1"
-    assert file_store.url(seen_start.key) == new_start["url"]
-    assert file_store.url(seen_end.key) == new_end["url"]
-    assert "Scene 2 has no end picture 99." in results_of("look")[-1]
+    start_call, end_call, missing = [
+        each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
+    ]
+    [seen_start] = start_call["pictures"]
+    [seen_end] = end_call["pictures"]
+    assert seen_start["label"] == "Scene 2, starting picture 2"
+    assert seen_end["label"] == "Scene 2, end picture 1"
+    assert file_store.url(seen_start["key"]) == new_start["url"]
+    assert file_store.url(seen_end["key"]) == new_end["url"]
+    assert "Scene 2 has no end picture 99." in missing["result"]
+    assert not missing.get("pictures")
 
 
 @pytest.mark.parametrize("picks", [[], [{"item": 2, "take": "Copy the handle."}]])

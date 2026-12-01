@@ -12,7 +12,7 @@ from pydantic import Field
 
 from adforge import file_store
 from gateway.types import Image
-from jobs import clip_judge, library, library_items, owner_parts, work
+from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
 from . import page_for_producer, picture_budget
@@ -175,28 +175,40 @@ def video_prompt(clip: ProducedItem) -> str:
 
 # ---------------------------------------------------------------- the Producer's see tool
 
-type What = Literal["clip", "version", "try", "person", "place", "library_item", "library"]
-_NUMBERED = ("version", "try", "library_item")
-_SCENE_MEDIA = ("clip", "version", "try", "place")
+type What = Literal[
+    "clip",
+    "version",
+    "try",
+    "person",
+    "place",
+    "library_item",
+    "library",
+    "starting_picture",
+    "end_picture",
+]
+_CARD_PICTURES = ("starting_picture", "end_picture")
+_NUMBERED = ("version", "try", "library_item", *_CARD_PICTURES)
+_SCENE_MEDIA = ("clip", "version", "try", "place", *_CARD_PICTURES)
 
 
 class See(Tool):
     """See pictures in your own conversation. Use clip for a scene's latest clip and its
     references, version for an earlier scene version, or try for a try of its latest fix
-    (0 is the clip it fixes). Use person for the presenter, place for the scene's place,
-    library_item for a full-size picture, or library for the numbered library sheets."""
+    (0 is the clip it fixes). Use starting_picture or end_picture for the numbered picture
+    on a scene card, person for the presenter, place for a scene's place, library_item for a
+    full-size library picture, or library for the numbered library sheets."""
 
     name = "see"
     runs_while_paused = True
 
     what: What
     scene: int | None = Field(
-        description="The scene number for a clip, version, try or place. For other pictures, "
-        "name a scene only when its plan is relevant, or use null.",
+        description="The scene number for a clip, version, try, place or scene-card picture. "
+        "For other pictures, name a scene only when its plan is relevant, or use null.",
     )
     number: int | None = Field(
-        description="The version, try or library item number. For library, the first library "
-        "number to show, or null to start at 1. Null for clip, person and place.",
+        description="The version, try, library item or scene-card picture number. For library, "
+        "the first library number to show, or null to start at 1. Null for clip, person and place.",
     )
 
     def run(self, call: ToolCall) -> ToolResult:
@@ -204,7 +216,9 @@ class See(Tool):
         if job is None:
             raise Refused("there is no ad yet, so there are no pictures to see.")
         if self.what in _NUMBERED and self.number is None:
-            raise Refused("name the version, try or library item by its number.")
+            raise Refused(
+                "name the version, try, library item or scene-card picture by its number."
+            )
         if self.what not in (*_NUMBERED, "library") and self.number is not None:
             raise Refused("the clip, the person and the place take no number.")
         scene = _scene_of(job, self.scene, needed=self.what in _SCENE_MEDIA)
@@ -246,13 +260,31 @@ def _what_is_shown(
     if what == "place":
         assert scene is not None
         return _place_shown(scene)
-    assert number is not None, "the tool validated the library item or try number"
+    assert number is not None, "the tool validated the number"
     if what == "library_item":
         return _library_item_shown(job, number)
     if what == "try":
         assert scene is not None
         return _try_of(scene, number)
+    if what == "starting_picture" or what == "end_picture":
+        assert scene is not None
+        return _scene_picture_shown(scene, what, number)
     assert_never(what)
+
+
+def _scene_picture_shown(
+    scene: Scene, kind: scene_pictures.PictureKind, number: int
+) -> tuple[str, str, list[Image]]:
+    picture = scene_pictures.numbered(scene, kind, number)
+    name = kind.replace("_", " ")
+    if picture is None:
+        raise Refused(f"Scene {scene.number} has no {name} {number}.")
+    title = f"Scene {scene.number}, {name} {number}"
+    return (
+        title,
+        "The full-size picture from the scene card.",
+        [Image(label=title, key=picture.file)],
+    )
 
 
 def _library_item_shown(job: Job, number: int) -> tuple[str, str, list[Image]]:
