@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from django.db.models.signals import pre_save
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
@@ -12,7 +13,8 @@ from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
-from jobs.models import Job, ProducedItem
+from jobs import card_versions
+from jobs.models import Job, ProducedItem, SceneStep
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps, paid_for, results_of
 from .test_card_versions import cards
@@ -187,6 +189,58 @@ def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
         == ProducedItem.objects.get(pk=first["clip"]).file
     )
     assert paid_for().count("make_broll_clip") == filmed
+
+
+@pytest.mark.django_db(transaction=True)
+def test_keep_ad_two_scene_two_clip_one_changes_only_that_ads_clip(
+    fake_model: FakeModel, say: Callable[..., None], session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    first, second = Job.start(session), Job.start(session)
+    first_scene = first.scenes.create(number=2, line="Show the mug handle.")
+    second_scene = second.scenes.create(number=2, line="Show the mug rim.")
+    for job, scene in ((first, first_scene), (second, second_scene)):
+        filmed = ToolCall.objects.create(
+            session=session,
+            job=job,
+            agent="producer",
+            tool="start_scene_agent",
+            call_id=f"filmed-ad-{job.number}",
+            arguments={"ad": job.number, "scene": 2},
+            finished_at=timezone.now(),
+        )
+        step = scene.steps.create(
+            tool_call=filmed,
+            kind=SceneStep.Kind.CLIP,
+            status=SceneStep.Status.FINISHED,
+            finished_at=timezone.now(),
+            **SceneStep.snapshot(scene),
+        )
+        for number in (1, 2):
+            scene.produced.create(
+                job=job,
+                step=step,
+                kind=ProducedItem.Kind.CLIP,
+                version=number,
+                file=f"ad-{job.number}-clip-{number}.mp4",
+            )
+
+    first_before = card_versions.shown(first_scene)
+    assert [clip.number for clip in first_before if clip.in_ad] == [2]
+    assert [clip.number for clip in card_versions.shown(second_scene) if clip.in_ad] == [2]
+
+    owner_says(
+        fake_model,
+        say,
+        "keep ad 2 scene 2 clip 1",
+        ("keep_try", {"ad": 2, "scene": 2, "version": 1}),
+    )
+
+    assert results_of("keep_try") == ["Scene 2 keeps clip 1."]
+    assert card_versions.shown(first_scene) == first_before
+    (kept,) = [clip for clip in card_versions.shown(second_scene) if clip.in_ad]
+    assert (kept.number, kept.clip.file) == (1, "ad-2-clip-1.mp4")
+    assert "make_broll_clip" not in paid_for()
 
 
 @pytest.mark.django_db(transaction=True)

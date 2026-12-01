@@ -16,16 +16,13 @@ from agents.models import (
     AskedChangeScene,
     ToolCall,
 )
-from agents.money import dollars
 from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs import stale
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 DID_NOT_COUNT = "This run did not count as a try."
-_KEEP_THE_CLIP = (
-    "Keep the scene's clip. Tell the owner what was tried, how it went and what it cost."
-)
+_KEEP_THE_CLIP = "Keep the scene's clip. Tell the owner what was tried and how it went."
 
 
 class BriefBeforeRepeat(Refused):
@@ -242,7 +239,7 @@ def run_ended(step: SceneStep, run: SceneAgentRun | None, *, include_linked: boo
             guidance = _unfinished_try_line(run) or " Tries remain."
     result = (
         f" Asked change #{change.number}, {change.description.rstrip('.')}, "
-        f"scene {step.scene.number}. {status} It cost {dollars(run_cost(run))}.{guidance}"
+        f"scene {step.scene.number}. {status}{guidance}"
     )
     return _with_linked_record(result, change) if include_linked else result
 
@@ -258,7 +255,7 @@ def _unfinished_try_line(run: SceneAgentRun) -> str:
     ):
         return ""
     return (
-        " Tries remain. Tell the owner what is still wrong, what this try did, and its cost. "
+        " Tries remain. Tell the owner what is still wrong and what this try did. "
         "Say the change is still open."
     )
 
@@ -405,7 +402,9 @@ def _restore_instructions(changed: Sequence[AskedChangeScene]) -> str:
             unavailable.append(f"scene {scene.number} ({reason})")
     if unavailable:
         return (
-            "A free reset is unavailable for " + ", ".join(unavailable) + ". Explain why and "
+            "Restoring clips without refilming is unavailable for "
+            + ", ".join(unavailable)
+            + ". Explain why and "
             "leave the ad as it stands until the owner chooses another way."
         )
     return "When the owner chooses this, call " + " and ".join(calls) + "."
@@ -491,15 +490,12 @@ def _outcome(run: SceneAgentRun) -> tuple[Outcome, int | None]:
 
 
 def try_history(runs: Sequence[SceneAgentRun]) -> str:
-    """Tell the producer what was tried, how each try ended, and its cost."""
+    """Tell the producer what was tried and how each try ended."""
     lines = []
     for number, run in enumerate(runs, 1):
         outcome, _ = _outcome(run)
         detail = f" ({run.reason})" if run.reason else ""
-        lines.append(
-            f"Try {number}: {run.instruction} · {outcome.replace('_', ' ')}{detail} "
-            f"· {dollars(run_cost(run))}"
-        )
+        lines.append(f"Try {number}: {run.instruction} · {outcome.replace('_', ' ')}{detail}")
     return "\n".join(lines)
 
 

@@ -40,8 +40,8 @@ def use(session: Session, scene: int, number: int, *, ad: int = 1) -> Scene:
             kind=SystemNote.Kind.VERSION_USED,
             text=(
                 f"The shop owner put {target}'s v{number} in the ad from the scene's card, "
-                f"so it is the scene's clip now, as {gone.version.label}: nothing was made, "
-                "judged or paid for. It is done: don't swap it again."
+                f"so it is the scene's clip now, as {gone.version.label}. No new clip was made "
+                "or judged. It is done. Don't swap it again."
             ),
         )
         wake_producer(str(session.pk))

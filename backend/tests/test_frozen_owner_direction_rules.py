@@ -9,7 +9,7 @@ from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.plan_form import PlanForm
 
 APP_LIMITS = {
-    "a2-100": 'say "can\'t, because" and offer what can be done before any paid call.',
+    "a2-100": 'say "can\'t, because" and offer what can be done before starting work.',
     "a2-205": "Exact length. Offer fewer scenes or shorter lines and report the resulting length.",
     "a2-206": "Stop a clip once filming starts. It still finishes and is paid for. "
     "Change the next try instead.",

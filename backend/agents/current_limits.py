@@ -17,5 +17,5 @@ def current_limits() -> str:
         raise ValueError(f"No producer limits found in {path}")
     return (
         'Current app limits (docs/limitations.md): say "can\'t, because" and offer what can '
-        "be done before any paid call.\n" + "\n".join(limits)
+        "be done before starting work.\n" + "\n".join(limits)
     )

@@ -804,8 +804,8 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
 
     again = results_of("read_page")[1]
     assert again.startswith(
-        f"{page_read} was already read for this ad, so nothing was read or paid for again. "
-        "Reading it cost $0.0126. The ad has 2 product photos."
+        f"{page_read} was already read for this ad, so it was not read again. "
+        "The ad has 2 product photos."
     )
     assert paid_for() == [
         "check_page",
@@ -972,10 +972,7 @@ def test_planning_again_hands_back_the_plan_and_pays_nothing(
     for scene in PLAN["plan"]["scenes"]:
         assert scene["line"] in first
         assert scene["shows"] in first
-    assert again == (
-        "The ad was already planned, so nothing was planned or paid for again. Planning it "
-        f"cost $0.003.\n{first}"
-    )
+    assert again == (f"The ad was already planned.\n{first}")
     assert paid_for() == [
         "check_page",
         "copy_page_text",
