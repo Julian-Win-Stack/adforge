@@ -9,6 +9,8 @@ from django.conf import settings
 # the look is the producer's own model).
 PRODUCER_MODEL = "gpt-6.2-sol"
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
+CLIP_JUDGE_MODEL = "gpt-6.2-sol"
+LEGACY_VIDEO_MODEL = "gemini-3.8-flash"
 
 MODEL_FOR_PURPOSE: dict[str, str] = {
     "eval_judge_P1": "gpt-6.2-sol",
@@ -47,12 +49,10 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The side picker (#524) sees the same photos as the labelling call, so the same model.
     "pick_side_photos": "gpt-6.2-sol",
     "plan_ad": "gpt-6.2-sol",
-    # The watcher: watches a page video whole, sound and all (spec #210 point 3), as Gemini
-    # Flash did in the watcher test (runs/watcher-test/results.md, Oct 27 2026).
-    "watch_video": "gemini-3.8-flash",
-    # The watcher's one-word probe of a part of a video its safety filter refused (spec #210
-    # point 3): the watcher's own model, so its filter is the one probed.
-    "probe_video": "gemini-3.8-flash",
+    # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
+    # route (#820). The still-present legacy video adapter uses LEGACY_VIDEO_MODEL directly.
+    "watch_video": CLIP_JUDGE_MODEL,
+    "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
     # 2026): text only, on the planner's model.
@@ -126,12 +126,12 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).
-    "check_clip_motion": "gpt-6.2-sol",
-    "check_clip_pass_through": "gpt-6.2-sol",
+    "check_clip_motion": CLIP_JUDGE_MODEL,
+    "check_clip_pass_through": CLIP_JUDGE_MODEL,
     # Judged against its sent list (#228): PRODUCT replaced SIDES, on the model the judge build
     # brief tested it on, and the first question asks whether the references show enough.
-    "check_clip_product": "gpt-6.2-sol",
-    "check_clip_references": "gpt-6.2-sol",
+    "check_clip_product": CLIP_JUDGE_MODEL,
+    "check_clip_references": CLIP_JUDGE_MODEL,
     "transcribe_line": "scribe_v2",
     "transcribe_product_video": "scribe_v2",
     # H3 renders are submitted, then collected; only submission is paid.
@@ -163,7 +163,7 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "check_clip_pass_through": 600,
     "check_clip_product": 600,
     "check_clip_references": 600,
-    # A whole video, watched with thinking: the watcher test's calls took 31 to 55 s.
+    # Each watcher part can contain as many sheets as a clip check.
     "watch_video": 600,
     "probe_video": 600,
     # The producer's look is shown as many pictures as the clip judge (agents/look.py).

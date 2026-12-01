@@ -23,7 +23,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from gateway.types import VideoRequest
+from gateway.types import ModelRequest
 from jobs import product_videos
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.library_sheets import sheets_of
@@ -145,7 +145,7 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     # Neither answer comes until both videos are being watched: they are watched at once.
     both_asked = threading.Barrier(2, timeout=10)
 
-    def answer(request: VideoRequest[Any]) -> dict[str, Any]:
+    def answer(request: ModelRequest[Any]) -> dict[str, Any]:
         both_asked.wait()
         return DEMO if request.handoff.model_dump()["seconds"] < 2.5 else HOW_TO
 
@@ -163,6 +163,21 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
         purpose="watch_video", handoff__transcript="Twist the lid."
     )
     assert transcription.pk < watched_demo.pk
+    assert fake_model.videos_watched == []
+    (demo_request,) = [
+        request
+        for request in fake_model.asked
+        if request.purpose == "watch_video"
+        and request.handoff.model_dump()["transcript"] == "Twist the lid."
+    ]
+    assert demo_request.model == "gpt-6.2-sol"
+    assert [image.label for image in demo_request.images] == [
+        "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s, left to right",
+        "Frames at 0.8 s, 1 s, 1.2 s, 1.4 s, left to right",
+        "Frames at 1.6 s, 1.8 s, left to right",
+    ]
+    with PIL.Image.open(io.BytesIO(demo_request.images[0].data)) as sheet:
+        assert sheet.size == (256, 96)
     # Each video's moments, numbered from 1 in time order, with the watcher's seconds.
     demo_watch, how_to_watch = watch_of(demo), watch_of(how_to)
     assert demo_watch is not None and how_to_watch is not None
@@ -217,6 +232,65 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     ]
 
 
+def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_without_a_gap(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    serve(httpserver, "/cdn/videos/long.mp4", a_video(32, 32, sound=True, seconds=42), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/long.mp4"))
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Before. Boundary. After.",
+            "words": [
+                {"text": "Before.", "start": 0.5, "end": 1.0},
+                {"text": "Boundary.", "start": 39.8, "end": 40.2},
+                {"text": "After.", "start": 40.3, "end": 40.7},
+            ],
+        },
+    )
+    fake_model.respond(
+        "watch_video",
+        watched(
+            moments=[
+                moment(0, 15, "Unwraps the bottle."),
+                moment(15, 30, "Opens it."),
+                moment(30, 40.4, "Presses the pump."),
+            ],
+            look_frames=[look_frame(40.2, "Outside the first part.")],
+        ),
+        watched(
+            moments=[moment(0, 2, "Shows the result.")],
+            look_frames=[look_frame(0.4, "The result.")],
+        ),
+    )
+
+    read(fake_model, say, shampoo_page_url)
+
+    first, second = [request for request in fake_model.asked if request.purpose == "watch_video"]
+    assert fake_model.videos_watched == []
+    assert [len(request.images) for request in (first, second)] == [50, 3]
+    assert [request.handoff.model_dump()["part"] for request in (first, second)] == [
+        {"start": 0.0, "end": 40.0, "of_seconds": 42.0},
+        {"start": 40.0, "end": 42.0, "of_seconds": 42.0},
+    ]
+    assert [request.handoff.model_dump()["transcript"] for request in (first, second)] == [
+        "Before. Boundary.",
+        "After.",
+    ]
+    assert second.images[0].label == "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s, left to right"
+    see = watch_of(Job.objects.get().videos.get())
+    assert see is not None
+    assert [(m.start, m.end) for m in see.moments] == [(0, 15), (15, 30), (30, 40), (40, 42)]
+    assert see.look_frames == [40.4]
+    assert see.transcript == "Before. Boundary. After."
+    assert [word.start for word in see.transcript_words] == [0.5, 39.8, 40.3]
+
+
 @pytest.mark.parametrize("transcription_failed", [False, True], ids=["no speech", "provider fails"])
 def test_a_video_without_a_transcript_is_still_watched(
     fake_model: FakeModel,
@@ -269,7 +343,45 @@ def test_the_watcher_is_handed_the_page_and_the_videos_length(
     assert call.handoff["product_url"] == Job.objects.get().product_url
     assert "Detox" in call.handoff["page_text"]
     assert call.handoff["seconds"] == pytest.approx(2.0, abs=0.1)
-    assert call.video.endswith(".watched-480px.mp4")
+    assert call.video == ""
+    assert call.images
+
+
+def test_the_watcher_labels_delayed_frames_and_accepts_an_exactly_15_second_moment(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    delayed = made_video(
+        tmp_path_factory,
+        "delayed.mp4",
+        "color=c=red:size=32x32:rate=25:duration=16",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=18",
+        "-filter:v",
+        "setpts=PTS+2/TB",
+        "-fps_mode",
+        "passthrough",
+        "-pix_fmt",
+        "yuv420p",
+    )
+    serve(httpserver, "/cdn/videos/delayed.mp4", delayed, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/delayed.mp4"))
+    fake_model.respond("watch_video", watched(moments=[moment(2.1, 17.1, "Unwraps the bottle.")]))
+
+    read(fake_model, say, shampoo_page_url)
+
+    (request,) = [request for request in fake_model.asked if request.purpose == "watch_video"]
+    assert request.images[0].label == "Frames at 2 s, 2.2 s, 2.4 s, 2.6 s, left to right"
+    see = watch_of(Job.objects.get().videos.get())
+    assert see is not None
+    assert [(m.start, m.end) for m in see.moments] == [(2.1, 17.1)]
 
 
 @pytest.mark.parametrize(
@@ -308,7 +420,7 @@ def test_an_answer_the_schema_refuses_is_asked_again_once(
 
     calls = list(ModelCall.objects.filter(purpose="watch_video").order_by("id"))
     assert [call.outcome for call in calls] == ["failed", "succeeded"]
-    assert "UnusableReply" in calls[0].error
+    assert "AnswerBrokeItsRules" in calls[0].error
     (video,) = Job.objects.get().videos.all()
     watch = watch_of(video)
     assert watch is not None
@@ -452,7 +564,7 @@ def test_a_page_read_again_reuses_its_videos_transcripts(
     fake_model.respond("transcribe_product_video", {"text": "Twist the lid."})
     fail_once = watch_fails
 
-    def watch(request: VideoRequest[Any]) -> dict[str, Any]:
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
         nonlocal fail_once
         if request.handoff.model_dump()["seconds"] >= 2.5:
             return watched(shows_this_product=False)

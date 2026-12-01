@@ -21,10 +21,15 @@ from jobs.models import Job
 
 from .models import ServicePace
 
-type Service = Literal["openai_pictures", "firecrawl", "elevenlabs"]
+type Service = Literal["openai_pictures", "firecrawl", "elevenlabs", "video_watcher"]
 
 # Two-key advisory locks occupy a namespace separate from existing single-key locks.
-_KEYS: dict[Service, int] = {"openai_pictures": 61901, "firecrawl": 61902, "elevenlabs": 61903}
+_KEYS: dict[Service, int] = {
+    "openai_pictures": 61901,
+    "firecrawl": 61902,
+    "elevenlabs": 61903,
+    "video_watcher": 61904,
+}
 _job: ContextVar[Job | None] = ContextVar("outside_call_job", default=None)
 
 
@@ -51,8 +56,10 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
     elif service == "firecrawl":
         rate = settings.FIRECRAWL_REQUESTS_PER_MINUTE
         concurrency = settings.FIRECRAWL_CONCURRENCY
-    else:
+    elif service == "elevenlabs":
         concurrency = settings.ELEVENLABS_TRANSCRIPTION_CONCURRENCY
+    else:
+        concurrency = settings.WATCH_VIDEO_CONCURRENCY
     if (rate is not None and rate <= 0) or (concurrency is not None and concurrency <= 0):
         raise ValueError(f"{service} limits must be positive")
 

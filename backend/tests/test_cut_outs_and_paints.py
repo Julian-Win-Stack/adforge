@@ -220,7 +220,7 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
     labelled = [asked for asked in fake_model.asked if asked.purpose == "label_photo"]
     assert len(labelled) == 1
     assert colours_allowed(labelled[0].output, "colour") == [0, *listed]
-    (watched_video,) = fake_model.videos_watched
+    (watched_video,) = [asked for asked in fake_model.asked if asked.purpose == "watch_video"]
     assert colours_allowed(watched_video.output, "colour") == [0, *listed]
     assert colours_allowed(watched_video.output, "look_frames", "[]", "colour") == [
         0,

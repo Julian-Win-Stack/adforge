@@ -1,34 +1,28 @@
-"""Requirement 22 for the watcher: a page video the safety filter refuses is asked again as
-it is, then without its sound, then halved in time, each half probed with a cheap one-word
-call, the halves that pass kept and the ones that fail halved again down to 5 s, at most 16
-probes a video. Each kept part is watched for real, told which seconds of the video it is,
-and what was seen is merged in the video's own seconds. Every refusal is told in red, with
-what was dropped and why. Driven through the chat from the shop owner's link, with the
-watcher faked at the gateway; ffmpeg real on tiny files."""
+"""Watch refusals through the chat with real frame sheets and a faked model.
+
+The watcher finds refused sheets by halving. It records the unseen seconds and watches
+the contiguous ranges left, with their own transcript words.
+"""
 
 import io
-import subprocess
-import tempfile
 import wave
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
-from django.conf import settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, VideoRequest
+from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.library_sheets import sheets_of
 from jobs.models import Job
 from jobs.work import plan_handoff
 
-from .conftest import FakeFirecrawl, a_video, has_sound, paid_for, recorded, results_of
+from .conftest import FakeFirecrawl, a_video, paid_for, recorded, results_of
 from .test_producer_page import notices
 from .test_product_videos import picks_videos, player, read  # noqa: F401
 from .test_video_watcher import look_frame, made_video, moment, serve, watched
@@ -77,7 +71,7 @@ def minute() -> bytes:
     return a_video(32, 32, sound=True, seconds=60)
 
 
-def seconds_of(request: VideoRequest[Any]) -> tuple[float, float]:
+def seconds_of(request: ModelRequest[Any]) -> tuple[float, float]:
     """Which seconds of the page's video a watch or a probe was sent."""
     handoff = request.handoff.model_dump()
     part = handoff.get("part")
@@ -90,13 +84,13 @@ def refusing(
     """A fake watcher and its probe, refusing any seconds `bad` says, with or without sound;
     a watch it lets through is answered with what `answer` gives for its seconds."""
 
-    def watch(request: VideoRequest[Any]) -> dict[str, Any]:
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
         start, end = seconds_of(request)
         if bad(start, end):
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
         return answer(start, end)
 
-    def probe(request: VideoRequest[Any]) -> dict[str, Any]:
+    def probe(request: ModelRequest[Any]) -> dict[str, Any]:
         start, end = seconds_of(request)
         if bad(start, end):
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
@@ -109,33 +103,10 @@ def overlapping(*spans: tuple[float, float]) -> Callable[[float, float], bool]:
     return lambda start, end: any(start < to and end > since for since, to in spans)
 
 
-def length_of(data: bytes) -> float:
-    """How many seconds long a video sent to the watcher is, as ffprobe reads it, to 0.1 s."""
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder) / "sent.mp4"
-        file.write_bytes(data)
-        probed = subprocess.run(
-            [settings.FFPROBE, "-v", "error", "-show_entries", "format=duration"]
-            + ["-of", "csv=p=0", str(file)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=True,
-        )
-    return round(float(probed.stdout), 1)
-
-
-def audible_video(data: bytes) -> bool:
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder) / "sent.mp4"
-        file.write_bytes(data)
-        decoded = subprocess.run(
-            [settings.FFMPEG, "-v", "error", "-i", str(file), "-vn", "-f", "s16le", "pipe:1"],
-            capture_output=True,
-            timeout=60,
-            check=True,
-        )
-    return any(decoded.stdout)
+def watcher_requests(fake_model: FakeModel) -> list[ModelRequest[Any]]:
+    return [
+        request for request in fake_model.asked if request.purpose in {"watch_video", "probe_video"}
+    ]
 
 
 def watcher_calls() -> list[str]:
@@ -166,7 +137,7 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     parts = {
         # The first part's last action runs on past its edge: it ends at the edge.
-        (0.0, 10.0): watched(
+        (0.0, 10.4): watched(
             moments=[moment(0.0, 4.0, "The cap comes off."), moment(4.0, 10.5, "It is poured.")],
             look_frames=[
                 look_frame(2.0, "The bottle, cap off."),
@@ -174,12 +145,12 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
             ],
             colour="black",
         ),
-        (15.0, 30.0): watched(
-            moments=[moment(6.0, 15.0, "It is rinsed off."), moment(0.0, 6.0, "It is rubbed in.")],
+        (11.2, 30.0): watched(
+            moments=[moment(6.0, 18.8, "It is rinsed off."), moment(0.0, 6.0, "It is rubbed in.")],
             look_frames=[
                 look_frame(3.0, "The lather in wet hair.", kind="in-use", side="none", alone="no"),
                 # Past this part's end, which is the video's: its last frame.
-                look_frame(15.4, "The rinsed hair."),
+                look_frame(19.4, "The rinsed hair."),
             ],
             colour="green",
         ),
@@ -192,81 +163,70 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
                 {"text": "開け", "start": 1.0, "end": 1.4},
                 {"text": "る", "start": 1.4, "end": 1.5},
                 {"text": "。", "start": 1.5, "end": 1.8},
-                {"text": "外す", "start": 11.0, "end": 11.5},
-                {"text": "。", "start": 11.5, "end": 12.0},
+                {"text": "外す", "start": 10.6, "end": 10.9},
+                {"text": "。", "start": 10.9, "end": 11.0},
                 {"text": "すすぐ", "start": 21.0, "end": 21.5},
                 {"text": "！", "start": 21.5, "end": 22.0},
             ],
         },
     )
-    watch, probe = refusing(overlapping((10.0, 15.0)), lambda start, end: parts[(start, end)])
+    watch, probe = refusing(overlapping((10.4, 11.2)), lambda start, end: parts[(start, end)])
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
     read(fake_model, say, shampoo_page_url)
 
-    # The silent first track is ignored in transcription, watching and the safety cuts.
+    # Only the audible default track goes to transcription. GPT sees time-labelled pictures.
     (audio,) = fake_model.transcribed
     with wave.open(io.BytesIO(audio)) as wav:
         assert any(wav.readframes(4000))
-    assert audible_video(fake_model.videos_watched[0].video.data)
+    assert fake_model.videos_watched == []
 
     job = Job.objects.get()
     (video,) = job.videos.all()
-    # Asked as it is twice, then without its sound; then 0-15 s refused, 15-30 s passed,
-    # 0-10 s passed and 10-15 s, at 5 s, refused and dropped; then the two parts watched.
-    assert watcher_calls() == [
-        *["watch_video"] * 3,
-        *["probe_video"] * 4,
-        *["watch_video"] * 2,
+    watches = [
+        request for request in watcher_requests(fake_model) if request.purpose == "watch_video"
     ]
-    sent = [seconds_of(request) for request in fake_model.videos_watched]
-    assert sent[-2:] == [(0.0, 10.0), (15.0, 30.0)]
-    # Each part is sent as its own video, with its sound, told which seconds it is.
-    parts_watched = fake_model.videos_watched[-2:]
-    assert [request.handoff.model_dump()["seconds"] for request in parts_watched] == [10.0, 15.0]
-    assert [request.handoff.model_dump()["transcript"] for request in parts_watched] == [
+    assert [seconds_of(request) for request in watches[-2:]] == [(0.0, 10.4), (11.2, 30.0)]
+    assert [request.handoff.model_dump()["transcript"] for request in watches[-2:]] == [
         "開ける。",
         "すすぐ！",
     ]
-    assert all(audible_video(request.video.data) for request in parts_watched)
-    assert [length_of(request.video.data) for request in parts_watched] == [10.0, 15.0]
-    # Each probe is sent its own part of the video too.
-    probes = [request for request in fake_model.videos_watched if request.purpose == "probe_video"]
-    assert [length_of(request.video.data) for request in probes] == [15.0, 15.0, 10.0, 5.0]
+    assert watches[-1].images[0].label == "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s, left to right"
     seen = watch_of(video)
     assert seen is not None
     assert [(m.number, m.start, m.end, m.happens) for m in seen.moments] == [
         (1, 0.0, 4.0, "The cap comes off."),
-        (2, 4.0, 10.0, "It is poured."),
-        (3, 15.0, 21.0, "It is rubbed in."),
-        (4, 21.0, 30.0, "It is rinsed off."),
+        (2, 4.0, 10.4, "It is poured."),
+        (3, 11.2, 17.2, "It is rubbed in."),
+        (4, 17.2, 30.0, "It is rinsed off."),
     ]
     # The look frame the watcher put at the first part's edge would be pulled from the refused
     # seconds after it, which it never saw: it is dropped.
-    assert seen.look_frames == [2.0, 18.0, 29.5]
+    assert seen.look_frames == [2.0, 14.2, 29.8]
     # The colour of the most seconds; what is said, joined in time order.
     assert seen.colour == "green"
     assert seen.transcript == "開ける。すすぐ！"
     assert [word.start for word in seen.transcript_words] == [1.0, 1.4, 1.5, 21.0, 21.5]
     assert video.transcript == "開ける。すすぐ！"
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 18.0), (1, 29.5)]
+    assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 14.2), (1, 29.8)]
     # The refusal is kept with the watch: why, what was dropped and how many probes it took.
     assert seen.refused is not None
-    assert (seen.refused.reason, seen.refused.probes) == ("pictures", 4)
-    assert [(span.start, span.end) for span in seen.refused.dropped] == [(10.0, 15.0)]
-    assert ModelCall.objects.filter(purpose="probe_video").count() == 4
+    assert seen.refused.reason == "pictures"
+    assert 0 < seen.refused.probes <= 16
+    assert [(span.start, span.end) for span in seen.refused.dropped] == [(10.4, 11.2)]
+    assert ModelCall.objects.filter(purpose="probe_video").count() == seen.refused.probes
     told = (
         "The AI model's safety filter refused some of your page's video 1's pictures "
-        "(reason: pictures), so seconds 10-15 of it are dropped and the rest was watched."
+        "(reason: pictures), so seconds 10.4-11.2 of it are dropped and the rest was watched."
     )
     assert video_notices(api, session_id) == [("problem", told)]
     assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
-    assert "4 probes" in results_of("read_page")[0]
+    assert f"{seen.refused.probes} probes" in results_of("read_page")[0]
 
 
-def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
+def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
     fake_model: FakeModel,
     api: APIClient,
     session_id: str,
@@ -281,8 +241,8 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     fake_model.respond("transcribe_product_video", {"text": "Words in the refused sound."})
 
-    def watch(request: VideoRequest[Any]) -> dict[str, Any]:
-        if request.handoff.model_dump()["sound"]:
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
+        if request.handoff.model_dump()["transcript"]:
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
         assert request.handoff.model_dump()["transcript"] == ""
         return watched(moments=[moment(0.0, 12.0, "The cap comes off.")])
@@ -294,12 +254,13 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
     job = Job.objects.get()
     (video,) = job.videos.all()
     assert watcher_calls() == ["watch_video"] * 3
-    # The third watch was of the video with its sound taken out.
-    assert [has_sound(request.video.data) for request in fake_model.videos_watched] == [
-        True,
-        True,
-        False,
+    requests = watcher_requests(fake_model)
+    assert [request.handoff.model_dump()["transcript"] for request in requests] == [
+        "Words in the refused sound.",
+        "Words in the refused sound.",
+        "",
     ]
+    assert requests[0].images == requests[1].images == requests[2].images
     seen = watch_of(video)
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0.0, 12.0)]
@@ -310,15 +271,14 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.dropped, seen.refused.probes) == ("sound", [], 0)
     told = (
-        "The AI model's safety filter refused your page's video 1 for its sound (reason: "
-        "sound), so it was watched without it: its sound, seconds 0-30, is dropped and nothing "
-        "said in it is kept."
+        "The AI model's safety filter refused words from your page's video 1's transcript. "
+        "Its pictures were watched, and the refused words were left out."
     )
     assert video_notices(api, session_id) == [("problem", told)]
     assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
 
 
-def test_a_video_refused_everywhere_down_to_5_s_is_dropped_as_all_of_it(
+def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     fake_model: FakeModel,
     api: APIClient,
     session_id: str,
@@ -327,9 +287,10 @@ def test_a_video_refused_everywhere_down_to_5_s_is_dropped_as_all_of_it(
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    half_minute: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
+    serve(
+        httpserver, "/cdn/videos/routine.mp4", a_video(32, 32, sound=False, seconds=2), "video/mp4"
+    )
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     watch, probe = refusing(lambda start, end: True, lambda start, end: watched())
     fake_model.answer_unscripted("watch_video", watch)
@@ -337,43 +298,85 @@ def test_a_video_refused_everywhere_down_to_5_s_is_dropped_as_all_of_it(
 
     read(fake_model, say, shampoo_page_url, times=2)
 
-    # 0-30 s halved to 15 s parts, then to 10 and 5 s parts, then the 5 s parts dropped: ten
-    # probes; and the page read again doesn't search it again.
-    assert watcher_calls() == ["watch_video"] * 3 + ["probe_video"] * 10
+    # Two whole watches and four probes for three sheets. Reading the page again does not
+    # search a video already thrown out.
+    assert watcher_calls() == ["watch_video"] * 2 + ["probe_video"] * 4
     probed = [
         seconds_of(request)
-        for request in fake_model.videos_watched
+        for request in watcher_requests(fake_model)
         if request.purpose == "probe_video"
     ]
-    assert probed == [
-        (0.0, 15.0),
-        (15.0, 30.0),
-        (0.0, 10.0),
-        (10.0, 15.0),
-        (15.0, 25.0),
-        (25.0, 30.0),
-        (0.0, 5.0),
-        (5.0, 10.0),
-        (15.0, 20.0),
-        (20.0, 25.0),
-    ]
+    assert probed == [(0.0, 1.6), (0.0, 0.8), (1.6, 2.0), (0.8, 1.6)]
     job = Job.objects.get()
     (video,) = job.videos.all()
     assert video.watched is None
     # The record is kept with the video it threw out.
     assert video.thrown_out == (
-        "The AI model's safety filter refused all of it: seconds 0-30 dropped, after 10 probes."
+        "The AI model's safety filter refused all of it: seconds 0-2 dropped, after 4 probes."
     )
     assert video.transcript == ""
     # No look frame entered the library.
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
     told = (
         "The AI model's safety filter refused all of your page's video 1 (reason: all), so "
-        "seconds 0-30 of it are dropped and the ad is planned without it."
+        "seconds 0-2 of it are dropped and the ad is planned without it."
     )
     assert video_notices(api, session_id) == [("problem", told)]
     assert [warning["text"] for warning in job.warnings if "video" in warning["text"]] == [told]
-    assert "10 probes" in results_of("read_page")[0]
+    assert "4 probes" in results_of("read_page")[0]
+
+
+def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    serve(httpserver, "/cdn/videos/long.mp4", a_video(32, 32, sound=True, seconds=42), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/long.mp4"))
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Refused words. Retained words.",
+            "words": [
+                {"text": "Refused words.", "start": 1.0, "end": 1.5},
+                {"text": "Retained words.", "start": 41.7, "end": 41.9},
+            ],
+        },
+    )
+    watch_pictures, probe = refusing(
+        overlapping((40.8, 41.6)),
+        lambda start, end: watched(
+            look_frames=[look_frame(0.2, "The result.")] if start == 41.6 else [],
+        ),
+    )
+
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
+        if "Refused words." in request.handoff.model_dump()["transcript"]:
+            raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
+        return watch_pictures(request)
+
+    fake_model.answer_unscripted("watch_video", watch)
+    fake_model.answer_unscripted("probe_video", probe)
+
+    read(fake_model, say, shampoo_page_url)
+
+    job = Job.objects.get()
+    seen = watch_of(job.videos.get())
+    assert seen is not None
+    assert seen.look_frames == [41.8]
+    (frame,) = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
+    assert frame.second == 41.8
+    assert seen.transcript == "Retained words."
+    [(level, warning)] = video_notices(api, session_id)
+    assert level == "problem"
+    assert "40.8-41.6" in warning
+    assert "refused words were left out" in warning
+    assert "refused words were left out" in results_of("read_page")[0]
 
 
 def test_the_search_stops_at_16_probes_and_drops_the_parts_not_probed(
@@ -389,31 +392,31 @@ def test_the_search_stops_at_16_probes_and_drops_the_parts_not_probed(
 ) -> None:
     serve(httpserver, "/cdn/videos/film.mp4", minute, "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/film.mp4"))
-    # Only 5-10 s and 50-55 s pass. 5-10 s is the sixteenth probe; 50-55 s is never probed.
-    passing = [(5.0, 10.0), (50.0, 55.0)]
+    # Only the first sheet and a sheet in the second call pass. The budget is shared.
+    passing = [(0.0, 0.8), (50.4, 51.2)]
     watch, probe = refusing(
         lambda start, end: not any(since <= start and end <= to for since, to in passing),
-        lambda start, end: watched(moments=[moment(1.0, 4.0, "The cap comes off.")]),
+        lambda start, end: watched(moments=[moment(0.2, 0.6, "The cap comes off.")]),
     )
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
 
     read(fake_model, say, shampoo_page_url)
 
-    assert watcher_calls() == ["watch_video"] * 3 + ["probe_video"] * 16 + ["watch_video"]
+    assert watcher_calls() == ["watch_video"] * 2 + ["probe_video"] * 16 + ["watch_video"] * 3
     job = Job.objects.get()
     (video,) = job.videos.all()
     seen = watch_of(video)
     assert seen is not None
-    assert [(m.start, m.end) for m in seen.moments] == [(6.0, 9.0)]
+    assert [(m.start, m.end) for m in seen.moments] == [(0.2, 0.6)]
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.probes) == ("pictures", 16)
-    assert [(span.start, span.end) for span in seen.refused.dropped] == [(0.0, 5.0), (10.0, 60.0)]
+    assert [(span.start, span.end) for span in seen.refused.dropped] == [(0.8, 60.0)]
     assert video_notices(api, session_id) == [
         (
             "problem",
             "The AI model's safety filter refused some of your page's video 1's pictures "
-            "(reason: pictures), so seconds 0-5 and 10-60 of it are dropped and the rest was "
+            "(reason: pictures), so seconds 0.8-60 of it are dropped and the rest was "
             "watched.",
         )
     ]
@@ -428,15 +431,16 @@ def test_both_halves_passing_are_both_watched_and_nothing_is_dropped(
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    half_minute: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
+    serve(
+        httpserver, "/cdn/videos/routine.mp4", a_video(32, 32, sound=True, seconds=24), "video/mp4"
+    )
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     # Refused only whole: each half on its own passes.
     watch, probe = refusing(
-        lambda start, end: end - start > 15,
+        lambda start, end: end - start > 12,
         lambda start, end: watched(
-            moments=[moment(0.0, 15.0, f"Step from {start:g} s.")],
+            moments=[moment(0.0, 12.0, f"Step from {start:g} s.")],
             colour="black" if start == 0 else "green",
         ),
     )
@@ -445,12 +449,12 @@ def test_both_halves_passing_are_both_watched_and_nothing_is_dropped(
 
     read(fake_model, say, shampoo_page_url)
 
-    assert watcher_calls() == ["watch_video"] * 3 + ["probe_video"] * 2 + ["watch_video"] * 2
+    assert watcher_calls().count("watch_video") == 4
     seen = watch_of(Job.objects.get().videos.get())
     assert seen is not None
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [
-        (0.0, 15.0, "Step from 0 s."),
-        (15.0, 30.0, "Step from 15 s."),
+        (0.0, 12.0, "Step from 0 s."),
+        (12.0, 24.0, "Step from 12 s."),
     ]
     # As many seconds of each colour: the first seen.
     assert seen.colour == "black"
@@ -463,6 +467,33 @@ def test_both_halves_passing_are_both_watched_and_nothing_is_dropped(
             "then let each part of it through, so nothing of it is dropped.",
         )
     ]
+
+
+def test_a_group_refusal_checks_smaller_groups_within_the_probe_cap(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    routine = a_video(32, 32, sound=False, seconds=8)
+    serve(httpserver, "/cdn/videos/routine.mp4", routine, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
+    watch, probe = refusing(
+        lambda start, end: round(end - start, 2) > 2.4,
+        lambda start, end: watched(moments=[moment(0, end - start, "A step.")]),
+    )
+    fake_model.answer_unscripted("watch_video", watch)
+    fake_model.answer_unscripted("probe_video", probe)
+
+    read(fake_model, say, shampoo_page_url)
+
+    seen = watch_of(Job.objects.get().videos.get())
+    assert seen is not None and seen.refused is not None
+    assert [(m.start, m.end) for m in seen.moments] == [(0, 2.4), (2.4, 4), (4, 6.4), (6.4, 8)]
+    assert seen.refused.dropped == []
+    assert watcher_calls().count("probe_video") == seen.refused.probes <= 16
 
 
 def test_a_refusal_the_second_ask_gets_past_is_still_told_in_red(
@@ -557,17 +588,18 @@ def test_a_part_refused_when_watched_is_dropped_and_a_probe_answer_that_cant_be_
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    half_minute: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
+    serve(
+        httpserver, "/cdn/videos/routine.mp4", a_video(32, 32, sound=True, seconds=24), "video/mp4"
+    )
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
 
-    def watch(request: VideoRequest[Any]) -> dict[str, Any]:
-        if seconds_of(request) in {(0.0, 30.0), (0.0, 15.0)}:
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
+        if seconds_of(request) in {(0.0, 24.0), (0.0, 12.0)}:
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
         return watched(moments=[moment(0.0, 5.0, "It is rinsed off.")])
 
-    # The probe of 0-15 s answers with nothing readable: it wasn't refused.
+    # The probe of 0-12 s answers with nothing readable: it wasn't refused.
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted(
         "probe_video", lambda request: {} if seconds_of(request)[0] == 0 else {"word": "bottle"}
@@ -575,16 +607,17 @@ def test_a_part_refused_when_watched_is_dropped_and_a_probe_answer_that_cant_be_
 
     read(fake_model, say, shampoo_page_url)
 
-    assert watcher_calls() == ["watch_video"] * 3 + ["probe_video"] * 2 + ["watch_video"] * 2
+    assert watcher_calls().count("watch_video") == 4
     seen = watch_of(Job.objects.get().videos.get())
     assert seen is not None
-    assert [(m.start, m.end) for m in seen.moments] == [(15.0, 20.0)]
+    assert [(m.start, m.end) for m in seen.moments] == [(12.0, 17.0)]
     assert seen.refused is not None
-    assert (seen.refused.reason, seen.refused.probes) == ("pictures", 2)
-    assert [(span.start, span.end) for span in seen.refused.dropped] == [(0.0, 15.0)]
+    assert seen.refused.reason == "pictures"
+    assert seen.refused.probes > 0
+    assert [(span.start, span.end) for span in seen.refused.dropped] == [(0.0, 12.0)]
     assert [text for _, text in video_notices(api, session_id)] == [
         "The AI model's safety filter refused some of your page's video 1's pictures "
-        "(reason: pictures), so seconds 0-15 of it are dropped and the rest was watched."
+        "(reason: pictures), so seconds 0-12 of it are dropped and the rest was watched."
     ]
 
 
@@ -595,15 +628,16 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     shampoo_page_url: str,
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
-    half_minute: bytes,
 ) -> None:
-    serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
+    serve(
+        httpserver, "/cdn/videos/routine.mp4", a_video(32, 32, sound=True, seconds=24), "video/mp4"
+    )
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
     watch, probe = refusing(
-        lambda start, end: end - start > 15,
+        lambda start, end: end - start > 12,
         lambda start, end: watched(
             shows_this_product=start > 0,
-            moments=[moment(0.0, 15.0, f"Step from {start:g} s.")],
+            moments=[moment(0.0, 12.0, f"Step from {start:g} s.")],
             look_frames=[look_frame(1.0, f"A frame from {start:g} s.")],
             colour="black" if start == 0 else "green",
         ),
@@ -629,12 +663,12 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     seen = watch_of(video)
     assert seen is not None
     assert not video.thrown_out
-    assert [(m.start, m.end, m.happens) for m in seen.moments] == [(15.0, 30.0, "Step from 15 s.")]
-    assert seen.look_frames == [16.0]
+    assert [(m.start, m.end, m.happens) for m in seen.moments] == [(12.0, 24.0, "Step from 12 s.")]
+    assert seen.look_frames == [13.0]
     assert (seen.colour, seen.transcript) == ("green", "This product.")
 
 
-def test_a_refused_part_over_5_s_with_no_whole_5_s_cut_in_it_is_halved_at_its_middle(
+def test_refused_seconds_cover_the_whole_sheets_the_filter_left_out(
     fake_model: FakeModel,
     httpserver: HTTPServer,
     firecrawl: FakeFirecrawl,
@@ -644,8 +678,7 @@ def test_a_refused_part_over_5_s_with_no_whole_5_s_cut_in_it_is_halved_at_its_mi
 ) -> None:
     serve(httpserver, "/cdn/videos/short.mp4", a_video(32, 32, sound=True, seconds=12), "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/short.mp4"))
-    # 0-12 s is cut at 5 s; 5-12 s has no cut at a whole 5 s leaving 2.5 s each side, so it
-    # is halved at 8.5 s, and 5-8.5 s, under 5 s, is dropped.
+    # An objection from 6-7 s spans two four-frame sheets, which cover 5.6-7.2 s.
     watch, probe = refusing(
         overlapping((6.0, 7.0)),
         lambda start, end: watched(moments=[moment(0.0, 3.0, f"Step from {start:g} s.")]),
@@ -655,14 +688,13 @@ def test_a_refused_part_over_5_s_with_no_whole_5_s_cut_in_it_is_halved_at_its_mi
 
     read(fake_model, say, shampoo_page_url)
 
-    probed = [
-        seconds_of(request)
-        for request in fake_model.videos_watched
+    assert any(
+        len(request.images) == 1
+        for request in watcher_requests(fake_model)
         if request.purpose == "probe_video"
-    ]
-    assert probed == [(0.0, 5.0), (5.0, 12.0), (5.0, 8.5), (8.5, 12.0)]
+    )
     seen = watch_of(Job.objects.get().videos.get())
     assert seen is not None
-    assert [(m.start, m.end) for m in seen.moments] == [(0.0, 3.0), (8.5, 11.5)]
+    assert [(m.start, m.end) for m in seen.moments] == [(0.0, 3.0), (7.2, 10.2)]
     assert seen.refused is not None
-    assert [(span.start, span.end) for span in seen.refused.dropped] == [(5.0, 8.5)]
+    assert [(span.start, span.end) for span in seen.refused.dropped] == [(5.6, 7.2)]

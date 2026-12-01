@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -427,11 +427,17 @@ def call_model[Out: BaseModel](
 
     def ask(request: ModelRequest[Out]) -> Out:
         def complete(on_openai: bool) -> _Made[Out]:
-            reply = (
-                provider.complete(request, on_openai=True)
-                if on_openai
-                else provider.complete(request)
+            admission = (
+                service_limits.slot("video_watcher", job=job)
+                if purpose in {"watch_video", "probe_video"}
+                else nullcontext()
             )
+            with admission:
+                reply = (
+                    provider.complete(request, on_openai=True)
+                    if on_openai
+                    else provider.complete(request)
+                )
             judgement = reply.output if isinstance(reply.output, Judgement) else None
             return _Made(
                 result=reply.output,
@@ -574,12 +580,15 @@ MOST_REFUSED_PROBES = 16
 
 
 def refused_by_halving[Picture](
-    refuses: Callable[[list[Picture]], bool], pictures: list[Picture]
+    refuses: Callable[[list[Picture]], bool],
+    pictures: list[Picture],
+    *,
+    most_probes: int = MOST_REFUSED_PROBES,
 ) -> list[Picture]:
     """The `pictures`, all of them together refused by the safety filter, that it refuses,
     found by halving (requirement 22): the first half of a group holding one is probed alone,
     a refused half halved again, down to single pictures, the other half probed when the
-    first held one, at most MOST_REFUSED_PROBES probes. `refuses` probes a group: whether
+    first held one, at most `most_probes` probes. `refuses` probes a group: whether
     the filter refuses it. A picture left alone in a group known to hold one is refused
     without a probe, so pictures refused only together are named wrongly: the last one."""
     refused: list[Picture] = []
@@ -595,7 +604,7 @@ def refused_by_halving[Picture](
                 refused += group
                 continue
             first, second = _halves(group)
-            if probes == MOST_REFUSED_PROBES:
+            if probes == most_probes:
                 refused += group
                 continue
             probes += 1
@@ -607,7 +616,7 @@ def refused_by_halving[Picture](
                 holding.append(second)
             continue
         group = unknown.pop(0)
-        if probes == MOST_REFUSED_PROBES:
+        if probes == most_probes:
             refused += group
             continue
         probes += 1
@@ -651,7 +660,7 @@ def watch_video[Out: BaseModel](
     sent = _watchable(video_key)
     request = VideoRequest(
         purpose=purpose,
-        model=catalog.MODEL_FOR_PURPOSE[purpose],
+        model=catalog.LEGACY_VIDEO_MODEL,
         instructions=instructions,
         handoff=handoff,
         output=output,

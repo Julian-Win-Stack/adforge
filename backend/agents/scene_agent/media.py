@@ -1,14 +1,8 @@
 """Conversation and media readers, including historical clip records."""
 
-import io
 import json
-import uuid
-from collections.abc import Callable
 from typing import Any
 
-import PIL.Image
-
-from adforge import file_store
 from agents.loop import Refused
 from agents.scene_forms import HOOK_PART, LAST_PART
 from chat.models import Message
@@ -22,6 +16,7 @@ from gateway.types import (
 from jobs import (
     auto_fix,
     clip_judge,
+    frame_sheets,
     library,
     library_items,
     library_sheets,
@@ -383,10 +378,6 @@ def _product_faults(ruling: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _joined(keys: list[str]) -> Callable[[], bytes]:
-    return lambda: clip_judge.joined([PIL.Image.open(io.BytesIO(file_store.read(k))) for k in keys])
-
-
 def _frames(clip: ProducedItem, label: str) -> list[Shown]:
     """The clip's frames as the judge saw them for movement, 5 a second, joined 4 to a
     picture so a turn stays under MOST_PICTURES."""
@@ -399,18 +390,11 @@ def _frames(clip: ProducedItem, label: str) -> list[Shown]:
 def _four_to_a_picture(kept: list[dict[str, Any]], label: str) -> list[Shown]:
     """Frames, each with its times, joined 4 to a picture under a name made from them, so the
     same frames are the same picture on every turn."""
-    shown = []
-    for i in range(0, len(kept), 4):
-        group = kept[i : i + 4]
-        times = [t for each in group for t in each["times"]]
-        keys = [each["key"] for each in group]
-        key = file_store.save_once(
-            f"fixer_frames_{uuid.uuid5(uuid.NAMESPACE_URL, '|'.join(keys)).hex}.jpg",
-            _joined(keys),
-            whole=lambda data: len(data) > 0,
-        )
-        shown.append(Shown(label=f"{label}, {clip_judge.frame_label(times)}", key=key))
-    return shown
+    sheets = frame_sheets.four_to_a_picture([(each["key"], each["times"]) for each in kept])
+    return [
+        Shown(label=image.label, key=image.key)
+        for image in (sheet.image(f"{label}, ") for sheet in sheets)
+    ]
 
 
 def try_parts(

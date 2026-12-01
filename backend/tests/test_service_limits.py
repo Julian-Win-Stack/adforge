@@ -21,9 +21,10 @@ from agents import tasks
 from gateway import gateway
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import Picture, ToolUse, Transcription
+from gateway.types import Handoff, Picture, ToolUse, Transcription
 from jobs import firecrawl as firecrawl_api
 from jobs.models import Job, SceneStep
+from jobs.watcher import ProbeAnswer
 
 from .conftest import READABLE, FakeFirecrawl, HeldSteps, chat, recorded, shampoo_picked
 from .test_pictures_on_azure import script_pictures
@@ -238,6 +239,47 @@ def test_transcripts_wait_for_the_configured_number_of_concurrent_calls(
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         assert list(pool.map(make, range(3))) == ["A fine mug."] * 3
+    assert most == 2
+
+
+def test_watch_and_probe_calls_share_two_slots_across_connections(
+    fake_model: FakeModel, settings: Settings
+) -> None:
+    settings.WATCH_VIDEO_CONCURRENCY = 2
+    active = most = 0
+    lock = threading.Lock()
+    before_calls = threading.Barrier(3, timeout=30)
+
+    def see(_: object) -> dict[str, str]:
+        nonlocal active, most
+        with lock:
+            active += 1
+            most = max(active, most)
+        try:
+            time.sleep(0.15)
+            return {"word": "mug"}
+        finally:
+            with lock:
+                active -= 1
+
+    for purpose in ("watch_video", "probe_video"):
+        fake_model.answer_unscripted(purpose, see)
+
+    def look(purpose: str) -> str:
+        try:
+            before_calls.wait()
+            return gateway.call_model(
+                job=None,
+                purpose=purpose,
+                instructions="Name the object.",
+                handoff=Handoff(),
+                output=ProbeAnswer,
+            ).word
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        assert list(pool.map(look, ("watch_video", "probe_video", "watch_video"))) == ["mug"] * 3
     assert most == 2
 
 

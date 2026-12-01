@@ -1351,19 +1351,43 @@ def _ffmpeg(*arguments: str) -> bytes:
     return ran.stdout
 
 
-def cut_frames(video: Path, folder: Path, per_second: int) -> list[tuple[Path, float]]:
-    """The frame nearest each 1/`per_second` second, from the start to the end."""
+def cut_frames(
+    video: Path,
+    folder: Path,
+    per_second: int,
+    *,
+    input_options: Sequence[str] = (),
+    short_side: int | None = None,
+    keep_timestamps: bool = False,
+) -> list[tuple[Path, float]]:
+    """The frame nearest each 1/`per_second` second, from the start to the end.
+
+    Preserve output timestamps when the video track may start after the file does.
+    """
     folder.mkdir()
+    fps = f"fps={per_second}:round=near"
+    if short_side is not None:
+        width = f"min({short_side},iw)"
+        height = f"min({short_side},ih)"
+        fps += f",scale='if(lt(iw,ih),{width},-1)':'if(lt(iw,ih),-1,{height})'"
     _ffmpeg(
+        *input_options,
         "-i",
         str(video),
         "-vf",
-        f"fps={per_second}:round=near",
+        fps,
         "-q:v",
         "2",
-        str(folder / "%03d.jpg"),
+        *(
+            ["-fps_mode", "passthrough", "-enc_time_base", f"1:{per_second}", "-frame_pts", "1"]
+            if keep_timestamps
+            else []
+        ),
+        str(folder / ("%06d.jpg" if keep_timestamps else "%03d.jpg")),
     )
     files = sorted(folder.glob("*.jpg"))
+    if keep_timestamps:
+        return [(file, round(int(file.stem) / per_second, 2)) for file in files]
     return [(file, round(i / per_second, 2)) for i, file in enumerate(files)]
 
 

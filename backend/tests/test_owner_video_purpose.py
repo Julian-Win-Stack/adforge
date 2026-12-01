@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter, VideoRequest
+from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.models import Job
 
@@ -159,7 +159,7 @@ def test_an_owner_purpose_keeps_hand_only_parts_after_the_safety_filter_splits_t
 ) -> None:
     words = "Copy the full twisting movement, including the empty hand at the end."
 
-    def answer(request: VideoRequest[Any]) -> dict[str, Any]:
+    def answer(request: ModelRequest[Any]) -> dict[str, Any]:
         given = request.handoff.model_dump()
         assert given["owner_note"] == words
         part = given["part"]
@@ -188,8 +188,8 @@ def test_an_owner_purpose_keeps_hand_only_parts_after_the_safety_filter_splits_t
     kept = watch_of(video)
     assert kept is not None
     assert [(m.start, m.end, m.happens) for m in kept.moments] == [
-        (0, 10, "Twists the product."),
-        (10, 24, "Empty hand."),
+        (0, 12, "Twists the product."),
+        (12, 24, "Empty hand."),
     ]
     assert ["notice", "owner_video_failure"] in [event["fingerprint"] for event in sentry_events]
     shown = api.get(f"/api/sessions/{session_id}/messages/").json()
@@ -208,7 +208,7 @@ def test_an_unusable_owner_video_posts_one_recognizable_notice_even_when_added_a
     failure: str,
     sentry_events: list[dict[str, Any]],
 ) -> None:
-    def fail(_: VideoRequest[Any]) -> dict[str, Any]:
+    def fail(_: ModelRequest[Any]) -> dict[str, Any]:
         if failure == "safety":
             raise BlockedBySafetyFilter("Refused.")
         raise RuntimeError("Watch service unavailable.")
