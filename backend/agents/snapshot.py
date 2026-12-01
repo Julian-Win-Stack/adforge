@@ -10,12 +10,13 @@ from collections.abc import Sequence
 
 from django.utils import timezone
 
-from chat.messages import chat_pictures
+from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.product_shots import is_silent
+from jobs.scene_paths import describe_choices
 
 from . import playbooks
 from .page_for_producer import PAGE_HEADING
@@ -50,8 +51,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     )
     if not scenes:
         return "\n\n".join(section for section in (today, *planning, pictures) if section)
-    style = job.get_ad_style_display().lower()
-    lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes."]
+    name = "The plan"
+    if not any(scene.on_screen for scene in scenes):
+        name += f" ({job.get_ad_style_display().lower()})"
+    lines = [AD_AS_IT_STANDS, today, f"{name}: {len(scenes)} scenes."]
     lines += [_planned(scene) for scene in scenes]
     versions = [(scene, work.versions(scene)) for scene in scenes]
     for scene, found in versions:
@@ -63,12 +66,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
 
 def _chat_picture_list(session: Session, read_up_to: int) -> str:
     """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
-    owner_number = 0
     lines = []
-    for number, picture in enumerate(chat_pictures(session, through=read_up_to), start=1):
+    for number, picture in chat_pictures(session, through=read_up_to).items():
         if picture.message.role == Message.Role.USER:
-            owner_number += 1
-            origin = f"owner photo {owner_number}"
+            origin = f"owner photo {owner_photo_number(picture)}"
         elif picture.scene is not None:
             origin = f"scene {picture.scene}"
             if picture.version:
@@ -126,6 +127,16 @@ def scene_in_full(scene: Scene) -> str:
 
 
 def _planned(scene: Scene) -> str:
+    if scene.on_screen:
+        length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
+        start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
+        person = "yes" if scene.saved_person_in_shot else "no"
+        return (
+            f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
+            f"Shows: {scene.shows}"
+            + (f' Line: "{scene.line}".' if scene.line else "")
+            + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+        )
     if is_silent(scene):
         plan = scene.silent or {}
         return (

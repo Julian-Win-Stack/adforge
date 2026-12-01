@@ -52,6 +52,9 @@ def _developer(name: str, *, failure: bool = True, product_wide: bool = False) -
     return Kind(name, for_owner=False, failure=failure, product_wide=product_wide)
 
 
+WITHDRAWN_FILE_NOT_REMOVED = _developer("withdrawn_file_not_removed")
+
+
 # What the shop owner is shown: what they must act on, and replies to what they just did.
 PAGE_UNREADABLE = _owner("page_unreadable", asks=True, product_wide=True)
 NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True, product_wide=True)
@@ -117,6 +120,7 @@ SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
+REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
 # Early scene hand-back for a hard limit the producer missed: the producer alone tells the owner.

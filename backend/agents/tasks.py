@@ -185,7 +185,7 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
             return
         taken = _turns_taken(session)
         try:
-            read_up_to = _work_on(session)
+            end = _work_on(session)
         except BlockedBySafetyFilter as error:
             # Each turn the filter stops gets its own retries: one taken since the last stop
             # starts them afresh.
@@ -210,7 +210,7 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
                 )
             continue
         retried = 0
-        if _stop_unless_theres_more_to_read(str(session.pk), read_up_to, copy):
+        if _stop_unless_theres_more_to_read(str(session.pk), end, copy):
             return
 
 
@@ -221,7 +221,7 @@ def _turns_taken(session: Session) -> int:
     ).count()
 
 
-def _work_on(session: Session) -> int:
+def _work_on(session: Session) -> loop.WorkEnd:
     """Keep any page the shop owner pasted in the page panel and assemble the ad again with any
     version they swapped in from a scene's card, then let the producer work on what they
     sent, a scene step's result, the shop owner's pause or the swap.
@@ -237,7 +237,7 @@ def _woken_by(session: Session) -> list[str]:
     return [_step_name(step) for step in unread.order_by("finished_at", "id")]
 
 
-def _stop_unless_theres_more_to_read(session_id: str, read_up_to: int, copy: UUID) -> bool:
+def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: UUID) -> bool:
     """Mark the producer stopped, unless the user said something after the messages up to
     `read_up_to` it was last given, sent a pasted page code hasn't looked at, or a scene
     step's result would wake it (see _a_result_wakes_it) or the shop owner paused and it
@@ -247,7 +247,7 @@ def _stop_unless_theres_more_to_read(session_id: str, read_up_to: int, copy: UUI
     they look for a producer, so each is either found here or starts a new producer itself."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
-        if session.messages.filter(role=Message.Role.USER, seq__gt=read_up_to).exists():
+        if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
             return False
         if page_panel.unlooked_at(session).exists():
             return False
@@ -261,7 +261,7 @@ def _stop_unless_theres_more_to_read(session_id: str, read_up_to: int, copy: UUI
             read_at__isnull=True,
         ).exists():
             return False
-        if _nudge(session):
+        if not end.withdrawn_wake and _nudge(session):
             return False
         # A copy another took over from leaves the session to it.
         if session.producer_copy != copy:

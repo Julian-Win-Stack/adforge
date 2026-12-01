@@ -69,10 +69,10 @@ class _PresenterTool(Tool):
 
 
 def _presenter_photo(call: ToolCall, number: int) -> str:
-    attached = messages.owner_photos(call.session, up_to=call.read_up_to)
-    if not 1 <= number <= len(attached):
-        raise Refused(f"the chat has {_owner_photos(len(attached))}.")
-    return attached[number - 1].file
+    attached = messages.owner_photos(call.session, through=call.read_up_to)
+    if (photo := attached.get(number)) is None:
+        raise Refused(f"the chat has {_owner_photos(attached)}.")
+    return photo.file
 
 
 class CreatePerson(_PresenterTool):
@@ -90,7 +90,11 @@ class CreatePerson(_PresenterTool):
         job = self._job(call)
         if job is None or (self.photo is None and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
-        if product_shots.is_product_shots(job):
+        planned = job.scenes.exclude(on_screen="")
+        if planned.exists():
+            if not planned.filter(saved_person_in_shot=True).exists():
+                raise Refused("the plan has no scene that shows a saved person.")
+        elif product_shots.is_product_shots(job):
             raise Refused(
                 "a product-shots ad has no presenter, so no person is made for it. Run the "
                 "planning checks, make the music, then start every scene."

@@ -11,7 +11,7 @@ from agents import asked_changes
 from agents.loop import Refused, Tool
 from agents.models import AskedChangeFiling, SystemNote, ToolCall
 from agents.owner_quotes import QuoteNotFound, check_session_quotes
-from chat.models import Message
+from chat.models import Message, Session
 from jobs import notices, product_shots, work
 from jobs.models import Job, OwnerQuestion, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
@@ -21,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 class StartSceneAgent(Tool):
     """Start one scene's agent in the background, with the producer's instruction.
-    Spoken lines must pass their checks. Make the portrait before a scene that uses the
-    saved person. A product-shots scene needs its checked overlay and the music."""
+    A spoken line must fit a clip. A scene that shows the ad's saved person needs their picture."""
 
     name = "start_scene_agent"
     scene: int
@@ -36,12 +35,13 @@ class StartSceneAgent(Tool):
         from . import producer
 
         try:
-            check_session_quotes(call.session, self.quotes)
+            check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
         scene = producer._a_checked_scene(call, self.scene)
         silent = product_shots.is_silent(scene)
-        if not silent and scene.sound != "music":
+        speaks = scene.sound != "music" if scene.sound else not silent
+        if speaks:
             try:
                 h3_clip_seconds(len(scene.line.split()))
             except ValueError as error:
@@ -50,11 +50,6 @@ class StartSceneAgent(Tool):
                 ) from error
         if not self.instruction.strip():
             raise Refused("say what this scene must do in the producer's instruction.")
-        if silent and not product_shots.has_its_music(scene.job):
-            raise Refused(
-                "make the music for this plan first with create_music: a product-shots ad is "
-                "cut to it."
-            )
         needs_person = (
             scene.saved_person_in_shot if scene.saved_person_in_shot is not None else not silent
         )
@@ -145,7 +140,9 @@ class PassNote(Tool):
                             said.append(f"Scene {scene.number}'s note was handed on already.")
                             continue
                         try:
-                            verified = check_session_quotes(call.session, note.quotes)
+                            verified = check_session_quotes(
+                                call.session, note.quotes, through=call.read_up_to
+                            )
                         except QuoteNotFound as error:
                             raise Refused(
                                 f"the quote {error.quote!r} wasn't found in the owner's "
@@ -351,8 +348,6 @@ def start_pending_note(step: SceneStep) -> bool:
 
 def forward_change(call: ToolCall, scene: Scene, instruction: str) -> str:
     """Hand a producer change to the busy scene through its normal pending-note window."""
-    from chat.models import Message
-
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=scene.job_id)
         if not scene.steps.filter(
@@ -363,13 +358,19 @@ def forward_change(call: ToolCall, scene: Scene, instruction: str) -> str:
             agent_fix__step__scene=scene, quotes__contains=[{"handed_by": call.pk}]
         ).exists():
             return ""
+        locked = Session.objects.select_for_update().get(pk=call.session_id)
+        through = locked.producer_read_up_to
+        if call.read_up_to is not None:
+            through = min(through, call.read_up_to)
         source = (
-            call.session.messages.filter(role=Message.Role.USER, pasted_page=False)
+            locked.messages.filter(role=Message.Role.USER, pasted_page=False, seq__lte=through)
+            .filter(created_at__lte=call.created_at)
             .exclude(text="")
             .order_by("-seq")
             .first()
         )
-        assert source is not None, "producer changes follow an owner message"
+        if source is None:
+            return ""
         scene.refresh_from_db()
         opened = open_note(
             call,

@@ -45,9 +45,10 @@ def consent(
     saved["offer"] = producer_history.approval_question(saved.get("offer", ""))
     if saved != proposal:
         raise Refused("That refilm request has changed. Ask for approval again before filming.")
-    reply = call.session.messages.filter(
-        role=Message.Role.USER, created_at__gt=quoted.created_at
-    ).last()
+    replies = call.session.messages.filter(role=Message.Role.USER, created_at__gt=quoted.created_at)
+    if call.read_up_to is not None:
+        replies = replies.filter(seq__lte=call.read_up_to)
+    reply = replies.last()
     if reply is None or not confirmation or reply.text != confirmation:
         raise Refused("Wait for the owner's agreement to refilm this version.")
     return None

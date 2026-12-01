@@ -5,6 +5,7 @@ from typing import Any, Literal
 from django.db import IntegrityError, transaction
 from pydantic import Field, StrictInt, field_validator
 
+from chat import waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.models import ModelCall
 from jobs import (
@@ -38,6 +39,7 @@ from jobs.planning import (
     pictures_missing,
     piece_missing,
 )
+from jobs.scene_paths import describe_choices
 from jobs.work import (
     LineTooShort,
     latest,
@@ -184,7 +186,7 @@ class RunPlanningChecks(Tool):
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        if product_shots.is_product_shots(job):
+        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
             return _overlays_checked(job)
         try:
             problem = run_checks(job)
@@ -289,13 +291,16 @@ def _made_for_the_plan(scene: Scene) -> dict[str, Any]:
 def _sent_files_since(call: ToolCall, question: OwnerQuestion) -> bool:
     """Whether the shop owner attached a photo or a video since the fixing agent's question:
     only that answers it. Words alone change nothing, so a later note is fixed as any is."""
-    return Attachment.objects.filter(
+    sent = Attachment.objects.filter(
         message__session=call.session,
         message__role=Message.Role.USER,
         message__created_at__gt=question.asked_at,
         message__created_at__lte=call.created_at,
         kind__in=[Attachment.Kind.PICTURE, Attachment.Kind.VIDEO],
-    ).exists()
+    )
+    if call.read_up_to is not None:
+        sent = sent.filter(message__seq__lte=call.read_up_to)
+    return sent.exists()
 
 
 def _hand_the_answer_back(
@@ -311,15 +316,17 @@ def _hand_the_answer_back(
     #247 point 11, as the round 7 spec's section 4 changed it): every message they wrote since
     it was asked, word for word, with the photos and videos attached, and the producer's
     `instruction`. Only a photo or a video reaches the fix; words alone change nothing."""
-    written = list(
-        call.session.messages.filter(
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=call.session_id)
+        since = locked.messages.filter(
             role=Message.Role.USER,
             created_at__gt=question.asked_at,
             created_at__lte=call.created_at,
         )
-        .prefetch_related("attachments")
-        .order_by("seq")
-    )
+        if call.read_up_to is not None:
+            since = since.filter(seq__lte=call.read_up_to)
+        written = list(since.prefetch_related("attachments").order_by("seq"))
+        waiting_messages.mark_taken(locked, written)
     words = "\n".join(each.text.strip() for each in written if each.text.strip())
     files = [attached for each in written for attached in each.attachments.all()]
     try:
@@ -898,11 +905,15 @@ def _the_plan(job: Job, reason: str) -> str:
 def _script(job: Job) -> str:
     """Each scene's kind, a talking scene's style and product state, its line, and what it
     shows while the voice says it: what the whole-plan rules read of the plan."""
-    return "The script:\n" + "\n".join(
-        f"{scene.number}. [{_kind_said(scene)}] {scene.line}"
-        + (f" (Shows, while the voice says it: {scene.shows})" if scene.shows else "")
-        for scene in job.scenes.all()
-    )
+    lines = []
+    for scene in job.scenes.all():
+        if scene.on_screen:
+            line = f' Line: "{scene.line}".' if scene.line else ""
+            lines.append(f"{scene.number}. [{describe_choices(scene)}] Shows: {scene.shows}{line}")
+        else:
+            shows = f" (Shows, while the voice says it: {scene.shows})" if scene.shows else ""
+            lines.append(f"{scene.number}. [{_kind_said(scene)}] {scene.line}{shows}")
+    return "The script:\n" + "\n".join(lines)
 
 
 def _kind_said(scene: Scene) -> str:

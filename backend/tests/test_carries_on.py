@@ -129,6 +129,28 @@ def test_a_nudge_answered_with_words_alone_is_not_followed_by_another(
     assert len(_nudges(session_id)) == 1
 
 
+def test_withdrawing_an_interrupt_during_a_real_turn_does_not_suppress_its_nudge(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    def withdraw_interrupt() -> Turn:
+        url = f"/api/sessions/{session_id}/messages/"
+        posted = api.post(url, {"text": "An interrupt I want to withdraw."}, format="json")
+        assert posted.status_code == 201
+        seq = posted.json()["message"]["seq"]
+        assert api.delete(f"{url}{seq}/").status_code == 204
+        return turn(says="Here's the plan.")
+
+    _planned(
+        producer,
+        product_page_url,
+        withdraw_interrupt,
+        "The remaining scenes need another reference.",
+    )
+
+    assert len(_nudges(session_id)) == 1
+    assert chat(api, session_id)[-1] == ("agent", "The remaining scenes need another reference.")
+
+
 def test_after_two_nudges_with_no_end_the_owner_is_told_plainly_that_it_stopped(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:

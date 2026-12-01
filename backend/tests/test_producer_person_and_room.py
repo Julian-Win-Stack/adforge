@@ -191,7 +191,7 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
     )
     job = Job.objects.get()
     portrait = job.produced.filter(kind="portrait").latest("version")
-    owner_photo = messages.owner_photos(Session.objects.get())[0].file
+    owner_photo = messages.owner_photos(Session.objects.get())[1].file
     assert portrait != old_portrait
     assert portrait.file == owner_photo
     assert len(paid_for()) == paid_before
@@ -224,7 +224,7 @@ def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_po
     say("Use this person as the presenter.", ("person.png", MUG_FRONT))
     job = Job.objects.get()
     portrait = job.produced.filter(kind="portrait").latest("version")
-    owner_photo = messages.owner_photos(Session.objects.get())[0].file
+    owner_photo = messages.owner_photos(Session.objects.get())[1].file
     assert (portrait.version, portrait.file) == (2, owner_photo)
     assert job.person_voice == voice_before
     assert len(paid_for()) == paid_before
