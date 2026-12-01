@@ -194,6 +194,7 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     instructions = "\n".join(
         (words.render(INSTRUCTIONS), hard_limits(), f"When you change your scene: {rules}")
     )
+    advice: tuple[str, ...]
     if scene.kind == Scene.Kind.TALKING:
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
     elif still_shot:
