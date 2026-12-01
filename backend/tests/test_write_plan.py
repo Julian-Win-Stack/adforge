@@ -12,9 +12,10 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
+from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
 from jobs.models import Job, Scene
 
-from .conftest import READABLE, ScriptedProducer, paid_for, results_of
+from .conftest import LABELLED, READABLE, ScriptedProducer, chat, facts_ok, paid_for, results_of
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 
@@ -189,6 +190,40 @@ def test_the_producer_gets_speech_timing_and_library_problems_in_one_plan_reply(
     assert not Scene.objects.exists()
 
 
+def test_an_unusable_product_picture_gets_one_typed_notice_while_the_plan_is_refused(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    fake_model.answer_unscripted(
+        "label_photo",
+        lambda _: {
+            **LABELLED,
+            "kind": "result",
+            "colour": "none",
+            "side": "none",
+            "label": "A result without the product.",
+        },
+    )
+    arguments = plan(product_photos=[])
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", arguments),
+        ("write_plan", arguments),
+        "Please send a clear photo.",
+    )
+
+    notice = "I need a clear photo of your product. Attach one so I can make the ad."
+    assert chat(api, producer.session_id).count(("notice", notice)) == 1
+    warnings = api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
+    assert [warning["kind"] for warning in warnings if warning["text"] == notice] == [
+        "no_product_photo"
+    ]
+    assert len(results_of("write_plan")) == 2
+    assert all("no usable shop photo" in result for result in results_of("write_plan"))
+    assert not Scene.objects.exists()
+
+
 def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -204,6 +239,21 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     job = Job.objects.get()
     assert (job.person_looks, job.person_gender, job.person_voice) == ("", "", "")
     assert job.scenes.get().kind == Scene.Kind.SILENT
+
+
+def test_spoken_facts_from_the_new_plan_get_the_plan_fact_rules(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0]]))
+    fake_model.respond("fact_check", facts_ok(1))
+    producer.told("Check the ad", ("run_planning_checks", {}), "I checked the plan.")
+
+    (request,) = [request for request in fake_model.asked if request.purpose == "fact_check"]
+    assert request.instructions.startswith(FACT_CHECK_INSTRUCTIONS)
+    assert request.instructions.endswith(PLAN_FORM_FACT_RULES)
+    handed = request.handoff.model_dump()
+    assert handed["lines"][0]["line"] == MIXED_SCENES[0]["line"]
+    assert "Stoneware Mug" in handed["page_text"]
 
 
 @pytest.mark.parametrize(("pick", "kept", "usable"), [(0, "Jade", [1, 3]), (2, "all", [1, 2, 3])])

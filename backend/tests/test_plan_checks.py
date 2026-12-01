@@ -38,24 +38,47 @@ def test_colours_come_from_the_list_and_a_real_photo_keeps_its_colour() -> None:
         'Choose a shop photo in "green" for this shot.'
     ]
     assert right_photo.problems == []
-    assert check_plan(plans[1], [photo(1, "green"), photo(2, "none")]).problems == []
 
 
 def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     made = photo(2, "green").model_copy(update={"source": Made(references=[1])})
     form = PlanForm.model_validate(plan())
     assert check_plan(form, [photo(1, "green"), made]).problems == [
-        "Scene 3: Library picture 2 is not an original shop photo."
+        "Product photos: Library picture 2 does not show the actual product.",
+        "Scene 3: Library picture 2 is not an original shop photo.",
     ]
 
 
-def test_an_ad_that_films_the_product_needs_a_usable_shop_picture() -> None:
-    chart = photo(1, "none").model_copy(update={"kind": "chart", "label": "A sizing chart."})
+@pytest.mark.parametrize(
+    ("kind", "colour"), [("chart", "green"), ("content", "none"), ("result", "none")]
+)
+def test_product_free_pictures_cannot_ground_an_ad(kind: str, colour: str) -> None:
+    item = photo(2, colour).model_copy(update={"kind": kind})
     scene = MIXED_SCENES[1]
     form = PlanForm.model_validate(plan(scenes=[scene], person=None, product_photos=[]))
+    missing = check_plan(form, [item])
 
-    assert check_plan(form, [chart]).problems == [
+    assert missing.needs_product_photo
+    assert missing.problems == [
         "The library has no usable shop photo of this product. Ask for a clear product photo."
+    ]
+    named = check_plan(PlanForm.model_validate(plan()), [photo(1, "green"), item])
+    assert not named.needs_product_photo
+    assert named.problems == [
+        "Product photos: Library picture 2 does not show the actual product.",
+        "Scene 3: Library picture 2 does not show the actual product.",
+    ]
+
+
+def test_a_photo_can_fail_the_option_source_and_colour_checks_together() -> None:
+    made = photo(2, "pink").model_copy(update={"source": Made(references=[1]), "option": "Large"})
+    form = PlanForm.model_validate(plan(product_photos=[1], product_option="Small"))
+    checked = check_plan(form, [photo(1, "green"), made], listed_options=["Small", "Large"])
+    assert checked.problems == [
+        'Scene 3: Library picture 2 does not show the chosen option, "Small".',
+        "Scene 3: Library picture 2 is not an original shop photo.",
+        'Scene 3: Library picture 2 shows the product in "pink". '
+        'Choose a shop photo in "green" for this shot.',
     ]
 
 
@@ -67,10 +90,51 @@ def test_photos_of_several_options_need_an_explicit_choice() -> None:
     mixed = PlanForm.model_validate(plan(product_option=None))
     all_options = mixed.model_copy(update={"product_option": "all"})
 
-    assert check_plan(mixed, library, listed_options=["Small", "Large"]).problems == [
-        "The product photos show different options. Choose one product option, or say all."
+    listed = ["Small", "Large"]
+    assert check_plan(mixed, library, listed_options=listed).problems == [
+        "The product photos show different options. Choose one product option."
     ]
-    assert check_plan(all_options, library, listed_options=["Small", "Large"]).problems == []
+    assert check_plan(all_options, library, listed_options=listed).problems == [
+        "Choose one product option. The shop owner can choose all options."
+    ]
+    for form in [mixed, all_options]:
+        accepted = check_plan(form, library, listed_options=listed, owner_option="all")
+        assert accepted.problems == []
+        assert accepted.product_option == "all"
+
+    large = mixed.model_copy(update={"product_photos": [2]})
+    inferred = check_plan(large, library, listed_options=listed)
+    assert inferred.problems == []
+    assert inferred.product_option == "Large"
+
+
+def test_an_option_without_pictures_only_needs_the_owner_when_they_chose_it() -> None:
+    library = [photo(1, "green").model_copy(update={"option": "Small"})]
+    drawn = MIXED_SCENES[0]
+    form = PlanForm.model_validate(plan(scenes=[drawn], product_photos=[], product_option="Large"))
+    listed = ["Small", "Large"]
+
+    unapproved = check_plan(form, library, listed_options=listed)
+    assert unapproved.problems == [
+        'No usable shop photo shows "Large". Choose an option with a clear product photo.'
+    ]
+    assert not unapproved.needs_product_photo
+    owner_pick = check_plan(form, library, listed_options=listed, owner_option="Large")
+    assert owner_pick.needs_product_photo
+
+
+@pytest.mark.parametrize(("scene_index", "seconds"), [(0, 7), (1, 6)])
+def test_a_spoken_cut_cannot_outlast_the_clip_h3_will_film(scene_index: int, seconds: int) -> None:
+    scenes = [
+        {**scene, "seconds": seconds} if index == scene_index else scene
+        for index, scene in enumerate(MIXED_SCENES)
+    ]
+    form = PlanForm.model_validate(plan(scenes=scenes))
+    checked = check_plan(form, [photo(1, "green"), photo(2, "green")])
+    assert checked.problems == [
+        f"Scene {scene_index + 1}: This line makes a {seconds - 1}-second clip. "
+        "Shorten the planned cut or give the scene a longer line."
+    ]
 
 
 @pytest.mark.parametrize(("scene_seconds", "target_seconds"), [(12, 12), (10, 12), (15, None)])
