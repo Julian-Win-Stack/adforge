@@ -167,13 +167,22 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
 def test_changing_only_the_length_makes_the_old_clip_stale_but_keeps_its_facts(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, plan())
+    product = {
+        **MIXED_SCENES[1],
+        "line": "Gently turn the stoneware mug so you can see its glazed finish and handle.",
+    }
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        plan(scenes=[MIXED_SCENES[0], product, *MIXED_SCENES[2:]]),
+    )
     scene = Job.objects.get().scenes.get(number=2)
     clip = _keep_a_clip(scene)
 
     producer.told(
         "Give the product shot another half second.",
-        ("edit_scene", {"scene": 2, "scene_plan": {**MIXED_SCENES[1], "seconds": 5.5}}),
+        ("edit_scene", {"scene": 2, "scene_plan": {**product, "seconds": 5.5}}),
         "I changed its length.",
     )
 
