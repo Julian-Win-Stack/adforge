@@ -46,6 +46,11 @@ def h3_clip_seconds(word_count: int) -> int:
     return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, whole))
 
 
+def h3_planned_clip_seconds(seconds: float) -> int:
+    """Whole seconds H3 can supply for a clip that will be cut to its planned length."""
+    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
+
+
 def fewest_words_in_a_broll_line(words_per_second: float) -> int:
     """The fewest words a B-roll line can have and take SHORTEST_BROLL_LINE_SECONDS to say."""
     return math.ceil(round(SHORTEST_BROLL_LINE_SECONDS * words_per_second, 6))
