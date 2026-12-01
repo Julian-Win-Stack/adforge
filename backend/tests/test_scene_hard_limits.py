@@ -135,7 +135,8 @@ def test_hard_limit_ends_before_paid_work_and_producer_explains_once(
     assert shown.count(reason) == 1
     assert "text overlay instead" in shown
     assert [text for _, text in recorded(api, session_id) if reason in text] == [
-        f"Scene 2: Handed back: {reason} Alternative: Put the words in the text overlay."
+        f"Scene 2: Handed back: {reason} Alternative: Put the words in the text overlay. "
+        "The scene has no usable clip and stays in the plan."
     ]
 
 
