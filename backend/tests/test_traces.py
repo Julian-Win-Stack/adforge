@@ -1038,14 +1038,8 @@ def test_a_call_that_judges_nothing_is_not_scored(traces: Traces, fake_model: Fa
 
 # --- Spec #247: a whole ad's traces and record -------------------------------------------------
 
-LOOK_WHY = "The shop owner asks about scene 2, so I look at its clip before I answer."
+SEE_WHY = "The shop owner asks about scene 2, so I look at its clip before I answer."
 REASONING = "The shop owner sent a link and nothing else, so I make the whole ad."
-LOOKED = {
-    "sees": "The mug turns on a workbench while tea pours in.",
-    "wrong": "Nothing",
-    "root_cause": "",
-    "direction": "",
-}
 
 
 def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_traces_them(
@@ -1057,17 +1051,15 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
 ) -> None:
     fake_model.reasoning = REASONING
     first_ad_from_one_link(producer, fake_model, product_page_url)
-    fake_model.respond("look", LOOKED)
     producer.told(
         "Is scene 2 right?",
         (
-            "look",
+            "see",
             {
                 "scene": 2,
                 "what": "clip",
                 "number": None,
-                "question": "Does the clip show the mug as planned?",
-                "why": LOOK_WHY,
+                "why": SEE_WHY,
             },
         ),
         "Scene 2 shows the mug as planned.",
@@ -1079,22 +1071,24 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
     made = [len((each.output or {})["calls"]) for each in taken]
     assert calls.count() == sum(made)
     assert calls.count() > 0
-    assert set(calls.exclude(tool="look").values_list("why", flat=True)) == {DEFAULT_WHY}
-    assert calls.get(tool="look").why == LOOK_WHY
+    assert set(calls.exclude(tool="see").values_list("why", flat=True)) == {DEFAULT_WHY}
+    assert calls.get(tool="see").why == SEE_WHY
 
     # The ad's page lists the calls after the first clip, each with its why, cost and time.
     run = exported(tmp_path)
     listed = json.loads((run / AD / "tool_calls.json").read_text())
     tools = [each["tool"] for each in listed if each["agent"] == "producer"]
     assert "read_page" not in tools and "plan_ad" not in tools
-    assert tools[-2:] == ["assemble_ad", "look"]
-    (look,) = [each for each in listed if each["tool"] == "look"]
-    assert look["why"] == LOOK_WHY
-    assert Decimal(look["cost_usd"]) > 0
-    assert look["created_at"] and look["finished_at"]
+    assert tools[-2:] == ["assemble_ad", "see"]
+    (seen,) = [each for each in listed if each["tool"] == "see"]
+    assert seen["why"] == SEE_WHY
+    assert Decimal(seen["cost_usd"]) == 0
+    assert not seen["model_calls"]
+    assert seen["pictures"]
+    assert seen["created_at"] and seen["finished_at"]
     shown = agent_page.page(run, AD)
-    assert LOOK_WHY in shown
-    assert f"${look['cost_usd']} · started" in shown
+    assert SEE_WHY in shown
+    assert f"${seen['cost_usd']} · started" in shown
 
     everything = traces.all()
     # Once the product is known, the parts of its traces are named after the ad and it, and

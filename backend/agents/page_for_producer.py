@@ -6,6 +6,7 @@ from jobs.library_items import library_line
 from jobs.models import Job
 from jobs.watcher import MUSIC_ONLY
 
+from . import picture_budget
 from .loop import ToolResult
 
 # How the page begins in a tool's answer, after what the tool itself says.
@@ -48,7 +49,7 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
     if said:
         parts += ["What the shop says in its product videos:", *said]
     sheets, next_number = library_sheets.sheets_for_producer(
-        job, from_library_number=from_library_number
+        job, from_library_number=from_library_number, most_sheets=picture_budget.MOST_LIBRARY_SHEETS
     )
     if sheets.entries:
         parts += [
