@@ -13,11 +13,18 @@ seeks animations because using wall time would make the picture depend on how lo
 frame took to draw. The alternative of drawing each element with FFmpeg would require
 rebuilding browser layout and animation rules.
 
-The browser has no network connection. It can read only the named asset bytes supplied
-by the caller and the shipped fonts. The renderer refuses scripts and embedded pages,
-and the browser also blocks scripts by policy. Drawing runs inside one worker step
-with a deadline. Its browser and temporary frames are closed and cleared when the step
-ends, including on failure.
+The browser has no network connection. The renderer checks HTML and CSS references
+against the named assets, and only those bytes and shipped fonts can be served to the
+page. The renderer refuses scripts and embedded pages, and the browser also blocks
+scripts by policy. Drawing runs inside one worker step with a deadline and a shared
+disk limit for temporary frames and output. Both are cleaned up when a draw fails.
+
+Chromium runs under its own Linux sandbox as a dedicated non-root user in both images.
+The worker's [seccomp profile](../../backend/chromium-seccomp.json) comes from
+[Moby's default profile](https://github.com/moby/profiles/blob/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json),
+with the three namespace syscalls needed by Chromium allowed. Run Compose from the repo
+root, with unprivileged user namespaces enabled on the Docker host. The worker keeps its
+existing user and access to stored media. There is no unsandboxed browser fallback.
 
 The timing attributes, named asset URLs and animation contract are documented in
 [`jobs.words_page`](../../backend/jobs/words_page.py). This step has no caller until

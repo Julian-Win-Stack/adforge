@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.13.5",
     "redis>=8.1.0",
     "sentry-sdk>=2.0",
+    "tinycss2>=1.4.0",
     "yt-dlp==2026.10.26",
 ]
 

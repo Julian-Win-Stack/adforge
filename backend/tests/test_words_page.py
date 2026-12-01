@@ -150,13 +150,17 @@ def test_cut_timing_and_css_fades_follow_the_same_clock_in_each_draw(tmp_path: P
     assert _picture(preview.value).tobytes() == partly_in.tobytes()
 
 
-@pytest.mark.real_words_page
 def test_scripts_and_requests_for_unlisted_resources_are_reported_together(tmp_path: Path) -> None:
     html = """
         <script>document.body.replaceChildren()</script>
         <img src="missing.png" onerror="alert('error')">
         <div style="width:40px;height:40px;background-image:url(https://shop.invalid/tile.png)"></div>
         <img src="file:///an-unlisted-picture.png">
+        <img srcset="hidden-choice.png 3x" src="missing.png">
+        <style>
+          @font-face { font-family: unused; src: url('missing-font.woff2'); }
+          .not-selected { background-image: url(https://unused.invalid/graphic); }
+        </style>
     """
     output = tmp_path / "words.mov"
     drawing = draw_words_page(html, seconds=1, output=output)
@@ -166,8 +170,40 @@ def test_scripts_and_requests_for_unlisted_resources_are_reported_together(tmp_p
     assert 'file that was not given ("missing.png")' in problems
     assert "internet address (shop.invalid)" in problems
     assert "resource using file:" in problems
+    assert 'file that was not given ("hidden-choice.png")' in problems
+    assert 'file that was not given ("missing-font.woff2")' in problems
+    assert "internet address (unused.invalid)" in problems
     assert drawing.value is None
     assert not output.exists()
+
+
+@pytest.mark.real_words_page
+def test_paint_before_and_after_a_timed_element_stays_transparent() -> None:
+    page = """
+        <div data-start="1" data-end="2" style="background:red;width:50px;height:50px;
+          visibility:visible!important;opacity:1!important;transition:all .4s ease-in">
+          <span style="visibility:visible!important">Words</span>
+        </div>
+    """
+    for at, expected in ((0.9, 0), (1.5, 255), (2.1, 0)):
+        drawing = draw_words_frame(page, seconds=3, at=at)
+        assert not drawing.problems
+        assert _picture(drawing.value).getchannel("A").getpixel((15, 24)) == expected
+
+
+def test_an_unwritable_output_path_returns_a_drawing_problem(tmp_path: Path) -> None:
+    drawing = draw_words_page("", seconds=1, output=tmp_path / "missing" / "words.mov")
+    assert drawing.value is None
+    assert drawing.problems == ("The words page could not be written to its output file.",)
+
+
+@pytest.mark.real_words_page
+def test_limited_disk_space_aborts_the_drawing_and_cleans_up(tmp_path: Path) -> None:
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page("<p>Words</p>", seconds=1, output=output, byte_limit=128_000)
+    assert drawing.value is None
+    assert drawing.problems == ("Drawing the words page would use too much disk space.",)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.real_words_page

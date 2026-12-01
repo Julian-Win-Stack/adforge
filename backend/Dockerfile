@@ -6,12 +6,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 ENV UV_LINK_MODE=copy PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers WORDS_PAGE_CHROMIUM=/usr/local/bin/words-page-chromium
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-install-project
 RUN playwright install --with-deps --only-shell chromium \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --user-group --create-home words-page
+COPY --chmod=755 backend/chromium-sandbox.sh /usr/local/bin/words-page-chromium
 COPY backend/ .
 COPY docs/h3-limits.md docs/h3-limits.md
 COPY docs/limitations.md docs/limitations.md

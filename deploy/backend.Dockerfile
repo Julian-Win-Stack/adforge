@@ -9,9 +9,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 ENV UV_LINK_MODE=copy PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers WORDS_PAGE_CHROMIUM=/usr/local/bin/words-page-chromium
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
+RUN playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --user-group --create-home words-page
+COPY --chmod=755 backend/chromium-sandbox.sh /usr/local/bin/words-page-chromium
 RUN uv pip install gunicorn==23.0.0
 COPY backend/ .
 COPY deploy/cloud_settings.py adforge/cloud_settings.py

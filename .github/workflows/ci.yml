@@ -116,6 +116,15 @@ jobs:
       # The runner image already has the system libraries it needs, so nothing comes from
       # Ubuntu's mirror here either.
       - run: uv run playwright install --only-shell chromium
+      - name: Allow Chromium to use its Linux sandbox on Ubuntu runners
+        run: |
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            browser=$(find "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
+              -path '*/chromium_headless_shell-*/chrome-linux/headless_shell' -print -quit)
+            test -x "$browser"
+            printf 'profile adforge-test-chromium "%s" flags=(unconfined) {\n  userns,\n}\n' "$browser" \
+              | sudo apparmor_parser -r
+          fi
       # One worker per core, each with its own test database; an idle worker takes tests
       # queued for a busy one.
       - run: uv run pytest -q -n auto --dist worksteal
