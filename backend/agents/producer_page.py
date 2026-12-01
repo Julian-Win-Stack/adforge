@@ -13,8 +13,11 @@ from chat import messages
 from chat.models import Message
 from gateway.types import UnusableReply
 from jobs import (
+    firecrawl,
     notices,
     page,
+    page_branding,
+    photos,
     product_options,
     step_lines,
 )
@@ -152,6 +155,10 @@ class ReadPage(Tool):
                 product.page_text = ""
                 product.page_reviews = []
                 product.selling_facts = {}
+                product.shop_logo = ""
+                product.brand_colours = []
+                product.page_branding_queued_at = None
+                product.page_branding_retried = False
                 product.page_text_full = ""
                 product.page_html_key = ""
                 product.save(
@@ -160,6 +167,10 @@ class ReadPage(Tool):
                         "page_text",
                         "page_reviews",
                         "selling_facts",
+                        "shop_logo",
+                        "brand_colours",
+                        "page_branding_queued_at",
+                        "page_branding_retried",
                         "page_text_full",
                         "page_html_key",
                     ]
@@ -219,10 +230,28 @@ class ReadPage(Tool):
             if picked.urls is None:
                 skipped = save_photos(job, product_page.photo_urls)
             else:
+                logo_urls = product_page.shop_logo_urls
+                if logo_urls and isinstance(read.marked, firecrawl.Marked):
+                    logo_urls = page_branding.with_current_sources(
+                        logo_urls, photos.numbered(read.marked.marks), download.final_url
+                    )
+                logos = {photos.same_key(url) for url in logo_urls}
+                urls = [
+                    url
+                    for url in picked.urls
+                    if photos.same_key(url) not in logos
+                    and photos.same_key(picked.as_given.get(url, url)) not in logos
+                ]
+                if picked.urls and not urls:
+                    urls = product_page.photo_urls
+                    declared = True
                 skipped = save_photos(
                     job,
-                    picked.urls,
-                    copies=picked.copies,
+                    urls,
+                    copies={
+                        url: tuple(link for link in links if photos.same_key(link) not in logos)
+                        for url, links in picked.copies.items()
+                    },
                     labels=picked.labels,
                     faces=picked.faces,
                     unnoted=picked.unnoted,

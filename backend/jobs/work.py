@@ -911,7 +911,9 @@ def _picker_images(
 def keep_page(
     job: Job, download: page.Download, product_page: page.ProductPage, copied: PageCopy
 ) -> None:
-    """Store the product text, reviews, selling facts and original page on its Product."""
+    """Store the accepted page and schedule its optional shop branding."""
+    from .tasks import queue_page_branding
+
     product = job.product
     product.page_text = copied.text
     product.page_reviews = copied.reviews
@@ -921,6 +923,10 @@ def keep_page(
     # Where the page is, so another link to the same product is known as this ad's.
     product.page_final_url = download.final_url[:2000]
     product.page_canonical_url = product_page.canonical[:2000]
+    product.shop_logo = ""
+    product.brand_colours = []
+    product.page_branding_queued_at = timezone.now()
+    product.page_branding_retried = False
     with transaction.atomic():
         product.save(
             update_fields=[
@@ -931,10 +937,15 @@ def keep_page(
                 "page_html_key",
                 "page_final_url",
                 "page_canonical_url",
+                "shop_logo",
+                "brand_colours",
+                "page_branding_queued_at",
+                "page_branding_retried",
             ]
         )
         job.status = Job.Status.PAGE_READ
         job.save(update_fields=["status"])
+        queue_page_branding(job, product.page_html_key, download.charset)
 
 
 def check_page(job: Job, download: page.Download, product_page: page.ProductPage) -> PageCheck:

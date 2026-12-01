@@ -14,7 +14,14 @@ from jobs.models import Job, Product
 from jobs.notices import post_notice
 from jobs.work import NO_FIRECRAWL
 
-from .conftest import PLAN, chat, given_to_the_producer, handoffs, labelled_by_the_call
+from .conftest import (
+    MISSING_SHOP_LOGO,
+    PLAN,
+    chat,
+    given_to_the_producer,
+    handoffs,
+    labelled_by_the_call,
+)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -36,8 +43,7 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
     post_notice(job, notices.NO_PRODUCT_PHOTO, ASKED, Message.Level.PROBLEM)
     post_notice(job, notices.REPLY, THANKS, Message.Level.INFO)
 
-    # Tests read pages with the plain download, and its two declared photos are labelled
-    # for the library by a call of their own: both are the developer's to know.
+    # The plain download, its photo labelling and its missing logo are for the developer.
     assert chat(api, session_id) == [
         ("user", f"Make an ad for {page_read}"),
         ("agent", "I read your mug's page."),
@@ -55,6 +61,7 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
     assert [(warning["kind"], warning["level"], warning["text"]) for warning in job.warnings] == [
         ("no_firecrawl", "problem", NO_FIRECRAWL),
         ("labelled_for_the_picker", "info", labelled_by_the_call(2)),
+        ("shop_logo_missing", *MISSING_SHOP_LOGO),
         ("firecrawl_failed", "problem", FELL_BACK),
         ("no_product_photo", "problem", ASKED),
         ("reply", "info", THANKS),
