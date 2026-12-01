@@ -22,6 +22,7 @@ from werkzeug import Request, Response
 from adforge import file_store
 from gateway.fake import FakeModel, turn
 from jobs import product_videos, work
+from jobs.library import PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.models import Job, ProductVideo
 from jobs.work import PageRead, Picked
 
@@ -31,6 +32,7 @@ from .conftest import (
     SHAMPOO_PHOTO_PATH,
     FakeDns,
     FakeFirecrawl,
+    paid_for,
     picture,
     results_of,
 )
@@ -137,6 +139,48 @@ def test_a_picked_gallery_video_is_kept_with_its_first_frame_four_frames_and_len
     assert all(is_jpeg_picture(frame) for frame in video.frames)
     # Spread over the video, so no two frames are the same picture.
     assert len({file_store.read(frame) for frame in video.frames}) == 4
+
+
+def test_a_second_ad_reuses_the_page_photos_videos_and_library_already_read(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],
+    tiny_mp4: bytes,
+) -> None:
+    httpserver.expect_request("/cdn/videos/gallery.mp4").respond_with_data(
+        tiny_mp4, content_type="video/mp4"
+    )
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/gallery.mp4"))
+    read(fake_model, say, shampoo_page_url)
+    first = Job.objects.get()
+    assert first.session is not None
+
+    second = Job.start(first.session, target_seconds=30)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": 30})]),
+        turn(says="Done."),
+    )
+    say("Make a second ad from the same page.")
+
+    assert paid_for().count("check_page") == 1
+    assert (first.number, second.number) == (1, 2)
+    assert first.target_seconds is None and second.target_seconds == 30
+    assert first.product == second.product == first.session.product
+    assert second.page_text == first.page_text != ""
+    assert list(second.photos.values_list("pk", flat=True)) == [first.photos.get().pk]
+    assert list(second.videos.values_list("pk", flat=True)) == [first.videos.get().pk]
+    original = library_of(first)[0]
+    added = add_to_library(
+        second,
+        original.file,
+        PictureLabel(kind="side", side="front", alone="yes", colour="amber", label="A cut-out."),
+        ProductOnly(of=original.number),
+    )
+    assert library_of(first)[-1] == added
 
 
 def test_videos_with_no_file_to_keep_are_kept_as_links_with_a_first_frame_when_one_is_had(

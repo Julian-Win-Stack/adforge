@@ -5,7 +5,8 @@ happened.
 
 Every notice is of a kind, and its kind decides who it is for (spec #272): the shop owner
 sees a notice only when they must do something or it answers something they just did; every
-other kind is for the developer only. Every notice is kept in `job.warnings`, and every
+other kind is for the developer only. Notices belong to the shared product or one ad,
+are all readable through `job.warnings`, and every
 failure is sent to Sentry, grouped by its kind (adforge/monitoring.py)."""
 
 import logging
@@ -21,7 +22,7 @@ from adforge import monitoring
 from chat import messages
 from chat.models import Message, Session
 
-from .models import Job, ProducedItem
+from .models import Job, ProducedItem, Product
 
 logger = logging.getLogger(__name__)
 
@@ -38,26 +39,29 @@ class Kind:
     # Whether it asks the shop owner for something the ad waits on (a page, a photo, an
     # answer, a yes): the producer isn't nudged on while one stands unanswered.
     asks: bool = False
+    product_wide: bool = False
 
 
-def _owner(name: str, *, failure: bool = True, asks: bool = False) -> Kind:
-    return Kind(name, for_owner=True, failure=failure, asks=asks)
+def _owner(
+    name: str, *, failure: bool = True, asks: bool = False, product_wide: bool = False
+) -> Kind:
+    return Kind(name, for_owner=True, failure=failure, asks=asks, product_wide=product_wide)
 
 
-def _developer(name: str, *, failure: bool = True) -> Kind:
-    return Kind(name, for_owner=False, failure=failure)
+def _developer(name: str, *, failure: bool = True, product_wide: bool = False) -> Kind:
+    return Kind(name, for_owner=False, failure=failure, product_wide=product_wide)
 
 
 # What the shop owner is shown: what they must act on, and replies to what they just did.
-PAGE_UNREADABLE = _owner("page_unreadable", asks=True)
-NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True)
-PASTE_REFUSED = _owner("paste_refused", asks=True)
-PASTE_KEPT = _owner("paste_kept", failure=False)
+PAGE_UNREADABLE = _owner("page_unreadable", asks=True, product_wide=True)
+NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True, product_wide=True)
+PASTE_REFUSED = _owner("paste_refused", asks=True, product_wide=True)
+PASTE_KEPT = _owner("paste_kept", failure=False, product_wide=True)
 # A pasted page kept with too few photos: the panel stays open for more.
-PASTE_WANTS_PHOTOS = _owner("paste_wants_photos", failure=False, asks=True)
+PASTE_WANTS_PHOTOS = _owner("paste_wants_photos", failure=False, asks=True, product_wide=True)
 # The shop owner chose a product option on the plan card that no product photo shows (#780).
 PRODUCT_OPTION_WITHOUT_PHOTO = _owner("product_option_without_photo", asks=True)
-PANEL_CLOSED = _owner("panel_closed", failure=False)
+PANEL_CLOSED = _owner("panel_closed", failure=False, product_wide=True)
 PART_DRAWN = _owner("part_drawn", failure=False)
 # The fixing agent's question: the ad never waits for its answer (round 7 spec section 4).
 AGENT_ASKED = _owner("agent_asked", failure=False)
@@ -86,14 +90,14 @@ FACE_SWAP_UNCHECKED = _developer("face_swap_unchecked")
 RECOLOUR_FAILED = _developer("recolour_failed")
 # The shop owner pressed Make a copy while the session was still working (#566): the button
 # tells them why, so it is only kept with the job.
-COPY_REFUSED = _developer("copy_refused", failure=False)
+COPY_REFUSED = _developer("copy_refused", failure=False, product_wide=True)
 # A copy kept row ids inside JSON that named no row of the original, as rows deleted since.
-COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids")
+COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids", product_wide=True)
 NO_COLOUR_REFERENCE = _developer("no_colour_reference")
 CUT_OUT_FAILED = _developer("cut_out_failed")
 CUT_OUT_TRIED_AGAIN = _developer("cut_out_tried_again")
 # The side picker failed or was refused: the ad's picks go as redrawn cut-outs (#524).
-SIDE_PICKER_FAILED = _developer("side_picker_failed")
+SIDE_PICKER_FAILED = _developer("side_picker_failed", product_wide=True)
 # A scene agent's pick sent whole for want of a usable true crop (#524).
 NO_TRUE_CROP = _developer("no_true_crop")
 # A side the picker found whose first ranked photo couldn't be sent as a page view (crop too
@@ -131,25 +135,27 @@ SAME_PICTURE_FILMED_AGAIN = _developer("same_picture_filmed_again")
 PICTURE_EVIDENCE_INCOMPLETE = _developer("picture_evidence_incomplete")
 REAL_PHOTO_DETAIL_FELL_BACK = _developer("real_photo_detail_fell_back")
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
-PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept")
+PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
 # without seeing that one.
 PRODUCER_PHOTO_NOT_LOADED = _developer("producer_photo_not_loaded")
 PRODUCER_LIBRARY_NOT_ALL_SHOWN = _developer("producer_library_not_all_shown")
-PHOTO_PICKER = _developer("photo_picker")
+PHOTO_PICKER = _developer("photo_picker", product_wide=True)
 # A kept page photo still tiny after asking the shop for its full size.
-TINY_PAGE_PHOTO = _developer("tiny_page_photo")
+TINY_PAGE_PHOTO = _developer("tiny_page_photo", product_wide=True)
 # How-to photos fill a scene agent's library room (#477), or more than the planner is shown.
 HOW_TO_FILL_THE_ROOM = _developer("how_to_fill_the_room")
 HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
-PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied")
-PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False)
-PASTE_NOT_CHECKED = _developer("paste_not_checked")
-PAGE_VIDEO = _developer("page_video")
-PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed")
+PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied", product_wide=True)
+PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
+PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
+PAGE_VIDEO = _developer("page_video", product_wide=True)
+PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)
 # A page's YouTube player, never downloaded on purpose (YouTube refuses cloud machines,
 # docs/limitations.md): recorded, never a failure.
-YOUTUBE_NOT_DOWNLOADED = Kind("youtube_not_downloaded", for_owner=False, failure=False)
+YOUTUBE_NOT_DOWNLOADED = Kind(
+    "youtube_not_downloaded", for_owner=False, failure=False, product_wide=True
+)
 TOO_MANY_PICTURES = _developer("too_many_pictures")
 # A page view of the product (agents.scene_agent.page_views) left out of a scene's picture,
 # as its file is gone or the image model had no room; and a photo the picture check was told
@@ -174,27 +180,27 @@ PLAN_RULE_NOT_KEPT = _developer("plan_rule_not_kept")
 END_CARD_PRICE_REMOVED = _developer("end_card_price_removed")
 NO_FRONT_PHOTO = _developer("no_front_photo")
 SERVICE_LIMIT_WAIT = _developer("service_limit_wait")
-NO_FIRECRAWL = _developer("no_firecrawl")
-FIRECRAWL_FAILED = _developer("firecrawl_failed")
+NO_FIRECRAWL = _developer("no_firecrawl", product_wide=True)
+FIRECRAWL_FAILED = _developer("firecrawl_failed", product_wide=True)
 # An eval's frozen page is incomplete: never substitute the live shop or skip its file.
-SAVED_PAGE_MISSING = _developer("saved_page_missing")
+SAVED_PAGE_MISSING = _developer("saved_page_missing", product_wide=True)
 REGRESSION_SCENARIO_FAILED = _developer("regression_scenario_failed")
 EVAL_JUDGE_UNAVAILABLE = _developer("eval_judge_unavailable")
 # A page read again, fresh, because its first read couldn't be used, as a shop's bot check.
-PAGE_READ_AGAIN = _developer("page_read_again")
+PAGE_READ_AGAIN = _developer("page_read_again", product_wide=True)
 PICTURES_ON_AZURE = _developer("pictures_on_azure")
 TEXT_ON_OPENAI = _developer("text_on_openai")
 JUDGE_FIRST_QUESTION = _developer("judge_first_question")
 CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
 PART_TRIED_AGAIN = _developer("part_tried_again")
-PHOTO_NOT_LABELLED = _developer("photo_not_labelled")
-PHOTO_NOT_MEASURED = _developer("photo_not_measured")
-LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker")
+PHOTO_NOT_LABELLED = _developer("photo_not_labelled", product_wide=True)
+PHOTO_NOT_MEASURED = _developer("photo_not_measured", product_wide=True)
+LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.
-LABELLED_FROM_FILE = _developer("labelled_from_file", failure=False)
-PICKER_LABEL_KEPT = _developer("picker_label_kept")
+LABELLED_FROM_FILE = _developer("labelled_from_file", failure=False, product_wide=True)
+PICKER_LABEL_KEPT = _developer("picker_label_kept", product_wide=True)
 PLANNER_NOT_SHOWN = _developer("planner_not_shown")
 NO_PHOTO_FOR_A_PICTURE = _developer("no_photo_for_a_picture")
 CARD_PICTURE = _developer("card_picture")
@@ -255,7 +261,7 @@ KINDS = tuple(kind for kind in globals().values() if isinstance(kind, Kind))
 
 def post_once(job: Job, kind: Kind, text: str) -> None:
     """Post `text`, a notice of `kind`, in red, unless the job was told exactly that."""
-    job.refresh_from_db(fields=["warnings"])
+    job.refresh_from_db(fields=["ad_warnings", "product"])
     if all(warning["text"] != text for warning in job.warnings):
         post_notice(job, kind, text, Message.Level.PROBLEM)
 
@@ -301,17 +307,24 @@ def post_notice(
         "only a notice the shop owner is shown carries anything for the chat"
     )
     warning = {"level": level, "text": text, "at": timezone.now().isoformat(), "kind": kind.name}
-    # The job is read again under a lock, so a notice posted through another copy of the job
-    # in the meantime isn't overwritten; the warning and the message are kept together.
+    # Lock the row the warning belongs to so another worker's notice is kept too.
+    session = job.session
     with transaction.atomic():
-        locked = Job.objects.select_for_update().get(pk=job.pk)
-        locked.warnings.append(warning)
-        locked.save(update_fields=["warnings"])
+        if kind.product_wide:
+            product = Product.objects.select_for_update().only("warnings").get(pk=job.product_id)
+            product.warnings.append(warning)
+            product.save(update_fields=["warnings"])
+            job.product.warnings = product.warnings
+        else:
+            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked.ad_warnings.append(warning)
+            locked.save(update_fields=["ad_warnings"])
+            job.ad_warnings = locked.ad_warnings
         # A job started before sessions existed has no chat to post in.
         posted = None
-        if kind.for_owner and locked.session is not None:
+        if kind.for_owner and session is not None:
             posted = messages.add(
-                locked.session,
+                session,
                 role=Message.Role.NOTICE,
                 text=text,
                 level=shown_as or level,
@@ -325,8 +338,6 @@ def post_notice(
                 wants_pasted_page=wants_pasted_page,
                 wants_more_photos=wants_more_photos,
             )
-        session = locked.session
-    job.warnings = locked.warnings
     if kind.failure:
         monitoring.failed(
             kind.name,

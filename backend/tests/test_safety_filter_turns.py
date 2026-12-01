@@ -112,11 +112,7 @@ def test_a_producer_turn_refused_over_a_picture_is_taken_again_without_it(
     has_a_job: bool,
     sentry_events: list[dict[str, Any]],
 ) -> None:
-    job = (
-        Job.objects.create(session=session, product_url="https://shop.example/products/gel")
-        if has_a_job
-        else None
-    )
+    job = Job.start(session, product_url="https://shop.example/products/gel") if has_a_job else None
     fake_model.answer_unscripted(
         "produce",
         refused_over(

@@ -465,7 +465,7 @@ def wake_producer(session_id: str) -> None:
 def _filter_stop_waits_for_owner(session: Session) -> bool:
     """A scene finishing after an exhausted safety block can't start more producer work.
     The owner's next message clears this wait without any separate session lock (#628)."""
-    job = session.jobs.only("warnings").first()
+    job = session.jobs.select_related("product").only("ad_warnings", "product__warnings").first()
     if job is None:
         return False
     last = session.messages.filter(role=Message.Role.USER).order_by("seq").last()

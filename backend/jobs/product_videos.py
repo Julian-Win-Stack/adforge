@@ -121,7 +121,7 @@ def keep_video(job: Job, position: int, player: dict[str, Any], page_url: str) -
         else ProductVideo.Kind.VIDEO
     )
     folder = f"jobs/{job.pk}/videos/{position}"
-    video = ProductVideo(job=job, position=position, source_url=src, kind=kind)
+    video = ProductVideo(product=job.product, position=position, source_url=src, kind=kind)
     with tempfile.TemporaryDirectory() as fetched_to:
         file = _fetched(job, position, kind, src, page_url, Path(fetched_to))
         looked = None if file is None else _look_at(file)
@@ -164,7 +164,7 @@ def keep_owner_video(job: Job, file: str) -> ProductVideo | None:
     position = max(job.videos.values_list("position", flat=True), default=0) + 1
     named = f"jobs/{job.pk}/videos/{position}"
     return ProductVideo.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         kind=ProductVideo.Kind.VIDEO,
         file=file,

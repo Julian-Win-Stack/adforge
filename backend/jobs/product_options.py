@@ -17,7 +17,7 @@ from django.db.models import Q, QuerySet
 
 from . import choice_numbers
 from .library import PictureLabel
-from .models import Job, ProductPhoto
+from .models import Job, PhotoInAd
 
 # What a picture shows when it shows no single option, as the picker and the labelling call
 # answer it; kept as "".
@@ -88,7 +88,7 @@ def usable[Labelled: PictureLabel](job: Job, items: Sequence[Labelled]) -> list[
     return [item for item in items if not option or item.option in ("", option)]
 
 
-def usable_photos(job: Job, photos: QuerySet[ProductPhoto]) -> QuerySet[ProductPhoto]:
+def usable_photos(job: Job, photos: QuerySet[PhotoInAd]) -> QuerySet[PhotoInAd]:
     """`photos` narrowed as `usable` narrows library items."""
     option = chosen(job)
     return photos if not option else photos.filter(Q(option="") | Q(option=option))

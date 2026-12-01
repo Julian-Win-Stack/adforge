@@ -26,7 +26,7 @@ from gateway.types import BlockedBySafetyFilter
 
 from . import notices
 from .checked_pictures import made_and_checked, tried_before
-from .job_locks import LIBRARY_LOCK, RECOLOUR_LOCK, one_at_a_time, one_job_at_a_time
+from .job_locks import LIBRARY_LOCK, RECOLOUR_LOCK, one_at_a_time
 from .library import LibraryEntry, PictureLabel, Recolour, Recoloured, add_to_library, entry
 from .models import Job
 from .notices import post_notice
@@ -56,7 +56,7 @@ def recolour(job: Job, number: int, colour: str, *, reference: int, scene: int) 
     `colour`, else one made now, else, when the picture model refused it twice, item
     `number` itself, which a red notice says the first time."""
     # Only the same picture in the same colour waits: the ad's other recolours go on.
-    with one_at_a_time(RECOLOUR_LOCK, f"{job.pk}:{number}:{colour}"):
+    with one_at_a_time(RECOLOUR_LOCK, f"{job.product_id}:{number}:{colour}"):
         original = _item(job, number)
         if (made := _made_before(job, number, colour)) is not None:
             return _done(made)
@@ -88,7 +88,7 @@ def recolour(job: Job, number: int, colour: str, *, reference: int, scene: int) 
         label = PictureLabel.model_validate(
             {**original.model_dump(include=set(PictureLabel.model_fields)), "colour": colour}
         )
-        with one_job_at_a_time(LIBRARY_LOCK, job):
+        with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
             made = add_to_library(job, checked.file, label, Recoloured(of=number, colour=colour))
         return _done(made)
 
