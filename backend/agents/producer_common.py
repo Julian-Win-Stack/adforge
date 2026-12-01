@@ -1,10 +1,13 @@
 """Shared lookups, checks and reply helpers for the Producer's tools."""
 
 from collections.abc import Collection
+from datetime import datetime
 
 from django.db.models import QuerySet
 from pydantic import Field, StrictInt
 
+from chat.models import Message
+from jobs import notices
 from jobs.models import (
     Job,
     ReferencePhoto,
@@ -147,6 +150,7 @@ def _the_ad(call: ToolCall, number: int | None) -> Job | None:
     saved = call.job
     if saved is not None and saved.session_id == call.session_id:
         if number is None or number == saved.number:
+            _check_ad_can_work(call, saved)
             return saved
 
     jobs = call.session.jobs
@@ -159,7 +163,28 @@ def _the_ad(call: ToolCall, number: int | None) -> Job | None:
         if len(first_two) > 1:
             raise Refused(f"this chat has {jobs.count()} ads, so say which ad number to use.")
         job = first_two[0] if first_two else None
-    return _keep_job(call, job)
+    if job := _keep_job(call, job):
+        _check_ad_can_work(call, job)
+    return job
+
+
+def _check_ad_can_work(call: ToolCall, job: Job) -> None:
+    stopped = [
+        datetime.fromisoformat(warning["at"])
+        for warning in job.ad_warnings
+        if warning.get("kind") == notices.AD_WAITING_AFTER_FILTER.name
+    ]
+    if not stopped:
+        return
+    replies = call.session.messages.filter(role=Message.Role.USER)
+    if call.read_up_to is not None:
+        replies = replies.filter(seq__lte=call.read_up_to)
+    else:
+        replies = replies.filter(created_at__lte=call.created_at)
+    latest = replies.last()
+    since = latest.created_at if latest is not None else call.session.created_at
+    if max(stopped) > since:
+        raise Refused(f"ad {job.number} is waiting for the shop owner after a safety-filter stop.")
 
 
 def _product_job(call: ToolCall) -> Job | None:
