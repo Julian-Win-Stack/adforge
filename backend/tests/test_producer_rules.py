@@ -815,15 +815,6 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
             id="person before the plan",
         ),
         pytest.param(
-            "planned",
-            "use_photos",
-            {"photos": []},
-            "Refused: the ad is already planned, so its product photos can't change now. A "
-            "photo of the shop owner's own thing goes with a note on a scene, once its clip is "
-            "made.",
-            id="photos after the plan",
-        ),
-        pytest.param(
             "page_read",
             "run_planning_checks",
             NO_CHOICES,
@@ -849,6 +840,26 @@ def test_a_tool_whose_inputs_dont_exist_yet_refuses_and_does_nothing(
 
     assert results_of(tool)[-1] == f"{refused} Nothing was done."
     assert paid_for() == already_paid_for
+
+
+@pytest.mark.parametrize("the_plan", [checked_plan(product_photos=[1])], indirect=True)
+def test_new_product_photo_after_planning_keeps_the_ads_photo_selection(
+    fake_model: FakeModel, planned: None, say: Callable[..., None]
+) -> None:
+    job = Job.objects.get()
+    fake_model.respond(
+        "produce",
+        turn(calls=[("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]})]),
+        turn(says="I saved the new Product photo."),
+    )
+
+    say("Here's another photo of this mug", ("mine.png", picture(300, 400, (60, 90, 70))))
+
+    job.refresh_from_db()
+    new_photo = messages.owner_photos(job.session)[1].file
+    assert job.product.photos.filter(file=new_photo).exists()
+    assert job.product.library.filter(file=new_photo).exists()
+    assert job.product_photos == [1]
 
 
 @pytest.mark.parametrize("state", ["planned_for_18_seconds", "planned"])
