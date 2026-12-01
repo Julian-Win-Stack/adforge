@@ -18,6 +18,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from chat.models import Session
 from gateway import gateway
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -173,7 +174,7 @@ def test_a_long_picture_wait_records_one_developer_notice_and_keeps_going(
 ) -> None:
     settings.OPENAI_PICTURES_PER_MINUTE = 300
     settings.SERVICE_LIMIT_NOTICE_SECONDS = 0.05
-    job = Job.objects.create(session_id=session_id, product_url="https://shop.example/mug")
+    job = Job.start(Session.objects.get(pk=session_id), product_url="https://shop.example/mug")
     gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")
     gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter smiling.")
 

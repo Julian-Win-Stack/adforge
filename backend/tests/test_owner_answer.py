@@ -188,7 +188,7 @@ def test_only_the_answer_video_is_watched_and_its_moments_and_look_frames_reach_
     from adforge import file_store
 
     ProductVideo.objects.create(
-        job=job,
+        product=job.product,
         position=9,
         kind="video",
         file=file_store.save("unwatched.mp4", piece(2.0)),

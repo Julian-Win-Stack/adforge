@@ -21,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 class StartSceneAgent(Tool):
     """Start one scene's agent in the background, with the producer's instruction.
-    A spoken line must fit in one clip. Make the portrait before starting a scene that
-    shows the saved person. Earlier product-shots plans need the music before filming."""
+    A spoken line must fit a clip. A scene that shows the ad's saved person needs their picture."""
 
     name = "start_scene_agent"
     scene: int
@@ -51,11 +50,6 @@ class StartSceneAgent(Tool):
                 ) from error
         if not self.instruction.strip():
             raise Refused("say what this scene must do in the producer's instruction.")
-        if silent and not scene.on_screen and not product_shots.has_its_music(scene.job):
-            raise Refused(
-                "make the music for this plan first with create_music: a product-shots ad is "
-                "cut to it."
-            )
         needs_person = (
             scene.saved_person_in_shot if scene.saved_person_in_shot is not None else not silent
         )

@@ -440,7 +440,7 @@ def test_a_page_read_before_the_grids_had_lines_is_shown_the_grids_afresh(
     # As a job read before the picker's lines were kept with its pictures.
     job = Job.objects.get()
     del job.firecrawl["picker_lines"]
-    job.save(update_fields=["firecrawl"])
+    job.product.save(update_fields=["firecrawl"])
     # The grids are drawn and stored again, so the picker is asked again.
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 40]}))
 

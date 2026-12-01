@@ -10,12 +10,15 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.scene_agent import page_views
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
+from jobs import side_photos
 from jobs.cut_and_send import ad_colour
 from jobs.library import PagePhoto, PictureLabel, add_to_library
-from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto
+from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
 
 from .conftest import HeldSteps, handoffs, photo, recorded
 from .library_photos import label, page_photo
@@ -47,7 +50,7 @@ def big_photo(
         f"jobs/{job.pk}/photo-{position}.png", photo(position, width=WIDE, height=HIGH)
     )
     ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         file=file,
         source_url=f"https://shop.example/{position}.png",
@@ -134,6 +137,45 @@ def test_a_back_only_shown_with_a_person_reaches_all_three_models_as_its_crop(
     shown = {image["key"]: image["label"] for image in judge.images}
     assert file_of(2) not in shown
     assert shown[crop].endswith(f"It shows: {SHOWS}.")
+
+
+def test_each_ads_option_and_colour_can_use_the_shared_ranked_sides(
+    fake_model: FakeModel,
+) -> None:
+    session = Session.objects.create()
+    first = Job.start(session)
+    first.product.product_options = ["Small", "Large"]
+    first.product.save(update_fields=["product_options"])
+    first.chosen_plan = {"product_option": "Small"}
+    first.product_colour = "blue"
+    first.save(update_fields=["chosen_plan", "product_colour"])
+    small = [
+        page_photo(first, label("side", "back", "blue", f"Small mug view {index}."))
+        for index in range(3)
+    ]
+    blue = page_photo(first, label("side", "back", "blue", "The large blue mug."))
+    red = page_photo(first, label("side", "back", "red", "The large red mug."))
+    first.library.filter(number__in=small).update(option="Small")
+    first.library.filter(number__in=[blue, red]).update(option="Large")
+    ranked = [*small, blue, red]
+    whole = {"left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}
+    fake_model.respond(
+        "pick_side_photos", answer(("back", ranked), boxes=dict.fromkeys(ranked, whole))
+    )
+
+    assert side_photos.answer_of(first) is not None
+    second = Job.start(session)
+    second.chosen_plan = {"product_option": "Large"}
+    second.product_colour = "red"
+    second.save(update_fields=["chosen_plan", "product_colour"])
+    scene = Scene.objects.create(job=second, number=1, line="Look at the mug.")
+
+    [view] = page_views.added(scene, [], room=1, first=1, making="starting picture")
+    assert view.library_number == red
+    [given] = handoffs("pick_side_photos")
+    assert "ad_colour" not in given
+    assert any("option Small" in photo for photo in given["photos"])
+    assert any("option Large" in photo for photo in given["photos"])
 
 
 def test_other_sizes_the_picker_left_out_never_reach_the_models(

@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 from jobs.models import Job, ProducedItem
@@ -192,7 +193,7 @@ def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
 def test_a_missing_clip_number_lists_the_clips_on_the_scene_card(
     fake_model: FakeModel, say: Callable[..., None], api: APIClient, session_id: str
 ) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     scene = job.scenes.create(number=2, line="Show the mug.")
     # An earlier format gave a starting picture a version even if it never had a clip.
     scene.produced.create(job=job, kind=ProducedItem.Kind.CLIP, version=1, file="first.mp4")
