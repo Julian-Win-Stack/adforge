@@ -739,6 +739,19 @@ class InThePlan(models.Manager["Scene"]):
         return super().get_queryset().filter(removed_at__isnull=True)
 
 
+PLAN_CHOICES = (
+    "on_screen",
+    "starts_from",
+    "sound",
+    "seconds",
+    "start_photo",
+    "saved_person_in_shot",
+    "kind",
+    "silent",
+)
+PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person_in_shot")
+
+
 class Scene(models.Model):
     class Kind(models.TextChoices):
         TALKING = "talking"
@@ -1087,6 +1100,10 @@ class Scene(models.Model):
             return None
         return self.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).order_by("version").last()
 
+    def plan_choices(self) -> dict[str, Any]:
+        """The checked form's inputs, separate from the old style's filming fields."""
+        return {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
+
     def current_picture(self) -> ProducedItem | None:
         """The starting picture the scene's clip is made from: the newest version made for what
         the scene shows as it stands, or brought back (#143). A new line keeps its picture
@@ -1198,6 +1215,9 @@ class SceneStep(models.Model):
         blank=True,
         help_text="What the scene showed when the step started: blank for the person "
         "talking to camera.",
+    )
+    plan_choices = models.JSONField(
+        default=dict, blank=True, help_text="The scene's plan-form choices when the step started."
     )
     broll_kind = models.CharField(
         max_length=20,
@@ -1422,6 +1442,7 @@ class SceneStep(models.Model):
         return {
             "line": scene.line,
             "shows": scene.shows,
+            "plan_choices": scene.plan_choices(),
             "portrait": scene.portrait_shown(),
             **{STEP_BROLL_FIELDS[field]: getattr(scene, field) for field in BROLL_FIELDS},
             **{field: getattr(scene, field) for field in CLIP_ONLY_INPUTS},
@@ -1457,6 +1478,14 @@ class SceneStep(models.Model):
             for field, value in SceneStep.snapshot(scene).items()
             if not (picture and field in CLIP_ONLY_INPUTS)
         }
+        if picture and scene.on_screen:
+            choices = made_for.pop(f"{through}plan_choices")
+            made_for.update(
+                {
+                    f"{through}plan_choices__{field}": choices[field]
+                    for field in PICTURE_PLAN_CHOICES
+                }
+            )
         # No owner part or piece is SQL NULL, which an exact None doesn't match in a JSON
         # field.
         for field in ("owner_part", "piece"):
