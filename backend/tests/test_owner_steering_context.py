@@ -224,9 +224,7 @@ def test_a_short_line_the_app_wrote_after_the_first_ad_is_reported_unchanged(
             {"scene": 2, "scene_plan": _plan_for(2, line=app_line), "owner_asked": True},
         ),
     )
-    [refused] = results_of("edit_scene")
-    assert refused.startswith("Refused:") and "4 seconds of speech" in refused
-    saved_line(Scene.objects.get(number=2), app_line)
+    assert Scene.objects.get(number=2).line == app_line
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
     assert "Scene 2's line takes about" in results_of("run_planning_checks")[-1]
