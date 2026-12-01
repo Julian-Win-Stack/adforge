@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -21,6 +21,7 @@ dependencies = [
     { name = "langfuse" },
     { name = "openai" },
     { name = "pillow" },
+    { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "redis" },
@@ -34,7 +35,6 @@ dev = [
     { name = "django-stubs" },
     { name = "djangorestframework-stubs" },
     { name = "mypy" },
-    { name = "playwright" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-django" },
@@ -55,6 +55,7 @@ requires-dist = [
     { name = "langfuse", specifier = ">=4.15.6" },
     { name = "openai", specifier = ">=3.15.0" },
     { name = "pillow", specifier = ">=12.3.0" },
+    { name = "playwright", specifier = "==1.56.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.5" },
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "redis", specifier = ">=8.1.0" },
@@ -68,7 +69,6 @@ dev = [
     { name = "django-stubs", specifier = ">=6.1.1" },
     { name = "djangorestframework-stubs", specifier = ">=3.18.1" },
     { name = "mypy", specifier = ">=2.3.1" },
-    { name = "playwright", specifier = "==1.56.0" },
     { name = "pre-commit", specifier = ">=4.6.2" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-django", specifier = ">=4.14.0" },
