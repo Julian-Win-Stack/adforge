@@ -20,13 +20,17 @@ from gateway.gateway import AZURE_PICTURES, use_model
 def test_each_stage_names_every_unset_key_it_needs_and_a_fake_needs_none(
     settings: Settings,
 ) -> None:
-    assert paid_runs.missing_keys("plans") == []
+    assert paid_runs.missing_keys("plans") == ["ELEVENLABS_API_KEY is not set"]
+    assert paid_runs.missing_keys("pictures") == [
+        "ELEVENLABS_API_KEY is not set",
+        "OPENAI_API_KEY (pictures are drawn on OpenAI's own API) is not set",
+    ]
     assert paid_runs.missing_keys("full") == [
+        "ELEVENLABS_API_KEY is not set",
         "OPENAI_API_KEY (pictures are drawn on OpenAI's own API) is not set",
         "CREATIFY_API_ID is not set",
         "CREATIFY_API_KEY is not set",
         "FAL_KEY is not set",
-        "ELEVENLABS_API_KEY is not set",
     ]
     settings.AZURE_PICTURES_KEY, settings.AZURE_PICTURES_BASE_URL = "", ""
     settings.OPENAI_TEXT_ON_AZURE = False
@@ -151,8 +155,9 @@ case = NoteCase(
     id="ridge-s3", scenario="ridge-wallet", source_run="baseline-2",
     scenes=(3,), note="n", grade="g", graded_from="t",
 )
-for line in runner.preflight_problems(store, [load_scenarios()[0]], "full", None, {}):
-    print("RUN", line)
+for stage in ("plans", "pictures", "full"):
+    for line in runner.preflight_problems(store, [load_scenarios()[0]], stage, None, {}):
+        print(stage.upper(), line)
 for line in notes.preflight_problems(store, [case]):
     print("NOTES", line)
 print("PARENT", apps.ready, settings.configured)
@@ -169,7 +174,7 @@ def test_run_and_notes_preflight_work_in_a_fresh_process_and_leave_django_unload
     import subprocess
     import sys
 
-    keys = {"FAL_KEY", "CREATIFY_API_KEY", "DJANGO_SETTINGS_MODULE"}
+    keys = {"ELEVENLABS_API_KEY", "FAL_KEY", "CREATIFY_API_KEY", "DJANGO_SETTINGS_MODULE"}
     environment = {k: v for k, v in os.environ.items() if k not in keys}
     finished = subprocess.run(
         [sys.executable, "-c", _FRESH_PREFLIGHT, str(tmp_path)],
@@ -181,9 +186,15 @@ def test_run_and_notes_preflight_work_in_a_fresh_process_and_leave_django_unload
     )
     assert finished.returncode == 0, finished.stderr
     lines = finished.stdout.splitlines()
-    for command in ("RUN", "NOTES"):
+    for command in ("PLANS", "PICTURES", "FULL", "NOTES"):
+        assert f"{command} ELEVENLABS_API_KEY is not set" in lines
+    for command in ("FULL", "NOTES"):
         assert f"{command} FAL_KEY is not set" in lines
-    assert any(line.startswith("RUN ridge-wallet: ") for line in lines)
+        assert f"{command} CREATIFY_API_KEY is not set" in lines
+    for command in ("PLANS", "PICTURES"):
+        assert f"{command} FAL_KEY is not set" not in lines
+        assert f"{command} CREATIFY_API_KEY is not set" not in lines
+    assert any(line.startswith("FULL ridge-wallet: ") for line in lines)
     assert any(line.startswith("NOTES ridge-s3: source run baseline-2") for line in lines)
     assert lines[-1] == "PARENT False False"
 
