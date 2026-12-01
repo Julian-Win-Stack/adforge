@@ -159,7 +159,7 @@ def test_a_no_face_scene_may_show_her_feet(
     plan = h3_plan()
     action = "Her feet walk across the kitchen floor beside the mug on a low stool."
     plan["plan"]["scenes"][1]["shows"] = action
-    script_historical_plan(fake_model, product_page_url, plan, checks=True)
+    script_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
