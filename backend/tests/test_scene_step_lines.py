@@ -39,13 +39,15 @@ def test_the_chat_tracks_picture_checks_and_two_clip_attempts_without_agent_mess
     seen: list[str | None] = []
     picture_messages: list[int] = []
 
-    def watch() -> None:
+    def watch() -> dict[str, Any]:
         seen.append(_line(api, session_id, after=last_message))
+        return {}
 
-    def watch_first_picture() -> None:
+    def watch_first_picture() -> dict[str, Any]:
         watch()
         messages = api.get(f"/api/sessions/{session_id}/messages/").json()
         picture_messages.append(messages[-1]["seq"])
+        return {}
 
     def picture() -> dict[str, Any]:
         watch_first_picture()
@@ -112,14 +114,16 @@ def test_the_newest_running_scene_line_gives_way_to_the_older_one_when_done(
 ) -> None:
     seen: list[str | None] = []
 
-    def first_picture() -> None:
+    def first_picture() -> dict[str, Any]:
         seen.append(_line(api, session_id))
         # Let the second worker do its whole picture while the first is still drawing.
         steps.run_next()
         seen.append(_line(api, session_id))
+        return {}
 
-    def second_picture() -> None:
+    def second_picture() -> dict[str, Any]:
         seen.append(_line(api, session_id))
+        return {}
 
     fake_model.respond("draw_scene_picture", first_picture, second_picture)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -158,12 +162,13 @@ def test_a_scene_line_clears_when_the_work_fails_or_parks_for_pause(
     session_id: str,
     paused: bool,
 ) -> None:
-    def stop_drawing() -> None:
+    def stop_drawing() -> dict[str, Any]:
         assert _line(api, session_id) == "Scene 2: making the starting picture"
         if paused:
             assert pause(api, session_id) == {"paused": True}
         else:
             raise BlockedBySafetyFilter("The starting picture could not be drawn.")
+        return {}
 
     fake_model.respond("draw_scene_picture", stop_drawing)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
