@@ -4,20 +4,35 @@ import hashlib
 import io
 import math
 import re
+import subprocess
+import tempfile
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Any, Literal, assert_never
 
 import PIL.Image
 from pydantic import Field
 
 from adforge import file_store
+from chat.models import Message
 from gateway.types import Image
-from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, step_lines, work
+from jobs import (
+    assembly,
+    clip_judge,
+    frame_sheets,
+    library,
+    library_items,
+    notices,
+    owner_parts,
+    scene_pictures,
+    step_lines,
+    work,
+)
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
 from . import page_for_producer, picture_budget
-from .loop import Refused, ToolResult
+from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool, _product_job, _the_ad
 from .scene_agent.media import judge_words, try_parts, try_shown
@@ -186,6 +201,7 @@ type What = Literal[
     "library",
     "starting_picture",
     "end_picture",
+    "finished_ad",
 ]
 _CARD_PICTURES = ("starting_picture", "end_picture")
 _NUMBERED = ("version", "try", "library_item", *_CARD_PICTURES)
@@ -197,7 +213,9 @@ class See(AdTool):
     references, version for an earlier scene version, or try for a try of its latest fix
     (0 is the clip it fixes). Use starting_picture or end_picture for the numbered picture
     on a scene card, person for the presenter, place for a scene's place, library_item for a
-    full-size library picture, or library for the numbered library sheets."""
+    full-size library picture, or library for the numbered library sheets. Use
+    finished_ad with the ad's number for the latest join, including its words and end card.
+    """
 
     name = "see"
     runs_while_paused = True
@@ -205,14 +223,19 @@ class See(AdTool):
     what: What
     scene: int | None = Field(
         description="The scene number for a clip, version, try, place or scene-card picture. "
-        "For other pictures, name a scene only when its plan is relevant, or use null.",
+        "For other pictures, name a scene only when its plan is relevant, or use null. "
+        "Use null for a finished ad.",
     )
     number: int | None = Field(
         description="The version, try, library item or scene-card picture number. For library, "
-        "the first library number to show, or null to start at 1. Null for clip, person and place.",
+        "the first library number to show, or null to start at 1. "
+        "Null for clip, person, place and finished_ad, which uses the ad field.",
     )
 
     def while_working(self, call: ToolCall) -> AbstractContextManager[None]:
+        if self.what == "finished_ad":
+            finished = self._finished_ad_job(call)
+            return step_lines.showing(finished, "Looking at the finished ad")
         action = _look_action(self.what, self.scene, self.number)
         if action is not None and (job := self._job(call)) is not None:
             scope = call.session if self._shared_library else job
@@ -226,7 +249,17 @@ class See(AdTool):
     def _job(self, call: ToolCall) -> Job | None:
         return _product_job(call) if self._shared_library else _the_ad(call, self.ad)
 
+    def _finished_ad_job(self, call: ToolCall) -> Job:
+        if self.scene is not None or self.number is not None:
+            raise Refused("use the ad field alone to name the finished ad.")
+        job = self._job(call)
+        if job is None:
+            raise Refused("there is no ad yet. Join one before asking to see it.")
+        return job
+
     def run(self, call: ToolCall) -> ToolResult:
+        if self.what == "finished_ad":
+            return _finished_ad_shown(self._finished_ad_job(call))
         job = self._job(call)
         if job is None:
             raise Refused("there is no ad yet, so there are no pictures to see.")
@@ -268,6 +301,90 @@ def _look_action(what: What, scene: int | None, number: int | None) -> str | Non
     return f"Looking at {target}{for_scene}"
 
 
+def _finished_ad_shown(job: Job) -> ToolResult:
+    ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
+    if ad is None:
+        raise Refused(f"Ad {job.number} hasn't been joined yet. Join it before asking to see it.")
+    title = f"Finished ad {job.number}, version {ad.version}"
+    marks = _cut_marks(ad)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "ad.mp4"
+            file_store.copy_to(ad.file, video)
+            seconds = ad.seconds or assembly.seconds_of(video)
+            selected = _review_frames(
+                seconds, [start for _, start, _ in marks], picture_budget.MOST_SEE_PICTURES
+            )
+            frames = clip_judge.cut_frames(
+                video, Path(folder) / "frames", assembly.FRAME_RATE, selected=selected
+            )
+            sheets = frame_sheets.four_to_a_picture(
+                [(path, (time,)) for path, time in frames], cache_scope=ad.file
+            )
+            if not sheets:
+                raise ValueError("the saved ad had no video frames")
+    except (
+        assembly.AssemblyFailed,
+        OSError,
+        RuntimeError,
+        ValueError,
+        subprocess.TimeoutExpired,
+    ) as failed:
+        notices.post_notice(
+            job,
+            notices.FINISHED_AD_FRAMES_UNAVAILABLE,
+            f"Could not read frames from finished ad {job.number} v{ad.version}: {failed}",
+            Message.Level.PROBLEM,
+        )
+        raise Failed(
+            f"the saved video of ad {job.number} could not be opened for viewing."
+        ) from failed
+
+    return ToolResult(
+        "\n".join(
+            [
+                f"{title}. {seconds:g} seconds.",
+                "These frames carry no sound.",
+                *(f"{name}: {start:g} to {end:g} s" for name, start, end in marks),
+            ]
+        ),
+        [sheet.image(f"{title}, ") for sheet in sheets],
+    )
+
+
+def _cut_marks(ad: ProducedItem) -> list[tuple[str, float, float]]:
+    marks = [(f"Scene {cut['scene']}", cut.get("start"), cut.get("end")) for cut in ad.cuts]
+    if ad.end_card:
+        marks.append(("End card", ad.end_card.get("start"), ad.end_card.get("end")))
+    return [
+        (name, start, end)
+        for name, start, end in marks
+        if isinstance(start, (int, float))
+        and isinstance(end, (int, float))
+        and 0 <= start < end
+        and math.isfinite(end)
+    ]
+
+
+def _review_frames(seconds: float, cut_starts: list[float], most_sheets: int) -> list[int]:
+    """Sample across the saved ad and include its cuts and final frame within the See budget."""
+    rate = assembly.FRAME_RATE
+    last = max(0, round(seconds * rate) - 1)
+    limit = most_sheets * frame_sheets.FRAMES_PER_SHEET
+    landmarks = {0, last, *(min(last, round(second * rate)) for second in cut_starts)}
+    if len(landmarks) >= limit:
+        return _evenly(sorted(landmarks), limit)
+    stride = rate // clip_judge.FRAMES_PER_SECOND
+    ordinary = [frame for frame in range(0, last, stride) if frame not in landmarks]
+    return sorted(landmarks.union(_evenly(ordinary, limit - len(landmarks))))
+
+
+def _evenly(items: list[int], most: int) -> list[int]:
+    if len(items) <= most:
+        return items
+    return [items[round(index * (len(items) - 1) / max(most - 1, 1))] for index in range(most)]
+
+
 def _scene_of(job: Job, number: int | None, *, needed: bool) -> Scene | None:
     if number is None:
         if needed:
@@ -283,7 +400,7 @@ def _what_is_shown(
     job: Job, scene: Scene | None, what: What, number: int | None
 ) -> tuple[str, str, list[Image]]:
     """Name the selected media and return its words and pictures."""
-    assert what != "library", "the library sheets use the page view"
+    assert what != "library" and what != "finished_ad", "these views select their own media"
     if what == "clip" or what == "version":
         assert scene is not None
         return _version_shown(scene, number)
