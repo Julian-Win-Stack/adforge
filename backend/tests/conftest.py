@@ -29,6 +29,7 @@ from werkzeug import Request, Response
 from adforge import celery_app, file_store
 from agents import tasks
 from agents.models import ToolCall
+from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
@@ -457,6 +458,13 @@ def asked_with(fake_model: FakeModel, *purposes: str) -> list[ModelRequest[Any]]
 
 
 @pytest.fixture(autouse=True)
+def _plan_card_lock(request: pytest.FixtureRequest, settings: Settings) -> None:
+    """Every ad runs as if its plan card were answered, unless the test is marked plan_card:
+    a test of something else scripts no card (agents/plan_card.py)."""
+    settings.PLAN_CARD_LOCK = request.node.get_closest_marker("plan_card") is not None
+
+
+@pytest.fixture(autouse=True)
 def _end_card_rules(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Notice every plan breaking the brand and end card rules (spec #401), unless the test
     is marked without_end_card_rules: its plans, written before the rules for another page or
@@ -878,8 +886,17 @@ def producer_turns() -> int:
 
 
 def results_of(tool: str) -> list[str]:
-    """What each call of `tool` handed back to the producer, oldest first."""
-    return list(ToolCall.objects.filter(tool=tool).values_list("result", flat=True))
+    """What each call of `tool` handed back to the producer, oldest first: what the tool
+    said, without the page and its photos that follow it once a page is read (ADR 0016,
+    tests/test_producer_sees_the_page.py)."""
+    results = ToolCall.objects.filter(tool=tool).values_list("result", flat=True)
+    return [told_by_the_tool(result) for result in results]
+
+
+def told_by_the_tool(result: str) -> str:
+    """What a tool said in `result`, without the page and its photos that follow it once a
+    page is read (ADR 0016)."""
+    return result.split(f"\n\n{PAGE_HEADING}")[0]
 
 
 # The clip judge's asks of a B-roll clip, judged against its sent list, as paid_for lists them

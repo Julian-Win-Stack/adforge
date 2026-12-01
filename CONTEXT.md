@@ -66,7 +66,7 @@ A model in a loop that chooses which tool to call next: the producer, and one sc
 _Avoid_: Bot, assistant
 
 **Producer**:
-The one agent the user talks to for the whole session. Reads the page, chooses and plans, creates the person and music, starts scene agents and passes them later notes, assembles the ad and tells the owner what changed and cost.
+The one agent the user talks to for the whole session. Reads the page (its text, and its product photos as real pictures), chooses and plans, creates the person and music, starts scene agents and passes them later notes, assembles the ad and tells the owner what changed and cost.
 _Avoid_: Orchestrator, main agent, "the agent"
 
 **Scene agent**:
@@ -74,7 +74,7 @@ The agent that owns one scene, talking or B-roll, for the ad's whole life in one
 _Avoid_: Director, fixing agent, worker
 
 **Look**:
-A call the producer makes on its own model to see a picture, a clip's frames, a version, a library item or a sent list. It answers in words only (what is wrong, root cause, a direction) and decides nothing, so the producer's conversation never holds pictures.
+A call the producer makes on its own model to see a picture, a clip's frames, a version, a library item or a sent list. It answers in words only (what is wrong, root cause, a direction) and decides nothing. The producer's conversation holds only the product photos it is given with the page (ADR 0016); every other picture, clip or version it sees through a look.
 _Avoid_: Decider, critic, look_at
 
 ### The work
@@ -91,9 +91,37 @@ _Avoid_: Version, copy, alternative
 One window of a scene agent's work, opened by the producer's instruction and the owner's checked quotes, with its own caps on starting-picture tries, end-picture tries and clips. It ends when a clip passes, the agent gives up or its clips run out. A later note opens another run in the same chat.
 _Avoid_: Session, fix, try
 
+**Plan card**:
+The card the producer shows in the chat once the page is read, holding 1 to 3 questions, one of them always which of 3 plans. Nothing is planned or made until the shop owner answers the newest one (ADR 0017). "Card" alone means the end card or a scene card.
+_Avoid_: Brief, form, questionnaire
+
+**Plan** (on a plan card):
+One of the 3 ideas for the ad on a plan card: its style, length, title, what it is built on, how it opens, and the buyer's doubt it answers. Not the scene-by-scene plan, which is written only once the card is answered.
+_Avoid_: Option, concept
+
+**Product option**:
+One of the versions a page sells under one listing (two stones, four colours, three sizes), in the page's own names. A page with two or more gets a question on the plan card asking which the ad is for, and the ad is then offered only that option's photos and those that show no single one. Not a **Variant**, which is a job.
+_Avoid_: Variant, version, SKU
+
+**Ad style**:
+How a job's ad is made: **person talking** (the default: a presenter speaks one line per scene) or **product shots** (silent scenes of the product, overlays and music, no presenter). The shop owner reads only those two labels.
+_Avoid_: Hero, format, template, mode
+
+**Buyer's doubt**:
+What a first-time buyer wonders before buying this product, such as "is it beautiful, do I want it?" or "can I trust it, is it worth it?". The producer names 2 or 3 after reading the page and takes the **ad style** that answers the one that matters most, unless the shop owner asked for a style.
+_Avoid_: Objection, pain point
+
 **Scene**:
-One spoken line in a job and everything produced for it. Its explicit kind is talking or B-roll.
+One part of a job's ad and everything produced for it. A person-talking ad's scene is one spoken line, of kind talking or B-roll; a product-shots ad's scene is a **silent scene**.
 _Avoid_: Shot, beat, clip, segment
+
+**Silent scene**:
+A product-shots ad's scene: what it shows, the product photo it starts from, whether it starts on the **real photo** or an **AI scene**, a slow camera move, an optional overlay and its length in seconds. No presenter, no spoken line, no voice. A scene agent makes it like any scene.
+_Avoid_: Product shot, hero shot, B-roll
+
+**Real photo** (of a silent scene):
+The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. A real-photo scene whose picture can't be fitted, or fails its check twice, becomes an AI scene and the shop owner is told.
+_Avoid_: Hero photo, original
 
 **Talking scene**:
 A scene in which the presenter speaks to camera, face in frame, while showing, using or showing the result of the product. The first scene is always talking. Each names a **Talking style** and a **Product state**.
@@ -104,7 +132,7 @@ A scene showing the product with any part of the presenter's body but never her 
 _Avoid_: Cutaway, product shot, insert
 
 **Scene kind**:
-Talking or B-roll, chosen explicitly for each scene. Middle scenes are B-roll by default, and every ad of two or more scenes has at least one B-roll scene.
+Talking or B-roll in a person-talking ad, chosen explicitly for each scene; every scene of a product-shots ad is silent. Middle scenes are B-roll by default, and every ad of two or more scenes has at least one B-roll scene.
 _Avoid_: Type, has face, reading the kind from the action
 
 **Talking style**:
