@@ -18,7 +18,7 @@ from chat import messages
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import stale
+from jobs import plan_edits, stale
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.work import place_of, scene_place, talking_portrait_and_room
 
@@ -592,14 +592,23 @@ def test_a_scene_edited_in_the_ads_place_that_shows_nobody_is_sent_the_ads_room(
         "Brighter.",
         ("set_place", {"scene": 3, "edit": "Make the light brighter."}),
     )
+    scene = Scene.objects.get(number=3)
+    edited = {
+        **plan_edits.scene_plan(scene).model_dump(),
+        "on_screen": "using",
+        "sound": "voice_over",
+        "shows": "A hand holds the mug in a close-up.",
+        "saved_person_in_shot": False,
+    }
     owner_says(
         fake_model,
         say,
         "Hide her face.",
-        ("edit_scene", {"scene": 3, "kind": "broll", "kind_why": "The close-up hides her face."}),
+        ("edit_scene", {"scene": 3, "scene_plan": edited, "owner_asked": True}),
     )
 
-    scene = Scene.objects.get(number=3)
+    assert not answer_of("edit_scene").startswith("Refused:")
+    scene.refresh_from_db()
     # Its own place is the ad's presenter picture edited, so its room is the ad's room alone.
     assert scene_place(scene, scene.person_shown) == (
         "room",

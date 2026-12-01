@@ -29,7 +29,7 @@ def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     say: Callable[..., None],
     scene: int,
 ) -> None:
-    from agents.scene_forms import CODE_LINES
+    from agents.scene_forms import BROLL_CODE_LINES, CODE_LINES
     from jobs.picture_rules import OPEN_RULE
 
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "No view fits."})]))
@@ -44,7 +44,8 @@ def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     assert playbooks.read("people") in request.instructions
     assert playbooks.read("checking") in request.instructions
     assert (playbooks.read("talking-scene") in request.instructions) == (scene == 1)
-    assert CODE_LINES in request.instructions
+    expected_lines = CODE_LINES if scene == 1 else BROLL_CODE_LINES
+    assert expected_lines in request.instructions
     tools = {each.name: each for each in request.tools}
     draw = tools["draw_starting_picture"].arguments.model_json_schema()
     assert OPEN_RULE in draw["properties"]["pose"]["description"]
