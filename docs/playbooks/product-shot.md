@@ -2,6 +2,7 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+- Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
 - A clip with nothing moving tends to look frozen, so a camera move can take a still shot from the whole product to a detail or back out when the shot is about where it fits or how it looks. The other frame is a crop of the starting picture's own pixels and keeps two thirds of its width and height.
 - The model tends to slow down the whole shot when asked for slow or gentle movement, so keep that wording for a product-alone shot filmed between the picture and its crop.
 - The video model tends to add unwanted sound, so for a silent product close-up use “Premium vertical product video, close-up,” start movement on the first frame, lock the product's shape, colour and details, and say “Sound: none. No speech, no voices, no music.”
@@ -25,3 +26,41 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The video model tends to follow a positive description better than a list of bans, so describe the action first and back it with a short “no X” if it helps.
 - The model tends to drift if it has to land a gradual change, so with an end picture, describe a page-backed finished state, an early counted beat that reaches it, and what comes afterwards. A short negative can clarify what stays the same.
 - The model tends to distort a moving product, so finish with “The [product] keeps its exact shape, colour and printed words.” Name any part that drifted on the previous try. Lock the look while the wanted movement continues.
+
+## How product shots are made
+
+9. A before and after is two shots, not one.
+10. Don't turn the product to a side no photo shows.
+11. Creams, gels and powders: show them coming out or already on, never being rubbed in.
+12. When the shop has photos of its own model with the product, prefer them.
+
+## Camera movement and action
+
+- For shots in a row in the same place, use the last frame of one as the first frame of the next.
+- Pin arcs and tilts at both ends with a last frame you trust.
+- For a push-in, choose the detail the camera ends on. Say that the product does not move or change during the push-in.
+- Distance is what reads as motion. Start on the whole product, end on the detail and spread the move over the whole clip.
+- A still with a digital zoom reads as a photo. Use a digital move only to add punch to filmed motion.
+- Keep something moving in every third of the shot.
+- Let the move play beyond the first second. If it lands early, start a light sweep or bring in a hand before it stops.
+- Use a real camera move, such as a push-in, arc, tilt or slider move. Add an action such as a hand picking up, opening or pouring, and a light that moves.
+- Ask for movement you can name, such as "steam rises" or "curtain sways". The model's default is too subtle.
+- Leave "locked-off" and "static" out of the prompt unless the owner asks for a still frame.
+- Film a part that changes state, such as a lid, in clips of five seconds or less, one state to the next. A long take can make the part morph.
+- With the product in view, ask for a modest change of pose from the exact starting picture.
+
+## When the product is in view
+
+- Keep made footage from passing as the shop's own place, staff or customers.
+- Use the shop photo as the first frame when it already gives you the shot.
+- Extend a flat background with its own colour. Have the picture model extend a textured background.
+- For a product in a new place, give the product photo first when drawing the starting picture.
+- Describe each part of the product and its printed words in the drawing prompt, ending with "Do not alter the product design."
+- Look at every starting picture before filming from it.
+- Frame the product large. A small label often comes out garbled once it moves.
+- If the picture model rewrites small text, paste the real pixels back over the product.
+- Before filming, zoom into the label and compare it with the real one word by word. Fix the picture first.
+- Make the close frame of a push-in from the starting picture's real pixels. Leave the scaling out of the finished video.
+- For a product with parts, such as a lid, make one picture per state from the product photo and the previous picture.
+- Compare the first and last frames for colour drift. Describe the colours you want to keep.
+- When you want no speech, say "no speech, no voices, no voiceover" and check that no words are heard.

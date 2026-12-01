@@ -9,3 +9,15 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The clip tends to repeat a problem its inputs left in place. Fix it by where the clip first goes wrong. Wrong in the first frame: draw a new starting picture. Goes wrong during the move: switch at once to a different action. Ends wrong, or must stop at a set point: make an end picture.
 - A silent remake tends to inherit its first try's problem, so change what caused it, such as the picture, crop centre, move or light description.
 - The model tends to invent unseen parts, so check the starting picture's back, inside and any opened parts against the photos.
+
+## When you check a clip
+
+- Morphing is a defect. Try a simpler action.
+- Movement that is too subtle counts as a defect.
+- Judge each clip yourself from a sheet of its frames. Check the person and product stay the same, the clip follows the prompt, and the pacing works.
+- Read the clip's real length. It can differ from what you asked for by half a second.
+- For motion, morphs and lips, look at every frame of the stretch.
+- Name the correction in the remake's prompt. Remake only the shot that needs it, keep the best try and say which you kept.
+- Crop the label at full size from three frames of every product shot, including the last frame. Put each crop beside the real label to check it.
+- If a product drifts, make it bigger in the frame, paste in real pixels or film shorter clips with both ends fixed.
+- Keep the owner's ask and clean craft ahead of adding more motion.

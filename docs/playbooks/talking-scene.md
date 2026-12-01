@@ -15,3 +15,25 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The video model tends to add shake, so say “Live-action vertical phone footage, UGC, filmed on a steady phone” and “The phone stays perfectly steady the whole time: no sway, no shake.” A small push-in can keep the phone steady.
 - A pasted portrait tends to look artificial, so draw the person in their room, in its light, relaxed and recognisable from their portrait.
 - The model tends to invent limbs when a pose mismatches product scale, so hold a tiny item between thumb and finger, hold a handheld object beside the face at chest height, or set a big item on the floor with a hand on it.
+
+## Filming and checking the spoken line
+
+- Check that the mouth moves on the words and stops between them.
+- A long scripted line can come out as word salad. Say "she says these exact words", shorten it or split it into two clips.
+- Leave pronunciation hints out of the prompt. The model speaks them.
+- Compare what was said in every talking clip with its script.
+- Keep the script. Fix the clip if it says something different.
+
+## For any talking scene
+
+- The line sounds like a person telling a friend, not like the page's marketing words.
+- A line is two short sentences: a setup, then her reaction.
+- She speaks from her side ("I", "my").
+- A claim is said once in the ad.
+
+## Only when the ad opens or ends on a person talking
+
+- The first sentence lands the buyer's problem, or the result, in about 8 words.
+- The opening is her own everyday moment and fits only this product.
+- By the second scene a stranger knows what the product is.
+- The last line says how it turned out, then asks casually.
