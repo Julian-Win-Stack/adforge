@@ -251,7 +251,7 @@ class Agent:
     most_pictures: int | None = None
     # What it is given last on every turn, rebuilt from the database each time: the
     # producer's is the ad as it stands (agents/snapshot.py). None for no snapshot.
-    snapshot: Callable[[Session], str] | None = None
+    snapshot: Callable[[Session, int], str] | None = None
     # Whether code holds its turn open as it goes to end it, having left it a system note
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
@@ -341,7 +341,7 @@ def _work(agent: Agent, session: Session) -> int:
                 locked.producer_read_up_to = read_up_to
                 locked.save(update_fields=["producer_read_up_to"])
         # Built with it, so what it says has the conversation's steps.
-        snapshot = agent.snapshot(session) if agent.snapshot else ""
+        snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
         if agent.shows_each_picture_once:
             conversation = each_picture_once(conversation)

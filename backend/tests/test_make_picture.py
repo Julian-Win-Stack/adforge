@@ -8,27 +8,28 @@ photos, items 1 and 2), then the producer, faked and scripted at the gateway, ma
 picture; every other model is faked at the gateway too."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
 from django.db.models.signals import pre_save
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Message
 from gateway import gateway
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, RefusedForMoney
+from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
 from jobs import cut_out
 from jobs.library import Made, OwnerPart, PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.library_items import library_text
 from jobs.models import Job, LibraryItem, Scene
 
-from .conftest import LABELLED, HeldSteps, photo
+from .conftest import LABELLED, HeldSteps, handoffs, photo
 from .test_picker_labels import LABELS, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_restarts import (
     WorkerStopped,
@@ -87,6 +88,164 @@ def asked(purpose: str) -> list[ModelCall]:
     return list(ModelCall.objects.filter(purpose=purpose).order_by("id"))
 
 
+def test_an_owner_photo_can_make_a_picture_in_chat_without_starting_an_ad(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Say
+) -> None:
+    fake_model.respond(
+        "produce",
+        turn(calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [1], "label": LABEL})]),
+        turn(says="Here's your picture."),
+    )
+
+    say("Please make a picture of this bottle on a grey background.", ("bottle.png", photo(81)))
+
+    conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
+    start, made = [each["attachments"][0] for each in conversation if each["attachments"]]
+    assert start["kind"] == made["kind"] == "picture"
+    assert start["url"] != made["url"]
+    assert not Job.objects.exists()
+    (drawing,) = asked("make_picture")
+    assert str(drawing.session_id) == session_id and drawing.job_id is None
+    assert [file_store.url(key) for key in drawing.handoff["pictures"]] == [start["url"]]
+    assert drawing.output is not None and file_store.url(drawing.output["file"]) == made["url"]
+    assert "Chat picture 1: owner photo 1" in handoffs("produce")[0]["snapshot"]
+
+
+def test_two_whole_owner_photos_can_be_combined_then_the_posted_picture_changed(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    say: Say,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    person, product = photo(31, width=600), photo(37, height=600)
+    edits: list[list[bytes]] = []
+    edit = fake_model.edit
+
+    def receive(
+        *, model: str, prompt: str, pictures: Sequence[bytes], size: str, on_azure: bool = False
+    ) -> Picture:
+        edits.append(list(pictures))
+        return edit(model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure)
+
+    monkeypatch.setattr(fake_model, "edit", receive)
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "make_picture",
+                    {
+                        "prompt": "The person in picture 1 holds the bottle in picture 2.",
+                        "chat_pictures": [1, 2],
+                        "label": "The person holding the bottle.",
+                    },
+                )
+            ]
+        ),
+        turn(says="Here's what I made."),
+        turn(
+            calls=[
+                (
+                    "make_picture",
+                    {
+                        "prompt": "Keep the person and bottle on a new blue background.",
+                        "chat_pictures": [3],
+                        "label": "The person holding the bottle against blue.",
+                    },
+                )
+            ]
+        ),
+        turn(says="Here's the change."),
+    )
+
+    say("Show this person holding my product.", ("person.png", person), ("product.png", product))
+    say("Change the background on that picture to blue.")
+
+    chat_rows = api.get(f"/api/sessions/{session_id}/messages/").json()
+    posted = [
+        file["url"] for row in chat_rows if row["role"] == "agent" for file in row["attachments"]
+    ]
+    first, second = asked("make_picture")
+    assert first.output is not None and second.output is not None
+    assert posted == [file_store.url(first.output["file"]), file_store.url(second.output["file"])]
+    assert posted[0] != posted[1]
+    assert edits == [[person, product], [file_store.read(first.output["file"])]]
+    assert "Chat picture 3:" in handoffs("produce")[2]["snapshot"]
+    assert not Job.objects.exists()
+
+
+def test_a_standalone_picture_failure_records_a_notice_without_creating_an_ad(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    say: Say,
+    sentry_events: list[dict[str, Any]],
+) -> None:
+    fake_model.respond("make_picture", BlockedBySafetyFilter("moderation_blocked"))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [1], "label": LABEL})]),
+        turn(says="I couldn't make that picture."),
+    )
+
+    say("Make a picture from this bottle.", ("bottle.png", photo(81)))
+
+    conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert not any(each["attachments"] for each in conversation if each["role"] == "agent")
+    assert not Job.objects.exists()
+    assert any(
+        event["tags"].get("kind") == "tool_failed"
+        and event["tags"].get("session") == session_id
+        and "make_picture" in event["extra"]["text"]
+        for event in sentry_events
+    )
+
+
+def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restart(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Say
+) -> None:
+    fake_model.respond(
+        "produce",
+        turn(calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [1], "label": LABEL})]),
+    )
+    as_tool_saves = the_worker_stops(
+        pre_save, ToolCall, when=lambda call: call.tool == "make_picture" and bool(call.result)
+    )
+    with as_tool_saves, pytest.raises(WorkerStopped):
+        say("Make a picture from this bottle.", ("bottle.png", photo(81)))
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="Here's your picture."))
+
+    restart_dead_producers()
+
+    conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert sum(len(each["attachments"]) for each in conversation if each["role"] == "agent") == 1
+    assert times_paid_for("make_picture") == 1
+
+
+def test_a_picture_tool_can_only_use_chat_pictures_from_its_own_turn(
+    fake_model: FakeModel, say: Say
+) -> None:
+    fake_model.respond(
+        "produce",
+        meanwhile(
+            lambda: say("Another photo for later.", ("second.png", photo(82))),
+            turn(
+                calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [2], "label": LABEL})]
+            ),
+        ),
+        turn(says="I have both photos now."),
+    )
+
+    say("Make a picture from this bottle.", ("first.png", photo(81)))
+
+    assert asked("make_picture") == []
+    assert ToolCall.objects.get(tool="make_picture").answer == "cant"
+    assert "Chat picture 2:" not in handoffs("produce")[0]["snapshot"]
+    assert "Chat picture 2: owner photo 2" in handoffs("produce")[1]["snapshot"]
+
+
 @pytest.fixture
 def library(fake_model: FakeModel, labelled_page: str, say: Say) -> Job:  # noqa: F811
     """The ad's page read: its library holds the front (1) and the back (2)."""
@@ -97,7 +256,7 @@ def library(fake_model: FakeModel, labelled_page: str, say: Say) -> Job:  # noqa
 
 
 def test_a_prompt_and_two_library_items_make_a_checked_library_item_with_the_producers_label(
-    fake_model: FakeModel, library: Job, say: Say
+    api: APIClient, fake_model: FakeModel, library: Job, session_id: str, say: Say
 ) -> None:
     fake_model.respond("check_made_picture", PASSES)
 
@@ -132,6 +291,49 @@ def test_a_prompt_and_two_library_items_make_a_checked_library_item_with_the_pro
     assert "library item 3" in call.result
     assert LABEL in call.result
     assert "made by the producer from items 1, 2" in library_text(library)
+    conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert any(
+        attachment["url"] == file_store.url(made.file)
+        for message in conversation
+        if message["role"] == "agent"
+        for attachment in message["attachments"]
+    )
+
+
+def test_a_picture_made_from_chat_and_library_references_also_joins_the_library(
+    fake_model: FakeModel,
+    library: Job,
+    say: Say,
+) -> None:
+    fake_model.respond("check_made_picture", PASSES)
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "make_picture",
+                    {
+                        "prompt": "Show the product in picture 1 held by the person in picture 2.",
+                        "references": [1],
+                        "chat_pictures": [1],
+                        "label": "The person holding the bottle.",
+                    },
+                )
+            ]
+        ),
+        turn(says="Here's your picture."),
+    )
+    person = photo(31, width=600)
+
+    say("Show this person holding my product.", ("person.png", person))
+
+    front, _, made = library_of(library)
+    (drawing,) = asked("make_picture")
+    assert [file_store.read(key) for key in drawing.handoff["pictures"]] == [
+        file_store.read(front.file),
+        person,
+    ]
+    assert made.source == Made(references=[1], chat_pictures=[1])
 
 
 def prepare_scenes(fake_model: FakeModel, say: Say, steps: HeldSteps, *scenes: Scene) -> None:
