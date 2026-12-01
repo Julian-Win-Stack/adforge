@@ -55,7 +55,11 @@ class CreatePerson(Tool):
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
-        if product_shots.is_product_shots(job):
+        planned = job.scenes.exclude(on_screen="")
+        if planned.exists():
+            if not planned.filter(saved_person_in_shot=True).exists():
+                raise Refused("the plan has no scene that shows a saved person.")
+        elif product_shots.is_product_shots(job):
             raise Refused(
                 "a product-shots ad has no presenter, so no person is made for it. Run the "
                 "planning checks, make the music, then start every scene."

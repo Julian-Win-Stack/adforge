@@ -7,10 +7,12 @@ from agents import playbooks
 from agents.scene_forms import LIP_SYNC_LINE, STEADY_PHONE_LINE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said, ToolUse
+from jobs import real_photo
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
     NO_CHOICES,
+    READABLE,
     ScriptedProducer,
     facts_ok,
     handoffs,
@@ -18,7 +20,7 @@ from .conftest import (
     recorded,
     results_of,
 )
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE, opened
+from .test_product_shots import CHOSEN, SILENT_FILM, SILENT_PICTURE, opened
 from .test_scene_agent_changes import change
 from .test_scene_face_swap import FACE_PASSES, one_side  # noqa: F401 (a fixture)
 from .test_scene_film import FILM
@@ -45,7 +47,15 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
 ) -> None:
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
-    write_through_chat(producer, fake_model, product_page_url, plan(scenes=MIXED_PLAN))
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("choose_ad_style", CHOSEN),
+        ("write_plan", plan(scenes=MIXED_PLAN)),
+        "Here is the plan.",
+    )
+    assert Job.objects.get().ad_style == "product_shots"
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(
@@ -67,6 +77,7 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert "on screen: talking" in handoffs("produce")[-1]["snapshot"]
     assert "sound: voice over" in handoffs("produce")[-1]["snapshot"]
     assert "starts from: real photo" in handoffs("produce")[-1]["snapshot"]
+    assert "sound: music" in results_of("run_planning_checks")[0]
 
     fake_model.respond(
         "scene_agent",
@@ -239,8 +250,12 @@ def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
     problem: str | None,
 ) -> None:
+    # The fake edit service emits 72px-wide swaps, unlike the full-size real adapter.
+    if problem is None:
+        monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
     scene = {**MIXED_PLAN[2], "saved_person_in_shot": True}
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": problem != "no face"})
     fake_model.answer_unscripted(
