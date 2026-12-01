@@ -48,8 +48,8 @@ REAL_PHOTO: Start = "real photo"
 AI_SCENE: Start = "ai scene"
 
 SILENT_INSTRUCTIONS = f"""\
-You own one tall scene filmed without sound. Your plan says what and who the scene shows, \
-its source photo, whether to fit the real photo or draw a starting picture, and its length.
+You own one tall scene filmed without speech. The plan says who or what is in the shot, \
+what happens, what picture it starts from and its length.
 
 A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
 of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
@@ -58,6 +58,7 @@ use the photo, it says so, the scene becomes an AI scene and you draw it instead
 An AI scene: call draw_silent_picture with picks of the product photos (at least the \
 planned one) and the picture form. Draw what the plan shows. A part no photo shows is \
 drawn in its most ordinary look.
+Use the ad's saved person only when the plan says they appear.
 
 Then film_silent. For a shot pinned at both ends, centre the crop on the detail with crop_x \
 and crop_y. A push in ends close on it; a pull back starts close. Describe the camera move \
@@ -151,9 +152,7 @@ class UseRealPhoto(Tool):
         with step_lines.showing(
             scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
         ):
-            # The shop's own model shows as photographed, unless the owner asked for a made-up
-            # person, who is swapped in (#775).
-            item = face_swap.for_clip(scene.job, original, scene=scene.number)
+            item = face_swap.for_scene(scene, original)
             # A try that drew the bands before failing after is answered from its record.
             drawn = (
                 ModelCall.objects.filter(

@@ -108,7 +108,7 @@ def added(
     return [
         SelectedPhoto(
             # A stranger's face in a view is swapped for the presenter, as in a pick.
-            file=face_swap.for_clip(job, view.sent, scene=scene.number).file,
+            file=face_swap.for_scene(scene, view.sent).file,
             line=f"Image {number}: {_drawing_line(view, colour)}",
             library_number=view.number,
             original_file=view.item.file,

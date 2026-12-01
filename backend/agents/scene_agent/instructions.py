@@ -67,16 +67,26 @@ INSTRUCTIONS = (
 def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
+    fixed = INSTRUCTIONS
     if scene.kind == Scene.Kind.SILENT:
         from .silent import SILENT_INSTRUCTIONS
 
-        return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
+        fixed = SILENT_INSTRUCTIONS
     advice: tuple[str, ...]
-    if scene.kind == Scene.Kind.TALKING:
+    if scene.on_screen == "talking" or (not scene.on_screen and scene.kind == Scene.Kind.TALKING):
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif still_shot:
+    elif scene.on_screen == "product" or (
+        not scene.on_screen and (still_shot or scene.kind == Scene.Kind.SILENT)
+    ):
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)
+    if scene.on_screen:
+        fixed += (
+            "\n\nFollow your scene's description for who appears and what happens. "
+            "Use the ad's saved person only when your scene says they appear."
+        )
+    if scene.kind == Scene.Kind.SILENT:
+        return "\n\n".join((fixed, *advice, checking))
     words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((INSTRUCTIONS, *advice, checking)))
+    return words.render("\n\n".join((fixed, *advice, checking)))

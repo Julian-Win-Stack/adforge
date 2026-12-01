@@ -2188,6 +2188,8 @@ def _a_line_to_fit(job: Job, words_per_second: float) -> tuple[Scene, Fit] | Non
 
 def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
     """Lengthen short lines, shorten long lines, then hand remaining problems to the producer."""
+    if scene.sound == "music":
+        return None
     seconds = line_seconds(scene.line, words_per_second)
     if seconds > LONGEST_BROLL_LINE_SECONDS:
         shortened = job.model_calls.filter(
@@ -2919,7 +2921,11 @@ def person_and_room(step: SceneStep, person_shown: str) -> tuple[ProducedItem | 
     job = step.scene.job
     before = _before_picture(step)
     with _one_job_at_a_time(PERSON_AND_ROOM_LOCK, job):
-        portrait = latest(job, ProducedItem.Kind.PORTRAIT)
+        portrait = (
+            latest(job, ProducedItem.Kind.PORTRAIT)
+            if step.scene.saved_person_in_shot is not False
+            else None
+        )
         if portrait is None:
             if person_shown == Scene.PersonShown.HAS_FACE:
                 # Nobody to draw in it: said in red, and the clip is sent no such picture.
@@ -2993,6 +2999,13 @@ def person_shown_for(kind: str, asked: str = "") -> Scene.PersonShown:
     return Scene.PersonShown.NO_FACE
 
 
+def person_shown_in(scene: Scene) -> Scene.PersonShown:
+    """Whether to send the saved person's reference, including for older plans."""
+    if scene.saved_person_in_shot is None:
+        return person_shown_for(scene.kind, scene.person_shown)
+    return Scene.PersonShown.HAS_FACE if scene.saved_person_in_shot else Scene.PersonShown.NO_FACE
+
+
 def face_kept(was_kind: str, was_shown: str, kind: str, asked: str) -> Scene.PersonShown:
     """Who a scene of kind `was_kind` showing `was_shown` shows once it is of kind `kind`,
     asked `asked`: a B-roll scene keeps her face only when it already showed it (the planner
@@ -3014,7 +3027,7 @@ def scene_place(scene: Scene, person_shown: str) -> tuple[Drawn, ProducedItem | 
     place_edit's), else of the ad's; the presenter in it drawn from the portrait as it
     stands. None when that picture isn't drawn yet: never the picture of another place or
     of the person as they were."""
-    person_shown = person_shown_for(scene.kind, scene.person_shown)
+    person_shown = person_shown_in(scene)
     drawn = drawn_for(person_shown)
     return drawn, place_of(scene, drawn)
 

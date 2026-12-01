@@ -30,7 +30,7 @@ from jobs.work import (
     edit_scene_place,
     latest,
     new_scene_place,
-    person_shown_for,
+    person_shown_in,
     remake_person,
     show_once,
 )
@@ -253,7 +253,12 @@ def _person_stale(job: Job, new_look: bool) -> list[str]:
     faces = [
         scene.number
         for scene in job.scenes.order_by("number")
-        if scene.shows and scene.person_shown == Scene.PersonShown.HAS_FACE
+        if scene.shows
+        and (
+            scene.saved_person_in_shot
+            if scene.saved_person_in_shot is not None
+            else scene.person_shown == Scene.PersonShown.HAS_FACE
+        )
     ]
     if new_look and faces:
         said.append(
@@ -298,7 +303,7 @@ class SetPlace(Tool):
             raise Refused("give a new place or an edit, one of the two.")
         if not words[0].strip():
             raise Refused("the words are blank: write the new place or the edit.")
-        drawn = drawn_for(person_shown_for(scene.kind, scene.person_shown))
+        drawn = drawn_for(person_shown_in(scene))
         try:
             made = (
                 new_scene_place(scene, drawn, words[0])

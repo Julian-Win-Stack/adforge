@@ -293,7 +293,13 @@ def keep_picture(
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)
-                    for field in ("line", "shows", "person_shown", "place_id")
+                    for field in (
+                        "line",
+                        "shows",
+                        "person_shown",
+                        "place_id",
+                        "saved_person_in_shot",
+                    )
                 },
             },
         )
@@ -488,7 +494,7 @@ def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry)
     """Crop to the product first (its true crop, else the redrawn cut-out when the side
     picker failed), swap any remaining stranger, then match the planned colour."""
     item = side_photos.for_a_pick(scene.job, original, scene=scene.number)
-    item = face_swap.for_clip(scene.job, item, scene=scene.number)
+    item = face_swap.for_scene(scene, item)
     colour = cut_and_send.planned_colour(scene)
     ad = cut_and_send.ad_colour(scene.job)
     own = cut_and_send.in_their_own_colour(scene.job, originals)

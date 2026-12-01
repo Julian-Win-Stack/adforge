@@ -425,11 +425,12 @@ def test_the_ad_is_not_planned_again_while_a_scene_is_being_made(
     assert job.ad_style == "product_shots"
 
 
-def test_silent_scenes_wait_for_music_made_for_this_plan(
+def test_silent_scenes_can_film_before_music_is_made_for_this_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
+    script_silent_scenes(fake_model, 1)
     # Music from an earlier plan, with a voice over it in mind and too short for this one.
     ProducedItem.objects.create(
         job=Job.objects.get(),
@@ -447,11 +448,13 @@ def test_silent_scenes_wait_for_music_made_for_this_plan(
             "start_scene_agent",
             {"scene": 1, "instruction": "Film the planned shot.", "quotes": ["Go on"]},
         ),
-        "I'll make the music first.",
+        "I'll film the scene.",
     )
+    producer.woken("The scene is filmed.")
 
-    assert "create_music" in results_of("start_scene_agent")[-1]
-    assert not ToolCall.objects.filter(tool="draw_silent_picture").exists()
+    assert results_of("start_scene_agent")[-1].startswith("Started scene 1")
+    assert Scene.objects.get(number=1).produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    assert "create_music" not in paid_for()
 
 
 def test_a_clip_the_video_model_refuses_is_told_to_the_developer_record(

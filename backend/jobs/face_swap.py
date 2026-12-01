@@ -44,7 +44,7 @@ from .library import (
     entry,
     library_of,
 )
-from .models import Job, ProducedItem
+from .models import Job, ProducedItem, Scene
 from .notices import post_notice
 from .product_shots import is_product_shots
 
@@ -121,22 +121,25 @@ _WHY_UNCHECKED: dict[type[Exception], str] = {
 }
 
 
-def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
+def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
     """Use the current presenter for any stranger in a whole photo, before a scene draws.
     When swapping fails, return the original with a red owner warning, once per portrait."""
-    what = _photo_with_a_face(job, item)
-    if what is None:
+    job = scene.job
+    if scene.saved_person_in_shot is False:
         return item
-    if is_product_shots(job) and not job.made_up_person:
+    if scene.saved_person_in_shot is None and is_product_shots(job) and not job.made_up_person:
         # A product-shots ad shows the shop's own model as photographed; a made-up person
         # is swapped in only once the owner asks for one (make_up_a_person, #775), never a
         # presenter left from a person-talking plan.
+        return item
+    what = _photo_with_a_face(job, item)
+    if what is None:
         return item
     portrait = _portrait(job)
     # Only the same photo waits: the ad's other swaps go on.
     with one_at_a_time(FACE_SWAP_LOCK, f"{job.pk}:{item.number}"):
         if portrait is None:
-            _say_no_presenter(job, item, scene)
+            _say_no_presenter(job, item, scene.number)
             return item
         source = FaceSwapped(of=item.number, portrait=portrait.file)
         if (made := _made_before(job, source)) is not None:
@@ -168,14 +171,14 @@ def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
             _say_once(
                 job,
                 notices.FACE_SWAP_INTERRUPTED,
-                scene,
+                scene.number,
                 opening,
                 f"{opening}. No starting picture was drawn from it; paid tries are kept "
                 "for another attempt.",
             )
             raise
         if checked.file is None:
-            _say_it_failed(job, item, portrait, scene, checked.problems)
+            _say_it_failed(job, item, portrait, scene.number, checked.problems)
             return item
         label = PictureLabel.model_validate(item.model_dump(include=set(PictureLabel.model_fields)))
         with one_job_at_a_time(LIBRARY_LOCK, job):

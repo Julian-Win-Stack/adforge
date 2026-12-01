@@ -32,10 +32,13 @@ from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
 from .silent import (
+    REAL_PHOTO,
     DrawSilentPicture,
     FilmSilent,
     UseRealPhoto,
+    clip_seconds,
     scene_facts,
+    starts_on,
 )
 
 PENDING_NOTE_DELIVERED = SceneAgentRun.PENDING_DELIVERED
@@ -70,7 +73,12 @@ AGENT_SPEC = loop.Agent(
 
 
 def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
-    return SILENT_TOOLS if is_silent(scene) else TOOLS
+    if not is_silent(scene):
+        return TOOLS
+    if not scene.on_screen:
+        return SILENT_TOOLS
+    picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
+    return [LookAtLibrary, LookAtTry, picture, FilmSilent, GiveUp]
 
 
 def current_run(fixing: AgentFix) -> SceneAgentRun:
@@ -157,38 +165,42 @@ def finish(fixing: AgentFix, reason: str) -> None:
 
 def _conversation(fixing: AgentFix) -> list[Happened]:
     step = fixing.step
-    step.scene.refresh_from_db()
-    job = step.scene.job
+    scene = step.scene
+    job = scene.job
     scenes = list(job.scenes.order_by("number"))
-    if is_silent(step.scene):
+    silent = is_silent(scene)
+    if silent and not scene.on_screen:
         return _silent_conversation(fixing, scenes)
-    clip_seconds = h3_clip_seconds(len(step.scene.line.split()))
+    clip_length = clip_seconds(scene) if silent else h3_clip_seconds(len(scene.line.split()))
     plan = "\n".join(
         media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
     )
     intro = "\n\n".join(
         [
             f"The ad is for this product page: {job.product_url}",
-            f"You own scene {step.scene.number}.",
+            f"You own scene {scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             f"How this product behaves, as the planner wrote it: {job.product_behaviour}",
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_seconds} s. Describe the action without clock times.",
+            f"Clip length: {clip_length} s. Describe the action without clock times.",
             f"The page's words:\n{job.page_text}",
             *(
                 [
                     "Draw the product in the page video's colour: "
-                    f"{cut_and_send.planned_colour(step.scene)}."
+                    f"{cut_and_send.planned_colour(scene)}."
                 ]
-                if step.scene.piece is not None
+                if scene.piece is not None
                 else []
             ),
         ]
     )
     happened: list[Happened] = [Said(by="user", text=intro)]
-    drawn, shared = work.scene_place(step.scene, step.scene.person_shown)
+    drawn, shared = work.scene_place(scene, scene.person_shown) if not silent else ("", None)
     shared_label = "Shared person and room" if drawn == "person_in_room" else "Shared room alone"
+    if shared is None and scene.saved_person_in_shot:
+        shared = work.latest(job, ProducedItem.Kind.PORTRAIT)
+        shared_label = "Saved person"
     if shared is not None:
         happened.append(
             ToolUse(
@@ -199,10 +211,10 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
                 pictures=[Shown(label=shared_label, key=shared.file)],
             )
         )
-    how_to = media.how_to_shown(step.scene)
+    how_to = media.how_to_shown(scene)
     if how_to is not None:
         happened.append(how_to)
-    happened.extend(_runs_so_far(step.scene))
+    happened.extend(_runs_so_far(scene))
     # Trim tool pictures while preserving the shared and how-to pictures at the beginning.
     at_start = 1 + (shared is not None) + (how_to is not None)
     shared_part = happened[:at_start]
@@ -333,9 +345,7 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
-                    work.person_and_room(
-                        step, work.person_shown_for(step.scene.kind, step.scene.person_shown)
-                    )
+                    work.person_and_room(step, work.person_shown_in(step.scene))
             except work.PlaceNotDrawn as error:
                 work.say_the_place_wasnt_drawn(step, error)
                 raise
@@ -379,7 +389,7 @@ def run(step: SceneStep) -> ProducedItem | None:
             break
         window = current_run(fixing)
         # change_scene saves its own copy of the scene: the rules follow its kind and place now.
-        step.scene.refresh_from_db(fields=["kind", "number"])
+        step.scene.refresh_from_db()
         still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
         with charged_to(lifecycle._turns(fixing, window)):
             turn = loop.take_a_turn(
