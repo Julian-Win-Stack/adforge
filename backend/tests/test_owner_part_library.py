@@ -134,7 +134,7 @@ def owner_says(
 @pytest.mark.without_end_card_rules
 def test_the_plan_draws_the_parts_picture_into_the_library_and_shows_it() -> None:
     (item,) = part_items()
-    assert item.source == OwnerPart(part="lid")
+    assert item.source == OwnerPart(part="lid", ad=1)
     # Labelled, as any library picture is.
     assert item.label
     # Drawn once from the part's sentence beside a product photo, and checked once.

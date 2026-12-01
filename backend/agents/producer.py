@@ -58,11 +58,11 @@ from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
 from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
-from jobs.picture_rules import NO_FACE_RULE as NO_FACE_RULE
 from jobs.plan_rules import FIRST_IS_TALKING, RULES, styles_said
 from jobs.plan_rules import ProductState as ProductState
 from jobs.plan_rules import TalkingStyle as TalkingStyle
 from jobs.planning import LAST_SCENE_FREE_HAND, SPOKEN_LINE_RULE
+from jobs.planning import NO_FACE_RULE as NO_FACE_RULE
 from jobs.planning import BrollKind as BrollKind
 from jobs.planning import Part as Part
 from jobs.planning import PersonGender as PersonGender
@@ -148,7 +148,6 @@ from .producer_common import _page_checked as _page_checked
 from .producer_common import _page_read as _page_read
 from .producer_common import _photos_in_use as _photos_in_use
 from .producer_common import _scenes as _scenes
-from .producer_common import _the_job as _the_job
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
@@ -209,7 +208,6 @@ from .producer_scenes import _refuse_legacy_scene_tool as _refuse_legacy_scene_t
 from .producer_scenes import _refuse_unknown_references as _refuse_unknown_references
 from .producer_scenes import _SceneFields as _SceneFields
 from .producer_scenes import _script as _script
-from .producer_scenes import _sent_files_since as _sent_files_since
 from .producer_scenes import _start_step as _start_step
 from .producer_scenes import _tell_plan_choices as _tell_plan_choices
 from .producer_scenes import _the_plan as _the_plan
@@ -565,6 +563,9 @@ INSTRUCTIONS = (
     + "\n"
     + ROLE_RULES
     + TOOL_RULES
+    + "\nWhen the chat has several ads, pass the ad number to each tool that works on an ad "
+    "or a scene. Name the ad and scene together, as in ad 2, scene 3. The product page and "
+    "library are shared.\n"
     + WORK_ORDER_RULES
     + ASSEMBLY_RULES
     + FINISHED_AD_REVIEW_RULES

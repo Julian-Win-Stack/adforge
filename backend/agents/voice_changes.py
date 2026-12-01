@@ -14,12 +14,12 @@ from chat.models import Message
 from jobs.models import Job, Scene
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
+from .ad_approvals import VOICE_CHANGED as _APPLIED
+from .ad_approvals import VOICE_OFFER as _QUOTE
+from .ad_approvals import confirms_offer, named_offer
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import _scenes
-
-_QUOTE = "voice-change-quote:v1 "
-_APPLIED = "voice-change-applied:v1 "
 
 
 def affected_scenes(job: Job, *, look: bool, voice: bool) -> list[Scene]:
@@ -72,9 +72,10 @@ def _request(
         ) from error
     scope = refilm_scope(job, scenes)
     change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
-    question = (
+    question = named_offer(
+        job,
         reason + f"Changing the {change} means filming {scope} again. "
-        "Would you like me to go ahead?"
+        "Would you like me to go ahead?",
     )
     if not call.session.messages.filter(
         role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
@@ -139,6 +140,8 @@ def consent(
             "the owner has not confirmed this voice change. Wait for their agreement and pass "
             "their full reply exactly as written."
         )
+    if not confirms_offer(job, call, quoted, reply):
+        raise Refused("that reply does not confirm this voice change. Say which ad you mean.")
     return None
 
 

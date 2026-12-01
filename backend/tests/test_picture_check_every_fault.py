@@ -72,8 +72,10 @@ def test_both_picture_checks_ask_for_every_wrong_part(
 
     asked = [r for r in fake_model.asked if r.purpose == "check_scene_picture"]
     assert len(asked) == 2
-    for request in asked:
-        answer = request.output.model_json_schema()["$defs"]["Answer"]
+    for request, expected in zip(asked, (PICTURE_PASSES, END_PICTURE_PASSES), strict=True):
+        schema = request.output.model_json_schema()
+        assert set(schema["properties"]) == set(expected)
+        answer = schema["$defs"]["Answer"]
         says = answer["properties"]["says"]["description"]
         assert "every wrong part" in says
         assert "each with where it is" in says
@@ -104,9 +106,7 @@ def test_two_faults_reach_the_scene_agent_unchanged(
     }
 
 
-@pytest.mark.parametrize(
-    "failing", [None, "product_same", "physics", "product_ready", "only_seen_parts"]
-)
+@pytest.mark.parametrize("failing", [None, "product_same", "physics", "product_ready"])
 def test_the_verdict_is_unchanged(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
@@ -115,7 +115,9 @@ def test_the_verdict_is_unchanged(
     failing: str | None,
 ) -> None:
     answers = dict(PICTURE_PASSES)
-    if failing:
+    if failing == "product_ready":
+        answers[failing] = {"passes": False, "says": "The cap is still on in the first frame."}
+    elif failing:
         answers[failing] = TWO_FAULTS
     fake_model.respond("check_scene_picture", answers)
     fake_model.respond(
@@ -133,3 +135,5 @@ def test_the_verdict_is_unchanged(
     made = ProducedItem.objects.get(kind="starting_picture", scene__number=2)
     assert made.ruling is not None
     assert made.ruling["status"] == ("failed" if failing else "passed")
+    if failing:
+        assert str(answers[failing]["says"]) in told_to_agent(fake_model, "draw_starting_picture")

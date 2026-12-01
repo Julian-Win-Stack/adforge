@@ -47,14 +47,15 @@ from jobs.work import (
     why_the_checks_havent_passed,
 )
 
-from .loop import Failed, Refused, Tool
+from .ad_approvals import VERSION_RESTORED
+from .loop import Failed, Refused
 from .models import ToolCall
-from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes, _the_job
+from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
-class CreateMusic(Tool):
+class CreateMusic(AdTool):
     """Create background music for the plan and its end card. Use the ad's planned music
     description unless it needs to change. Only once the planning checks have passed."""
 
@@ -68,7 +69,7 @@ class CreateMusic(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the music is as long as its script.")
         not_passed = why_the_checks_havent_passed(job)
@@ -118,7 +119,7 @@ def _clip_with_the_photos_in_use(
     )
 
 
-class AssembleAd(Tool):
+class AssembleAd(AdTool):
     """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
     the music and the end card, and show it to the shop owner in the chat. Speaking and
     voice-over clips keep their sound and have captions timed from the words. Music-only
@@ -130,7 +131,7 @@ class AssembleAd(Tool):
     runs_while_paused = True
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
         ad, again = assemble_the_ad(call.session, job)
@@ -166,7 +167,7 @@ class AssembleAd(Tool):
         )
 
 
-class UseVersion(Tool):
+class UseVersion(AdTool):
     """Use one of a scene's versions again, numbered as the scene's card and read_ad number
     them (v1 is its first). Its clip is brought back as the scene's newest version without
     making or judging it again. Once an ad has been shown it is
@@ -194,7 +195,7 @@ class UseVersion(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         number = scene.number
         made = versions(scene)
         chosen = made[self.version - 1] if 1 <= self.version <= len(made) else None
@@ -215,7 +216,7 @@ class UseVersion(Tool):
             except SceneBusy as busy:
                 raise Refused(str(busy)) from busy
             return (
-                f"Scene {number}'s v{self.version} is restored for the agreed refilm. "
+                f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
                 "It hasn't been filmed again yet. Start its scene agent to draw a current picture "
                 "and film it with the current voice and presenter, then assemble the ad."
             )
@@ -246,7 +247,7 @@ class UseVersion(Tool):
         )
 
 
-class KeepTry(Tool):
+class KeepTry(AdTool):
     """Keep a clip the shop owner names on the scene card, even if it failed a check. Pass
     its clip number as version. Once an ad has been shown, assemble it again with that clip."""
 
@@ -265,7 +266,7 @@ class KeepTry(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         number = scene.number
         if (self.version is None) == (self.try_number is None):
             raise Refused("give one clip number from the scene card.")
@@ -342,7 +343,7 @@ def _assembled_again(call: ToolCall) -> str:
     """Once an ad has been shown, assemble it again from the scenes as they stand and say so,
     as a sentence to follow another; or say why it wasn't. Blank before the first ad: the
     producer assembles that one once every scene is made."""
-    return assembled_again(call.session, _the_job(call))
+    return assembled_again(call.session, call.job)
 
 
 def assembled_again(session: Session, job: Job | None) -> str:

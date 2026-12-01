@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from agents.models import ToolCall
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs import owner_parts, reference_photos, scene_references
 from jobs.library import OwnerPart, library_of
@@ -120,6 +120,45 @@ def test_the_shop_owners_words_draw_the_parts_picture_again_and_show_it_again(
     assert "wait for" not in result
     # Nothing else is drawn: a B-roll scene has no starting picture (spec #210 point 19).
     assert pictures_of_scene_2() == 0
+
+
+@pytest.mark.usefixtures("pictured")
+def test_ad_two_can_correct_its_lid_without_changing_ad_ones_saved_lid(
+    fake_model: FakeModel, say: Callable[..., None], session_id: str
+) -> None:
+    first_scene = scene_2()
+    prior = first_scene.owner_part_picture
+    assert prior is not None
+    first_number, first_file = prior.number, prior.file
+    # An older library item has the part name and the scene link, with no ad on its source.
+    prior.source.pop("ad", None)
+    prior.save(update_fields=["source"])
+    second = Job.start(Session.objects.get(pk=session_id))
+    second_scene = second.scenes.create(
+        number=2,
+        kind=Scene.Kind.BROLL,
+        line=first_scene.line,
+        shows=first_scene.shows,
+        owner_part=PART,
+        fact_checked=True,
+        **DOES_A_JOB,
+    )
+
+    for ad, looks in ((2, "A steel lid with a flat handle."), (1, "A pale wooden lid.")):
+        owner_says(
+            fake_model,
+            say,
+            f"Change ad {ad}'s lid. {looks}",
+            ("correct_owner_part", {"ad": ad, "scene": 2, "words": looks, "photo": None}),
+        )
+        first_scene.refresh_from_db()
+        second_scene.refresh_from_db()
+        first_part = owner_parts.part_picture(first_scene)
+        second_part = owner_parts.part_picture(second_scene)
+        assert first_part is not None and second_part is not None
+        assert first_part.number == first_number
+        assert second_part.number > first_number
+        assert (first_part.file == first_file) is (ad == 2)
 
 
 @pytest.mark.usefixtures("pictured")

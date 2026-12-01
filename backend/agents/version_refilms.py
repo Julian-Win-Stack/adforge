@@ -8,10 +8,10 @@ from jobs import work
 from jobs.models import Scene
 
 from . import producer_history
+from .ad_approvals import REFILM_OFFER as PREFIX
+from .ad_approvals import confirms_offer, named_offer
 from .loop import Refused
 from .models import ToolCall
-
-PREFIX = "version-refilm-quote:v1 "
 
 
 def consent(
@@ -29,7 +29,11 @@ def consent(
         "offer": offer,
     }
     if approval is None:
-        messages.add(call.session, role=Message.Role.AGENT, text=offer)
+        question = named_offer(scene.job, offer)
+        if not call.session.messages.filter(
+            role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
+        ).exists():
+            messages.add(call.session, role=Message.Role.AGENT, text=question)
         return (
             PREFIX
             + json.dumps(proposal)
@@ -45,10 +49,17 @@ def consent(
     saved["offer"] = producer_history.approval_question(saved.get("offer", ""))
     if saved != proposal:
         raise Refused("That refilm request has changed. Ask for approval again before filming.")
-    replies = call.session.messages.filter(role=Message.Role.USER, created_at__gt=quoted.created_at)
+    replies = call.session.messages.filter(
+        role=Message.Role.USER,
+        pasted_page=False,
+        created_at__gt=quoted.finished_at or quoted.created_at,
+        created_at__lt=call.created_at,
+    )
     if call.read_up_to is not None:
         replies = replies.filter(seq__lte=call.read_up_to)
     reply = replies.last()
     if reply is None or not confirmation or reply.text != confirmation:
         raise Refused("Wait for the owner's agreement to refilm this version.")
+    if not confirms_offer(scene.job, call, quoted, reply):
+        raise Refused("that reply does not confirm this refilm. Say which ad you mean.")
     return None

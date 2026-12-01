@@ -3,7 +3,7 @@
 from collections.abc import Collection
 
 from django.db.models import QuerySet
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from jobs.models import (
     Job,
@@ -54,15 +54,24 @@ def _no_clip_being_made(scene: Scene, then: str = "make its starting picture aga
         )
 
 
-def _a_planned_job(call: ToolCall) -> Job:
-    job = _the_job(call)
+class AdTool(Tool):
+    """A Producer tool that can be addressed to one ad of the chat."""
+
+    ad: StrictInt | None = Field(
+        default=None,
+        description="The ad's number in this chat. Leave it empty when the chat has one ad.",
+    )
+
+
+def _a_planned_job(call: ToolCall, *, ad: int | None) -> Job:
+    job = _the_ad(call, ad)
     if job is None or not job.scenes.exists():
         raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
     return job
 
 
-def _a_planned_scene(call: ToolCall, number: int) -> Scene:
-    job = _a_planned_job(call)
+def _a_planned_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
+    job = _a_planned_job(call, ad=ad)
     scene = job.scenes.filter(number=number).first()
     if scene is None:
         raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
@@ -116,10 +125,10 @@ def normalised_note(note: str | None) -> str:
     return " ".join((note or "").split())
 
 
-def _a_checked_scene(call: ToolCall, number: int) -> Scene:
+def _a_checked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
     """The scene a scene tool was asked to work on, once its line has passed the fact check.
     Every scene tool starts here, so none makes anything for a line that hasn't."""
-    job = _the_job(call)
+    job = _the_ad(call, ad)
     if job is None or not job.scenes.exists():
         raise Refused("the ad hasn't been planned yet, and its scenes come from the plan.")
     scene = job.scenes.filter(number=number).first()
@@ -133,10 +142,36 @@ def _a_checked_scene(call: ToolCall, number: int) -> Scene:
     return scene
 
 
-def _the_job(call: ToolCall) -> Job | None:
-    """The session's job, recorded on the checkpoint. For now a session makes one ad, so
-    no tool is told which job to work on (#9 lifts this)."""
-    job = call.session.jobs.first()
+def _the_ad(call: ToolCall, number: int | None) -> Job | None:
+    """Select only an ad in this chat and keep the choice for worker recovery."""
+    saved = call.job
+    if saved is not None and saved.session_id == call.session_id:
+        if number is None or number == saved.number:
+            return saved
+
+    jobs = call.session.jobs
+    if number is not None:
+        job = jobs.filter(number=number).first()
+        if job is None:
+            raise Refused(f"this chat has no ad {number}.")
+    else:
+        first_two = list(jobs.order_by("number")[:2])
+        if len(first_two) > 1:
+            raise Refused(f"this chat has {jobs.count()} ads, so say which ad number to use.")
+        job = first_two[0] if first_two else None
+    return _keep_job(call, job)
+
+
+def _product_job(call: ToolCall) -> Job | None:
+    """Supply the Product to shared tools that still take a job for reads and receipts."""
+    return _keep_job(call, call.session.jobs.order_by("number").first())
+
+
+def _product_has_plan(job: Job) -> bool:
+    return Scene.objects.filter(job__product_id=job.product_id).exists()
+
+
+def _keep_job(call: ToolCall, job: Job | None) -> Job | None:
     if job is not None and call.job_id != job.pk:
         call.job = job
         call.save(update_fields=["job"])
@@ -156,10 +191,15 @@ def _page_read(job: Job) -> bool:
     return _page_checked(job) and job.photos.filter(from_video=None).exists()
 
 
-def _with_its_page(call: ToolCall, needs_it: str) -> Job:
-    """The session's job, once its page has been found to show its product. `needs_it` says
-    why the tool can't work without it."""
-    job = _the_job(call)
+def _with_its_page(call: ToolCall, needs_it: str, *, ad: int | None) -> Job:
+    return _with_checked_page(_the_ad(call, ad), needs_it)
+
+
+def _with_product_page(call: ToolCall, needs_it: str) -> Job:
+    return _with_checked_page(_product_job(call), needs_it)
+
+
+def _with_checked_page(job: Job | None, needs_it: str) -> Job:
     if job is None or not _page_checked(job):
         raise Refused(f"the product page hasn't been read yet, and {needs_it}.")
     return job

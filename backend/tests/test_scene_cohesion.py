@@ -27,7 +27,7 @@ def started(fake_model: FakeModel, say: Callable[..., None], scene: int = 2) -> 
     )
 
 
-def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
+def test_a_starting_picture_can_use_a_reference_outside_the_plans_product_photos(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -53,20 +53,15 @@ def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
     run(fake_model, steps)
 
     intro = handoffs("scene_agent")[0]["conversation"][0]["text"]
-    assert (
-        "The product, the same in every scene of the ad, as the planner fixed it: its photos "
-        "are library item 1. Draw the product from these photos: every starting picture picks "
-        "at least one of them. Its real size: 8 fl oz bottle (an estimate from the photos). "
-        "Draw it this size."
-    ) in intro
-    assert result_of(1).startswith(
-        "Refused: Pick at least one of the product photos, library item 1:"
-    )
-    # Refused before anything was drawn, and without using a try; other photos go beside it.
-    (made,) = ProducedItem.objects.filter(kind="starting_picture")
-    assert made.sent is not None
-    assert [photo.get("library_number") for photo in made.sent["photos"]][:2] == [2, 1]
-    assert paid_for().count("draw_scene_picture") == 1
+    assert "library item 1" in intro
+    assert "8 fl oz bottle" in intro
+    pictures = list(ProducedItem.objects.filter(kind="starting_picture").order_by("version"))
+    assert len(pictures) == 2
+    first, second = pictures
+    assert first.sent is not None and second.sent is not None
+    assert first.sent["photos"][0]["library_number"] == 2
+    assert [photo.get("library_number") for photo in second.sent["photos"]][:2] == [2, 1]
+    assert paid_for().count("draw_scene_picture") == 2
 
 
 def mismatch(reason: str) -> dict[str, str]:
