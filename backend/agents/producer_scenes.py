@@ -38,6 +38,7 @@ from jobs.planning import (
     pictures_missing,
     piece_missing,
 )
+from jobs.scene_paths import describe_choices
 from jobs.work import (
     LineTooShort,
     latest,
@@ -187,7 +188,7 @@ class RunPlanningChecks(Tool):
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        if product_shots.is_product_shots(job):
+        if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
             return _overlays_checked(job)
         try:
             problem = run_checks(job)
@@ -901,11 +902,15 @@ def _the_plan(job: Job, reason: str) -> str:
 def _script(job: Job) -> str:
     """Each scene's kind, a talking scene's style and product state, its line, and what it
     shows while the voice says it: what the whole-plan rules read of the plan."""
-    return "The script:\n" + "\n".join(
-        f"{scene.number}. [{_kind_said(scene)}] {scene.line}"
-        + (f" (Shows, while the voice says it: {scene.shows})" if scene.shows else "")
-        for scene in job.scenes.all()
-    )
+    lines = []
+    for scene in job.scenes.all():
+        if scene.on_screen:
+            line = f' Line: "{scene.line}".' if scene.line else ""
+            lines.append(f"{scene.number}. [{describe_choices(scene)}] Shows: {scene.shows}{line}")
+        else:
+            shows = f" (Shows, while the voice says it: {scene.shows})" if scene.shows else ""
+            lines.append(f"{scene.number}. [{_kind_said(scene)}] {scene.line}{shows}")
+    return "The script:\n" + "\n".join(lines)
 
 
 def _kind_said(scene: Scene) -> str:

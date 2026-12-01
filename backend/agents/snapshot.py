@@ -18,6 +18,7 @@ from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
+from jobs.scene_paths import describe_choices
 
 from . import playbooks
 from .loop import TOTAL_COST
@@ -71,8 +72,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         if not scenes:
             lines.append("The plan has not been written yet.")
             continue
-        style = job.get_ad_style_display().lower()
-        lines.append(f"The plan ({style}): {len(scenes)} scenes.")
+        name = "The plan"
+        if not any(scene.on_screen for scene in scenes):
+            name += f" ({job.get_ad_style_display().lower()})"
+        lines.append(f"{name}: {len(scenes)} scenes.")
         lines += [_planned(scene) for scene in scenes]
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:
@@ -168,6 +171,16 @@ def scene_in_full(scene: Scene) -> str:
 
 
 def _planned(scene: Scene) -> str:
+    if scene.on_screen:
+        length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
+        start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
+        person = "yes" if scene.saved_person_in_shot else "no"
+        return (
+            f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
+            f"Shows: {scene.shows}"
+            + (f' Line: "{scene.line}".' if scene.line else "")
+            + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+        )
     if is_silent(scene):
         plan = scene.silent or {}
         return (

@@ -145,7 +145,7 @@ class Film(Tool):
                         image=number,
                         tier=3,
                         library_number=None,
-                        drawn=work.drawn_for(scene.person_shown),
+                        drawn=work.drawn_for(work.person_shown_in(scene)),
                         for_=None,
                         label=label,
                         file=file,
