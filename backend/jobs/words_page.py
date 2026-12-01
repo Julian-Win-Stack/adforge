@@ -29,7 +29,7 @@ import time
 from base64 import b64decode
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
@@ -45,7 +45,7 @@ from tinycss2 import (  # type: ignore[import-untyped]
     parse_component_value_list,
 )
 
-from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH
+from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
 from jobs.assembly import Cut as AssemblyCut
 
 from . import page_browser
@@ -302,7 +302,7 @@ def frame_count(seconds: float, frame_rate: int) -> int:
     """Count the frame starts strictly before the ad's end."""
     if not math.isfinite(seconds) or seconds <= 0 or frame_rate <= 0:
         raise ValueError("The drawing needs a positive length and frame rate.")
-    return int((Decimal(str(seconds)) * frame_rate).to_integral_value(rounding=ROUND_CEILING))
+    return frames_before(seconds, frame_rate)
 
 
 def _second(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:

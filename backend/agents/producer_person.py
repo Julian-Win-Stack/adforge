@@ -37,7 +37,14 @@ from . import (
 )
 from .loop import Refused
 from .models import ToolCall
-from .producer_common import AdTool, _a_planned_scene, _owner_photos, _scenes, _the_ad
+from .producer_common import (
+    AdTool,
+    _a_planned_scene,
+    _owner_photos,
+    _require_footage,
+    _scenes,
+    _the_ad,
+)
 from .scene_agent.lifecycle import PLACE_NAMES
 
 
@@ -63,6 +70,11 @@ class CreatePerson(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or (self.photo is None and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
+        if (
+            job.scenes.filter(kind=Scene.Kind.TEXT).exists()
+            and not job.scenes.exclude(kind=Scene.Kind.TEXT).exists()
+        ):
+            raise Refused("every scene is text only. Make the music and write the words page.")
         planned = job.scenes.exclude(on_screen="")
         if planned.exists():
             if not planned.filter(saved_person_in_shot=True).exists():
@@ -225,7 +237,9 @@ class RemakePerson(AdTool):
                 messages.add(call.session, role=Message.Role.AGENT, ad=job.number, carrying=shown)
             voice_changes.checkpoint(call, voice_changed=voice, text="")
             if voice:
-                job.scenes.exclude(sound="music").update(status=Scene.Status.PLANNED)
+                job.scenes.exclude(kind=Scene.Kind.TEXT).exclude(sound="music").update(
+                    status=Scene.Status.PLANNED
+                )
             portrait_line = (
                 "The owner's photo is the ad's presenter picture. "
                 if photo is not None and portrait is not None and portrait.file == photo
@@ -271,7 +285,11 @@ def _person_stale(job: Job, new_look: bool) -> list[str]:
     """What a new person made stale, scene by scene, for remake_person's answer: each scene's
     stale steps, and the scenes whose picture of the presenter in their place shows the
     person as they were."""
-    said = [line for scene in job.scenes.order_by("number") if (line := stale.after_edit(scene))]
+    said = [
+        line
+        for scene in job.scenes.exclude(kind=Scene.Kind.TEXT).order_by("number")
+        if (line := stale.after_edit(scene))
+    ]
     faces = [
         scene.number
         for scene in job.scenes.order_by("number")
@@ -320,6 +338,7 @@ class SetPlace(AdTool):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
+        _require_footage(scene)
         words = [each for each in (self.new_place, self.edit) if each is not None]
         if len(words) != 1:
             raise Refused("give a new place or an edit, one of the two.")

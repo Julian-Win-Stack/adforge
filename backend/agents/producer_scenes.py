@@ -70,6 +70,7 @@ from .producer_common import (
     _listed,
     _no_clip_being_made,
     _photos_in_use,
+    _require_footage,
     _scenes,
     _the_ad,
     _with_its_page,
@@ -560,6 +561,7 @@ class EditScene(_SceneFields):
             )
         if self.scene_plan is not None or self.person is not None or self.voice is not None:
             raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
+        _require_footage(scene)
         fields = self._fields()
         if product_shots.is_silent(scene):
             if scene.sound != "voice_over" or self.line is None:

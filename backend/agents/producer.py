@@ -254,10 +254,11 @@ fit its idea and product.
 The plan holds spoken lines. Put words on screen and the end card on the words page.
 If write_plan refuses it, fix what it reports and submit the corrected plan in the same
 turn. Run the planning checks and tell the owner the planned length with the end card.
-Then create the person when a scene calls for them and make the music. Give each scene
-agent your instruction and exact quotes from the owner's messages. Its scene
-agent draws the picture, films and checks the clip. Code makes shared room and presenter
-pictures as needed.
+Then create the person when a scene calls for them and make the music. A text-only scene
+keeps its planned length and gets its words and background from the words page.
+Start a scene agent for each scene that needs filming, with your instruction and exact
+quotes from the owner's messages. The scene agent draws the picture, films and checks the
+clip. Code makes shared room and presenter pictures as needed.
 """
 
 CHECKS_RULES = """\
@@ -278,7 +279,8 @@ with run_planning_checks and words_page true.
 ASSEMBLY_RULES = """\
 When every scene is finished and the music is ready, join the ad with assemble_ad.
 Wait until every scene agent has reported how its latest run ended before joining.
-If a scene has no usable clip, read why and decide how to film the approved scene.
+If a scene that needs filming has no usable clip, read why and decide how to film the
+approved scene.
 If finishing requires changing or removing it, explain what happened and wait for the
 owner's choice.
 """

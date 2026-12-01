@@ -95,9 +95,10 @@ def _scene_clips(ad: ProducedItem) -> list[tuple[int, int | None, str]]:
     """(scene number, scene id, clip file) for each cut, in the ad's order."""
     from jobs.models import ProducedItem
 
-    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in ad.cuts)
+    filmed = ad.filmed_cuts
+    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in filmed)
     return [
-        (int(cut["scene"]), clips[cut["clip"]].scene_id, clips[cut["clip"]].file) for cut in ad.cuts
+        (int(cut["scene"]), clips[cut["clip"]].scene_id, clips[cut["clip"]].file) for cut in filmed
     ]
 
 

@@ -812,10 +812,11 @@ class Scene(models.Model):
         BROLL = "broll", "B-roll"
         # A product-shots ad's scene: no presenter and no spoken line (Silent scene).
         SILENT = "silent"
+        TEXT = "text", "Text only"
 
     class Status(models.TextChoices):
         PLANNED = "planned"
-        # Its clip is made.
+        # Its clip is made, or the plan supplies an only-text stretch.
         FINISHED = "finished"
 
     class BrollKind(models.TextChoices):
@@ -1676,6 +1677,7 @@ class ProducedItem(models.Model):
         "the clip kept, and where that part plays in the ad, in seconds: "
         '[{"scene", "clip", "clip_start", "clip_end", "start", "end"}, ...].',
     )
+
     captions = models.JSONField(
         default=list,
         blank=True,
@@ -1745,6 +1747,11 @@ class ProducedItem(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} v{self.version}"
+
+    @property
+    def filmed_cuts(self) -> list[dict[str, Any]]:
+        """The parts of this finished ad backed by clips from the file store."""
+        return [cut for cut in self.cuts if cut["clip"] is not None]
 
 
 def most_tries() -> int:

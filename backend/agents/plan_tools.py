@@ -10,7 +10,7 @@ from jobs import colours, notices, plan_edits, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
-from jobs.plan_checks import CheckedPlan, check_plan, scene_fields
+from jobs.plan_checks import CheckedPlan, check_plan, new_scene
 from jobs.plan_form import PlanForm, ScenePlan
 
 from . import page_video_watch
@@ -187,7 +187,7 @@ class WritePlan(AdTool, PlanForm):
         offset = max([len(self.scenes), *old]) if old else 0
         new_numbers = [number for number in range(1, len(self.scenes) + 1) if number not in kept]
         new = Scene.objects.bulk_create(
-            Scene(job=job, number=offset + number, **scene_fields(scene, path))
+            new_scene(job, offset + number, scene, path)
             for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
             if number not in kept
         )

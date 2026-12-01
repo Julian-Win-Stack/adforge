@@ -313,7 +313,10 @@ def _finished_ad_shown(job: Job) -> ToolResult:
             file_store.copy_to(ad.file, video)
             seconds = ad.seconds or assembly.seconds_of(video)
             selected = _review_frames(
-                seconds, [start for _, start, _ in marks], picture_budget.MOST_SEE_PICTURES
+                seconds,
+                [start for _, start, _ in marks],
+                picture_budget.MOST_SEE_PICTURES,
+                text_on_timeline=any("clip" in cut and cut["clip"] is None for cut in ad.cuts),
             )
             frames = clip_judge.cut_frames(
                 video, Path(folder) / "frames", assembly.FRAME_RATE, selected=selected
@@ -366,15 +369,20 @@ def _cut_marks(ad: ProducedItem) -> list[tuple[str, float, float]]:
     ]
 
 
-def _review_frames(seconds: float, cut_starts: list[float], most_sheets: int) -> list[int]:
-    """Sample across the saved ad and include its cuts and final frame within the See budget."""
-    rate = assembly.FRAME_RATE
-    last = max(0, round(seconds * rate) - 1)
+def _review_frames(
+    seconds: float, cut_starts: list[float], most_sheets: int, *, text_on_timeline: bool
+) -> list[int]:
+    """Sample the saved ad, using the join's frame grid for cuts and the final frame."""
+
+    def frame_at(second: float) -> int:
+        return assembly.output_frames(0, second, text_on_timeline=text_on_timeline)
+
+    last = max(0, frame_at(seconds) - 1)
     limit = most_sheets * frame_sheets.FRAMES_PER_SHEET
-    landmarks = {0, last, *(min(last, round(second * rate)) for second in cut_starts)}
+    landmarks = {0, last, *(min(last, frame_at(second)) for second in cut_starts)}
     if len(landmarks) >= limit:
         return _evenly(sorted(landmarks), limit)
-    stride = rate // clip_judge.FRAMES_PER_SECOND
+    stride = assembly.FRAME_RATE // clip_judge.FRAMES_PER_SECOND
     ordinary = [frame for frame in range(0, last, stride) if frame not in landmarks]
     return sorted(landmarks.union(_evenly(ordinary, limit - len(landmarks))))
 

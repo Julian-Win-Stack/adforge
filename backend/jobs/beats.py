@@ -93,6 +93,8 @@ def on_the_beat(
     held: Sequence[float],
     beats: Sequence[float],
     playable_from: Sequence[float] = (),
+    *,
+    fixed: Sequence[bool] = (),
 ) -> tuple[list[float], list[int]]:
     """Each scene's length so its cut lands on a beat, and the scenes (by position, from 0)
     whose cut couldn't. A cut goes on the beat nearest its planned place, at least a beat
@@ -100,7 +102,9 @@ def on_the_beat(
     every later planned place earlier by what it lacks, so the scenes after it keep their
     lengths and the ad is that much shorter. A scene with no such beat (past the music's last
     beat) keeps its planned length, or its clip's if shorter. A clip can need longer than
-    a beat to reach the first frame of its selected window."""
+    a beat to reach the first frame of its selected window. A fixed text stretch keeps
+    its planned length without looking for a beat.
+    """
     gaps = sorted(later - earlier for earlier, later in itertools.pairwise(beats))
     shortest = ONE_BEAT_SHARE * gaps[len(gaps) // 2] if gaps else 0.0
     lengths = []
@@ -109,13 +113,16 @@ def on_the_beat(
     planned_cut = 0.0
     for position, (want, most) in enumerate(zip(planned, held, strict=True)):
         planned_cut += min(want, most)
-        minimum = max(shortest, playable_from[position]) if playable_from else shortest
-        fits = [beat for beat in beats if start + minimum <= beat <= start + most]
-        if fits:
-            length = min(fits, key=lambda beat: abs(beat - planned_cut)) - start
+        if fixed and fixed[position]:
+            length = want
         else:
-            length = min(want, most)
-            off_beat.append(position)
+            minimum = max(shortest, playable_from[position]) if playable_from else shortest
+            fits = [beat for beat in beats if start + minimum <= beat <= start + most]
+            if fits:
+                length = min(fits, key=lambda beat: abs(beat - planned_cut)) - start
+            else:
+                length = min(want, most)
+                off_beat.append(position)
         lengths.append(round(length, 3))
         start = round(start + length, 3)
     return lengths, off_beat

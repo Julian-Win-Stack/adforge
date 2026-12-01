@@ -10,7 +10,7 @@ DRAWN_START = "A person talking on screen needs a drawn starting picture."
 PERSON_SPEAKS = "To hear someone speak on screen, choose a person talking for the shot."
 SHOP_PHOTO_VOICE = "Voice-over on a shop photo of someone using the product cannot be filmed yet."
 TEXT_VOICE = "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
-TEXT_MUSIC = "Only-text scenes with music cannot be made yet."
+TEXT_START = "Choose drawn for the automatic plain backdrop of an only-text scene."
 
 type Expected = tuple[str, str, str | None] | str
 
@@ -36,8 +36,8 @@ type Expected = tuple[str, str, str | None] | str
             "drawn",
             (PERSON_SPEAKS, ("silent", "", "ai scene"), ("silent", "", "ai scene")),
         ),
-        ("text", "real_photo", (PERSON_SPEAKS, TEXT_VOICE, TEXT_MUSIC)),
-        ("text", "drawn", (PERSON_SPEAKS, TEXT_VOICE, TEXT_MUSIC)),
+        ("text", "real_photo", (PERSON_SPEAKS, TEXT_VOICE, TEXT_START)),
+        ("text", "drawn", (PERSON_SPEAKS, TEXT_VOICE, ("text", "", None))),
     ],
 )
 def test_every_kind_of_scene_has_a_path_or_a_reason(

@@ -1837,7 +1837,9 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
     scenes = list(job.scenes.order_by("number"))
     pending: dict[int, tuple[LineToCheck, str]] = {}
     for scene in scenes:
-        given = _to_check(scene, overlays_only=overlays_only)
+        given = _fact_input_for(scene, overlays_only=overlays_only)
+        if given is None:
+            continue
         signature = _fact_input_hash(given)
         if not _fact_review_is_current(scene, given, signature, evidence):
             pending[scene.pk] = (given, signature)
@@ -1860,7 +1862,8 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
                 if asked is None:
                     continue
                 given, signature = asked
-                if signature != _fact_input_hash(_to_check(scene, overlays_only=overlays_only)):
+                current_given = _fact_input_for(scene, overlays_only=overlays_only)
+                if current_given is None or signature != _fact_input_hash(current_given):
                     continue
                 verdict = verdicts.get(given.scene)
                 scene.fact_checked = verdict is None or verdict.verdict == "ok"
@@ -1878,7 +1881,9 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
 
     findings = []
     for scene in scenes:
-        given = _to_check(scene, overlays_only=overlays_only)
+        given = _fact_input_for(scene, overlays_only=overlays_only)
+        if given is None:
+            continue
         if not _fact_review_is_current(scene, given, _fact_input_hash(given), evidence):
             continue
         problem = _last_fact_problem(scene, evidence)
@@ -1905,7 +1910,7 @@ def _fact_review_is_current(
     if scene.fact_check_input:
         if scene.fact_check_input != signature:
             return False
-    elif scene.job.end_card and given.end_card_line is not None:
+    elif (scene.job.end_card or scene.kind == Scene.Kind.TEXT) and given.end_card_line is not None:
         # Before these receipts, a verdict on the last scene might cover only the planned text.
         return False
     return scene.fact_checked or _last_fact_problem(scene, evidence) is not None
@@ -2014,9 +2019,19 @@ def _ask_fact_check(
     return checked
 
 
+def _fact_input_for(scene: Scene, *, overlays_only: bool) -> LineToCheck | None:
+    given = _to_check(scene, overlays_only=overlays_only)
+    if scene.kind == Scene.Kind.TEXT and not (given.end_card_line or given.end_card_price):
+        # Review a text cut's visible words through the words page.
+        return None
+    return given
+
+
 def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
     """The scene's claims, including legacy on-screen words when the ad displays them."""
     has_words_page = scene.job.words_page is not None
+    text_only = scene.kind == Scene.Kind.TEXT
+    overlays_only = overlays_only or text_only
     end_line, end_price = (
         _end_card_words(scene.job) if not has_words_page and _is_last(scene) else (None, None)
     )
@@ -2026,7 +2041,7 @@ def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
         shows=None if overlays_only else scene.shows or None,
         usage=None if overlays_only else scene.usage or None,
         result=None if overlays_only else scene.result or None,
-        overlay=None if has_words_page else scene.overlay or None,
+        overlay=None if has_words_page or text_only else scene.overlay or None,
         end_card_line=end_line,
         end_card_price=end_price,
     )
@@ -4738,6 +4753,15 @@ def timed_caption_words(transcript: ProducedItem | None, *, line: str) -> list[d
 
 
 @dataclass(frozen=True)
+class SceneCut:
+    """A planned scene and its retained footage, if it has any."""
+
+    scene: Scene
+    clip: ProducedItem | None = None
+    transcript: ProducedItem | None = None
+
+
+@dataclass(frozen=True)
 class AdTimeline:
     cuts: list[assembly.Cut]
     captions: list[assembly.Caption]
@@ -4765,8 +4789,12 @@ class AdTimeline:
                 f"all {self.seconds:g} seconds through the end card."
             )
         result.extend(
-            f"Scene {cut.scene} uses clip seconds {cut.clip_start:g} to {cut.clip_end:g}. "
-            f"In the ad it plays from {cut.start:g} to {cut.end:g}."
+            (
+                f"Scene {cut.scene} uses clip seconds {cut.clip_start:g} to {cut.clip_end:g}. "
+                if cut.clip is not None
+                else f"Scene {cut.scene} has no clip. "
+            )
+            + f"In the ad it plays from {cut.start:g} to {cut.end:g}."
             for cut in self.cuts
         )
         result.append(
@@ -4834,7 +4862,7 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
 
 
 def ad_timeline(
-    scenes: list[tuple[ProducedItem, ProducedItem | None]],
+    scenes: list[SceneCut],
     music: ProducedItem | None,
     *,
     job: Job | None = None,
@@ -4842,16 +4870,17 @@ def ad_timeline(
     """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
 
     Only those cuts use word times. The other clips use their planned lengths, up to what
-    was filmed. When no cut has sound, fit the cuts to the music's beats near those lengths.
+    was filmed. With no speech, fit the footage to the music's beats and keep the exact
+    length of each text cut.
     Report the fallbacks with the timeline, so an ad assembled again from the same cuts
     need not record them twice.
     """
     from . import product_shots
 
-    job = job or scenes[0][0].job
+    job = job or scenes[0].scene.job
     page = job.words_page
 
-    measured: list[tuple[Scene, int, float]] = []
+    measured: list[tuple[Scene, int | None, float]] = []
     sounded = []
     lengths = []
     clip_starts = []
@@ -4863,13 +4892,14 @@ def ad_timeline(
     last_words: list[float | None] = []
     first_word: float | None = None
     warnings: list[tuple[notices.Kind, str]] = []
-    for clip, transcript in scenes:
-        scene, held = clip.scene, clip.seconds
-        assert scene is not None and held is not None, "a clip is a scene's, measured"
-        window = clip_window(scene, clip.pk)
+    for part in scenes:
+        scene, clip, transcript = part.scene, part.clip, part.transcript
+        held = clip.seconds if clip is not None else scene.seconds
+        assert held is not None, "every clip or only-text scene has a length"
+        window = clip_window(scene, clip.pk) if clip is not None else None
         windows.append(window)
         begin, end = window if window is not None else (0.0, held)
-        sound = _keeps_clip_sound(scene)
+        sound = clip is not None and _keeps_clip_sound(scene)
         sounded.append(sound)
         if sound:
             words = transcript.words if transcript is not None else []
@@ -4915,16 +4945,18 @@ def ad_timeline(
             timed.append([])
         frame = None
         if window is not None:
+            assert clip is not None
             opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
             frame = _first_window_frame(clip, begin + opening, end)
         source_frames.append(frame)
         clip_starts.append(begin)
-        measured.append((scene, clip.pk, held - begin))
+        measured.append((scene, clip.pk if clip is not None else None, held - begin))
         heard.append(words)
         last_words.append(last_word)
 
     music_length = None
-    if music is not None and not any(sounded):
+    no_footage = [part.clip is None for part in scenes]
+    if music is not None and not any(sounded) and not all(no_footage):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
         found = product_shots.music_beats(
@@ -4943,7 +4975,9 @@ def ad_timeline(
                 max(1 / assembly.FRAME_RATE, frame - start + 0.001) if frame is not None else 0.0
                 for frame, start in zip(source_frames, clip_starts, strict=True)
             ]
-            lengths, off_beat = on_the_beat(lengths, held_lengths, found.times, playable_from)
+            lengths, off_beat = on_the_beat(
+                lengths, held_lengths, found.times, playable_from, fixed=no_footage
+            )
             if off_beat:
                 numbers = ", ".join(str(measured[position][0].number) for position in off_beat)
                 warnings.append(
@@ -4956,7 +4990,7 @@ def ad_timeline(
     # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
     placed = assembly.planned_cuts(
         [
-            (scene.number, clip, length, "" if page else scene.overlay)
+            (scene.number, clip, length, "" if page or clip is None else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
         opening_cut=assembly.opening_silence(first_word, lengths[0]),
@@ -4964,12 +4998,14 @@ def ad_timeline(
         sounded=sounded,
         clip_starts=clip_starts,
     )
-    for cut, frame, (clip, _) in zip(placed, source_frames, scenes, strict=True):
+    has_text = any(no_footage)
+    for cut, frame, part in zip(placed, source_frames, scenes, strict=True):
         if frame is None:
             continue
-        assert clip.seconds is not None
+        clip = part.clip
+        assert clip is not None and clip.seconds is not None
         length = f"Scene {cut.scene}'s clip is {clip.seconds:g} seconds long."
-        if assembly.output_frames(cut.start, cut.end) <= 0:
+        if assembly.output_frames(cut.start, cut.end, text_on_timeline=has_text) <= 0:
             raise assembly.InvalidCutWindow(
                 f"{length} Choose a window long enough for at least one frame of the ad."
             )
@@ -4991,7 +5027,7 @@ def ad_timeline(
 
 def assemble_ad(
     job: Job,
-    scenes: list[tuple[ProducedItem, ProducedItem | None]],
+    scenes: list[SceneCut],
     music: ProducedItem,
     timeline: AdTimeline,
 ) -> ProducedItem:
@@ -5008,9 +5044,11 @@ def assemble_ad(
         for kind, text in timeline.notices:
             post_notice(job, kind, text, Message.Level.PROBLEM)
         parts = []
-        for (clip, _), cut in zip(scenes, timeline.cuts, strict=True):
-            path = Path(folder) / f"scene-{cut.scene}.mp4"
-            path.write_bytes(file_store.read(clip.file))
+        for part, cut in zip(scenes, timeline.cuts, strict=True):
+            path = None
+            if part.clip is not None:
+                path = Path(folder) / f"scene-{cut.scene}.mp4"
+                path.write_bytes(file_store.read(part.clip.file))
             parts.append((path, cut))
         under = Path(folder) / "music"
         under.write_bytes(file_store.read(music.file))

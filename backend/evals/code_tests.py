@@ -146,14 +146,19 @@ def shipped(key: str, job: Job) -> Shipped | None:
     ad = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("-version").first()
     if ad is None:
         return None
-    clips = ProducedItem.objects.select_related("scene").in_bulk([cut["clip"] for cut in ad.cuts])
+    clips = ProducedItem.objects.select_related("scene").in_bulk(
+        cut["clip"] for cut in ad.filmed_cuts
+    )
     scenes = []
     for cut in ad.cuts:
+        plays = cut["end"] > cut["start"]
+        if cut["clip"] is None:
+            scenes.append(Scene(cut["scene"], "text", "", None, plays))
+            continue
         clip = clips[cut["clip"]]
         assert clip.scene is not None, "a finished ad's cut is a scene's clip"
         transcript = work.clip_transcript(clip)
         said = transcript.text if transcript is not None else None
-        plays = cut["end"] > cut["start"]
         scenes.append(Scene(cut["scene"], clip.scene.kind, clip.scene.talking_style, said, plays))
     seconds = None
     if ad.end_card:

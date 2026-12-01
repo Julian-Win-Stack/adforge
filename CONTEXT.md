@@ -144,6 +144,9 @@ _Avoid_: Shot, beat, clip, segment
 **Cut window**:
 The part of a scene's saved clip that plays in the ad, measured by its start and length inside that clip. It belongs to the clip it was chosen for. Setting it changes the next join, and a newly filmed clip starts with its usual planned cut.
 
+**Only-text scene**:
+A cut that plays over music at its planned length. The join provides a plain backdrop for the words and graphics on the ad's words page. The cut has no saved clip or scene agent.
+
 **Silent scene**:
 A product-shots ad's scene: what it shows, the product photo it starts from, whether it starts on the **real photo** or an **AI scene**, a slow camera move, an optional overlay and its length in seconds. No presenter, no spoken line, no voice. A scene agent makes it like any scene.
 _Avoid_: Product shot, hero shot, B-roll
@@ -237,7 +240,7 @@ The scene agent's descriptions of framing, product, camera, action and sound tha
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
-The ad's clips joined in order with their sound, captions, a words page and music through the end card. Older edits use scene overlays and an end card from parts. A changed edit is kept as a new version.
+The ad's clips and only-text scenes joined in order with clip sound, captions, a words page and music through the end card. Older edits use scene overlays and an end card from parts. A changed edit is kept as a new version.
 _Avoid_: Final video, render, output
 
 **Words page**:

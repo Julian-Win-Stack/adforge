@@ -1,6 +1,7 @@
 """The Producer sees the joined edit of the ad it names."""
 
 import io
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from agents.models import ToolCall
 from agents.producer import FINISHED_AD_REVIEW_RULES
 from chat.models import Session
 from gateway.models import ModelCall
-from jobs import clip_judge, frame_sheets
+from jobs import assembly, clip_judge, frame_sheets
 from jobs.models import Job, ProducedItem
 
 from .conftest import (
@@ -24,7 +25,7 @@ from .conftest import (
     producer_turns,
     results_of,
 )
-from .test_assembly import clip
+from .test_assembly import clip, music
 from .test_scene_step_lines import _line
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -233,8 +234,8 @@ def test_finished_ad_sheets_keep_each_cut_in_a_long_edit(
         file=file_store.save(video.name, video.read_bytes()),
         seconds=23.2,
         cuts=[
-            {"scene": 1, "start": 0, "end": 10.04},
-            {"scene": 2, "start": 10.04, "end": 10.08},
+            {"scene": 1, "start": 0, "end": 10.02},
+            {"scene": 2, "start": 10.02, "end": 10.08},
             {"scene": 3, "start": 10.08, "end": 20},
         ],
         end_card={"start": 20, "end": 23.2},
@@ -245,7 +246,49 @@ def test_finished_ad_sheets_keep_each_cut_in_a_long_edit(
     labels = [sheet["label"] for sheet in answer["pictures"]]
     assert len(labels) == MOST_SEE_PICTURES
     assert "0 s" in labels[0]
-    assert any("10.04 s" in label for label in labels)
+    assert any("10 s" in label for label in labels)
+    assert all("10.04 s" not in label for label in labels)
     assert any("10.08 s" in label for label in labels)
     assert any("20 s" in label for label in labels)
     assert "23.16 s" in labels[-1]
+
+
+@pytest.mark.real_ffmpeg
+def test_finished_ad_review_shows_the_only_frame_of_a_text_cut_and_the_final_frame(
+    producer: ScriptedProducer, session_id: str, tmp_path: Path
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session, product_url="https://shop.example/mugs")
+    red = clip(tmp_path, "before-text", seconds=0.48, colour="red")
+    blue = clip(tmp_path, "after-text", seconds=0.48, colour="blue")
+    cuts = assembly.planned_cuts(
+        [(1, 1, 0.26, ""), (2, None, 0.04, ""), (3, 2, 0.28, "")],
+        sounded=[False, False, False],
+    )
+    joined = tmp_path / "text-cut.mp4"
+    assembly.join(
+        list(zip((red, None, blue), cuts, strict=True)),
+        joined,
+        music=music(tmp_path, seconds=1.2),
+        drawn=[],
+    )
+    job.produced.create(
+        kind=ProducedItem.Kind.FINISHED_AD,
+        file=file_store.save(joined.name, joined.read_bytes()),
+        seconds=cuts[-1].end,
+        cuts=[asdict(cut) for cut in cuts],
+    )
+
+    producer.told("Look at the finished ad.", _see(1), "I looked at the edit.")
+
+    [answer] = _answers()
+    first, last = answer["pictures"]
+    assert "Scene 2: 0.26 to 0.3 s" in answer["result"]
+    assert "Frames at 0 s, 0.2 s, 0.28 s, 0.32 s" in first["label"]
+    assert "0.56 s" in last["label"]
+    with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
+        width = sheet.width // frame_sheets.FRAMES_PER_SHEET
+        assert _rgb(sheet, width + 20, 20)[0] > 220
+        assert max(_rgb(sheet, width * 2 + 20, 20)) < 15
+        assert _rgb(sheet, width * 3 + 20, 20)[2] > 220
+    assert paid_for() == []
