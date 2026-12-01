@@ -1,5 +1,6 @@
 """Replan a filmed ad through the Producer and keep unchanged scene versions."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -249,12 +250,17 @@ def test_replanning_ad_two_moves_only_its_shown_clips_and_scene_cards(
     assert revised.arguments["ad"] == 2
     kept.refresh_from_db()
     assert kept.number == 1 and kept.job_id == second.pk
-    cards = api.get(url + "scenes/").json()
+    scene_reply = api.get(url + "scenes/")
+    assert int(scene_reply["X-Scene-Plan-Version"]) == revised.pk
+    assert json.loads(scene_reply["X-Scene-Plan-Versions"]) == {"2": revised.pk}
+    cards = scene_reply.json()
     assert [card for card in cards if card["ad"] == 1] == ad_one_before
     (shorter,) = [card for card in cards if card["ad"] == 2]
     assert shorter["scene"] == 1
     assert [version["clip"] for version in shorter["versions"]] == [kept.produced.get().pk]
-    rows = {message["seq"]: message for message in api.get(url + "messages/").json()}
+    message_reply = api.get(url + "messages/")
+    assert message_reply["X-Scene-Plan-Versions"] == scene_reply["X-Scene-Plan-Versions"]
+    rows = {message["seq"]: message for message in message_reply.json()}
     for address, number in {(1, 1): 1, (1, 2): 2, (2, 1): None, (2, 2): 1}.items():
         row = rows[published[address]]
         assert row["attachments"][0]["scene"] == number

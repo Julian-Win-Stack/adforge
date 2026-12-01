@@ -43,6 +43,74 @@ export type SceneCard = {
   busy: boolean;
 };
 
+export function messageAd(message: Message): number {
+  return message.step?.ad ?? message.ad ?? 1;
+}
+
+export function attachmentAd(message: Message, attachment: Attachment): number {
+  return attachment.ad ?? messageAd(message);
+}
+
+export function isFinishedAd(message: Message, attachment: Attachment): boolean {
+  if (attachment.finished_ad !== undefined)
+    return attachment.finished_ad && message.role === "agent";
+  return (
+    message.role === "agent" &&
+    message.step === null &&
+    attachment.kind === "video" &&
+    attachment.scene === null &&
+    attachment.sent == null
+  );
+}
+
+/** Ad numbers with work in the conversation, including old work whose number was implicit. */
+export function adsInHistory(messages: Message[]): number[] {
+  const ads = new Set<number>();
+  for (const message of messages) {
+    if (message.ad || message.step || message.watch || message.tries || message.suggested_note) {
+      ads.add(messageAd(message));
+    }
+    for (const attachment of message.attachments) {
+      if (attachment.ad || attachment.scene !== null || isFinishedAd(message, attachment)) {
+        ads.add(attachmentAd(message, attachment));
+      }
+    }
+  }
+  return [...ads];
+}
+
+/** Keep the scene events for one ad. An unscoped owner message can answer any ad's note. */
+export function messagesForAd(messages: Message[], ad: number): Message[] {
+  return messages
+    .filter((message) => message.role !== "user" || message.ad === undefined || message.ad === ad)
+    .map((message) => {
+      const here = messageAd(message) === ad;
+      return {
+        ...message,
+        attachments: message.attachments.filter(
+          (attachment) => attachmentAd(message, attachment) === ad,
+        ),
+        step: here ? message.step : null,
+        watch: here ? message.watch : null,
+        tries: here ? message.tries : null,
+        suggested_note: here ? message.suggested_note : null,
+      };
+    });
+}
+
+export function emptySceneCard(scene: number): SceneCard {
+  return {
+    scene,
+    clips: [],
+    picture: null,
+    clipOutOfDate: false,
+    making: null,
+    failed: null,
+    beingRemade: false,
+    busy: false,
+  };
+}
+
 /** One card per scene that has a starting picture or a clip, or one being made, in scene
  * order. Built from the whole conversation in order, so the newest message about a scene
  * wins, and reopening a session gives the same cards as having watched it. Files without a
@@ -52,16 +120,7 @@ export function sceneCards(messages: Message[]): SceneCard[] {
   const card = (scene: number) => {
     let found = cards.get(scene);
     if (found === undefined) {
-      found = {
-        scene,
-        clips: [],
-        picture: null,
-        clipOutOfDate: false,
-        making: null,
-        failed: null,
-        beingRemade: false,
-        busy: false,
-      };
+      found = emptySceneCard(scene);
       cards.set(scene, found);
     }
     return found;
@@ -202,12 +261,8 @@ export function suggestionShown(
  * video and no scene's. The fix check's notice shows a scene's old and new clips without
  * their scene, so it is no finished ad. */
 export function adFinished(messages: Message[]): boolean {
-  return messages.some(
-    ({ role, attachments }) =>
-      role === "agent" &&
-      attachments.length === 1 &&
-      attachments[0].kind === "video" &&
-      attachments[0].scene === null,
+  return messages.some((message) =>
+    message.attachments.some((file) => isFinishedAd(message, file)),
   );
 }
 

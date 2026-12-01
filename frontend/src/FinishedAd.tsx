@@ -3,7 +3,7 @@ import type { Attachment, SceneTime } from "./api";
 import { SceneCardView } from "./ScenePanel";
 import { fixLabel, wordlessHint, type SceneWork, type WatchClip } from "./sceneWork";
 
-/** The newest finished ad, with its scenes beside it (spec #729): a row per scene in the
+/** One ad's latest finished video, with its scenes beside it (spec #729): a row per scene in the
  * order they play, and a time bar under the player split into the scenes. A tap on a row, or
  * on its part of the bar, plays the ad from that scene on and opens the row, which holds all a
  * scene card offers: its note, and its versions to preview and swap in. "Fix N scenes" sends
@@ -11,10 +11,12 @@ import { fixLabel, wordlessHint, type SceneWork, type WatchClip } from "./sceneW
  * and a tap only opens the row. */
 export function FinishedAd({
   attachment,
+  label = "Your ad",
   work,
   watch,
 }: {
   attachment: Attachment;
+  label?: string;
   work: SceneWork;
   /** A chat notice asked for a scene's clip: its row opens to show it. */
   watch: WatchClip | null;
@@ -47,8 +49,8 @@ export function FinishedAd({
   }
 
   return (
-    <div className="finished-ad with-scenes" role="group" aria-label="Your ad">
-      <FinishedAdTop url={attachment.url} />
+    <div className="finished-ad with-scenes" role="group" aria-label={label}>
+      <FinishedAdTop url={attachment.url} label={label} />
       <div className="finished-ad-body">
         <div className="finished-ad-player">
           <video
@@ -105,7 +107,7 @@ export function FinishedAd({
               const playsNow = playing && time !== null && now >= time.start && now < time.end;
               return (
                 <li
-                  key={scene}
+                  key={`${work.ad}:${work.revision}:${scene}`}
                   className={`ad-scene${open ? " open" : ""}${playsNow ? " playing" : ""}`}
                 >
                   <button
@@ -172,10 +174,10 @@ function currentScene(time: SceneTime): number | null {
 }
 
 /** The top of every finished ad's card: its name, and a way to keep it. */
-export function FinishedAdTop({ url }: { url: string }) {
+export function FinishedAdTop({ url, label = "Your ad" }: { url: string; label?: string }) {
   return (
     <div className="finished-ad-top">
-      <strong>Your ad</strong>
+      <strong>{label}</strong>
       <a className="finished-ad-download" href={url} download>
         Download
       </a>

@@ -52,6 +52,8 @@ REMOVED_MESSAGES_HEADER = "X-Removed-Messages"
 TAKEN_MESSAGES_HEADER = "X-Taken-Messages"
 SESSION_NAME_HEADER = "X-Session-Name"
 SCENE_PLAN_HEADER = "X-Scene-Plan-Version"
+SCENE_PLANS_HEADER = "X-Scene-Plan-Versions"
+SCENE_PLAN_STALE_HEADER = "X-Scene-Plan-Stale"
 
 # What the user is told when another session is working: only one works at a time.
 ANOTHER_SESSION_IS_BUSY = "Another ad is being made right now. Please try again once it's finished."
@@ -555,7 +557,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         return _send(found, SendSerializer(data=request.data))
     poll = PollSerializer(data=request.query_params)
     poll.is_valid(raise_exception=True)
-    revision = _scene_plan_revision(found)
+    revisions = _scene_plan_revisions(found)
     changed_after = poll.validated_data.get("changed_after")
     newer_than = Q(seq__gt=poll.validated_data["after"])
     headers = {
@@ -600,7 +602,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
-        SCENE_PLAN_HEADER: str(revision),
+        **_scene_plan_headers(revisions),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
@@ -649,15 +651,26 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         return Response(MessageSerializer(message).data)
 
 
-def _scene_plan_revision(session: Session) -> int:
-    """The last completed rewrite of the scene plan, including a worker's saved checkpoint."""
-    return (
+def _scene_plan_revisions(session: Session) -> dict[int, int]:
+    """The latest saved replan checkpoint for each ad, even if still wrapping up."""
+    rows = (
         session.tool_calls.filter(asked_about=REPLAN_GO, answer="made")
-        .order_by("-pk")
-        .values_list("pk", flat=True)
-        .first()
-        or 0
+        .values_list("job__number")
+        .annotate(revision=Max("pk"))
+        .order_by("job__number")
     )
+    revisions: dict[int, int] = {}
+    for number, revision in rows:
+        ad = number or 1
+        revisions[ad] = max(revisions.get(ad, 0), revision)
+    return revisions
+
+
+def _scene_plan_headers(revisions: dict[int, int]) -> dict[str, str]:
+    return {
+        SCENE_PLAN_HEADER: str(max(revisions.values(), default=0)),
+        SCENE_PLANS_HEADER: json.dumps(revisions, separators=(",", ":")),
+    }
 
 
 def _send(session: Session, sending: SendSerializer) -> Response:
@@ -795,7 +808,7 @@ def scenes(request: Request, session_id: str) -> Response:
     """Each scene card's saved pictures and clips, including work that has yet to land in
     chat. The clip versions still carry the starting pictures they were filmed from."""
     found = get_object_or_404(Session, pk=session_id)
-    revision = _scene_plan_revision(found)
+    revisions = _scene_plan_revisions(found)
     shown = (
         Scene.objects.filter(job__session=found)
         .select_related("job", "job__product")
@@ -803,8 +816,12 @@ def scenes(request: Request, session_id: str) -> Response:
     )
     cards = [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
     # A replan committed during this read can invalidate some of these card numbers.
-    current = _scene_plan_revision(found)
-    return Response(cards if revision == current else [], headers={SCENE_PLAN_HEADER: str(current)})
+    current = _scene_plan_revisions(found)
+    headers = _scene_plan_headers(current)
+    if revisions != current:
+        headers[SCENE_PLAN_STALE_HEADER] = "true"
+        return Response([], headers=headers)
+    return Response(cards, headers=headers)
 
 
 def _scene_card(scene: Scene, versions: list[work.Version]) -> dict[str, object]:

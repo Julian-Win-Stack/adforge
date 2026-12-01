@@ -9,8 +9,11 @@ import {
 } from "react";
 import {
   ApiError,
+  INITIAL_SCENE_PLAN,
   answerPlanCard,
   getMessagesSince,
+  revisionOf,
+  sameScenePlan,
   sendMessage,
   pauseSession,
   startSession,
@@ -33,7 +36,7 @@ import { WaitingMessage } from "./WaitingMessage";
 import { useSceneWork, type WatchClip } from "./sceneWork";
 import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
 import { nextFollowing } from "./follow";
-import { suggestedNotes } from "./scenes";
+import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -64,6 +67,7 @@ export function Chat({
   onShowSidebar,
   onSent,
   onTitleChanged,
+  onMultipleAds,
   copiedFrom = null,
 }: {
   sessionId: string | null;
@@ -72,6 +76,7 @@ export function Chat({
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
   onTitleChanged?: (sessionId: string, name: string) => void;
+  onMultipleAds?: (sessionId: string | null) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
 }) {
@@ -79,6 +84,7 @@ export function Chat({
   const [pollError, setPollError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [watch, setWatch] = useState<WatchClip | null>(null);
+  const [chosenAd, setChosenAd] = useState<number | null>(null);
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
@@ -90,8 +96,8 @@ export function Chat({
   const lastSeq = useRef(0);
   const lastChange = useRef<number | null>(null);
   const removed = useRef(new Set<number>());
-  const planSeen = useRef(0);
-  const [scenePlanVersion, setScenePlanVersion] = useState(0);
+  const planSeen = useRef(INITIAL_SCENE_PLAN);
+  const [scenePlan, setScenePlan] = useState(INITIAL_SCENE_PLAN);
   const thread = useRef<HTMLDivElement>(null);
   // A new session is made once, so a refused first message doesn't leave another empty
   // session behind on every retry.
@@ -141,7 +147,8 @@ export function Chat({
         const id = sessionId as string;
         let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
         if (stopped) return;
-        if (polled.scenePlanVersion !== planSeen.current && lastSeq.current > 0) {
+        const beforePlan = planSeen.current;
+        if (!sameScenePlan(polled.scenePlan, beforePlan) && lastSeq.current > 0) {
           // Replanning changes which scene old messages refer to. Refresh their cards.
           polled = await getMessagesSince(id, 0, lastChange.current);
           if (stopped) return;
@@ -159,14 +166,21 @@ export function Chat({
               ({ seq }) => !removed.current.has(seq),
             );
           });
-          setWatch(null);
+          const afterPlan = polled.scenePlan;
+          setWatch((watching) =>
+            watching && revisionOf(beforePlan, watching.ad) !== revisionOf(afterPlan, watching.ad)
+              ? null
+              : watching,
+          );
         } else {
           show(polled.messages, true, polled.removed);
         }
         if (polled.sessionName !== null) showTitle(id, polled.sessionName);
         lastChange.current = polled.change;
-        planSeen.current = polled.scenePlanVersion;
-        setScenePlanVersion(polled.scenePlanVersion);
+        if (!sameScenePlan(polled.scenePlan, beforePlan)) {
+          planSeen.current = polled.scenePlan;
+          setScenePlan(polled.scenePlan);
+        }
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
@@ -300,12 +314,13 @@ export function Chat({
     sessionId,
     messages,
     watch,
-    scenePlanVersion,
-    onSend: (text, attachments) =>
+    scenePlan,
+    onSend: (text, attachments, ad) =>
       send(
         text,
         attachments.map(({ file }) => file),
         {
+          ad,
           photoScenes: attachments
             .filter(({ file }) => !file.type.startsWith("video/"))
             .map(({ scene }) => scene),
@@ -316,10 +331,14 @@ export function Chat({
       ),
   });
   const { cards } = work;
+  const { multiAd } = work;
+  useEffect(() => {
+    onMultipleAds?.(multiAd ? sessionId : null);
+  }, [multiAd, onMultipleAds, sessionId]);
   // A suggested note is a question to the owner: nothing runs until they answer, though their
   // last words are still the newest; a scene still being made means the run goes on.
   const waitingOnOwner =
-    (suggestedNotes(messages).size > 0 && !cards.some((card) => card.making !== null)) ||
+    (work.waitingOnNotes && !cards.some((card) => card.making !== null)) ||
     [...cardStates.values()].includes("open");
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
@@ -337,31 +356,46 @@ export function Chat({
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
   const unacceptedPaste = pasted && !acceptedPastes(messages).has(pasted.seq) ? pasted : null;
-  // Only the newest finished ad lists its scenes to fix; older ones are plain players.
-  const newestAd = messages
-    .flatMap((message) => message.attachments.filter((one) => isFinishedAd(message, one)))
-    .at(-1);
-  // Once the ad is done, scenes are fixed under it: the panel shows only work in progress.
-  const adHasNoCutMap = scenePlanVersion > 0 && !newestAd?.scene_times?.length;
-  const panelShown = newestAd === undefined || adHasNoCutMap || cards.some((card) => card.busy);
-  const attachmentView = (message: Message, attachment: Attachment, index: number) =>
-    attachment === newestAd && !adHasNoCutMap ? (
+  // Rebuilding one ad leaves the latest finished player for each other ad in place.
+  const newestAds = new Map<number, Attachment>();
+  for (const message of messages) {
+    for (const attachment of message.attachments) {
+      if (isFinishedAd(message, attachment)) {
+        newestAds.set(attachmentAd(message, attachment), attachment);
+      }
+    }
+  }
+  const withScenes = [...work.byAd.values()].filter(({ cards }) => cards.length > 0);
+  const lacksCutMap = (ad: number) =>
+    revisionOf(scenePlan, ad) > 0 && !newestAds.get(ad)?.scene_times?.length;
+  // Each finished ad has its own scene list. The panel remains available while any ad works.
+  const inProgress = withScenes.find(
+    ({ ad, cards }) => !newestAds.has(ad) || lacksCutMap(ad) || cards.some((card) => card.busy),
+  );
+  const panel = inProgress && (withScenes.find(({ ad }) => ad === chosenAd) ?? inProgress);
+  const attachmentView = (message: Message, attachment: Attachment, index: number) => {
+    const ad = attachmentAd(message, attachment);
+    const label = work.multiAd ? `Ad ${ad}` : "Your ad";
+    const adWork = work.byAd.get(ad);
+    return attachment === newestAds.get(ad) && adWork && !lacksCutMap(ad) ? (
       <FinishedAd
         key={attachment.position}
         attachment={attachment}
-        work={work}
-        watch={panelShown ? null : watch}
+        label={label}
+        work={adWork}
+        watch={!panel && watch?.ad === ad ? watch : null}
       />
     ) : (
       <AttachmentView
         key={attachment.position}
         attachment={attachment}
         role={message.role}
-        label={attachmentLabel(message, attachment, index)}
+        label={attachmentLabel(message, attachment, index, work.multiAd)}
         cover={covers.get(attachment)?.url}
-        finished={isFinishedAd(message, attachment)}
+        finishedLabel={isFinishedAd(message, attachment) ? label : null}
       />
     );
+  };
   const covers = new Map(
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
@@ -425,7 +459,7 @@ export function Chat({
               )}
 
               <ol aria-label="Conversation" className="messages">
-                {joinStarts(messages.filter(shown)).map((message) =>
+                {joinStarts(messages.filter(shown), work.multiAd).map((message) =>
                   message.tries ? (
                     <li key={message.seq} className="message notice-message">
                       <TriesView text={message.text} tries={message.tries} />
@@ -439,7 +473,10 @@ export function Chat({
                           message.watch
                             ? () => {
                                 const target = message.watch!;
+                                const ad = messageAd(message);
+                                setChosenAd(ad);
                                 setWatch((was) => ({
+                                  ad,
                                   ...target,
                                   request: (was?.request ?? 0) + 1,
                                 }));
@@ -576,7 +613,18 @@ export function Chat({
             </p>
           </div>
         </div>
-        {panelShown && <ScenePanel messages={messages} watch={watch} work={work} />}
+        {panel && (
+          <ScenePanel
+            finished={newestAds.has(panel.ad)}
+            watch={watch?.ad === panel.ad ? watch : null}
+            work={panel}
+            adChoices={
+              work.multiAd
+                ? { numbers: withScenes.map(({ ad }) => ad), onSelect: setChosenAd }
+                : undefined
+            }
+          />
+        )}
       </div>
     </section>
   );
@@ -654,47 +702,44 @@ function TriesView({ text, tries }: { text: string; tries: MessageTries }) {
  * or, for the old and new version a failed fix check shows side by side, which is which. The
  * check's notice carries them with no scene, so the scene's card keeps its newest: the scene is
  * the suggested note's, and the old one comes first. Null for any other file. */
-function attachmentLabel(message: Message, attachment: Attachment, index: number) {
-  if (attachment.note_scene) return `Scene ${attachment.note_scene}`;
+function attachmentLabel(
+  message: Message,
+  attachment: Attachment,
+  index: number,
+  multiAd: boolean,
+) {
+  const prefix = multiAd ? `Ad ${attachmentAd(message, attachment)} · ` : "";
+  if (attachment.note_scene) return `${prefix}Scene ${attachment.note_scene}`;
   if (attachment.scene !== null) {
-    return `Scene ${attachment.scene}${attachment.version ? ` · ${attachment.version}` : ""}`;
+    return `${prefix}Scene ${attachment.scene}${attachment.version ? ` · ${attachment.version}` : ""}`;
   }
   const pair = message.role === "notice" && message.suggested_note !== null;
   if (!pair || message.attachments.length !== 2) return null;
-  return `Scene ${message.suggested_note!.scene} · ${index === 0 ? "old" : "new"}`;
-}
-
-/** Older API responses may lack the explicit finished-ad field. */
-function isFinishedAd(message: Message, attachment: Attachment) {
-  if (attachment.finished_ad !== undefined)
-    return attachment.finished_ad && message.role === "agent";
-  return (
-    message.role === "agent" &&
-    message.step === null &&
-    attachment.kind === "video" &&
-    attachment.scene === null &&
-    attachment.sent == null
-  );
+  return `${prefix}Scene ${message.suggested_note!.scene} · ${index === 0 ? "old" : "new"}`;
 }
 
 /** Notices that scenes' starting pictures or clips started, back to back, read as one line:
  * "Making pictures for scenes 1-5" for five "Making scene N's starting picture." notices. The
  * joined notice keeps the first one's number; any other message is as it was. Whether a step
  * makes something again is told from what the scene had made by then. */
-function joinStarts(messages: Message[]): Message[] {
+function joinStarts(messages: Message[], multiAd: boolean): Message[] {
   const shown = new Set<string>();
   const joined: { message: Message; again: boolean; scenes: number[] }[] = [];
   for (const message of messages) {
-    for (const { kind, scene } of message.attachments) {
-      if (scene !== null) shown.add(`${kind === "picture" ? "starting_picture" : "clip"} ${scene}`);
+    for (const file of message.attachments) {
+      if (file.scene !== null)
+        shown.add(
+          `${attachmentAd(message, file)}:${file.kind === "picture" ? "starting_picture" : "clip"} ${file.scene}`,
+        );
     }
     const step =
       message.role === "notice" && message.step?.state === "started" ? message.step : null;
-    const again = step !== null && shown.has(`${step.kind} ${step.scene}`);
+    const again = step !== null && shown.has(`${messageAd(message)}:${step.kind} ${step.scene}`);
     const previous = joined[joined.length - 1];
     if (
       step !== null &&
       previous?.scenes.length &&
+      messageAd(previous.message) === messageAd(message) &&
       previous.message.step!.kind === step.kind &&
       previous.again === again
     ) {
@@ -707,7 +752,11 @@ function joinStarts(messages: Message[]): Message[] {
     if (scenes.length < 2) return message;
     const what = message.step!.kind === "clip" ? "clips" : "pictures";
     const listed = sceneList([...new Set(scenes)].sort((a, b) => a - b));
-    return { ...message, text: `${again ? "Remaking" : "Making"} ${what} for scenes ${listed}` };
+    const ad = multiAd ? ` in ad ${messageAd(message)}` : "";
+    return {
+      ...message,
+      text: `${again ? "Remaking" : "Making"} ${what} for scenes ${listed}${ad}`,
+    };
   });
 }
 
@@ -789,19 +838,19 @@ function NoticeText({
 
 /** What a message carries: a picture shows, a sound plays, a video can be watched. A scene's
  * picture or clip shows its `label` under it, and a clip its starting picture (`cover`) until
- * played; the `finished` ad gets a card of its own with a way to download it. */
+ * played; a finished ad gets a card of its own with a way to download it. */
 function AttachmentView({
   attachment,
   role,
   label,
   cover,
-  finished,
+  finishedLabel,
 }: {
   attachment: Attachment;
   role: Message["role"];
   label: string | null;
   cover: string | undefined;
-  finished: boolean;
+  finishedLabel: string | null;
 }) {
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
@@ -836,10 +885,10 @@ function AttachmentView({
       </div>
     );
   }
-  if (finished) {
+  if (finishedLabel !== null) {
     return (
-      <div className="finished-ad" role="group" aria-label="Your ad">
-        <FinishedAdTop url={attachment.url} />
+      <div className="finished-ad" role="group" aria-label={finishedLabel}>
+        <FinishedAdTop url={attachment.url} label={finishedLabel} />
         <video
           className="video"
           controls

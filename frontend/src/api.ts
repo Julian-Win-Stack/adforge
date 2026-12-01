@@ -3,6 +3,7 @@
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */
 export type Attachment = {
+  ad?: number;
   position: number;
   kind: "picture" | "sound" | "video";
   url: string;
@@ -87,6 +88,7 @@ export type SentList = {
  * message showing what it made, or a notice that it ended with nothing made. A scene's
  * picture or clip is being made from its "started" until the next message about it. */
 export type SceneStep = {
+  ad?: number;
   scene: number;
   kind: "starting_picture" | "clip";
   state: "started" | "made" | "not_made";
@@ -122,6 +124,7 @@ export type MessageTries = {
  * notices use the app's lime accent, with a green bar for a problem (the ad waits on the
  * owner). A message about a scene's picture or clip has its step. */
 export type Message = {
+  ad?: number;
   seq: number;
   change?: number;
   role: "user" | "agent" | "notice";
@@ -305,7 +308,7 @@ export type Polled = {
   change: number | null;
   removed: readonly number[];
   taken: readonly number[];
-  scenePlanVersion: number;
+  scenePlan: ScenePlanRevision;
 };
 
 export async function getMessagesSince(
@@ -330,7 +333,7 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: line === null ? null : (JSON.parse(line) as string),
-    scenePlanVersion: scenePlanVersionOf(response),
+    scenePlan: scenePlanOf(response),
   };
 }
 
@@ -352,14 +355,45 @@ export async function removeWaitingMessage(sessionId: string, seq: number) {
   if (!response.ok) await refused(response);
 }
 
-function scenePlanVersionOf(response: Response): number {
-  return Number(response.headers.get("X-Scene-Plan-Version") ?? 0);
+export type ScenePlanRevision = {
+  version: number;
+  byAd: Readonly<Record<number, number>> | null;
+};
+
+export const INITIAL_SCENE_PLAN: ScenePlanRevision = { version: 0, byAd: null };
+
+export function revisionOf(plan: ScenePlanRevision, ad: number): number {
+  return plan.byAd === null ? plan.version : (plan.byAd[ad] ?? 0);
+}
+
+export function sameScenePlan(a: ScenePlanRevision, b: ScenePlanRevision): boolean {
+  if (a.version !== b.version) return false;
+  if (a.byAd === b.byAd) return true;
+  if (a.byAd === null || b.byAd === null) return a.version === 0;
+  const entries = Object.entries(a.byAd);
+  return (
+    entries.length === Object.keys(b.byAd).length &&
+    entries.every(([ad, version]) => b.byAd?.[Number(ad)] === version)
+  );
+}
+
+function scenePlanOf(response: Response): ScenePlanRevision {
+  const perAd = response.headers.get("X-Scene-Plan-Versions");
+  return {
+    version: Number(response.headers.get("X-Scene-Plan-Version") ?? 0),
+    byAd: perAd === null ? null : (JSON.parse(perAd) as Record<number, number>),
+  };
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos
  * as a `pastedPage`, never typed. The scene cards name the scene of each file's note,
  * with `photoScenes` and `videoScenes` each in its kind's file order. */
-export type SendAs = { pastedPage?: boolean; photoScenes?: number[]; videoScenes?: number[] };
+export type SendAs = {
+  ad?: number;
+  pastedPage?: boolean;
+  photoScenes?: number[];
+  videoScenes?: number[];
+};
 
 /** Say something in a session, with photos or videos when there are any. The server takes it
  * straight away, even while the agent is working. */
@@ -367,12 +401,13 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { pastedPage, photoScenes, videoScenes }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes }: SendAs = {},
 ): Promise<Sent> {
   let request: RequestInit;
   if (photos.length > 0 || pastedPage) {
     const form = new FormData();
     form.append("text", text);
+    if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
     for (const photo of photos)
       form.append(photo.type.startsWith("video/") ? "videos" : "photos", photo);
@@ -381,7 +416,7 @@ export async function sendMessage(
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {
-    request = jsonRequest("POST", { text });
+    request = jsonRequest("POST", { text, ad });
   }
   return readJson<Sent>(await fetch(`/api/sessions/${sessionId}/messages/`, request));
 }
@@ -436,7 +471,9 @@ export type CardStartingPicture = CardPicture & { ends: CardPicture[] };
 
 /** A scene's clips and saved pictures, as its card shows them. */
 export type SceneVersions = {
+  ad?: number;
   scene: number;
+  picture?: string;
   versions: CardVersion[];
   pictures?: CardStartingPicture[];
 };
@@ -444,11 +481,12 @@ export type SceneVersions = {
 /** Each scene's clips as they stand now, for its card. */
 export async function getSceneVersions(
   sessionId: string,
-): Promise<{ scenes: SceneVersions[]; scenePlanVersion: number }> {
+): Promise<{ scenes: SceneVersions[]; scenePlan: ScenePlanRevision; stale: boolean }> {
   const response = await fetch(`/api/sessions/${sessionId}/scenes/`);
   return {
     scenes: await readJson<SceneVersions[]>(response),
-    scenePlanVersion: scenePlanVersionOf(response),
+    scenePlan: scenePlanOf(response),
+    stale: response.headers.get("X-Scene-Plan-Stale") === "true",
   };
 }
 
@@ -459,12 +497,10 @@ export async function putVersionInAd(
   sessionId: string,
   scene: number,
   version: number,
+  ad?: number,
 ): Promise<SceneVersions> {
   return readJson<SceneVersions>(
-    await fetch(
-      `/api/sessions/${sessionId}/scenes/${scene}/use/`,
-      jsonRequest("POST", { version }),
-    ),
+    await fetch(sceneAction(sessionId, scene, "use", ad), jsonRequest("POST", { version })),
   );
 }
 
@@ -493,11 +529,16 @@ export async function checkClip(
   clip: number,
   choice: OwnerCheck,
   note: string,
+  ad?: number,
 ): Promise<SceneVersions & { sent: Sent | null }> {
   return readJson(
     await fetch(
-      `/api/sessions/${sessionId}/scenes/${scene}/check/`,
+      sceneAction(sessionId, scene, "check", ad),
       jsonRequest("POST", { clip, choice, note }),
     ),
   );
+}
+
+function sceneAction(sessionId: string, scene: number, action: "use" | "check", ad?: number) {
+  return `/api/sessions/${sessionId}/scenes/${scene}/${action}/${ad === undefined ? "" : `?ad=${ad}`}`;
 }
