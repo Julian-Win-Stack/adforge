@@ -60,6 +60,7 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it.
 
 **Pause**:
 The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; a running scene agent parks and later resumes from its checkpoints. The owner's next message ends the pause.

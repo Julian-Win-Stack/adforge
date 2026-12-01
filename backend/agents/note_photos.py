@@ -5,10 +5,11 @@ scene as a watched moment. An explicit reason why a file cannot be
 used also settles it, so no attachment is quietly dropped at the end of a producer turn.
 """
 
-from django.db.models import QuerySet
+from django.db import transaction
+from django.db.models import F, QuerySet
 from django.utils import timezone
 
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from jobs import notices
 from jobs.library import LibraryEntry, OwnerPhoto, library_of, watch_of
@@ -57,6 +58,8 @@ def _waiting(session: Session) -> list[Attachment]:
         Attachment.objects.filter(
             message__session=session,
             message__role=Message.Role.USER,
+            message__seq__lte=F("message__session__producer_read_up_to"),
+            message__pasted_page=False,
             kind__in=[Attachment.Kind.PICTURE, Attachment.Kind.VIDEO],
             note_scene__isnull=False,
             settled_at__isnull=True,
@@ -166,6 +169,13 @@ def photos_handed_with(window: SceneAgentRun) -> list[tuple[int, LibraryEntry]]:
     A worker can read its real run before the producer's checkpoint answer is committed.
     End-of-turn settlement separately requires a successful finished checkpoint.
     """
+    step = window.agent_fix.step
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=step.tool_call.session_id)
+        return _taken_photos(window, locked)
+
+
+def _taken_photos(window: SceneAgentRun, locked: Session) -> list[tuple[int, LibraryEntry]]:
     scene = window.agent_fix.step.scene
     photos = (
         Attachment.objects.filter(
@@ -178,10 +188,13 @@ def photos_handed_with(window: SceneAgentRun) -> list[tuple[int, LibraryEntry]]:
         .order_by("message__seq", "position")
     )
     handed = []
+    taken = []
     for photo in photos:
         receipt = _first_handoff(scene.job, photo, finished=False)
         if receipt is not None and receipt[0].pk == window.pk:
             handed.append((messages.owner_photo_number(photo), receipt[1]))
+            taken.append(photo.message)
+    waiting_messages.mark_taken(locked, taken)
     return handed
 
 

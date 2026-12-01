@@ -39,9 +39,10 @@ def consent(
     saved = json.loads(quoted.result.removeprefix(PREFIX).split("\n", 1)[0])
     if saved != proposal:
         raise Refused("That refilm quote has changed. Quote it again before filming.")
-    reply = call.session.messages.filter(
-        role=Message.Role.USER, created_at__gt=quoted.created_at
-    ).last()
+    replies = call.session.messages.filter(role=Message.Role.USER, created_at__gt=quoted.created_at)
+    if call.read_up_to is not None:
+        replies = replies.filter(seq__lte=call.read_up_to)
+    reply = replies.last()
     if reply is None or not confirmation or reply.text != confirmation:
         raise Refused("Wait for the owner's agreement to the quoted refilm cost.")
     return None

@@ -145,6 +145,7 @@ class Message(models.Model):
         USER = "user"
         AGENT = "agent"
         NOTICE = "notice"
+        WITHDRAWN = "withdrawn"
 
     class Level(models.TextChoices):
         PROBLEM = "problem"  # In the chat, marked with a green bar: the ad waits on the owner.
@@ -177,6 +178,16 @@ class Message(models.Model):
     step_ad = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="The number of the ad this work belongs to, if any."
     )
+    change = models.PositiveIntegerField(
+        default=0, db_default=0, help_text="Monotone number of the latest edit or removal."
+    )
+    taken_by_code = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Its text or files were taken outside the Producer's conversation.",
+    )
+    removed_pictures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    removed_videos = models.PositiveSmallIntegerField(default=0, db_default=0)
     step_scene = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
