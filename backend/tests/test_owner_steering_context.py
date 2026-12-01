@@ -157,7 +157,7 @@ def test_an_exact_owner_short_line_passes_planning_change_and_filming_at_the_sho
     assert not any(answer.startswith("Refused:") for answer in results_of("film"))
 
 
-def test_default_shortening_keeps_an_exact_owner_short_line_instead_of_lengthening_it(
+def test_checking_an_expanded_ad_keeps_the_owners_exact_short_line(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Callable[..., None],
@@ -167,7 +167,6 @@ def test_default_shortening_keeps_an_exact_owner_short_line_instead_of_lengtheni
 
     own = "Meet our mug for everyday morning tea."
     long = " ".join(["A mug from Kiln & Co for your favourite drink at home."] * 2)
-    normal = "A mug from Kiln & Co for your favourite drink at home."
     owner_says(
         fake_model,
         say,
@@ -186,17 +185,6 @@ def test_default_shortening_keeps_an_exact_owner_short_line_instead_of_lengtheni
             },
         ),
     )
-    # A first response tries lengthening the owner's words to the normal minimum.
-    # It must be rejected; the following response preserves the exact short line.
-    fake_model.respond(
-        "shorten_script",
-        {"lines": [{"scene": number, "line": normal} for number in range(1, 5)]},
-        {
-            "lines": [
-                {"scene": number, "line": own if number == 2 else normal} for number in range(1, 5)
-            ]
-        },
-    )
     fake_model.answer_unscripted(
         "fact_check", lambda request: facts_ok(*(line.scene for line in request.handoff.lines))
     )
@@ -204,11 +192,12 @@ def test_default_shortening_keeps_an_exact_owner_short_line_instead_of_lengtheni
     assert answer_of("run_planning_checks").startswith("The checks passed."), answer_of(
         "run_planning_checks"
     )
-    assert Scene.objects.get(number=2).line == own
+    assert list(Scene.objects.values_list("line", flat=True)) == [long, own, long, long]
     assert not handoffs("lengthen_line")
+    assert not handoffs("shorten_script")
 
 
-def test_a_short_line_the_app_wrote_after_the_first_ad_still_gets_lengthened(
+def test_a_short_line_the_app_wrote_after_the_first_ad_is_reported_unchanged(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Callable[..., None],
@@ -216,18 +205,18 @@ def test_a_short_line_the_app_wrote_after_the_first_ad_still_gets_lengthened(
     from .conftest import NO_CHOICES
 
     app_line = "A lovely mug for your morning tea."
-    fitted = "This lovely mug holds your favourite hot tea at home every morning."
     owner_says(
         fake_model,
         say,
         "Make scene 2 more welcoming.",
         ("edit_scene", {"scene": 2, "line": app_line, "owner_asked": True}),
     )
-    fake_model.respond("fact_check", facts_ok(2), facts_ok(2))
-    fake_model.respond("lengthen_line", {"line": fitted})
+    fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
-    assert handoffs("lengthen_line")[-1]["script"][1]["line"] == app_line
-    assert Scene.objects.get(number=2).line == fitted
+    assert "Scene 2's line takes about" in results_of("run_planning_checks")[-1]
+    assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
+    assert not handoffs("lengthen_line")
+    assert Scene.objects.get(number=2).line == app_line
 
 
 def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_change(

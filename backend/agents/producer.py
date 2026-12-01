@@ -77,7 +77,6 @@ from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusab
 from jobs.scene_rules import ALSO_WHOLE_PLAN_RULES, rules_by_place
 from jobs.watcher import watch_videos as watch_videos
 from jobs.work import DECLARED_INSTEAD as DECLARED_INSTEAD
-from jobs.work import LineTooShort as LineTooShort
 from jobs.work import NoPlaceYet as NoPlaceYet
 from jobs.work import NoPresenterYet as NoPresenterYet
 from jobs.work import NoSuchVersion as NoSuchVersion
@@ -199,7 +198,6 @@ from .producer_scenes import _kind_said as _kind_said
 from .producer_scenes import _letters_and_digits as _letters_and_digits
 from .producer_scenes import _made_for_the_plan as _made_for_the_plan
 from .producer_scenes import _overlays as _overlays
-from .producer_scenes import _overlays_checked as _overlays_checked
 from .producer_scenes import _OwnerChange as _OwnerChange
 from .producer_scenes import _parts_drawn as _parts_drawn
 from .producer_scenes import _plan_edited as _plan_edited
@@ -266,8 +264,8 @@ about to do. When there is nothing left to do, reply to them. Briefly say what y
 
 WORK_ORDER_RULES = """\
 The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
-ad, create the person, run the planning checks, create the music, and call \
-start_scene_agent for every scene once its presenter
+ad, run the planning checks, and tell the owner the planned length with the end card. Then \
+create the person, create the music, and call start_scene_agent for every scene once its presenter
 and line exist. Start all ready scenes together in one turn, without waiting for
 one to finish before starting another. Give each scene your own instruction and exact
 chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
@@ -277,11 +275,11 @@ Starting pictures and drawn parts need no owner's approval.
 """
 
 LENGTH_RULES = """\
-split lines that cannot fit one clip, then check again. Ask the owner to choose only when
-their own exact line cannot fit. Do not invent product facts, reviews or prices. The fact
-check reports unsupported claims. Fix them using the page or the owner's words, or tell
-the owner what the evidence did not support. If the fact check cannot answer, scene work
-can continue. """
+fix the plan or tell the owner what you found. Split a line that needs more than one clip.
+Ask the owner to choose only when their own exact line cannot fit. Do not invent product
+facts, reviews or prices. When the fact check reports unsupported claims, fix them using
+the page or the owner's words, or tell the owner what the evidence did not support.
+If the fact check cannot answer, scene work can continue. """
 
 ASSEMBLY_RULES = (
     """\

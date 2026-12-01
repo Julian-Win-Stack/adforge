@@ -75,7 +75,6 @@ PRESENTER_PHOTO_REFUSED = _owner("presenter_photo_refused")
 REPLY = _owner("reply", failure=False)
 OWNER_LINE_CHANGED = _owner("owner_line_changed", failure=False)
 # Its why is the developer's: PRODUCER_GAVE_UP.
-TARGET_LENGTH_KEPT = _owner("target_length_kept", failure=False)
 PRODUCER_STOPPED = _owner("producer_stopped", failure=False)
 # The service's filter exhausted required work; its details are PRODUCER_GAVE_UP's.
 AD_BLOCKED_BY_FILTER = _owner("ad_blocked_by_filter", failure=False)
@@ -212,7 +211,6 @@ NO_PHOTO_FOR_A_PICTURE = _developer("no_photo_for_a_picture")
 CARD_PICTURE = _developer("card_picture")
 LINE_TO_CAMERA = _developer("line_to_camera")
 PLANNING_CHECK_HANDED_BACK = _developer("planning_check_handed_back")
-DEFAULT_AD_SHORTENED = _developer("default_ad_shortened")
 TOOL_WITHOUT_A_WHY = _developer("tool_without_a_why")
 # An agent's tool raised: an outside service failed (a refused H3 render, say) or code broke.
 TOOL_FAILED = _developer("tool_failed")

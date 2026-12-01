@@ -3,7 +3,7 @@ checks kept apart from tests/test_producer_checks.py so they run without a datab
 
 import pytest
 
-from jobs.checks import most_words_in_clips, target_length_fit
+from jobs.checks import target_length_fit
 from jobs.models import Scene
 
 from .test_producer_checks import POUR, SAID_OVER
@@ -29,12 +29,6 @@ def test_a_script_fits_a_15_second_target_when_its_whole_clips_run_up_to_3_secon
     # an ad with no length named.
     fit = target_length_fit(lines, 15)
     assert (fit.seconds, fit.fits) == (seconds, fits)
-
-
-def test_a_script_is_shortened_to_the_words_its_clips_say_within_the_target_and_3_seconds() -> None:
-    # 3 clips and the 3-second end card in 18 seconds: 0.6 seconds after each line, and up to
-    # a second each where it is rounded up, leave 10.2 seconds of talking at 2.8 words a second.
-    assert most_words_in_clips(15 + 3, 3) == 28
 
 
 @pytest.mark.parametrize(

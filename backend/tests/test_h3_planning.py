@@ -20,7 +20,6 @@ from .conftest import (
     a_plan_with,
     broll,
     facts_ok,
-    handoffs,
     paid_for,
     recorded,
     results_of,
@@ -469,120 +468,6 @@ def test_an_owners_long_target_allows_more_than_four_scenes_and_needs_no_measure
     assert not {"design_voice", "measure_voice"} & set(paid_for())
 
 
-@pytest.mark.parametrize("kind", ["talking", "broll"])
-def test_a_line_still_over_fourteen_seconds_returns_to_the_producer(
-    api: APIClient,
-    session_id: str,
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-    kind: str,
-) -> None:
-    plan = h3_plan()
-    plan["plan"]["scenes"][1]["kind"] = kind
-    plan["plan"]["scenes"][1]["line"] = " ".join(["tea"] * 44)
-    if kind == "talking":
-        # A middle scene talks only while she uses the mug, as the planner is told.
-        plan["plan"]["scenes"][1].update(
-            talking_style="talking while doing it", product_state="in use"
-        )
-        # And the ad keeps a B-roll scene before its last, which is always talking.
-        plan["plan"]["scenes"].insert(
-            2,
-            broll(
-                {
-                    "line": "Every mug is hand-thrown, so each one is its own.",
-                    "shows": "a hand sets the mug down on the table",
-                    "kind_why": "The mug on the table cannot be shown at arm's length.",
-                }
-            ),
-        )
-        plan["plan"]["scenes"][-1]["product_state"] = "out of the box"
-    scenes = range(1, len(plan["plan"]["scenes"]) + 1)
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(*scenes), facts_ok(2), facts_ok(2), facts_ok(2))
-    fake_model.respond("shorten_line", *[{"line": " ".join(["tea"] * n)} for n in (42, 41, 40)])
-
-    say(product_page_url)
-
-    (result,) = results_of("run_planning_checks")
-    assert "after 3 shortenings" in result
-    assert "at most 14 seconds" in result
-    assert "Split the scene or rewrite its line with the scene tools" in result
-    assert [sent["most_words"] for sent in handoffs("shorten_line")] == [39, 39, 39]
-    assert Job.objects.get().scenes.get(number=2).kind == kind
-    assert (
-        "info",
-        "Scene 2 couldn't be made as a product shot because its line is too long for a clip, "
-        "so it will be said to camera instead.",
-    ) not in recorded(api, session_id)
-
-
-def test_shortening_a_target_script_keeps_the_kinds_and_reasons_with_their_actions(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    plan = h3_plan(4)
-    # Dropping the middle talking scene moves B-roll scene 3 into row 2.
-    plan["plan"]["scenes"][1], plan["plan"]["scenes"][2] = (
-        plan["plan"]["scenes"][2],
-        plan["plan"]["scenes"][1],
-    )
-    script_plan(fake_model, product_page_url, plan, target=15, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
-    fake_model.respond(
-        "shorten_script",
-        {
-            "lines": [
-                {"scene": 1, "line": "Meet the Stoneware Mug for a good cup of tea every day."},
-                {"scene": 3, "line": "It is hand thrown and holds 350 ml of tea every day."},
-                {
-                    "scene": 4,
-                    "line": "Buy the Stoneware Mug for $24.00 from Kiln & Co today online.",
-                },
-            ]
-        },
-    )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
-    assert list(Job.objects.get().scenes.values_list("kind", "kind_why")) == [
-        ("talking", ""),
-        ("broll", "The close view inside the mug cannot be shown at arm's length."),
-        ("talking", ""),
-    ]
-    # 15 seconds and the 3 allowed over, less the end card's 3 seconds and 1.6 seconds for
-    # each of the 4 clips, at 2.8 words a second.
-    assert handoffs("shorten_script")[0]["most_words"] == 24
-
-
-def test_a_line_still_under_four_seconds_after_lengthenings_is_refused(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    plan = h3_plan()
-    plan["plan"]["scenes"][1]["line"] = "Holds 350 ml."
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3), facts_ok(2), facts_ok(2))
-    fake_model.respond(
-        "lengthen_line", {"line": "It holds 350 ml."}, {"line": "This mug holds 350 ml."}
-    )
-
-    say(product_page_url)
-
-    (result,) = results_of("run_planning_checks")
-    assert result.startswith("Refused:")
-    assert "still shorter than 4 seconds after 2 lengthenings" in result
-    assert Job.objects.get().status != Job.Status.READY_TO_RENDER
-    assert [sent["fewest_words"] for sent in handoffs("lengthen_line")] == [12, 12]
-
-
 def test_a_no_face_scene_may_show_her_feet(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -599,110 +484,26 @@ def test_a_no_face_scene_may_show_her_feet(
     assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "no face", action)
 
 
-@pytest.mark.parametrize("words", [15, 25])
-def test_an_ad_without_an_owner_length_is_shortened_to_whole_clips_under_35_seconds(
-    api: APIClient,
-    session_id: str,
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    words: int,
-) -> None:
-    plan = h3_plan(4)
-    for scene in plan["plan"]["scenes"]:
-        scene["line"] = "Stoneware Mug " + " ".join(["tea"] * (words - 2))
-    plan["plan"]["scenes"][-1]["line"] = "Kiln & Co " + " ".join(["tea"] * (words - 3))
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4), facts_ok(1, 2, 3, 4))
-    # The last line keeps saying the brand.
-    shortened = [
-        *["Stoneware Mug " + " ".join(["tea"] * 13)] * 3,
-        "Kiln & Co " + "tea " * 11 + "tea",
-    ]
-    fake_model.respond(
-        "shorten_script",
-        {"lines": [{"scene": number, "line": line} for number, line in enumerate(shortened, 1)]},
-    )
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
-    kept = (
-        shortened
-        if words == 25
-        else [*["Stoneware Mug " + " ".join(["tea"] * 13)] * 3, "Kiln & Co " + "tea " * 11 + "tea"]
-    )
-    assert list(Job.objects.get().scenes.values_list("line", flat=True)) == kept
-    assert ("shorten_script" in paid_for()) is (words == 25)
-    if words == 25:
-        assert any("35 seconds" in text for _, text in recorded(api, session_id))
-    assert not any(
-        message["role"] == "notice" and "35 seconds" in message["text"]
-        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
-    )
-
-
-def test_an_owners_length_keeps_a_plan_over_the_default_cap(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+@pytest.mark.parametrize("target", [None, 50], ids=["no target", "owner target"])
+def test_a_43_second_ad_keeps_its_plan_with_an_optional_target(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], target: int | None
 ) -> None:
     plan = h3_plan(4)
     for scene in plan["plan"]["scenes"]:
         scene["line"] = "Stoneware Mug " + " ".join(["tea"] * 23)
     plan["plan"]["scenes"][-1]["line"] = "Kiln & Co " + " ".join(["tea"] * 22)
-    script_plan(fake_model, product_page_url, plan, target=50, checks=True)
+    script_plan(fake_model, product_page_url, plan, target=target, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
 
-    say(f"Make a 50 second ad for {product_page_url}")
-
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
-    assert "shorten_script" not in paid_for()
-
-
-@pytest.mark.parametrize("bad_shortening", ["still_too_long", "drops_a_scene"])
-def test_a_default_shortening_must_keep_every_scene_and_fit_the_clip_cap(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    bad_shortening: str,
-) -> None:
-    plan = h3_plan(4)
-    for scene in plan["plan"]["scenes"]:
-        scene["line"] = "Stoneware Mug " + " ".join(["tea"] * 23)
-    plan["plan"]["scenes"][-1]["line"] = "Kiln & Co " + " ".join(["tea"] * 22)
-    script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4), facts_ok(1, 2, 3, 4))
-    short_line = (
-        "Enjoy your Stoneware Mug for hot tea and relaxed mornings at home every single day."
-    )
-    # The last line keeps saying the brand.
-    last_line = (
-        "Enjoy your Stoneware Mug from Kiln & Co for hot tea and mornings at home every day."
-    )
-    short_lines = [short_line] * 3 + [last_line]
-    corrected = {
-        "lines": [{"scene": number, "line": line} for number, line in enumerate(short_lines, 1)]
-    }
-    invalid = (
-        {
-            "lines": [
-                {"scene": number, "line": scene["line"]}
-                for number, scene in enumerate(plan["plan"]["scenes"], 1)
-            ]
-        }
-        if bad_shortening == "still_too_long"
-        else {"lines": corrected["lines"][:3]}
-    )
-    fake_model.respond("shorten_script", invalid, corrected)
-
     say(product_page_url)
 
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
-    assert list(Job.objects.get().scenes.values_list("line", flat=True)) == short_lines
-    requests = [asked for asked in fake_model.asked if asked.purpose == "shorten_script"]
-    assert len(requests) == 2
-    assert (
-        "at most 35 seconds" if bad_shortening == "still_too_long" else "Keep every scene"
-    ) in requests[1].instructions
+    result = results_of("run_planning_checks")[-1]
+    assert result.startswith("The checks passed.")
+    assert "Planned length with the end card: 43 seconds" in result
+    assert list(Job.objects.get().scenes.values_list("line", flat=True)) == [
+        scene["line"] for scene in plan["plan"]["scenes"]
+    ]
+    assert "shorten_script" not in {request.purpose for request in fake_model.asked}
 
 
 def test_a_plan_with_no_broll_and_two_selfies_is_kept_and_noticed_in_the_rules_words(

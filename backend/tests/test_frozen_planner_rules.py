@@ -41,9 +41,9 @@ def test_h3_kind_choice_and_line_length_rules_stay_as_approved() -> None:
     assert (
         "A B-roll scene has no talking style or product state. "
         "With no target length, plan 3 or 4 scenes: the hook, 1 or 2 body scenes and the call to "
-        "action, aiming for about 30 seconds, never over 35 seconds in whole clips and the end "
+        "action. "
         # 2.8 words a second: spec #401 (#407), same speech time per line as before.
-        "card. Write lines of about 13 to 18 words at 2.8 words a second. With a target, use as "
+        "Write lines of about 13 to 18 words at 2.8 words a second. With a target, use as "
         "many scenes as it needs and fit the owner's length, which counts the end card too. "
         "Every line must take at least 4 and at most 14 seconds (12 to 39 words) at that speed. "
         "H3 makes the voice from the same voice description in every clip; no voice file is made "

@@ -56,8 +56,10 @@ def fewest_words_in_a_broll_line(words_per_second: float) -> int:
     return math.ceil(round(SHORTEST_BROLL_LINE_SECONDS * words_per_second, 6))
 
 
-def h3_line_problem(words: int, *, owner_exact: bool = False) -> str:
-    """The reasons a spoken line cannot be filmed, shared by planning and filming."""
+def h3_line_problem(
+    words: int, *, owner_exact: bool = False, cut_seconds: float | None = None
+) -> str:
+    """Find a speech or planned cut that does not fit the estimated clip."""
     minimum = fewest_words_in_a_broll_line(FIXED_WORDS_PER_SECOND)
     if words < minimum and not owner_exact:
         return (
@@ -65,10 +67,41 @@ def h3_line_problem(words: int, *, owner_exact: bool = False) -> str:
             "speech) before it can be filmed."
         )
     try:
-        h3_clip_seconds(words)
+        filmed = h3_clip_seconds(words)
     except ValueError as error:
         return str(error)
+    if cut_seconds is None or not 0 < cut_seconds <= LONGEST_CLIP_SECONDS:
+        return ""
+    speech = words / FIXED_WORDS_PER_SECOND
+    if speech > cut_seconds:
+        return (
+            f"The spoken line cannot fit in {cut_seconds:g} seconds. "
+            f"It takes about {speech:.2f} seconds to say."
+        )
+    if cut_seconds > filmed:
+        return (
+            f"This line makes a {filmed}-second clip. "
+            "Shorten the planned cut or give the scene a longer line."
+        )
     return ""
+
+
+def ad_seconds(cuts: Sequence[float | None]) -> float | None:
+    """Add the end card to the known durations of a plan's cuts."""
+    known = [seconds for seconds in cuts if seconds is not None]
+    if len(known) != len(cuts) or not all(0 < seconds <= LONGEST_CLIP_SECONDS for seconds in known):
+        return None
+    return math.fsum(known) + END_CARD_SECONDS
+
+
+def target_length_finding(duration: float | None, target: int | None) -> str:
+    """Describe how far a timed plan went over the owner's length allowance."""
+    if duration is None or target is None or duration <= target + LENGTH_ALLOWANCE_SECONDS:
+        return ""
+    return (
+        f"The scenes and end card total {duration:g} seconds, "
+        f"{duration - target:g} seconds over the {target}-second target."
+    )
 
 
 def words_said_in(seconds: float, words_per_second: float) -> int:

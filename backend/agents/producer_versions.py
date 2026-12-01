@@ -44,7 +44,6 @@ from jobs.work import (
     use_music_again,
     use_try,
     versions,
-    why_the_checks_havent_passed,
 )
 
 from .ad_approvals import VERSION_RESTORED
@@ -57,8 +56,7 @@ _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 class CreateMusic(AdTool):
     """Create background music for the plan and its end card. Use the ad's planned music
-    description unless it needs to change. For an older plan, fit its lines to the clips before
-    creating music."""
+    description unless it needs to change."""
 
     name = "create_music"
 
@@ -73,9 +71,6 @@ class CreateMusic(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the music is as long as its script.")
-        not_passed = why_the_checks_havent_passed(job)
-        if not_passed is not None:
-            raise Refused(not_passed)
         mood = music_mood(self.mood if self.mood is not None else job.music_mood)
         if not mood:
             raise Refused("describe how the music should sound for this plan.")
