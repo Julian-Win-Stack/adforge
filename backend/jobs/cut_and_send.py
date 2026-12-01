@@ -192,7 +192,7 @@ def _pieces(
 def _say(job: Job, kind: notices.Kind, scene: Scene, text: str) -> None:
     """Record `text`, a notice of `kind` about `scene`, in red, unless the job was told
     exactly that already: a step run again, as after a worker stopped, tells nothing twice."""
-    job.refresh_from_db(fields=["warnings"])
+    job.refresh_from_db(fields=["ad_warnings", "product"])
     if any(warning["text"] == text for warning in job.warnings):
         return
     logger.warning("Job %s: %s", job.pk, text)

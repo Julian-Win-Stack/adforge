@@ -130,7 +130,7 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
 def test_an_abandoned_producer_line_is_hidden_when_its_claim_ends(
     api: APIClient, session_id: str, claim_ended: str
 ) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     old_copy = uuid4()
     session = Session.objects.filter(pk=session_id)
     session.update(producer_copy=old_copy, producer_running=True, producer_beat_at=timezone.now())

@@ -33,7 +33,7 @@ def test_talking_card_ignores_stored_word_results_and_shows_the_clip_judge(
     problem: str,
 ) -> None:
     session = Session.objects.create()
-    job = Job.objects.create(session=session)
+    job = Job.start(session)
     scene = Scene.objects.create(
         job=job, number=1, kind=Scene.Kind.TALKING, line="Only ten dollars."
     )
@@ -82,7 +82,7 @@ def test_talking_card_ignores_stored_word_results_and_shows_the_clip_judge(
 
 def test_a_marked_talking_card_shows_its_starting_picture_before_any_clip(api: APIClient) -> None:
     session = Session.objects.create()
-    job = Job.objects.create(session=session)
+    job = Job.start(session)
     scene = Scene.objects.create(
         job=job, number=1, kind=Scene.Kind.TALKING, line="Only ten dollars."
     )

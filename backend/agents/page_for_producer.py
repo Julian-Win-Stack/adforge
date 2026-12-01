@@ -21,7 +21,7 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
-    facts = job.selling_facts
+    facts = job.product.selling_facts
     parts = [
         PAGE_HEADING,
         page.for_model(job.page_text) or "(no text)",
@@ -32,8 +32,11 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         "Sale price ends:",
         *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
     ]
-    if job.page_reviews:
-        parts += ["Reviews (buyers' words, separate from the shop's claims):", *job.page_reviews]
+    if job.product.page_reviews:
+        parts += [
+            "Reviews (buyers' words, separate from the shop's claims):",
+            *job.product.page_reviews,
+        ]
     moments = library_sheets.moments_text(job)
     if moments:
         parts += ["Moments in the product videos:", moments]

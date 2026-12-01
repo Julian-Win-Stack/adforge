@@ -66,7 +66,9 @@ class _Kept:
 
 
 def _take(message: Message) -> None:
-    job = Job.objects.get(session_id=message.session_id)
+    job = message.session.jobs.select_related("product").first()
+    if job is None:
+        raise Job.DoesNotExist("No ad is waiting for this pasted page.")
     if job.page_html_key:
         _refuse(job, message, ALREADY_KEPT, read=True)
         return
@@ -140,12 +142,12 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
             keep_attached_photo(job, position + offset, attached.file, has_face=has_face)
         keep_page(job, kept.download, kept.product_page, kept.text)
         count = len(kept.photos)
-        job.photo_worry = (
+        job.product.photo_worry = (
             f"only {count} product photo was sent with the pasted page."
             if count < FEWEST_SURE_PHOTOS
             else ""
         )
-        job.save(update_fields=["photo_worry"])
+        job.product.save(update_fields=["photo_worry"])
         wants_more = count == 0
         post_notice(
             job,

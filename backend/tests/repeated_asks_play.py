@@ -318,7 +318,7 @@ def _last(model: Any) -> int:
 
 def _before(session: Session) -> Before:
     seq = session.messages.order_by("-seq").values_list("seq", flat=True).first() or 0
-    warnings = session.jobs.values_list("warnings", flat=True).first() or []
+    warnings = session.jobs.values_list("ad_warnings", flat=True).first() or []
     return Before(
         seq=seq,
         tool_call=_last(ToolCall),
@@ -463,7 +463,7 @@ def _restored(session: Session, before: Before, calls: list[ToolCall]) -> list[d
 
 
 def _cut_off_reasons(session: Session, before: Before) -> list[str]:
-    warnings = session.jobs.values_list("warnings", flat=True).first() or []
+    warnings = session.jobs.values_list("ad_warnings", flat=True).first() or []
     reasons = [
         str(warning["text"])
         for warning in warnings[before.warnings :]

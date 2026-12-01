@@ -17,7 +17,15 @@ from typing import Protocol
 
 from adforge import file_store
 from chat.models import Message
-from jobs import cut_and_send, face_swap, library_items, notices, scene_references, side_photos
+from jobs import (
+    cut_and_send,
+    face_swap,
+    library_items,
+    notices,
+    product_options,
+    scene_references,
+    side_photos,
+)
 from jobs.library import LibraryEntry, PagePhoto, Recoloured, library_of
 from jobs.models import Job, ProducedItem, Scene
 
@@ -77,6 +85,7 @@ def added(
     job = scene.job
     taken = {number for number in picked if number is not None}
     answer = side_photos.answer_of(job)
+    colour = cut_and_send.planned_colour(scene)
     if answer is None or not answer.sides:
         why = "failed for this ad" if answer is None else "named no side of the product"
         notices.post_once(
@@ -87,8 +96,7 @@ def added(
         )
         views, shown = _every_alone_view(scene, taken, making)
     else:
-        views, shown = _chosen(scene, answer, taken, making)
-    colour = cut_and_send.planned_colour(scene)
+        views, shown = _chosen(scene, answer, taken, making, colour)
     views = in_kept_order(views, shown=shown, colour=colour)
     room = max(room, 0)
     if len(views) > room:
@@ -120,27 +128,30 @@ def added(
 
 
 def _chosen(
-    scene: Scene, answer: side_photos.Answer, taken: set[int], making: str
+    scene: Scene, answer: side_photos.Answer, taken: set[int], making: str, colour: str
 ) -> tuple[list[View], set[str]]:
     """Each side's chosen photo the picks leave out, and the sides the picks show (a side
     one of whose ranked photos the agent picked). A side's first ranked photos that can't go
     are passed over for the next, said for the developer."""
     job = scene.job
-    photos = {
-        item.number: item
-        for item in library_items.originals(job)
-        if isinstance(item.source, PagePhoto)
-    }
+    page_photos = [item for item in library_of(job) if isinstance(item.source, PagePhoto)]
+    photos = {item.number: item for item in product_options.usable(job, page_photos)}
+    other_options = {item.number for item in page_photos} - photos.keys()
     ranked = {each.photo for side in answer.sides for each in side.ranked}
     excluded = set(scene_references.excluded_among(scene, (n for n in ranked if n in photos)))
     views: list[View] = []
     shown: set[str] = set()
     for side in answer.sides:
-        if any(each.photo in taken for each in side.ranked):
+        applicable = [each for each in side.ranked if each.photo not in other_options]
+        if colour != "none":
+            applicable.sort(
+                key=lambda each: each.photo in photos and photos[each.photo].colour != colour
+            )
+        if any(each.photo in taken for each in applicable):
             shown.add(side.side)
         passed: list[str] = []
         chosen: int | None = None
-        for each in side.ranked:
+        for each in applicable:
             number = each.photo
             item = photos.get(number)
             if item is None:

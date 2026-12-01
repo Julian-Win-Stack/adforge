@@ -18,10 +18,12 @@ def page_photo(job: Job, picture: PictureLabel, *, colour_photo: bool = False) -
     position = job.photos.count() + 1
     file = file_store.save(f"jobs/{job.pk}/photo-{position}.png", photo(position))
     ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         file=file,
         source_url=f"https://shop.example/{position}.png",
-        shows_product_colour=colour_photo,
     )
+    if colour_photo:
+        job.colour_photo_positions.append(position)
+        job.save(update_fields=["colour_photo_positions"])
     return add_to_library(job, file, picture, PagePhoto(photo=position)).number
