@@ -163,6 +163,7 @@ def _parked_by_the_pause(fixing: AgentFix) -> bool:
     if not loop.paused(fixing.step.tool_call.session):
         return False
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         fixing.paused_at = timezone.now()
         fixing.save(update_fields=["paused_at"])
         give_up(fixing, PAUSED_BETWEEN_TRIES)
