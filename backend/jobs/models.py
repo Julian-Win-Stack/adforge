@@ -909,9 +909,15 @@ class Scene(models.Model):
         """The presenter's portrait as it stands, when the scene shows the presenter: talking
         to camera, or a B-roll scene with their face in it. None otherwise, or before the
         person is made. A new portrait makes what shows them stale (spec #247 point 9)."""
-        if (self.shows or self.kind == self.Kind.BROLL) and self.person_shown != (
-            self.PersonShown.HAS_FACE
-        ):
+        shows_saved_person = (
+            self.saved_person_in_shot
+            if self.saved_person_in_shot is not None
+            else (
+                not (self.shows or self.kind == self.Kind.BROLL)
+                or self.person_shown == self.PersonShown.HAS_FACE
+            )
+        )
+        if not shows_saved_person:
             return None
         return self.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).order_by("version").last()
 

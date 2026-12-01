@@ -116,9 +116,9 @@ class ChangeScene(Tool):
             )
             lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
         wanted["line"] = " ".join(self.line.split())
-        if checked_plan and scene.sound == "music":
+        if scene.sound == "music":
             if wanted["line"]:
-                raise Refused("a scene with only music cannot have a spoken line.")
+                raise Refused("Leave the line blank for a scene with only music.")
         else:
             if not wanted["line"]:
                 raise Refused("the scene's line cannot be blank.")
