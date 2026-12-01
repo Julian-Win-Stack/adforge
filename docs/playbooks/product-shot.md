@@ -3,9 +3,9 @@
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
-- A clip with nothing moving tends to look frozen, so a camera move can take a still shot from the whole product to a detail or back out when the shot is about where it fits or how it looks. The other frame is a crop of the starting picture's own pixels and keeps two thirds of its width and height.
+- A clip with nothing moving tends to look frozen, so a camera move can take a still shot from the whole product to a detail or back out when the shot is about where it fits or how it looks. The close frame uses a crop that keeps 40% of each side, using native pixels where a larger shop photo covers it.
 - The model tends to slow down the whole shot when asked for slow or gentle movement, so keep that wording for a product-alone shot filmed between the picture and its crop.
-- The video model tends to add unwanted sound, so for a silent product close-up use “Premium vertical product video, close-up,” start movement on the first frame, lock the product's shape, colour and details, and say “Sound: none. No speech, no voices, no music.”
+- The video model tends to add unwanted sound, so start movement on the first frame, lock the product's shape, colour and details, and say “Sound: none. No speech, no voices, no music.”
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
 - Never show a side or part no photo shows. The model tends to invent what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen.
 - The video model tends to improvise an interior or hidden action, so pick a view a real camera could follow throughout.
