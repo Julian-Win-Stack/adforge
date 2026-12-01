@@ -327,6 +327,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "use_version",
         "set_references",
         "correct_owner_part",
+        "set_cut_windows",
         "assemble_ad",
         "see",
         "read_ad",

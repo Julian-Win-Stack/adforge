@@ -2,13 +2,17 @@
 music, no presenter and no spoken line. Its planned lengths, its music and its planning
 check; its scenes are made by the scene agent (agents/scene_agent/silent.py)."""
 
+import math
 import subprocess
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from django.db import transaction
 
 from adforge import file_store
 
+from . import assembly
 from .beats import find_beats
 from .models import AdStyle, Job, ProducedItem, Scene, SceneStep
 from .planning import END_CARD_SECONDS
@@ -94,13 +98,33 @@ class Beats:
 
     times: list[float] | None
     missing: str = ""
+    seconds: float | None = None
 
 
-def music_beats(music: ProducedItem) -> Beats:
-    """The beats of the ad's music (jobs.beats)."""
+def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
+    """The beat positions in the ad's music, including repeats through `through` if given."""
+    track = file_store.read(music.file)
     try:
-        times = find_beats(file_store.read(music.file))
+        times = find_beats(track)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
         said = failed.stderr.decode(errors="replace").strip() if failed.stderr else ""
         return Beats(None, f"ffmpeg couldn't read the music ({said or failed})")
-    return Beats(times, "" if times is not None else "no clear beat was found in the music")
+    seconds = None
+    if through is not None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "music"
+            path.write_bytes(track)
+            seconds = assembly.seconds_of(path)
+        if times is not None and 0 < seconds < through:
+            # The join loops the same file at its measured duration, which can differ
+            # from the length that was requested when the track was made.
+            times = sorted(
+                {
+                    round(beat + cycle * seconds, 3)
+                    for cycle in range(math.ceil(through / seconds))
+                    for beat in times
+                }
+            )
+    return Beats(
+        times, "" if times is not None else "no clear beat was found in the music", seconds
+    )

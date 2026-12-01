@@ -3552,6 +3552,7 @@ def _ended(step: SceneStep) -> AgentFix:
     scene keeps its last try, all at once. A give-up kept already is left as it is, so it can
     be kept again whenever it may not have been."""
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=step.scene.job_id)
         ended = AgentFix.objects.select_for_update().get(step=step)
         if ended.passed_id is not None or ended.said_to_camera or ended.kept_id is not None:
             return ended
@@ -4028,7 +4029,8 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
     scene = clip.scene
     assert step is not None and scene is not None, "a kept clip is a scene step's"
     with transaction.atomic():
-        Scene.objects.select_for_update().get(pk=scene.pk)
+        Job.objects.select_for_update().get(pk=scene.job_id)
+        scene = Scene.objects.select_for_update().get(pk=scene.pk)
         if scene.steps.filter(
             kind__in=[
                 SceneStep.Kind.STARTING_PICTURE,
@@ -4049,7 +4051,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
                 "longer fits the scene"
             )
         SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.FINISHED)
-        Scene.objects.filter(pk=scene.pk).update(status=Scene.Status.FINISHED)
+        _keep_clip(scene, clip)
         if scene.job.session is not None:
             messages.add(
                 scene.job.session,
@@ -4319,6 +4321,7 @@ def bring_back_clip(
     scene = clip.scene
     assert scene is not None, "a clip belongs to a scene"
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=scene.job_id)
         again = ProducedItem.objects.create(
             job=clip.job,
             scene=scene,
@@ -4631,6 +4634,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
     attachments but still post the restoration notice. Refuses while the scene is busy.
     """
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=scene.job_id)
         Scene.objects.select_for_update().get(pk=scene.pk)
         # Whether the clip still says the line is read from the scene as it now stands.
         scene.refresh_from_db()
@@ -4876,11 +4880,14 @@ def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:
 
 def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:
     """Only a clip made for the live scene may mark it finished."""
-    scene.refresh_from_db()
-    current = clip is not None and says_the_line_as_it_stands(scene, clip)
-    scene.status = Scene.Status.FINISHED if current else Scene.Status.PLANNED
-    scene.save(update_fields=["status"])
-    if not current:
+    with transaction.atomic():
+        Job.objects.select_for_update().get(pk=scene.job_id)
+        scene.refresh_from_db()
+        if clip is not None and says_the_line_as_it_stands(scene, clip):
+            _keep_clip(scene, clip)
+            return True
+        scene.status = Scene.Status.PLANNED
+        scene.save(update_fields=["status"])
         post_notice(
             scene.job,
             notices.SCENE_CLIP_NOT_CURRENT,
@@ -4891,7 +4898,17 @@ def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:
             Message.Level.PROBLEM,
             scene=scene.number,
         )
-    return current
+    return False
+
+
+def _keep_clip(scene: Scene, clip: ProducedItem) -> None:
+    """Finish the scene and forget an older clip's window, leaving it to be reported."""
+    scene.status = Scene.Status.FINISHED
+    fields = ["status"]
+    if (scene.cut_window or {}).get("clip") not in (None, clip.pk):
+        scene.cut_window = {"cleared": True}
+        fields.append("cut_window")
+    scene.save(update_fields=fields)
 
 
 def says_the_line_as_it_stands(scene: Scene, clip: ProducedItem) -> bool:
@@ -5021,17 +5038,79 @@ class AdTimeline:
     captions: list[assembly.Caption]
     heard: list[list[dict[str, Any]]]
     notices: list[tuple[notices.Kind, str]]
+    windows: list[tuple[float, float] | None]
+    adjustments: list[str]
+    music_seconds: float | None = None
+
+    @property
+    def end_card_start(self) -> float:
+        return self.cuts[-1].end
+
+    @property
+    def seconds(self) -> float:
+        return round(self.end_card_start + END_CARD_SECONDS, 3)
+
+    def records(self) -> list[dict[str, Any]]:
+        """Keep the requested windows as well as the effective cuts for later joins."""
+        return [
+            asdict(cut) | ({"window": list(window)} if window is not None else {})
+            for cut, window in zip(self.cuts, self.windows, strict=True)
+        ]
 
     def matches(self, saved: list[dict[str, Any]]) -> bool:
         # Earlier cuts recorded their voice window, but had no explicit sound flag.
         return [
             {"sounded": cut.get("voice_clip_end", 0) > cut.get("voice_clip_start", 0), **cut}
             for cut in saved
-        ] == [asdict(cut) for cut in self.cuts]
+        ] == self.records()
+
+
+def clip_window(scene: Scene, clip_id: int) -> tuple[float, float] | None:
+    """The requested window only applies to the exact kept clip it was chosen for."""
+    saved = scene.cut_window
+    if saved is None or saved.get("clip") != clip_id:
+        return None
+    return saved["start"], saved["end"]
+
+
+def _words_in_window(words: list[dict[str, Any]], start: float, end: float) -> list[dict[str, Any]]:
+    return [
+        word
+        for word in words
+        for first, past in [(word.get("start"), word.get("end"))]
+        if isinstance(first, (int, float))
+        and isinstance(past, (int, float))
+        and first < end
+        and past > start
+    ]
+
+
+def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
+    """Validate the raw picture window before the cut is placed on the ad clock."""
+    assert clip.scene is not None and clip.seconds is not None
+    length = f"Scene {clip.scene.number}'s clip is {clip.seconds:g} seconds long."
+    if end - start < 1 / assembly.FRAME_RATE - 1e-9:
+        raise assembly.InvalidCutWindow(
+            f"{length} Choose a window long enough for at least one frame of the ad."
+        )
+    with tempfile.TemporaryDirectory() as folder:
+        media = Path(folder) / "clip"
+        media.write_bytes(file_store.read(clip.file))
+        try:
+            frame = assembly.first_frame_at_or_after(media, start)
+        except assembly.AssemblyFailed as failed:
+            raise assembly.InvalidCutWindow(
+                f"{length} Its video frames couldn't be read."
+            ) from failed
+    if frame is None or frame >= end:
+        raise assembly.InvalidCutWindow(
+            f"{length} There is no video frame in that window. Choose a wider window."
+        )
+    return frame
 
 
 def ad_timeline(
-    scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem
+    scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem | None
 ) -> AdTimeline:
     """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
 
@@ -5045,32 +5124,54 @@ def ad_timeline(
     measured: list[tuple[Scene, int, float]] = []
     sounded = []
     lengths = []
+    clip_starts = []
+    windows = []
+    adjustments = []
+    source_frames: list[float | None] = []
     heard = []
     timed = []
     last_words: list[float | None] = []
+    first_word: float | None = None
     warnings: list[tuple[notices.Kind, str]] = []
     for clip, transcript in scenes:
         scene, held = clip.scene, clip.seconds
         assert scene is not None and held is not None, "a clip is a scene's, measured"
-        measured.append((scene, clip.pk, held))
+        window = clip_window(scene, clip.pk)
+        windows.append(window)
+        begin, end = window if window is not None else (0.0, held)
         sound = _keeps_clip_sound(scene)
         sounded.append(sound)
         if sound:
-            lengths.append(held)
             words = transcript.words if transcript is not None else []
-            last_word = assembly.last_word_end(words)
-            if words and not assembly.usable_last_word(last_word, held):
+            speech = timed_caption_words(transcript, line=scene.line)
+            if window is not None:
+                begin, end = assembly.whole_word_window(begin, end, words, clip_seconds=held)
+                for edge, before, after in zip(("start", "end"), window, (begin, end), strict=True):
+                    if before != after:
+                        adjustments.append(
+                            f"Scene {scene.number}'s window {edge} moved from {before:g} to "
+                            f"{after:g} seconds to keep a whole word."
+                        )
+                speech = _words_in_window(speech, begin, end)
+            lengths.append(end - begin)
+            spoken = _words_in_window(words, begin, end) if window is not None else words
+            opening_words = spoken if window is not None else speech
+            if not measured and opening_words:
+                first_word = opening_words[0]["start"] - begin
+            last_word = assembly.last_word_end(spoken)
+            if spoken and not assembly.usable_last_word(last_word, held):
                 warnings.append(
                     (
                         notices.CLOSING_SILENCE_NOT_CUT,
-                        f"Scene {scene.number}'s clip plays to its end: its transcript's last word "
-                        f"has no usable time ({words[-1].get('end')!r} in a {held:g} s clip), so "
-                        "any silence after the line is kept.",
+                        f"Scene {scene.number}'s clip plays to its "
+                        f"{'window end' if window is not None else 'end'}: its transcript's last "
+                        f"word has no usable time ({spoken[-1].get('end')!r} in a {held:g} s "
+                        "clip), so any silence after the line is kept.",
                     )
                 )
-            timed.append(timed_caption_words(transcript, line=scene.line))
+            timed.append(speech)
         else:
-            wanted = product_shots.planned_seconds(scene)
+            wanted = end - begin if window is not None else product_shots.planned_seconds(scene)
             lengths.append(min(wanted, held))
             if held < wanted:
                 warnings.append(
@@ -5082,31 +5183,47 @@ def ad_timeline(
                 )
             words, last_word = [], None
             timed.append([])
+        frame = None
+        if window is not None:
+            opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
+            frame = _first_window_frame(clip, begin + opening, end)
+        source_frames.append(frame)
+        clip_starts.append(begin)
+        measured.append((scene, clip.pk, held - begin))
         heard.append(words)
         last_words.append(last_word)
 
-    if not any(sounded):
-        found = product_shots.music_beats(music)
+    music_length = None
+    if music is not None and not any(sounded):
+        basis = "selected" if any(windows) else "planned"
+        held_lengths = [row[2] for row in measured]
+        found = product_shots.music_beats(
+            music, through=sum(held_lengths) + END_CARD_SECONDS if any(windows) else None
+        )
+        music_length = found.seconds
         if found.times is None:
             warnings.append(
                 (
                     notices.BEATS_NOT_FOUND,
-                    f"{found.missing.capitalize()}, so the ad is cut at the planned scene lengths.",
+                    f"{found.missing.capitalize()}, so the ad is cut at the {basis} scene lengths.",
                 )
             )
         else:
-            lengths, off_beat = on_the_beat(lengths, [row[2] for row in measured], found.times)
+            playable_from = [
+                max(1 / assembly.FRAME_RATE, frame - start + 0.001) if frame is not None else 0.0
+                for frame, start in zip(source_frames, clip_starts, strict=True)
+            ]
+            lengths, off_beat = on_the_beat(lengths, held_lengths, found.times, playable_from)
             if off_beat:
                 numbers = ", ".join(str(measured[position][0].number) for position in off_beat)
                 warnings.append(
                     (
                         notices.BEATS_NOT_FOUND,
                         f"No beat of the music fell within scene {numbers}'s clip after the cut "
-                        "before, so it is cut at its planned length, off the beat.",
+                        f"before, so it is cut at its {basis} length, off the beat.",
                     )
                 )
     # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
-    first_word = timed[0][0]["start"] if timed and timed[0] else None
     placed = assembly.planned_cuts(
         [
             (scene.number, clip, length, scene.overlay)
@@ -5115,8 +5232,30 @@ def ad_timeline(
         opening_cut=assembly.opening_silence(first_word, lengths[0]),
         last_words=last_words,
         sounded=sounded,
+        clip_starts=clip_starts,
     )
-    return AdTimeline(placed, assembly.captions(placed, timed), heard, warnings)
+    for cut, frame, (clip, _) in zip(placed, source_frames, scenes, strict=True):
+        if frame is None:
+            continue
+        assert clip.seconds is not None
+        length = f"Scene {cut.scene}'s clip is {clip.seconds:g} seconds long."
+        if assembly.output_frames(cut.start, cut.end) <= 0:
+            raise assembly.InvalidCutWindow(
+                f"{length} Choose a window long enough for at least one frame of the ad."
+            )
+        if frame >= cut.clip_end:
+            raise assembly.InvalidCutWindow(
+                f"{length} There is no video frame in that cut. Choose a wider window."
+            )
+    return AdTimeline(
+        placed,
+        assembly.captions(placed, timed),
+        heard,
+        warnings,
+        windows,
+        adjustments,
+        music_length,
+    )
 
 
 def assemble_ad(
@@ -5139,7 +5278,7 @@ def assemble_ad(
         under = Path(folder) / "music"
         under.write_bytes(file_store.read(music.file))
         drawable, pictures = _end_card_pictures(job, card)
-        end_card = assembly.end_card_after(timeline.cuts, END_CARD_SECONDS, drawable)
+        end_card = assembly.EndCard(drawable, timeline.end_card_start, timeline.seconds)
         on_the_card = Path(folder) / "end-card.png"
         on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
         ad = Path(folder) / "ad.mp4"
@@ -5151,6 +5290,7 @@ def assemble_ad(
             heard=timeline.heard,
             end_card=end_card,
             card_picture=on_the_card,
+            windowed=[window is not None for window in timeline.windows],
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
@@ -5161,7 +5301,7 @@ def assemble_ad(
         file=file,
         made_from=music,
         seconds=end_card.end,
-        cuts=[asdict(cut) for cut in timeline.cuts],
+        cuts=timeline.records(),
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=end_card_record(end_card, card),
     )

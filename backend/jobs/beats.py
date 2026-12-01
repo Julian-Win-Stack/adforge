@@ -89,14 +89,18 @@ def find_beats(music: bytes) -> list[float] | None:
 
 
 def on_the_beat(
-    planned: Sequence[float], held: Sequence[float], beats: Sequence[float]
+    planned: Sequence[float],
+    held: Sequence[float],
+    beats: Sequence[float],
+    playable_from: Sequence[float] = (),
 ) -> tuple[list[float], list[int]]:
     """Each scene's length so its cut lands on a beat, and the scenes (by position, from 0)
     whose cut couldn't. A cut goes on the beat nearest its planned place, at least a beat
     after the cut before and within what its clip holds; a clip shorter than planned moves
     every later planned place earlier by what it lacks, so the scenes after it keep their
     lengths and the ad is that much shorter. A scene with no such beat (past the music's last
-    beat) keeps its planned length, or its clip's if shorter."""
+    beat) keeps its planned length, or its clip's if shorter. A clip can need longer than
+    a beat to reach the first frame of its selected window."""
     gaps = sorted(later - earlier for earlier, later in itertools.pairwise(beats))
     shortest = ONE_BEAT_SHARE * gaps[len(gaps) // 2] if gaps else 0.0
     lengths = []
@@ -105,7 +109,8 @@ def on_the_beat(
     planned_cut = 0.0
     for position, (want, most) in enumerate(zip(planned, held, strict=True)):
         planned_cut += min(want, most)
-        fits = [beat for beat in beats if start + shortest <= beat <= start + most]
+        minimum = max(shortest, playable_from[position]) if playable_from else shortest
+        fits = [beat for beat in beats if start + minimum <= beat <= start + most]
         if fits:
             length = min(fits, key=lambda beat: abs(beat - planned_cut)) - start
         else:
