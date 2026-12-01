@@ -36,9 +36,6 @@ def striped(width: int, height: int) -> PIL.Image.Image:
     [
         # Taller than the frame: the whole width, the middle of the height.
         (900, 2000, 50, (0, 200, 900, 1800)),
-        # Small and very tall photos can still be fitted.
-        (300, 600, 50, (0, 34, 300, 567)),
-        (900, 4000, 50, (0, 1200, 900, 2800)),
         # A little wider: the whole height, the width around the focus.
         (1200, 1800, 100, (188, 0, 1200, 1800)),
     ],

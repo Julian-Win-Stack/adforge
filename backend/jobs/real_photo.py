@@ -25,6 +25,9 @@ TALL = FRAME_WIDTH / FRAME_HEIGHT
 # background extended instead, as cropping a square photo to the tall frame keeps only 56%
 # of it and could cut the product off.
 LEAST_WIDTH_KEPT = 0.8
+# Limits for fitting a legible tall frame while retaining most of the product.
+SMALLEST_WIDTH = 400
+LEAST_HEIGHT_KEPT = 0.6
 # How far the extended picture's shape may be from the tall frame's before the photo's
 # pixels can't be laid back where they were.
 SHAPE_TOLERANCE = 0.05
