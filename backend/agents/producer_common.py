@@ -1,0 +1,160 @@
+"""Shared lookups, checks and reply helpers for the Producer's tools."""
+
+from decimal import Decimal
+
+from django.db.models import QuerySet, Sum
+from pydantic import Field
+
+from gateway.models import ModelCall
+from jobs.models import (
+    Job,
+    ReferencePhoto,
+    Scene,
+    SceneStep,
+)
+
+from .loop import Refused, Tool
+from .models import ToolCall
+
+
+def _owner_photos(count: int) -> str:
+    return (
+        "no owner photo"
+        if count == 0
+        else f"owner photos 1 to {count}"
+        if count > 1
+        else ("owner photo 1")
+    )
+
+
+def listed_numbers(numbers: list[int]) -> str:
+    said = [str(number) for number in numbers]
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
+
+
+def _no_clip_being_made(scene: Scene, then: str = "make its starting picture again then") -> None:
+    """Refuse what changes a clip's inputs while the scene's clip is being made, such as a new
+    starting picture or new references: that clip, made from what came before, would finish
+    the scene once the change had un-finished it (#133). `then` says what to do once it's
+    ready."""
+    if scene.steps.filter(
+        kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.SCENE_AGENT], status=SceneStep.Status.RUNNING
+    ).exists():
+        raise Refused(
+            f"scene {scene.number}'s clip is still being made. You'll be told when it's "
+            f"ready; {then}."
+        )
+
+
+def _a_planned_job(call: ToolCall) -> Job:
+    job = _the_job(call)
+    if job is None or not job.scenes.exists():
+        raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
+    return job
+
+
+def _a_planned_scene(call: ToolCall, number: int) -> Scene:
+    job = _a_planned_job(call)
+    scene = job.scenes.filter(number=number).first()
+    if scene is None:
+        raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
+    return scene
+
+
+class ReadEarlierCall(Tool):
+    """Read the whole answer of one of your earlier tool calls, such as one folded to one
+    line to save room in your conversation, by its call id. Costs nothing."""
+
+    name = "read_earlier_call"
+    # Reads what is kept; spends nothing.
+    runs_while_paused = True
+
+    call_id: str = Field(description="The call id, as the folded line gives it.")
+
+    def run(self, call: ToolCall) -> str:
+        earlier = call.session.tool_calls.filter(
+            agent=call.agent, call_id=self.call_id, finished_at__isnull=False
+        ).first()
+        if earlier is None:
+            raise Refused(f"none of your finished tool calls has the call id {self.call_id}.")
+        return f"Your {earlier.tool} call answered:\n{earlier.result}"
+
+
+def _photos_in_use(scene: Scene) -> QuerySet[ReferencePhoto]:
+    """The shop owner's photos the scene uses now, oldest first."""
+    return scene.photos_in_use()
+
+
+def _scenes(numbers: list[int]) -> str:
+    """ "scene 2", or "scenes 2 and 3"."""
+    if len(numbers) == 1:
+        return f"scene {numbers[0]}"
+    return f"scenes {_listed([str(number) for number in numbers])}"
+
+
+def _listed(items: list[str]) -> str:
+    """ "a", "a and b", or "a, b and c"."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def normalised_note(note: str | None) -> str:
+    """A note a scene tool is given, as it is kept: its spacing tidied, blank for none, so the
+    same words spaced differently are the same note."""
+    return " ".join((note or "").split())
+
+
+def _a_checked_scene(call: ToolCall, number: int) -> Scene:
+    """The scene a scene tool was asked to work on, once its line has passed the fact check.
+    Every scene tool starts here, so none makes anything for a line that hasn't."""
+    job = _the_job(call)
+    if job is None or not job.scenes.exists():
+        raise Refused("the ad hasn't been planned yet, and its scenes come from the plan.")
+    scene = job.scenes.filter(number=number).first()
+    if scene is None:
+        raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
+    if not scene.fact_checked:
+        raise Refused(
+            f"scene {number}'s line hasn't passed the fact check, and nothing is made for a "
+            "line until it has. Run the planning checks first."
+        )
+    return scene
+
+
+def _the_job(call: ToolCall) -> Job | None:
+    """The session's job, recorded on the checkpoint. For now a session makes one ad, so
+    no tool is told which job to work on (#9 lifts this)."""
+    job = call.session.jobs.first()
+    if job is not None and call.job_id != job.pk:
+        call.job = job
+        call.save(update_fields=["job"])
+    return job
+
+
+def _page_checked(job: Job) -> bool:
+    """Whether the job's page has been read and found to show its product. Only such a page
+    is stored with the job."""
+    return bool(job.page_html_key)
+
+
+def _page_read(job: Job) -> bool:
+    """Whether the job's page has been read successfully: it was found to show its product,
+    and the job has a product photo, from the page or from the shop owner (a picture cut
+    from its video isn't enough on its own)."""
+    return _page_checked(job) and job.photos.filter(from_video=None).exists()
+
+
+def _with_its_page(call: ToolCall, needs_it: str) -> Job:
+    """The session's job, once its page has been found to show its product. `needs_it` says
+    why the tool can't work without it."""
+    job = _the_job(call)
+    if job is None or not _page_checked(job):
+        raise Refused(f"the product page hasn't been read yet, and {needs_it}.")
+    return job
+
+
+def _spent(job: Job, tool: str) -> Decimal:
+    """What every call of `tool` for the job has cost."""
+    spent: Decimal | None = ModelCall.objects.filter(
+        tool_call__job=job, tool_call__tool=tool
+    ).aggregate(cost=Sum("cost_usd"))["cost"]
+    return spent or Decimal(0)
