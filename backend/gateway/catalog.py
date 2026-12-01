@@ -5,8 +5,6 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 
-# The producer's model: the producer's turns, and its look (spec #247 point 2, Julian 03:15:
-# the look is the producer's own model).
 PRODUCER_MODEL = "gpt-6.2-sol"
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
@@ -27,10 +25,6 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_scene_picture": SCENE_PICTURE_VISION_MODEL,
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,
     "produce": PRODUCER_MODEL,
-    # The producer's look (agents/look.py): a sub-call shown pictures, frames and the sent
-    # list that answers in words. A purpose of its own, so the producer's last turn is never
-    # a look.
-    "look": PRODUCER_MODEL,
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",
     # The copy test (docs/scraping-test/copy-test/results.md) kept 87% of the product's facts
@@ -165,8 +159,6 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     # Each watcher part can contain as many sheets as a clip check.
     "watch_video": 600,
     "probe_video": 600,
-    # The producer's look is shown as many pictures as the clip judge (agents/look.py).
-    "look": 600,
 }
 
 

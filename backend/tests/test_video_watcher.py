@@ -211,6 +211,10 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
         (2, 2.0, "in-use", "none", "no", "The shampoo lathered in wet hair."),
     ]
     assert [picture_of(item.file).size for item in frames] == [(64, 96), (96, 64)]
+    first, second = (item.pixel_note for item in frames)
+    assert first.startswith("64 x 96 px, ")
+    assert second.startswith("96 x 64 px, ")
+    assert all(note.endswith(("sharp", "soft")) for note in (first, second))
     # The frame at the look frame's own second, not the video's opening.
     pulled = file_store.read(frames[0].file)
     assert [pulled] == product_videos.frames_of(demo, [0.5])
@@ -229,6 +233,7 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert [file_store.read(p.file) for p in pictures] == [
         file_store.read(item.file) for item in frames
     ]
+    assert [p.pixel_note for p in pictures] == [first, second]
 
 
 def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_without_a_gap(

@@ -12,7 +12,7 @@ _SUGGESTED = re.compile(r"about problem (\d+) again")
 def counts(record: dict[str, Any]) -> dict[str, Any]:
     """The session's counts. A remake is one scene agent run started while an owner message
     was worked on: the owner's note ("owner"), the producer's own idea ("producer"), or
-    code's talking recovery after a failed extra idea ("code")."""
+    the automatic talking recovery recorded in older runs ("code")."""
     asks = record["asks"]
     per_ask = [_by_origin(ask["runs"]) for ask in asks]
     found: dict[str, Any] = {

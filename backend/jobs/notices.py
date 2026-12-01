@@ -110,11 +110,9 @@ STEP_NOT_MADE = _developer("step_not_made")
 STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
-SCENE_RECOVERY = _owner("scene_recovery", failure=False)
+SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
-# A real-photo silent scene whose photo couldn't be used as it is, so an AI-made picture
-# starts it instead (#772).
-REAL_PHOTO_NOT_USED = _owner("real_photo_not_used")
+REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
 # Early scene hand-back for a hard limit the producer missed: the producer alone tells the owner.
@@ -191,6 +189,7 @@ CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
 PART_TRIED_AGAIN = _developer("part_tried_again")
 PHOTO_NOT_LABELLED = _developer("photo_not_labelled")
+PHOTO_NOT_MEASURED = _developer("photo_not_measured")
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker")
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

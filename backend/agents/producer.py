@@ -127,7 +127,6 @@ from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
 from .hard_limits import hard_limits
-from .look import Look
 from .loop import Agent
 from .loop import Failed as Failed
 from .loop import Refused as Refused
@@ -235,6 +234,7 @@ from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
+from .see import See
 from .shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
 
 LEGACY_FIXING_AGENT = "fixing_agent"
@@ -313,8 +313,9 @@ VERSIONS_AND_MUSIC_RULES = """\
 Every version of a scene is kept. use_version puts an earlier version back in the ad for \
 nothing, restoring what it said and showed too. If its voice or presenter changed, it \
 quotes a refilm cost: wait for the owner to agree before restoring it for filming. \
-keep_try puts in one of the kept tries of a clip; once an ad \
-has been shown, each assembles it again. The shop owner can put a version in the ad \
+When the owner asks to keep a clip in chat, use keep_try and pass its number from the scene \
+card as version, even if the clip failed its check. Both tools take that same card number. \
+Once an ad has been shown, each assembles it again. The shop owner can put a version in the ad \
 themselves from the scene's card: the app swaps it, assembles the ad again and tells you, \
 so don't swap it again. create_music again in another mood makes new \
 music for the ad; assemble the ad again to put it in. """
@@ -335,12 +336,14 @@ to the quoted cost in their own words is consent; no exact sentence is required.
 that agreement call it again with cost_quote and their full reply as confirmation, then
 refilm every scene and assemble. A no, question, unclear reply, silence or agreement to
 something else is not consent; answer or clarify and wait.
-For a new look, your instruction goes on top of the standard portrait prompt.
-When the owner asks to look like someone in a chat photo, give remake_person that photo's
-number. Tell the owner the cost of refilming the scenes showing the presenter before
+When the owner gives you a chat photo to use as the presenter, give its photo number to
+create_person for the first portrait or remake_person to replace the current one. The photo
+itself becomes the ad's presenter picture. Name the ad by number when there is more than one.
+For a drawn portrait, your instruction goes on top of the standard portrait prompt.
+Tell the owner the cost of refilming the scenes showing the presenter before
 calling their scene agents; use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
-Each says which steps the change made stale. Look at a new portrait or place with look
+Each says which steps the change made stale. Use see on a new portrait or place
 before making anything from it.
 """
 
@@ -410,9 +413,10 @@ don't take facts from it: point them to the panel, which keeps it as the page.
 FAILURE_RULES = """\
 A failure a tool or step hands back is yours to work around. Explain what happened
 and what happens next in plain words for someone who isn't technical: no model, service
-or tool names, library item numbers, or request for photos, videos or permission. When
-the ad can't start because its page can't be read or no product photo exists, the app's
-notice asks for what it needs. Cost consent for a paid change the owner requested stays.
+or tool names or library item numbers. Don't ask for photos or videos. Ask permission
+only when finishing requires changing or removing an approved scene. When the ad can't
+start because its page can't be read or no product photo exists, the app's notice asks
+for what it needs. Cost consent for a paid change the owner requested stays.
 """
 
 DRAWN_PART_RULES = """\
@@ -423,15 +427,19 @@ When the owner corrects its looks with words or a photo, call correct_owner_part
 and carry on filming with the correction.
 """
 
-LOOK_RULES = """\
-You can't see pictures or videos yourself. When you need to know what a scene's clip, an \
-earlier version, a library picture or a try of a fix shows, call look with one question: it \
-is shown them, with what the clip was sent, and tells you in words what it sees, what is \
-wrong, its root cause and a direction. It decides nothing: you do. """
+SEE_RULES = """\
+When you need to inspect a clip, a try, a scene's version, the person, the place, or a \
+library picture, call see. Give the card's number when the owner names a starting or end \
+picture. The tool shows you the pictures or time-labelled frames directly. \
+Use what you see with the shop owner's words, the scene's plan and its check findings. \
+Call see again if a past answer's pictures are no longer in view.
+"""
 
 ATTACHMENT_RULES = """\
-Before \
-the ad is planned, every photo they send is a product photo: if they send one of something \
+If the owner names a person in an attached photo as the presenter, use create_person or \
+remake_person with that photo number. It can be saved before the plan; do not add it as a \
+product photo or ask them to send it again. Before the ad is planned, other attached photos \
+are for the product: if they send one of something \
 else, don't add it, and tell them to send it with a note on a scene once the first version \
 is made. Once the ad is planned, put a photo or a video they send into the library with \
 add_to_library. A photo or video sent for a scene belongs in the library and in that scene's note.
@@ -516,16 +524,12 @@ owner exclusions in exclude and chooses a page-video moment in piece, or removes
 no_piece. The agent looks at that moment's frames and decides what to take from it.
 """
 
-SCENE_RECOVERY_RULES = """\
+SCENE_RESULTS = """\
 You are told when the latest scene run passes, gives up or reaches its cap, with its cost.
-While making the first ad, give a scene that gives up one different idea of your own with
-pass_note, owner_asked false: a simpler action that proves the line, another safe setting or
-body area, or its result rather than the process. This extra run is allowed once per scene
-per owner message.
-After it, keep the clip the scene has and assemble the ad. If no clip was made, code starts
-a talking scene with the same line, even as the only B-roll scene; if that makes no clip,
-code removes the scene so the rest of the ad can finish. Tell the owner in one line what
-changed and what it cost. Never offer a photo or video or relay a give-up as a request.
+If a scene has no usable clip, read why and decide how to film the approved scene.
+If finishing the ad requires changing or removing the scene, explain what went wrong and
+offer the owner the choices in the chat. Wait for their choice before changing or
+removing the scene. Assemble the ad once every scene has a usable clip.
 """
 
 PICTURE_RULES = """\
@@ -535,7 +539,7 @@ a product link. Use the numbered chat pictures as whole \
 references, including an earlier picture the owner asks you to change. The tool also keeps \
 the picture in the library when one exists. For an ad's scene, send single pictures first. \
 Make a combined picture, such as several sides of the product in one, only when a scene's \
-references left out a picture it needs. Look at what you made with look on its library item \
+references left out a picture it needs. Use see on the library item you made \
 before you send it.
 """
 
@@ -583,7 +587,7 @@ INSTRUCTIONS = (
     + UNREADABLE_PAGE_RULES
     + FAILURE_RULES
     + DRAWN_PART_RULES
-    + LOOK_RULES
+    + SEE_RULES
     + ATTACHMENT_RULES
     + WORDS_ON_SCREEN_RULES
     + SCENE_NOTE_RULES
@@ -591,7 +595,7 @@ INSTRUCTIONS = (
     + PLAYBACK_RULES
     + CUT_RULES
     + REFERENCE_RULES
-    + SCENE_RECOVERY_RULES
+    + SCENE_RESULTS
     + PICTURE_RULES
     + REPLY_RULES
     + WHOLE_PLAN_RULES
@@ -634,7 +638,7 @@ PRODUCER = Agent(
         CorrectOwnerPart,
         AssembleAd,
         CostSoFar,
-        Look,
+        See,
         ReadAd,
         ReadEarlierCall,
     ],
