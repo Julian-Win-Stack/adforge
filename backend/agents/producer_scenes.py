@@ -358,8 +358,7 @@ def _hand_the_answer_back(
 class _OwnerChange(Tool):
     owner_asked: bool = Field(
         default=False,
-        description="True only when the owner asked for this change after the first ad; "
-        "false for your own re-plan. The owner’s clear request overrides presentation defaults.",
+        description="True when the owner asked for this change. False for your own re-plan.",
     )
 
 
