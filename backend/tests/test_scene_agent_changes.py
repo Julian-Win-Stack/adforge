@@ -258,7 +258,7 @@ def test_an_action_another_scene_films_is_refused_without_another_check(
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
-def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothing(
+def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -267,10 +267,7 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
 ) -> None:
     from jobs.models import Scene
 
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    # The planned B-roll pair ends in scene 3. Either scene can later become talking.
+    # The planned B-roll pair ends in scene 3. A switch must come from the owner.
     Scene.objects.filter(number=3).update(
         kind=Scene.Kind.BROLL,
         kind_why="The mug's inside needs a close view away from her face.",
@@ -283,32 +280,10 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
         name: getattr(scene, name)
         for name in ("line", "shows", "usage", "result", "broll_kind", "person_shown")
     }
-    wanted = {**fields, "kind": "talking"}
-    if changed_scene == 2:
-        # A middle scene talks only while she uses the mug (ticket #403).
-        wanted.update(talking_style="talking while doing it", product_state="in use")
-    fake_model.respond("fact_check", facts_ok(changed_scene))
-    fake_model.respond("transcribe_line", {"text": scene.line})
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-
-    def after_refusal() -> Any:
-        scene.refresh_from_db()
-        assert (scene.kind, scene.line) == (Scene.Kind.BROLL, fields["line"])
-        assert Scene.objects.get(number=3).second_state
-        return turn(calls=[("change_scene", wanted)])
-
-    def after_change() -> Any:
-        scene.refresh_from_db()
-        assert scene.kind == Scene.Kind.TALKING
-        assert not Scene.objects.get(number=3).second_state
-        return turn(calls=[("draw_starting_picture", PICTURE_FORM)])
-
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("change_scene", {**wanted, "line": "mug " * 40})]),
-        after_refusal,
-        after_change,
-        turn(calls=[("film", FILM)]),
+        turn(calls=[("change_scene", {**fields, "kind": "talking"})]),
+        turn(calls=[("give_up", {"reason": "The scene needs a different approach."})]),
     )
     calling(
         fake_model,
@@ -321,8 +296,17 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
     run(fake_model, steps)
 
     scene.refresh_from_db()
+    assert (scene.kind, scene.line) == (Scene.Kind.BROLL, fields["line"])
+    assert Scene.objects.get(number=3).second_state
+
+    wanted = {"scene": changed_scene, "kind": "talking", "owner_asked": True}
+    if changed_scene == 2:
+        # A middle scene talks only while she uses the mug (ticket #403).
+        wanted.update(talking_style="talking while doing it", product_state="in use")
+    calling(fake_model, say, ("edit_scene", wanted))
+
+    scene.refresh_from_db()
     assert scene.kind == Scene.Kind.TALKING
-    assert scene.status == Scene.Status.FINISHED
     assert not Scene.objects.get(number=3).second_state
 
 

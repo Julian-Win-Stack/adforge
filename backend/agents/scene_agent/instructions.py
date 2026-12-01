@@ -16,8 +16,6 @@ from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 from jobs.scene_rules import scene_rules_of
 
-from .silent import SILENT_INSTRUCTIONS
-
 NO_REVEAL_RULE = (
     "H3 gets the starting picture, never the product photos, and invents what that picture "
     "doesn't show; it may move on its own despite the prompt. Never plan a product turn, "
@@ -180,6 +178,8 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
     if is_silent(scene):
+        from .silent import SILENT_INSTRUCTIONS
+
         return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
     rules = scene_rules_of(scene.job, [scene], leave_out=(BROLL_SELLS_RULE, LENS_FIRST_OR_LAST))
     words = presenter_words(scene.job.person_gender)
