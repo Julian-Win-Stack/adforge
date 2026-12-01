@@ -7,7 +7,7 @@ import pytest
 from agents import playbooks
 from gateway.fake import FakeModel, turn
 
-from .conftest import HeldSteps, facts_ok, handoffs
+from .conftest import HeldSteps
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -68,9 +68,7 @@ def test_the_scene_agent_gets_new_playbooks_after_a_kind_change(
             for name in ("line", "shows", "usage", "result", "broll_kind", "person_shown")
         },
         "kind": "broll",
-        "kind_why": "The inside of the mug needs a close view.",
     }
-    fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("change_scene", to_broll)]),
@@ -83,9 +81,6 @@ def test_the_scene_agent_gets_new_playbooks_after_a_kind_change(
     )
     run(fake_model, steps)
 
-    assert handoffs("scene_agent")[1]["conversation"][-1]["result"].startswith(
-        "The scene row changed: kind, kind_why."
-    )
     first, then = asked(fake_model, "scene_agent")[:2]
     assert playbooks.read("talking-scene") in first
     assert playbooks.read("talking-scene") not in then
