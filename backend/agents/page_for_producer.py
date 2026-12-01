@@ -3,7 +3,7 @@
 from gateway.types import Image
 from jobs import library_sheets, page, selling_facts
 from jobs.library_items import library_line
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.watcher import MUSIC_ONLY
 
 from . import picture_budget
@@ -21,7 +21,15 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
-    facts = job.product.selling_facts
+    product = Product.objects.only(
+        "selling_facts", "shop_logo", "brand_colours", "page_branding_queued_at", "page_reviews"
+    ).get(pk=job.product_id)
+    facts = product.selling_facts
+    missing = (
+        "Still reading the page's branding."
+        if product.page_branding_queued_at is not None
+        else selling_facts.NOT_ON_PAGE
+    )
     parts = [
         PAGE_HEADING,
         page.for_model(job.page_text) or "(no text)",
@@ -31,11 +39,15 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         facts.get("rating") or selling_facts.NOT_ON_PAGE,
         "Sale price ends:",
         *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
+        "Shop logo:",
+        "Shown in the picture labelled Shop logo." if product.shop_logo else missing,
+        "Brand colours:",
+        ", ".join(product.brand_colours) or missing,
     ]
-    if job.product.page_reviews:
+    if product.page_reviews:
         parts += [
             "Reviews (buyers' words, separate from the shop's claims):",
-            *job.product.page_reviews,
+            *product.page_reviews,
         ]
     moments = library_sheets.moments_text(job)
     if moments:
@@ -66,4 +78,5 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
             f"There are {sheets.not_shown} more library pictures. Call see_page with "
             f"from_library_number {next_number} to see them."
         )
-    return "\n".join(parts), sheets.images
+    logo = [Image("Shop logo", product.shop_logo)] if product.shop_logo else []
+    return "\n".join(parts), [*logo, *sheets.images]

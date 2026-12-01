@@ -273,7 +273,7 @@ class MakeUpAPerson(Tool):
         from .producer import _shown_before, _the_job
 
         try:
-            check_session_quotes(call.session, self.quotes)
+            check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
         job = _the_job(call)

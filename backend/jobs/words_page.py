@@ -21,7 +21,6 @@ import io
 import logging
 import math
 import mimetypes
-import os
 import re
 import subprocess
 import time
@@ -43,6 +42,8 @@ from tinycss2 import parse_component_value_list  # type: ignore[import-untyped]
 
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH
 
+from . import page_browser
+
 logger = logging.getLogger(__name__)
 
 DRAW_LIMIT_SECONDS = 180.0
@@ -53,7 +54,6 @@ _DRAW_OUTPUT_PROBLEM = "The words page could not be written to its output file."
 # the PNG input files and the output, including the per-frame sample table entries.
 _MOV_HEADER_BYTES = 64 * 1024
 _MOV_SAMPLE_BYTES = 128
-_BROWSER_ENV = {"HOME", "LANG", "LC_ALL", "PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR"}
 _ORIGIN = "https://words-page.invalid"
 _PAGE_URL = f"{_ORIGIN}/"
 _TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
@@ -446,13 +446,7 @@ async def _draw(
         await route.abort()
 
     async with asyncio.timeout(_remaining(deadline)), async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
-            args=["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-gpu"],
-            chromium_sandbox=True,
-            executable_path=os.environ.get("WORDS_PAGE_CHROMIUM"),
-            timeout=_remaining(deadline) * 1000,
-            env={name: os.environ[name] for name in _BROWSER_ENV if name in os.environ},
-        )
+        browser = await page_browser.launch(playwright, timeout=_remaining(deadline))
         try:
             context = await browser.new_context(
                 viewport={"width": FRAME_WIDTH, "height": FRAME_HEIGHT},

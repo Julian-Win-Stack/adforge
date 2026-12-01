@@ -60,6 +60,7 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it.
 
 **Pause**:
 The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; a running scene agent parks and later resumes from its checkpoints. The owner's next message ends the pause.
@@ -266,7 +267,7 @@ _Avoid_: Page content, scraped text, HTML
 Buyers' reviews and shoppers' questions and answers about the product. Their words are kept where found on the page, with limits on how many and how long. The Producer gets them as buyers' words.
 
 **Selling facts**:
-The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available.
+The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
 
 **Product photo**:
 A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.

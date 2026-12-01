@@ -129,6 +129,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "agents.tasks.fail_dead_steps",
         "schedule": 60.0,
     },
+    "recover-page-branding": {
+        "task": "jobs.tasks.recover_page_branding",
+        "schedule": 60.0,
+    },
 }
 
 

@@ -4,9 +4,11 @@ import uuid
 from collections import defaultdict
 from dataclasses import asdict
 from typing import Any
+from urllib.parse import quote
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
+from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view
@@ -22,7 +24,7 @@ from jobs.models import PlanCard, ProducedItem, Product, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
-from . import messages, session_copy
+from . import messages, session_copy, waiting_messages
 from . import sent as sent_lists
 from .models import Attachment, Folder, Message, Session
 
@@ -44,6 +46,10 @@ PAUSED_HEADER = "X-Session-Paused"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
+MESSAGE_CHANGE_HEADER = "X-Message-Change"
+REMOVED_MESSAGES_HEADER = "X-Removed-Messages"
+TAKEN_MESSAGES_HEADER = "X-Taken-Messages"
+SESSION_NAME_HEADER = "X-Session-Name"
 
 # What the user is told when another session is working: only one works at a time.
 ANOTHER_SESSION_IS_BUSY = "Another ad is being made right now. Please try again once it's finished."
@@ -159,6 +165,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         data = super().to_representation(instance)
         if instance.answers_plan_card is not None:
             data["plan_card_answer"] = instance.answers_plan_card.answer
+        if instance.change:
+            data["change"] = instance.change
         return data
 
     def get_plan_card(self, message: Message) -> dict[str, object] | None:
@@ -481,6 +489,7 @@ class SendSerializer(serializers.Serializer[None]):
 
 class PollSerializer(serializers.Serializer[None]):
     after = serializers.IntegerField(min_value=0, default=0)
+    changed_after = serializers.IntegerField(min_value=0, required=False)
 
 
 @api_view(["GET", "POST"])
@@ -492,8 +501,28 @@ def session_messages(request: Request, session_id: str) -> Response:
         return _send(found, SendSerializer(data=request.data))
     poll = PollSerializer(data=request.query_params)
     poll.is_valid(raise_exception=True)
+    changed_after = poll.validated_data.get("changed_after")
+    newer_than = Q(seq__gt=poll.validated_data["after"])
+    headers = {
+        MESSAGE_CHANGE_HEADER: str(found.messages.aggregate(last=Max("change"))["last"] or 0),
+    }
+    if changed_after is not None:
+        # Read the watermark first. Changes beyond it will also arrive on the next poll.
+        changes = found.messages.filter(change__gt=changed_after)
+        mark = int(headers[MESSAGE_CHANGE_HEADER])
+        removed = changes.filter(role=Message.Role.WITHDRAWN, change__lte=mark)
+        headers.update(
+            {
+                MESSAGE_CHANGE_HEADER: str(mark),
+                REMOVED_MESSAGES_HEADER: ",".join(
+                    str(seq) for seq in removed.values_list("seq", flat=True)
+                ),
+            }
+        )
+        newer_than |= Q(change__gt=changed_after, change__lte=mark)
     newer = (
-        found.messages.filter(seq__gt=poll.validated_data["after"])
+        found.messages.filter(newer_than)
+        .exclude(role=Message.Role.WITHDRAWN)
         .select_related(
             "owner_question__scene", "watch_clip__scene", "plan_card", "answers_plan_card"
         )
@@ -502,17 +531,62 @@ def session_messages(request: Request, session_id: str) -> Response:
     shown = MessageSerializer(newer, many=True).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
     # Read the mark afterwards so the reply can't come with a mark from before it.
-    found.refresh_from_db(fields=["paused_at", "producer_read_up_to"])
+    found.refresh_from_db(fields=["name", "paused_at", "producer_read_up_to"])
     pending_pastes = page_panel.unlooked_at(found).order_by("seq").values_list("seq", flat=True)
-    headers = {
+    taken = found.messages.filter(role=Message.Role.USER, taken_by_code=True).filter(
+        Q(seq__gt=found.producer_read_up_to) | Q(pasted_page=True, pasted_page_result="")
+    )
+    poll_headers = {
+        **headers,
+        SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
+        TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     if (line := step_lines.current(found)) is not None:
         # JSON keeps any future non-ASCII text safe in the header while preserving the list.
-        headers[STEP_LINE_HEADER] = json.dumps(line)
-    return Response(shown, headers=headers)
+        poll_headers[STEP_LINE_HEADER] = json.dumps(line)
+    return Response(shown, headers=poll_headers)
+
+
+class EditMessageSerializer(serializers.Serializer[None]):
+    text = serializers.CharField(max_length=2 * MAX_PASTED_PAGE_CHARACTERS, allow_blank=True)
+
+
+@api_view(["PATCH", "DELETE"])
+def session_message(request: Request, session_id: str, seq: int) -> Response:
+    with transaction.atomic():
+        locked = get_object_or_404(Session.objects.select_for_update(), pk=session_id)
+        message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
+        if not waiting_messages.can_change(message, locked):
+            return Response(
+                {"detail": waiting_messages.ALREADY_READ}, status=status.HTTP_409_CONFLICT
+            )
+        if request.method == "DELETE":
+            waiting_messages.withdraw(message, locked)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        edited = EditMessageSerializer(data=request.data)
+        edited.is_valid(raise_exception=True)
+        words = str(edited.validated_data["text"]).replace("\r\n", "\n")
+        limit = MAX_PASTED_PAGE_CHARACTERS if message.pasted_page else MAX_TEXT_CHARACTERS
+        if len(words) > limit:
+            return Response(
+                {"detail": f"Keep the message to {limit:,} characters."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not words and (message.pasted_page or not message.attachments.exists()):
+            return Response(
+                {"detail": "Type something, or remove the message."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not words and message.attachments.filter(note_scene__isnull=False).exists():
+            return Response(
+                {"detail": "Say in the scene note what to take from its files."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        waiting_messages.edit(message, locked, words)
+        return Response(MessageSerializer(message).data)
 
 
 def _send(session: Session, sending: SendSerializer) -> Response:

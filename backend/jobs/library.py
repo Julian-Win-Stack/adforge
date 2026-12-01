@@ -472,7 +472,7 @@ class SentList(_Shape):
     )
     scene_run: int | None = Field(default=None, exclude_if=lambda value: value is None)
     voice_words: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    # A silent scene's clip length, in whole seconds: it has no line to time it by.
+    # Whole clip seconds chosen before filming by the product-shot path.
     seconds: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")

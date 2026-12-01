@@ -37,7 +37,7 @@ from .owner_direction import (
     tell_line_change,
     words_to_keep,
 )
-from .plan_checks import CheckedPlan, check_plan, scene_fields
+from .plan_checks import CheckedPlan, check_plan, scene_fields, speech_problem
 from .plan_form import PlanForm, SavedPerson, ScenePlan
 from .plan_rules import WOULD_BREAK, PlanScene, a_scene_change_breaks, newly_broken
 from .planning import (
@@ -532,6 +532,13 @@ def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
 
 def _check(scene: Scene, *, owner_asked: bool = False, previous_kind: str | None = None) -> None:
     """Validate the scene fields and a newly selected opening kind."""
+    if scene.kind == Scene.Kind.SILENT and scene.sound == "voice_over":
+        if not scene.line:
+            raise CantEdit("Give the scene its spoken line.")
+        problem = speech_problem(scene.line, scene.seconds, owner_exact=keeps_exact_line(scene))
+        if problem:
+            raise CantEdit(problem)
+        return
     missing = packaging_missing(scene)
     if missing is not None:
         raise CantEdit(missing)
