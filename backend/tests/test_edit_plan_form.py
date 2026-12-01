@@ -78,7 +78,12 @@ def test_a_talking_scene_can_become_a_product_voice_over_without_reusing_its_cli
 
     assert results_of("edit_scene")[-1].startswith("Changed the plan:")
     first.refresh_from_db()
-    assert (first.on_screen, first.sound, first.kind) == ("product", "voice_over", "broll")
+    assert (first.on_screen, first.sound, first.kind) == (
+        "product",
+        "voice_over",
+        Scene.Kind.SILENT,
+    )
+    assert first.silent is not None and first.silent["start"] == "ai scene"
     assert first.saved_person_in_shot is False
     assert not first.fact_checked
     assert first.status == Scene.Status.PLANNED
@@ -142,6 +147,7 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     before = list(job.scenes.order_by("number").values())
     changes = {
         **MIXED_SCENES[1],
+        "on_screen": "text",
         "seconds": None,
         "starts_from": "real_photo",
         "start_photo": 90,
@@ -149,7 +155,7 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     }
 
     producer.told(
-        "Try opening on the shop photo.",
+        "Try opening on the shop photo with text and a voice-over.",
         ("edit_scene", {"scene": 1, "scene_plan": changes}),
         "The plan needs a correction.",
     )
@@ -158,9 +164,7 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     assert "Scene 1: Give the scene a length in seconds." in refused
     assert "Scene 1: A shot of only the product or text cannot show the saved person." in refused
     assert "Scene 1: The library has no picture 90." in refused
-    assert (
-        "Scene 1: Voice-over on a shot starting from a shop photo cannot be filmed yet." in refused
-    )
+    assert "Scene 1: Only-text scenes cannot have a voice-over." in refused
     assert list(job.scenes.order_by("number").values()) == before
 
 
