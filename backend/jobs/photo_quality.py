@@ -3,7 +3,7 @@
 import io
 from dataclasses import dataclass
 
-from PIL import Image, ImageFilter, ImageStat
+from PIL import Image, ImageFilter, ImageMath, ImageStat
 
 from adforge import file_store
 from chat.models import Message
@@ -32,13 +32,26 @@ class PhotoMeasure:
 
 def measure(content: bytes) -> PhotoMeasure:
     """Measure the stored pixels and the spread of a size-normalized greyscale Laplacian."""
-    with Image.open(io.BytesIO(content)) as picture:
+    with Image.open(io.BytesIO(content)) as source:
+        picture: Image.Image = source
         width, height = picture.size
         longest = max(width, height)
         size = (
             max(3, round(width * SAMPLE_SIDE / longest)),
             max(3, round(height * SAMPLE_SIDE / longest)),
         )
+        if picture.mode.startswith("I;16"):
+            # Converting straight to L clips 16-bit levels above 255.
+            levels = picture.convert("I")
+            grey = levels.point(lambda level: level * (1 / 257) + 0.5).convert("L")
+            if isinstance(transparent := picture.info.get("transparency"), int):
+                alpha: Image.Image = ImageMath.lambda_eval(
+                    lambda values: (values["levels"] != transparent) * 255,
+                    levels=levels,
+                )
+                picture = Image.merge("RGBA", (grey, grey, grey, alpha.convert("L")))
+            else:
+                picture = grey
         if picture.has_transparency_data:
             sample = picture.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
             grey = Image.alpha_composite(Image.new("RGBA", size, "white"), sample).convert("L")
