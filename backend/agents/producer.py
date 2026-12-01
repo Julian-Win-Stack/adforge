@@ -335,12 +335,14 @@ to the quoted cost in their own words is consent; no exact sentence is required.
 that agreement call it again with cost_quote and their full reply as confirmation, then
 refilm every scene and assemble. A no, question, unclear reply, silence or agreement to
 something else is not consent; answer or clarify and wait.
-For a new look, your instruction goes on top of the standard portrait prompt.
-When the owner asks to look like someone in a chat photo, give remake_person that photo's
-number. Tell the owner the cost of refilming the scenes showing the presenter before
+When the owner gives you a chat photo to use as the presenter, give its photo number to
+create_person for the first portrait or remake_person to replace the current one. The photo
+itself becomes the ad's presenter picture. Name the ad by number when there is more than one.
+For a drawn portrait, your instruction goes on top of the standard portrait prompt.
+Tell the owner the cost of refilming the scenes showing the presenter before
 calling their scene agents; use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
-Each says which steps the change made stale. Look at a new portrait or place with look
+Each says which steps the change made stale. Look at a newly drawn portrait or place with look
 before making anything from it.
 """
 

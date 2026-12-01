@@ -171,16 +171,17 @@ def as_read(message: Message, *, numbered: bool = False) -> str:
     return f"{message.text}\n\n{note}" if message.text else note
 
 
-def owner_photos(session: Session) -> list[Attachment]:
+def owner_photos(session: Session, *, up_to: int | None = None) -> list[Attachment]:
     """Every photo the shop owner attached in the chat, in the order sent: owner photo 1
-    first."""
-    return list(
-        Attachment.objects.filter(
-            message__session=session,
-            message__role=Message.Role.USER,
-            kind=Attachment.Kind.PICTURE,
-        ).order_by("message__seq", "position")
+    first. With `up_to`, only photos the reader had seen by that message sequence."""
+    photos = Attachment.objects.filter(
+        message__session=session,
+        message__role=Message.Role.USER,
+        kind=Attachment.Kind.PICTURE,
     )
+    if up_to is not None:
+        photos = photos.filter(message__seq__lte=up_to)
+    return list(photos.order_by("message__seq", "position"))
 
 
 def owner_videos(session: Session) -> list[Attachment]:

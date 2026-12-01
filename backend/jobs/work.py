@@ -1601,28 +1601,26 @@ def _older_voice_words(job: Job) -> str:
     return f"A {job.person_gender}'s voice. {job.person_voice}"
 
 
-def create_person(job: Job) -> ProducedItem:
-    """Make the presenter's portrait; H3 uses the plan's voice words, with no sample.
+def create_person(job: Job, *, photo: str | None = None) -> ProducedItem:
+    """Keep the owner's photo or draw the first portrait; H3 uses the plan's voice words.
 
     Only what the job doesn't have yet is made, so run again it pays for nothing new, and
     what was paid for before a worker stopped is kept rather than paid for again."""
     portrait = latest(job, ProducedItem.Kind.PORTRAIT)
-    if portrait is None:
+    if portrait is not None:
+        return portrait
+    if photo is None:
         paid_for = _paid_for_before(job, "draw_person")
-        portrait = ProducedItem.objects.create(
-            job=job,
-            kind=ProducedItem.Kind.PORTRAIT,
-            file=(
-                paid_for["file"]
-                if paid_for
-                else draw_picture(
-                    job=job,
-                    purpose="draw_person",
-                    prompt=PORTRAIT_PROMPT.format(who=_who_the_person_is(job)),
-                )
-            ),
+        photo = (
+            paid_for["file"]
+            if paid_for
+            else draw_picture(
+                job=job,
+                purpose="draw_person",
+                prompt=PORTRAIT_PROMPT.format(who=_who_the_person_is(job)),
+            )
         )
-    return portrait
+    return ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.PORTRAIT, file=photo)
 
 
 # How the producer's own instruction is put on top of a standard prompt for the person
@@ -1640,25 +1638,21 @@ def _on_top(standard: str, instruction: str) -> str:
 def remake_person(
     job: Job, *, look: bool, instruction: str, call: ToolCall, photo: str | None = None
 ) -> ProducedItem | None:
-    """Draw a new portrait from the updated plan, producer instruction and optional owner photo.
+    """Keep the supplied photo as the portrait, or draw it from the plan and instruction.
     H3's voice words are saved by the producer after cost consent; no voice file is made.
-    Return the portrait, or None when only voice words changed; no voice file is made.
+    Return the portrait, or None when only voice words changed.
 
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
-    portrait = None
-    if look:
+    if not look:
+        return None
+    if photo is None:
         paid_for = _paid_for_before(job, "draw_person", charged_to=call)
         if paid_for:
-            file = paid_for["file"]
+            photo = paid_for["file"]
         else:
             prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
-            file = (
-                edit_picture(job=job, purpose="draw_person", prompt=prompt, pictures=[photo])
-                if photo is not None
-                else draw_picture(job=job, purpose="draw_person", prompt=prompt)
-            )
-        portrait = _job_version(job, ProducedItem.Kind.PORTRAIT, file=file)
-    return portrait
+            photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
+    return _job_version(job, ProducedItem.Kind.PORTRAIT, file=photo)
 
 
 def _job_version(job: Job, kind: ProducedItem.Kind, **made: Any) -> ProducedItem:
