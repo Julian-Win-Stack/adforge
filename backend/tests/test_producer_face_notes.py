@@ -273,7 +273,7 @@ def test_the_face_note_is_shown_in_the_admin(admin_client: Client) -> None:
     job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/mug"))
     ProductPhoto.objects.create(product=job.product, position=1, file="photo-1.png", has_face=True)
 
-    page = admin_client.get(f"/admin/jobs/job/{job.pk}/change/")
+    page = admin_client.get(f"/admin/jobs/product/{job.product_id}/change/")
 
     assert page.status_code == 200
     assert "Has face" in page.content.decode()
