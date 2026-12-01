@@ -461,10 +461,8 @@ def test_a_worker_on_code_from_before_scene_steps_can_still_add_a_message(
 
 def test_a_session_holds_its_jobs_and_a_job_points_at_the_one_it_varies() -> None:
     session = Session.objects.create()
-    first = Job.objects.create(session=session, product_url="https://shop.example/products/mug")
-    variant = Job.objects.create(
-        session=session, product_url="https://shop.example/products/mug", variant_of=first
-    )
+    first = Job.start(session, product_url="https://shop.example/products/mug")
+    variant = Job.objects.create(session=session, product=first.product, number=2, variant_of=first)
 
     assert list(session.jobs.order_by("created_at")) == [first, variant]
     assert list(first.variants.all()) == [variant]
@@ -506,7 +504,7 @@ def test_a_message_is_refused_while_another_sessions_producer_is_working(
 def _running_step(session_id: str, seen_ago: timedelta) -> None:
     """A scene step running in the session, last seen `seen_ago`."""
     session = Session.objects.get(pk=session_id)
-    job = Job.objects.create(session=session, product_url="https://shop.example/products/mug")
+    job = Job.start(session, product_url="https://shop.example/products/mug")
     scene = Scene.objects.create(job=job, number=1, line="It holds 350 ml.")
     call = ToolCall.objects.create(
         session=session, agent="producer", tool="make_starting_picture", call_id="c1", arguments={}
@@ -549,7 +547,7 @@ def test_a_scene_step_whose_worker_died_no_longer_keeps_its_session_busy(
 
 def _a_clip(session: Session, *, sent: SentList | None) -> ProducedItem:
     """Scene 2's clip of a job in `session`, holding `sent` as what it was sent."""
-    job = Job.objects.create(session=session, product_url="https://shop.example/products/mug")
+    job = Job.start(session, product_url="https://shop.example/products/mug")
     scene = Scene.objects.create(job=job, number=2, line="It holds 350 ml.")
     clip = ProducedItem.objects.create(
         job=job,
@@ -748,7 +746,7 @@ def test_another_sessions_finished_ad_lends_no_scene_times(
     mine, theirs = start_session(), start_session()
     send(mine, "Make me an ad for my mug")
     other = Session.objects.get(pk=theirs)
-    job = Job.objects.create(session=other, product_url="https://shop.example/products/mug")
+    job = Job.start(other, product_url="https://shop.example/products/mug")
     key = file_store.save("ad.mp4", b"a finished ad")
     ProducedItem.objects.create(
         job=job,

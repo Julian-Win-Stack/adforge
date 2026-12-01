@@ -16,7 +16,7 @@ from pytest_httpserver import HTTPServer
 from adforge import file_store
 from gateway.fake import FakeModel
 from jobs import work
-from jobs.models import Job, ProductVideo, ReferencePhoto
+from jobs.models import Job, Product, ProductVideo, ReferencePhoto
 from jobs.product_videos import save_videos
 from jobs.work import save_video_pictures
 
@@ -83,7 +83,7 @@ def kept(second: float, shows: str) -> dict[str, Any]:
 def test_two_kept_moments_become_two_product_photos_after_the_page_photos(
     gallery_video: ProductVideo, fake_model: FakeModel
 ) -> None:
-    job = gallery_video.job
+    job = gallery_video.product.jobs.get()
     (page_photo,) = job.photos.all()
     # The second picture shows a face: it is noted by a call of its own, as a page photo
     # the picker never saw is.
@@ -116,7 +116,7 @@ def test_two_kept_moments_become_two_product_photos_after_the_page_photos(
 def test_a_kept_moment_that_copies_a_page_photo_or_has_no_picked_frame_is_not_kept(
     gallery_video: ProductVideo, fake_model: FakeModel
 ) -> None:
-    job = gallery_video.job
+    job = gallery_video.product.jobs.get()
     (page_photo,) = job.photos.all()
     fake_model.respond("note_face", {"has_face": False})
 
@@ -145,7 +145,10 @@ def test_a_video_picture_is_never_a_reference_photo(
     fake_model.respond("note_face", {"has_face": False})
 
     save_video_pictures(
-        gallery_video.job, gallery_video, [kept(0.4, "The bottle opened.")], frames((0.4, OPENED))
+        gallery_video.product.jobs.get(),
+        gallery_video,
+        [kept(0.4, "The bottle opened.")],
+        frames((0.4, OPENED)),
     )
 
     assert not ReferencePhoto.objects.exists()
@@ -157,7 +160,7 @@ def test_a_page_read_again_keeps_its_video_and_its_video_pictures(
     shampoo_page_url: str,
     say: Callable[..., None],
 ) -> None:
-    job = gallery_video.job
+    job = gallery_video.product.jobs.get()
     fake_model.respond("note_face", *[{"has_face": False}] * 2)
     pictures = save_video_pictures(
         job,
@@ -166,7 +169,8 @@ def test_a_page_read_again_keeps_its_video_and_its_video_pictures(
         frames((0.4, OPENED), (1.6, IN_USE)),
     )
     # The worker stopped before the page counted as read, so the page is read again.
-    Job.objects.filter(pk=job.pk).update(page_html_key="", status=Job.Status.READING_PAGE)
+    Product.objects.filter(pk=job.product_id).update(page_html_key="")
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.READING_PAGE)
 
     read(fake_model, say, shampoo_page_url)
 
@@ -182,7 +186,7 @@ def test_a_page_read_again_keeps_its_video_and_its_video_pictures(
 def test_videos_kept_again_keep_their_video_pictures(
     gallery_video: ProductVideo, fake_model: FakeModel
 ) -> None:
-    job = gallery_video.job
+    job = gallery_video.product.jobs.get()
     fake_model.respond("note_face", {"has_face": False})
     save_video_pictures(
         job, gallery_video, [kept(0.4, "The bottle opened.")], frames((0.4, OPENED))

@@ -44,7 +44,7 @@ from jobs.clip_judge import (
     ReferencesVerdict,
 )
 from jobs.cut_out import CutOutVerdict, MadePictureVerdict
-from jobs.models import Job, SceneStep
+from jobs.models import Product, SceneStep
 from jobs.owner_parts import PartPictureVerdict
 from jobs.picture_check import StartingPictureVerdict
 from jobs.product_videos import PieceWanted, cut_pieces
@@ -356,7 +356,7 @@ def test_a_session_named_after_the_words_sent_after_photos_alone_judges_those_wo
 def test_an_ads_site_is_the_host_of_its_pages_final_address_without_www(
     traces: Traces, fake_model: FakeModel, page_read: str, say: Callable[..., None]
 ) -> None:
-    Job.objects.update(
+    Product.objects.update(
         product_url="https://go.example/mug", page_final_url="https://www.shop.example/mug"
     )
     fake_model.respond("produce", turn(says="Ready."))

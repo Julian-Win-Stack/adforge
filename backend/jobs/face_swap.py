@@ -30,7 +30,7 @@ from gateway.types import (
 
 from . import notices
 from .checked_pictures import made_and_checked, tried_before
-from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time, one_job_at_a_time
+from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
     LibraryEntry,
@@ -141,7 +141,7 @@ def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
         return item
     portrait = _portrait(job)
     # Only the same photo waits: the ad's other swaps go on.
-    with one_at_a_time(FACE_SWAP_LOCK, f"{job.pk}:{item.number}"):
+    with one_at_a_time(FACE_SWAP_LOCK, f"{job.product_id}:{item.number}"):
         if portrait is None:
             _say_no_presenter(job, item, scene)
             return item
@@ -185,7 +185,7 @@ def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
             _say_it_failed(job, item, portrait, scene, checked.problems)
             return item
         label = PictureLabel.model_validate(item.model_dump(include=set(PictureLabel.model_fields)))
-        with one_job_at_a_time(LIBRARY_LOCK, job):
+        with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
             return add_to_library(job, checked.file, label, source)
 
 
@@ -353,7 +353,7 @@ def _say_once(job: Job, kind: notices.Kind, scene: int, opening: str, text: str)
     """Say `text` as a "needs you" notice of `kind` for scene `scene`, with its warning line, unless
     the job was told something starting with `opening`: a later scene asking for the same
     photo isn't told again."""
-    job.refresh_from_db(fields=["warnings"])
+    job.refresh_from_db(fields=["ad_warnings", "product"])
     if any(warning["text"].startswith(opening) for warning in job.warnings):
         return
     logger.warning("Job %s: %s", job.pk, text)

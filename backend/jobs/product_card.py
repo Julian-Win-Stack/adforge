@@ -16,7 +16,7 @@ from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
 from . import job_locks, notices, page
-from .models import Job
+from .models import Job, Product
 from .threads import closing_its_connection
 
 logger = logging.getLogger(__name__)
@@ -63,18 +63,22 @@ class ProductCard(BaseModel):
 
 def card_of(job: Job) -> ProductCard:
     """The saved Product card, including facts already kept by earlier planners."""
+    return _facts(job.product)
+
+
+def _facts(product: Product) -> ProductCard:
     return ProductCard(
-        name=job.product_name,
-        brand=job.brand,
-        real_size=job.real_size,
-        estimated=job.real_size_estimated,
-        behaviour=job.product_behaviour,
+        name=product.product_name,
+        brand=product.brand,
+        real_size=product.real_size,
+        estimated=product.real_size_estimated,
+        behaviour=product.product_behaviour,
     )
 
 
 def for_producer(job: Job) -> str:
     """Give the Producer the current accepted card, or the reason its size is absent."""
-    if job.product_card_status == FAILED:
+    if job.product.product_card_status == FAILED:
         return NO_KNOWN_SIZE
     card = card_of(job)
     if not card.has_facts:
@@ -102,51 +106,60 @@ class _Source:
     digest: str
 
     @classmethod
-    def checked(cls, job: Job, text: str, screenshot: str) -> _Source:
+    def checked(cls, product: Product, text: str, screenshot: str) -> _Source:
         # Match the whole accepted page even when the input text given to the model is capped.
         digest = sha256(text.encode()).hexdigest()
-        return cls(job.product_url, page.for_model(text), screenshot, digest)
+        return cls(product.product_url, page.for_model(text), screenshot, digest)
 
     @classmethod
-    def accepted(cls, job: Job) -> _Source:
-        text = job.page_text_full
-        if not text and not job.product_card_status:
-            text = job.page_text
-        return cls.checked(job, text, job.product_card_screenshot)
+    def accepted(cls, product: Product) -> _Source:
+        text = product.page_text_full
+        if not text and not product.product_card_status:
+            text = product.page_text
+        return cls.checked(product, text, product.product_card_screenshot)
 
 
-def _screenshot(job: Job, *, pasted: bool) -> str:
+def _screenshot(product: Product, *, pasted: bool) -> str:
     # A screenshot kept from a failed link did not show the page the owner pasted.
-    found = job.firecrawl.get("files", {}).get("screenshot")
+    found = product.firecrawl.get("files", {}).get("screenshot")
     return found if not pasted and isinstance(found, str) else ""
 
 
 def start(job: Job, checked_text: str, *, pasted: bool = False) -> None:
     """Start beside the rest of the read, without adopting facts until the page is kept."""
+    product = job.product
     _submit(
         job,
-        _Source.checked(job, checked_text, _screenshot(job, pasted=pasted)),
+        _Source.checked(product, checked_text, _screenshot(product, pasted=pasted)),
     )
 
 
-def pending_fields(job: Job, *, pasted: bool) -> tuple[str, ...]:
+def pending_fields(product: Product, *, pasted: bool) -> tuple[str, ...]:
     """Save the pending card inputs in the same write that accepts the page."""
-    if job.product_card_status in (READY, FAILED) or card_of(job).has_facts:
+    if _finished(product):
         return ()
-    job.product_card_status = PENDING
-    job.product_card_screenshot = _screenshot(job, pasted=pasted)
+    product.product_card_status = PENDING
+    product.product_card_screenshot = _screenshot(product, pasted=pasted)
     return ("product_card_status", "product_card_screenshot")
 
 
 def resume(job: Job) -> None:
     """Adopt the accepted page's recorded answer or start its read if none was recorded."""
-    if job.page_html_key and job.product_card_status == PENDING:
-        _submit(job, _Source.accepted(job))
+    product = job.product
+    if product.page_html_key and product.product_card_status == PENDING:
+        _submit(job, _Source.accepted(product))
 
 
 def resume_interrupted() -> None:
     """Resume cards whose accepted page was kept before the worker exited."""
-    for job in Job.objects.filter(product_card_status=PENDING).exclude(page_html_key="").iterator():
+    jobs = (
+        Job.objects.filter(product__product_card_status=PENDING)
+        .exclude(product__page_html_key="")
+        .select_related("product")
+        .order_by("product_id", "number")
+        .distinct("product_id")
+    )
+    for job in jobs.iterator():
         resume(job)
 
 
@@ -168,47 +181,49 @@ def _write_in_background(job: Job, source: _Source) -> None:
 
 def ensure(job: Job) -> None:
     """A scene needs the card now. Reuse an in-flight write or make the first attempt."""
-    if job.page_html_key and not _finished(job):
-        _write(job, _Source.accepted(job))
-        job.refresh_from_db(fields=["product_card_status", *_FACT_FIELDS])
+    product = job.product
+    if product.page_html_key and not _finished(product):
+        _write(job, _Source.accepted(product))
+        product.refresh_from_db(fields=["product_card_status", *_FACT_FIELDS])
 
 
-def clear(job: Job) -> list[str]:
+def clear(product: Product) -> list[str]:
     """Clear facts of a discarded link together with the rest of that page's state."""
-    job.product_name = job.brand = job.real_size = job.product_behaviour = ""
-    job.real_size_estimated = False
-    job.product_card_status = ""
-    job.product_card_screenshot = ""
+    product.product_name = product.brand = product.real_size = product.product_behaviour = ""
+    product.real_size_estimated = False
+    product.product_card_status = ""
+    product.product_card_screenshot = ""
     return ["product_card_status", "product_card_screenshot", *_FACT_FIELDS]
 
 
 def _write(job: Job, source: _Source) -> None:
-    with job_locks.one_job_at_a_time(job_locks.PRODUCT_CARD_LOCK, job):
-        current = Job.objects.filter(pk=job.pk, product_url=source.url).first()
-        if current is None or _finished(current):
+    with job_locks.one_at_a_time(job_locks.PRODUCT_CARD_LOCK, str(job.product_id)):
+        product = Product.objects.filter(pk=job.product_id, product_url=source.url).first()
+        if product is None or _finished(product):
             return
-        if current.page_html_key and _Source.accepted(current) != source:
+        if product.page_html_key and _Source.accepted(product) != source:
             return
         try:
-            card = _read(current, source)
+            card = _read(job, product, source)
         except Exception as error:
             # This call is optional. Even an unreadable screenshot or a stopped provider
             # leaves the rest of the page usable.
-            _adopt(current, source, error)
+            _adopt(job, source, error)
         else:
-            _adopt(current, source, card)
+            _adopt(job, source, card)
 
 
-def _finished(job: Job) -> bool:
-    return job.product_card_status in (READY, FAILED) or card_of(job).has_facts
+def _finished(product: Product) -> bool:
+    return product.product_card_status in (READY, FAILED) or _facts(product).has_facts
 
 
-def _read(job: Job, source: _Source) -> ProductCard:
+def _read(job: Job, product: Product, source: _Source) -> ProductCard:
     handoff = _PageHandoff(
         product_url=source.url, page_text=source.text, checked_text_digest=source.digest
     )
     images = [Image(_SCREENSHOT_LABEL, source.screenshot)] if source.screenshot else []
-    recorded = job.model_calls.filter(
+    recorded = ModelCall.objects.filter(
+        job__product=product,
         purpose=PURPOSE,
         handoff=handoff.model_dump(mode="json"),
         images=[{"label": image.label, "key": image.key} for image in images],
@@ -219,12 +234,12 @@ def _read(job: Job, source: _Source) -> ProductCard:
         raise ValueError(recorded.error)
     identity = json.dumps((source.url, source.digest, source.screenshot))
     attempted = sha256(identity.encode()).hexdigest()
-    if attempted in job.product_card_attempts:
+    if attempted in product.product_card_attempts:
         raise ValueError("The worker stopped before the Product card's model answer was saved.")
     # Keep the attempt before sending it. A provider may charge even if the worker dies
     # before it can keep the receipt, so an interrupted attempt must not be sent again.
-    job.product_card_attempts.append(attempted)
-    job.save(update_fields=["product_card_attempts"])
+    product.product_card_attempts.append(attempted)
+    product.save(update_fields=["product_card_attempts"])
     # This is the product's work even when a page tool starts it or a scene needs it first.
     with charged_to(None):
         return call_model(
@@ -242,7 +257,7 @@ def _read(job: Job, source: _Source) -> ProductCard:
 def _adopt(job: Job, source: _Source, read: ProductCard | Exception) -> None:
     """Only the source that actually became the page can settle this card."""
     with transaction.atomic():
-        kept = Job.objects.select_for_update().filter(pk=job.pk).first()
+        kept = Product.objects.select_for_update().filter(pk=job.product_id).first()
         if (
             kept is None
             or not kept.page_html_key
@@ -254,7 +269,7 @@ def _adopt(job: Job, source: _Source, read: ProductCard | Exception) -> None:
             kept.product_card_status = FAILED
             kept.save(update_fields=["product_card_status"])
             notices.post_notice(
-                kept, notices.PRODUCT_CARD_FAILED, f"{NO_KNOWN_SIZE} {read}", Message.Level.PROBLEM
+                job, notices.PRODUCT_CARD_FAILED, f"{NO_KNOWN_SIZE} {read}", Message.Level.PROBLEM
             )
             return
         kept.product_name = read.name[:200]

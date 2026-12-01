@@ -1,12 +1,24 @@
 import uuid
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
-from django.db import models
-from django.db.models import Q, Sum
+from django.db import models, transaction
+from django.db.models import Case, Max, Q, Sum, Value, When
 from django.utils import timezone
 
 from .plan_rules import PlanScene
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+    from chat.models import Session
+
+
+class _AdPhotoFields(TypedDict):
+    shows_product_colour: bool
+
+
+type PhotoInAd = WithAnnotations[ProductPhoto, _AdPhotoFields]
 
 
 class AdStyle(models.TextChoices):
@@ -17,62 +29,19 @@ class AdStyle(models.TextChoices):
     PRODUCT_SHOTS = "product_shots", "Product shots"
 
 
-class Job(models.Model):
-    class Status(models.TextChoices):
-        QUEUED = "queued"
-        READING_PAGE = "reading_page"
-        PAGE_READ = "page_read"
-        PLANNED = "planned"
-        # The plan passed its checks, so nothing will need rewriting once rendering starts.
-        READY_TO_RENDER = "ready_to_render"
-
-    class LengthChoice(models.TextChoices):
-        SHORTEN = "shorten"
-        KEEP_LONGER = "keep_longer"
-
-    class ProductSize(models.TextChoices):
-        """How big the product is, which decides the pose every talking scene is planned
-        around: the same values as the plan's product_size."""
-
-        TINY = "tiny"  # fits on a fingertip: earrings, earbuds, a ring
-        HANDHELD = "handheld"  # held in one or two hands: a bottle, a bag, a rolled mat
-        LARGE = "large"  # can't be held: a chair, a treadmill, a mattress
-
-    class PersonGender(models.TextChoices):
-        """What the person presents as, in the portrait and the voice alike: the same values
-        as the plan's person_gender."""
-
-        MAN = "man"
-        WOMAN = "woman"
+class Product(models.Model):
+    """The one product a session is about, shared by all ads made from its page."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
+    session = models.OneToOneField(
         "chat.Session",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name="jobs",
-        help_text="The session this job was asked for in. Blank only for jobs started "
-        "before sessions existed; #15 has the agent make every job inside a session.",
-    )
-    variant_of = models.ForeignKey(
-        "self",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="variants",
-        help_text="The job in the same session this one varies, so the two can be compared. "
-        "Variants are siblings, not versions.",
+        related_name="product",
+        help_text="Blank for products of ads started before sessions existed.",
     )
     product_url = models.URLField(max_length=2000)
-    target_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
-    status = models.CharField(
-        max_length=20,
-        choices=Status.choices,
-        default=Status.QUEUED,
-        help_text="A label for how far the job has got. Nothing reads it to decide what "
-        "happens next: each tool decides that from what the job has.",
-    )
     page_text = models.TextField(
         blank=True,
         help_text="Only this product's own text: the sentences a model copied out of the "
@@ -140,39 +109,13 @@ class Job(models.Model):
         "(a picture's, the ad's, a page video's) is one of them, or none. Empty when the "
         "picker gave none: then each call names colours in its own words.",
     )
-    product_colour = models.CharField(
-        max_length=100,
-        blank=True,
-        help_text="The colour the ad shows the product in, picked by the producer from the "
-        "product's colour list.",
-    )
-    product_option = models.TextField(
-        blank=True,
-        help_text="The pack, size or other option the ad's plan sells. Blank for a legacy plan.",
-    )
-    product_size = models.CharField(
-        max_length=20,
-        choices=ProductSize.choices,
-        blank=True,
-        help_text="How big the product is, from the plan. Code turns it into the pose every "
-        "talking scene's starting picture and clip are asked for. Blank for a job planned "
-        "before it was asked, which is posed as handheld, as every job was then.",
-    )
     side_photos = models.JSONField(
         null=True,
         blank=True,
-        help_text="The side picker's one answer for the ad (jobs.side_photos), kept so it is "
+        help_text="The side picker's one answer for the product (jobs.side_photos), kept so it is "
         'asked once: {"answer": {"sides": ..., "boxes": ..., "left_out": ...}}, or '
         '{"failed": why} when it failed or was refused. Null until a scene picture first '
         "needs it.",
-    )
-    product_photos = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="The library numbers of every photo of the one exact product the ad sells "
-        "(one version, one size), from the plan. Every scene agent is told them, and a "
-        "starting picture is drawn only with one of them picked. Empty for a job planned "
-        "before it was asked.",
     )
     real_size = models.CharField(
         max_length=300,
@@ -185,35 +128,11 @@ class Job(models.Model):
         help_text="Whether the plan estimated the real size from the photos, the page not "
         "giving it.",
     )
-    person_gender = models.CharField(
-        max_length=10,
-        choices=PersonGender.choices,
-        blank=True,
-        help_text="What the person presents as, from the plan. Code puts it into both the "
-        "portrait's prompt and the voice's description, so the two can't disagree. Blank "
-        "for a job planned before it was asked, whose person is made from the words alone.",
-    )
-    person_looks = models.TextField(
-        blank=True, help_text="The producer's description of the person the portrait shows."
-    )
-    person_voice = models.TextField(
-        blank=True, help_text="The producer's description of the person's voice."
-    )
-    music_mood = models.TextField(
-        blank=True, help_text="The mood of the ad's instrumental music, from its plan."
-    )
     product_behaviour = models.TextField(
         blank=True,
         help_text="How the product behaves, one short paragraph the planner writes from the "
         "page text and the video moments, for the clip judge and the fixing agent. Blank "
         "before the plan, and for an ad planned before it was asked for.",
-    )
-    script_format = models.CharField(
-        max_length=30,
-        blank=True,
-        help_text="The structure the ad's body plays in, between its hook and its call to "
-        'action, from the plan: such as "before and after" (jobs.planning.ScriptFormat). '
-        "Blank for an ad planned before it was given.",
     )
     brand = models.CharField(
         max_length=200,
@@ -221,20 +140,15 @@ class Job(models.Model):
         help_text="The product's brand as the page names it, from the plan (spec #401). Blank "
         "for an ad planned before it was given.",
     )
-    end_card_line = models.TextField(
-        blank=True,
-        help_text="The end card's line in the page's own words, from the plan (spec #401).",
-    )
-    end_card_price = models.CharField(
-        max_length=100,
-        blank=True,
-        help_text="The end card's price as the page gives it, from the plan (spec #401); "
-        "blank for none.",
-    )
     product_name = models.CharField(
         max_length=200,
         blank=True,
         help_text="The product's name as the ad says it, from the plan. At least one line says it.",
+    )
+    warnings = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Notices about the product or session, shared by every ad of the product.",
     )
     product_card_status = models.CharField(
         max_length=7,
@@ -253,6 +167,141 @@ class Job(models.Model):
         db_default=[],
         blank=True,
         help_text="Checked sources already sent for a Product card, even if the worker stopped.",
+    )
+    legacy_job_inputs = models.JSONField(
+        default=dict,
+        blank=True,
+        editable=False,
+        help_text="Original page data and media numbering for rollback of old variants.",
+    )
+
+    def __str__(self) -> str:
+        return self.product_url
+
+
+class Job(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued"
+        READING_PAGE = "reading_page"
+        PAGE_READ = "page_read"
+        PLANNED = "planned"
+        # The plan passed its checks, so nothing will need rewriting once rendering starts.
+        READY_TO_RENDER = "ready_to_render"
+
+    class LengthChoice(models.TextChoices):
+        SHORTEN = "shorten"
+        KEEP_LONGER = "keep_longer"
+
+    class ProductSize(models.TextChoices):
+        """How big the product is, which decides the pose every talking scene is planned
+        around: the same values as the plan's product_size."""
+
+        TINY = "tiny"  # fits on a fingertip: earrings, earbuds, a ring
+        HANDHELD = "handheld"  # held in one or two hands: a bottle, a bag, a rolled mat
+        LARGE = "large"  # can't be held: a chair, a treadmill, a mattress
+
+    class PersonGender(models.TextChoices):
+        """What the person presents as, in the portrait and the voice alike: the same values
+        as the plan's person_gender."""
+
+        MAN = "man"
+        WOMAN = "woman"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        "chat.Session",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="jobs",
+        help_text="The session this job was asked for in. Blank only for jobs started "
+        "before sessions existed; #15 has the agent make every job inside a session.",
+    )
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="jobs")
+    number = models.PositiveSmallIntegerField(
+        default=1, help_text="The ad's number in its session, starting at 1."
+    )
+    variant_of = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="variants",
+        help_text="The job in the same session this one varies, so the two can be compared. "
+        "Variants are siblings, not versions.",
+    )
+    target_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.QUEUED,
+        help_text="A label for how far the job has got. Nothing reads it to decide what "
+        "happens next: each tool decides that from what the job has.",
+    )
+    product_colour = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="The colour the ad shows the product in, picked by the producer from the "
+        "product's colour list.",
+    )
+    product_option = models.TextField(
+        blank=True,
+        help_text="The pack, size or other option the ad's plan sells. Blank for a legacy plan.",
+    )
+    product_size = models.CharField(
+        max_length=20,
+        choices=ProductSize.choices,
+        blank=True,
+        help_text="How big the product is, from the plan. Code turns it into the pose every "
+        "talking scene's starting picture and clip are asked for. Blank for a job planned "
+        "before it was asked, which is posed as handheld, as every job was then.",
+    )
+    product_photos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="The library numbers of every photo of the one exact product the ad sells "
+        "(one version, one size), from the plan. Every scene agent is told them, and a "
+        "starting picture is drawn only with one of them picked. Empty for a job planned "
+        "before it was asked.",
+    )
+    colour_photo_positions = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Positions of the shared product photos picked to show this ad's colour.",
+    )
+    person_gender = models.CharField(
+        max_length=10,
+        choices=PersonGender.choices,
+        blank=True,
+        help_text="What the person presents as, from the plan. Code puts it into both the "
+        "portrait's prompt and the voice's description, so the two can't disagree. Blank "
+        "for a job planned before it was asked, whose person is made from the words alone.",
+    )
+    person_looks = models.TextField(
+        blank=True, help_text="The producer's description of the person the portrait shows."
+    )
+    person_voice = models.TextField(
+        blank=True, help_text="The producer's description of the person's voice."
+    )
+    music_mood = models.TextField(
+        blank=True, help_text="The mood of the ad's instrumental music, from its plan."
+    )
+    script_format = models.CharField(
+        max_length=30,
+        blank=True,
+        help_text="The structure the ad's body plays in, between its hook and its call to "
+        'action, from the plan: such as "before and after" (jobs.planning.ScriptFormat). '
+        "Blank for an ad planned before it was given.",
+    )
+    end_card_line = models.TextField(
+        blank=True,
+        help_text="The end card's line in the page's own words, from the plan (spec #401).",
+    )
+    end_card_price = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="The end card's price as the page gives it, from the plan (spec #401); "
+        "blank for none.",
     )
     end_card = models.JSONField(
         default=dict,
@@ -308,7 +357,7 @@ class Job(models.Model):
         help_text="Whether the shop owner asked for a made-up person in place of the model in "
         "their photos, in a product-shots ad (make_up_a_person): only then is a face swapped.",
     )
-    warnings = models.JSONField(
+    ad_warnings = models.JSONField(
         default=list,
         blank=True,
         help_text="Every notice posted while making this ad, each {level, text, at}, so an "
@@ -318,13 +367,123 @@ class Job(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["product", "number"], name="one_ad_per_product_number"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.product_url} ({self.status})"
 
+    @classmethod
+    def start(
+        cls, session: Session, *, product_url: str = "", target_seconds: int | None = None
+    ) -> Job:
+        """Number a new ad under the session's one product. Only the first ad sets its URL."""
+        with transaction.atomic():
+            product, _ = Product.objects.select_for_update().get_or_create(
+                session=session, defaults={"product_url": product_url}
+            )
+            last = product.jobs.aggregate(last=Max("number"))["last"] or 0
+            return cls.objects.create(
+                session=session,
+                product=product,
+                number=last + 1,
+                target_seconds=target_seconds,
+                status=cls.Status.PAGE_READ if product.page_html_key else cls.Status.QUEUED,
+            )
+
+    # Expand-step reads. Writers save shared fields and media directly on the Product.
+    @property
+    def product_url(self) -> str:
+        return self.product.product_url
+
+    @property
+    def page_text(self) -> str:
+        return self.product.page_text
+
+    @property
+    def photo_worry(self) -> str:
+        return self.product.photo_worry
+
+    @property
+    def page_text_full(self) -> str:
+        return self.product.page_text_full
+
+    @property
+    def page_final_url(self) -> str:
+        return self.product.page_final_url
+
+    @property
+    def page_canonical_url(self) -> str:
+        return self.product.page_canonical_url
+
+    @property
+    def page_html_key(self) -> str:
+        return self.product.page_html_key
+
+    @property
+    def firecrawl(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.product.firecrawl)
+
+    @property
+    def product_options(self) -> list[str]:
+        return cast(list[str], self.product.product_options)
+
+    @property
+    def colours(self) -> list[str]:
+        return cast(list[str], self.product.colours)
+
+    @property
+    def side_photos(self) -> dict[str, Any] | None:
+        return self.product.side_photos
+
+    @property
+    def real_size(self) -> str:
+        return self.product.real_size
+
+    @property
+    def real_size_estimated(self) -> bool:
+        return self.product.real_size_estimated
+
+    @property
+    def product_behaviour(self) -> str:
+        return self.product.product_behaviour
+
+    @property
+    def brand(self) -> str:
+        return self.product.brand
+
+    @property
+    def product_name(self) -> str:
+        return self.product.product_name
+
+    @property
+    def photos(self) -> models.QuerySet[PhotoInAd]:
+        return self.product.photos.annotate(
+            shows_product_colour=Case(
+                When(position__in=self.colour_photo_positions, then=Value(True)),
+                default=Value(False),
+            )
+        )
+
+    @property
+    def videos(self) -> models.QuerySet[ProductVideo]:
+        return self.product.videos.all()
+
+    @property
+    def library(self) -> models.QuerySet[LibraryItem]:
+        return self.product.library.all()
+
+    @property
+    def warnings(self) -> list[dict[str, Any]]:
+        """Notices seen by this ad, including those shared by the session's ads."""
+        return sorted(
+            [*self.product.warnings, *self.ad_warnings], key=lambda warning: warning.get("at", "")
+        )
+
 
 class ProductPhoto(models.Model):
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="photos")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="photos")
     position = models.PositiveSmallIntegerField()
     source_url = models.URLField(
         max_length=2000,
@@ -334,10 +493,6 @@ class ProductPhoto(models.Model):
     file = models.CharField(max_length=500, help_text="Key in the file store.")
     pixel_note = models.TextField(
         blank=True, default="", help_text="Pixel dimensions and sharpness of the stored photo."
-    )
-    shows_product_colour = models.BooleanField(
-        default=False,
-        help_text="Shows the product in the job's product colour, so the ad can use it.",
     )
     has_face = models.BooleanField(
         default=False,
@@ -413,9 +568,9 @@ class ProductPhoto(models.Model):
     )
 
     class Meta:
-        ordering = ["job", "position"]
+        ordering = ["product", "position"]
         constraints = [
-            models.UniqueConstraint(fields=["job", "position"], name="one_photo_per_position")
+            models.UniqueConstraint(fields=["product", "position"], name="one_photo_per_position")
         ]
 
     def __str__(self) -> str:
@@ -433,7 +588,7 @@ class ProductVideo(models.Model):
         VIDEO = "video", "Video"  # A video the page plays itself.
         IFRAME = "iframe", "Embedded player"  # Such as YouTube's or Vimeo's.
 
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="videos")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="videos")
     position = models.PositiveSmallIntegerField()
     source_url = models.CharField(
         max_length=2000,
@@ -482,9 +637,9 @@ class ProductVideo(models.Model):
     )
 
     class Meta:
-        ordering = ["job", "position"]
+        ordering = ["product", "position"]
         constraints = [
-            models.UniqueConstraint(fields=["job", "position"], name="one_video_per_position")
+            models.UniqueConstraint(fields=["product", "position"], name="one_video_per_position")
         ]
 
     def __str__(self) -> str:
@@ -497,7 +652,7 @@ class LibraryItem(models.Model):
     text here: jobs.library's schema checks them strictly on the way in and leniently on
     the way out, so a value set can change there without a migration."""
 
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="library")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="library")
     number = models.PositiveIntegerField(
         help_text="1, 2, 3... in the order items entered the job's library. Never changes."
     )
@@ -540,9 +695,11 @@ class LibraryItem(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["job", "number"]
+        ordering = ["product", "number"]
         constraints = [
-            models.UniqueConstraint(fields=["job", "number"], name="one_library_item_per_number")
+            models.UniqueConstraint(
+                fields=["product", "number"], name="one_library_item_per_number"
+            )
         ]
 
     def __str__(self) -> str:

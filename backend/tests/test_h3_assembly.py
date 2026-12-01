@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from agents.producer_versions import AssembleAd
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import assembly
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -33,7 +34,7 @@ def test_planned_cuts_keep_their_sound_in_order() -> None:
 def test_the_producer_is_told_the_assembly_contract_without_retired_cuts(
     fake_model: FakeModel, say: Callable[..., None], session_id: str
 ) -> None:
-    Job.objects.create(session_id=session_id)
+    Job.start(Session.objects.get(pk=session_id))
     fake_model.respond("produce", turn(says="I can put your ad together."))
 
     say("How do you put the ad together?")
@@ -52,7 +53,7 @@ def test_the_chat_assembles_clips_and_written_captions(
     tmp_path: Path,
     missing_transcript: bool,
 ) -> None:
-    job = Job.objects.create(session_id=session_id)
+    job = Job.start(Session.objects.get(pk=session_id))
     made = []
     for number, (line, heard, seconds) in enumerate(
         [("Show our mug.", "Show your mug.", 5.0), ("Get it today.", "Get it today.", 6.0)],

@@ -200,7 +200,7 @@ def test_a_tool_that_breaks_is_reported_with_its_scene_and_never_its_error_words
 ) -> None:
     session = Session.objects.get(pk=session_id)
     if has_a_job:
-        Job.objects.create(session=session, product_url="https://shop.example/mug")
+        Job.start(session, product_url="https://shop.example/mug")
     messages.add(session, role=Message.Role.USER, text="Break scene 3.")
     fake_model.respond(
         "produce", turn(calls=[("break_scene", {"scene": 3})]), turn(says="It broke.")

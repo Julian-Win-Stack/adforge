@@ -15,7 +15,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, UnusableReply
 from jobs import product_card
-from jobs.models import Job
+from jobs.models import Job, Product
 
 from .conftest import (
     NO_CHOICES,
@@ -84,6 +84,12 @@ def test_the_page_read_replies_before_its_card_is_ready(
     assert ModelCall.objects.filter(purpose="write_product_card").count() == 1
     snapshot = handoffs("produce")[-1]["snapshot"]
     assert all(value in snapshot for value in MUG_CARD.values() if isinstance(value, str))
+    assert job.session is not None
+    other = Job.start(job.session)
+    product_card.ensure(other)
+    assert other.product_id == job.product_id
+    assert product_card.card_of(other) == product_card.card_of(job)
+    assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
 def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_started(
@@ -275,13 +281,13 @@ def test_a_card_interrupted_during_its_model_call_isnt_paid_for_again(
     finally:
         release.set()
 
-    assert _written().product_card_status == product_card.FAILED
+    assert _written().product.product_card_status == product_card.FAILED
     assert sum(request.purpose == product_card.PURPOSE for request in fake_model.asked) == 1
 
 
 def _written() -> Job:
     _wait_for(
-        lambda: Job.objects.filter(
+        lambda: Product.objects.filter(
             product_card_status__in=(product_card.READY, product_card.FAILED)
         ).exists()
     )
