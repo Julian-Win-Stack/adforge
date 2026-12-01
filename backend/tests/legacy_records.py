@@ -21,12 +21,6 @@ NOTE = "In scene 2 the brush is the wrong colour: it should be the green one."
 INSTRUCTION = "Film scene 2 again with the green brush held the way the page shows it."
 WITH_IT = "Film the brush as the shop owner's photo shows it."
 QUESTION = "Could you send a short video of the lid being screwed onto the mug?"
-LOOKED = {
-    "sees": "A hand holds a red brush beside the mug from 0 s to 4 s.",
-    "wrong": "The brush is red, from 0 s; the shop owner wants the green one.",
-    "root_cause": "The start picture was drawn with a red brush.",
-    "direction": "Draw the start picture again with the green brush from the shop photos.",
-}
 
 
 def fails_the_judge(problem: str) -> dict[str, Any]:

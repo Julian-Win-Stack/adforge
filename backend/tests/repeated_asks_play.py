@@ -222,16 +222,6 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
             raise RuntimeError(f"the faked scene agent is stuck: {getattr(last, 'result', last)}")
         return turn(calls=[("film", film)] if drawn else [("draw_starting_picture", picture_form)])
 
-    def look(_: object) -> dict[str, Any]:
-        said = script.message.look
-        fault = script.message.ending != "passes"
-        return {
-            "sees": said,
-            "wrong": said if fault else "Nothing",
-            "root_cause": "",
-            "direction": "",
-        }
-
     def heard(_: object) -> dict[str, str]:
         call = running_tool()
         assert call is not None
@@ -246,7 +236,6 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("scene_agent", scene_agent)
-    fake_model.answer_unscripted("look", look)
     fake_model.answer_unscripted("transcribe_line", heard)
     fake_model.answer_unscripted("fact_check", checked_lines)
     fake_model.answer_unscripted("check_page", lambda _: READABLE)

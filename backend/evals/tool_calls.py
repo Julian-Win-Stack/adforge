@@ -6,17 +6,15 @@ A tool call's record: the agent and the tool, its `why`, the instruction it was 
 arguments), the words the agent said in the turn that made it, its answer (made / cant /
 question, agents.loop.ToolAnswer) and the result in words, refused or not, its fold line, the
 pictures it handed back (label and file), what its model calls cost, when it started and
-finished, and its model calls in short, the look's answer in words among them.
+finished, and its model calls in short.
 """
 
-import json
 import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from adforge import file_store
-from agents import look
 from agents.loop import FAILED, REFUSED, ToolAnswer
 from agents.models import ToolCall
 from chat.models import Session
@@ -25,8 +23,6 @@ from gateway.models import ModelCall
 # The checkpoint for an agent's turns (agents.scene_agent.lifecycle.TURNS),
 # rather than a tool the agent called, so no tool call of the record.
 TURNS = "take_turn"
-# The gateway purpose of the producer's look (spec #247 point 2): its answer is words.
-LOOK = look.PURPOSE
 
 
 class Pictures:
@@ -101,23 +97,7 @@ def tool_call(call: ToolCall, pictures: Pictures, said: str = "") -> dict[str, A
                 "model": each.model,
                 "outcome": each.outcome,
                 "cost_usd": str(each.cost_usd) if each.cost_usd is not None else None,
-                "words": words(each.output) if each.purpose == LOOK else "",
             }
             for each in model_calls
         ],
     }
-
-
-def words(output: Any) -> str:
-    """A model's answer in words: its text, or each of its fields as "field: text"."""
-    if isinstance(output, str):
-        return output
-    if isinstance(output, dict):
-        return "\n".join(
-            f"{key.replace('_', ' ').capitalize()}: {value}"
-            if isinstance(value, str)
-            else f"{key.replace('_', ' ').capitalize()}: {json.dumps(value, ensure_ascii=False)}"
-            for key, value in output.items()
-            if value not in ("", None, [], {})
-        )
-    return "" if output is None else json.dumps(output, ensure_ascii=False)
