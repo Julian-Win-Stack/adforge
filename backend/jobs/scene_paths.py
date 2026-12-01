@@ -1,0 +1,47 @@
+"""Which filming path can make a scene's choices."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from .models import Scene
+from .plan_form import OnScreen, Sound, StartsFrom
+
+type SilentStart = Literal["real photo", "ai scene"]
+
+
+@dataclass(frozen=True)
+class ScenePath:
+    kind: Scene.Kind
+    person_shown: str = ""
+    silent_start: SilentStart | None = None
+
+
+_SILENT_REAL = ScenePath(Scene.Kind.SILENT, silent_start="real photo")
+
+_PATHS: dict[tuple[OnScreen, StartsFrom, Sound], ScenePath] = {
+    ("talking", "drawn", "speaking"): ScenePath(Scene.Kind.TALKING),
+    ("using", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
+    ("product", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.NO_FACE),
+    ("using", "real_photo", "music"): _SILENT_REAL,
+    ("product", "real_photo", "music"): _SILENT_REAL,
+    ("product", "drawn", "music"): ScenePath(Scene.Kind.SILENT, silent_start="ai scene"),
+}
+
+
+def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> ScenePath | str:
+    """Return the filming path or a plain reason the combination cannot be filmed."""
+    if (path := _PATHS.get((on_screen, starts_from, sound))) is not None:
+        return path
+    if on_screen == "talking":
+        if sound != "speaking":
+            return "A person talking on screen needs their speaking voice."
+        return "A person talking on screen needs a drawn starting picture."
+    if sound == "speaking":
+        return "To hear someone speak on screen, choose a person talking for the shot."
+    if on_screen == "text":
+        if sound == "voice_over":
+            return "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
+        return "Only-text scenes with music cannot be made yet."
+    if sound == "voice_over":
+        return "Voice-over on a shot starting from a shop photo cannot be filmed yet."
+    return "Filming a drawn person using the product with only music isn't available yet."

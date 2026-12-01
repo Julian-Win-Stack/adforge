@@ -63,18 +63,22 @@ def offered(job: Job) -> bool:
 
 
 def chosen(job: Job) -> str:
-    """The option the shop owner chose for the ad, as the job names it; "" for none chosen,
-    or "all" of them."""
-    return named(job, (job.chosen_plan or {}).get("product_option"))
+    """The chosen option as the page names it, or "" when the ad shows all options."""
+    return named(job, job.product_option or (job.chosen_plan or {}).get("product_option"))
 
 
 def named(job: Job, said: object) -> str:
     """The option of `job` that `said` names, ignoring case, as the job names it; "" for
     anything else, such as "all" of them or nothing."""
+    return named_in(job.product_options, said)
+
+
+def named_in(options: Sequence[str], said: object) -> str:
+    """Find the exact name of a listed option, ignoring case."""
     if not isinstance(said, str):
         return ""
     folded = said.strip().casefold()
-    return next((each for each in job.product_options if each.casefold() == folded), "")
+    return next((each for each in options if each.casefold() == folded), "")
 
 
 def usable[Labelled: PictureLabel](job: Job, items: Sequence[Labelled]) -> list[Labelled]:
