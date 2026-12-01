@@ -94,6 +94,11 @@ def checked(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> 
         turn(says="Here's the plan."),
     )
     say("Plan it")
+    check_broll_plan(fake_model, say)
+
+
+def check_broll_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
+    """Create the presenter and check the plan before testing a B-roll scene."""
     fake_model.respond(
         "produce",
         turn(calls=[("create_person", {})]),
