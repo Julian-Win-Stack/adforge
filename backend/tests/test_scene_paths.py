@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs.plan_form import OnScreen, StartsFrom
+from jobs.plan_form import OnScreen, Sound, StartsFrom
 from jobs.scene_paths import ScenePath, path_for
 
 ON_CAMERA = "A person talking on screen needs their speaking voice."
@@ -36,9 +36,8 @@ type Expected = tuple[str, str, str | None] | str
 def test_every_kind_of_scene_has_a_path_or_a_reason(
     on_screen: OnScreen, starts_from: StartsFrom, expected: tuple[Expected, Expected, Expected]
 ) -> None:
-    paths = [
-        path_for(on_screen, starts_from, sound) for sound in ("speaking", "voice_over", "music")
-    ]
+    sounds: tuple[Sound, ...] = ("speaking", "voice_over", "music")
+    paths = [path_for(on_screen, starts_from, sound) for sound in sounds]
     assert (
         tuple(
             (path.kind, path.person_shown, path.silent_start)

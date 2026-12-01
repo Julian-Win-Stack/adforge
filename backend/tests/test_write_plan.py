@@ -3,11 +3,20 @@
 from typing import Any
 
 import pytest
+from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel
+from agents import loop
+from agents.models import ToolCall
+from agents.plan_tools import WritePlan
+from agents.producer import PRODUCER
+from chat import messages
+from chat.models import Message, Session
+from gateway.fake import FakeModel, turn
 from jobs.models import Job, Scene
 
 from .conftest import READABLE, ScriptedProducer, paid_for, results_of
+from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
+from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -162,3 +171,101 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     job = Job.objects.get()
     assert (job.person_looks, job.person_gender, job.person_voice) == ("", "", "")
     assert job.scenes.get().kind == Scene.Kind.SILENT
+
+
+@pytest.mark.plan_card
+@pytest.mark.parametrize(("pick", "kept", "usable"), [(0, "Jade", [1, 3]), (2, "all", [1, 2, 3])])
+def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    pick: int,
+    kept: str,
+    usable: list[int],
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Page read."})]),
+    )
+    card = _the_card(api, producer.session_id)
+    drawn = {**MIXED_SCENES[2], "on_screen": "product", "starts_from": "drawn"}
+    bad = plan(
+        scenes=[{**drawn, "start_photo": 2}, {**drawn, "start_photo": 90}],
+        person=None,
+        voice=None,
+        product_option="Jdae",
+        product_photos=[1],
+    )
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", {**bad, "why": "Plan from the card."})]),
+        turn(says="I'll correct the plan."),
+    )
+
+    answered = _answer(
+        api, producer.session_id, card["id"], choices={"product_option": pick, "plan": 0}
+    )
+    assert answered.status_code == 201, answered.json()
+
+    (refusal,) = results_of("write_plan")
+    assert 'The page does not sell an option called "Jdae".' in refusal
+    assert refusal.count("A drawn shot does not start from a shop photo.") == 2
+    assert ('Library picture 2 does not show the chosen option, "Jade".' in refusal) == (pick == 0)
+    assert "The library has no picture 90." in refusal
+    assert not Job.objects.get().scenes.exists()
+
+    producer.told(
+        "Go with my choice from the card.",
+        (
+            "write_plan",
+            plan(
+                scenes=[{**drawn, "start_photo": None}],
+                person=None,
+                voice=None,
+                product_option=None,
+                product_photos=usable,
+            ),
+        ),
+        "The plan is saved.",
+    )
+    job = Job.objects.get()
+    assert job.product_option == kept
+    assert job.product_photos == usable
+
+
+def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        f"Read {product_page_url}",
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        "Page read.",
+    )
+    session = Session.objects.get(pk=producer.session_id)
+    messages.add(session, role=Message.Role.USER, text="Plan the ad.")
+    checkpoint = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="write_plan",
+        call_id="write_plan_when_the_worker_stopped",
+        arguments=plan(),
+        why="Get the plan ready.",
+    )
+    # The worker stopped after the plan committed, before the loop finished the checkpoint.
+    saved = WritePlan.model_validate(checkpoint.arguments).run(checkpoint)
+    assert not checkpoint.finished
+    scenes_before = list(Job.objects.get().scenes.values_list("pk", flat=True))
+
+    fake_model.respond("produce", turn(says="The plan is ready."))
+    loop.run(PRODUCER, session)
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished and checkpoint.answer == "made"
+    assert checkpoint.result == saved
+    producer.told("Save another plan", ("write_plan", plan()), "There is already a plan.")
+    assert results_of("write_plan")[-1].startswith("Refused: the ad already has a plan.")
+    assert list(Job.objects.get().scenes.values_list("pk", flat=True)) == scenes_before

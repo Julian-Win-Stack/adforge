@@ -617,7 +617,10 @@ def settle(
     asked for, of an agent that asks why is refused when it has no `why`, once per tool in
     the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
     asked. Either one run with no `why` is said in red."""
-    boundary_refusal = execution_boundary.before_tool(agent, call)
+    # A tool may commit its answer with its work before the loop finishes the checkpoint.
+    # A restart settles that same answer without running the tool or applying a newer pause.
+    committed = restarted and call.answer == "made" and bool(call.result)
+    boundary_refusal = None if committed else execution_boundary.before_tool(agent, call)
     blocked = None
     with tracing.tool(call.tool, call.arguments, why=call.why) as traced:
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
@@ -625,7 +628,9 @@ def settle(
         call.trace_id, call.observation_id = traced.ids()
         call.save(update_fields=["trace_id", "observation_id"])
         number = _calls_since_the_user_spoke(call.session, up_to=call)
-        if boundary_refusal is not None:
+        if committed:
+            answer = ToolAnswer.handed_back(call.result)
+        elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
         elif counted and number > _limit():
             answer = ToolAnswer.cant(

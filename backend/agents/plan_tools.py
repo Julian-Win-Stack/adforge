@@ -2,7 +2,7 @@
 
 from django.db import transaction
 
-from jobs import colours, product_options
+from jobs import colours
 from jobs.library import library_of
 from jobs.models import Job, Scene
 from jobs.plan_checks import check_plan
@@ -27,11 +27,12 @@ class WritePlan(Tool, PlanForm):
             job = Job.objects.select_for_update().get(pk=job.pk)
             if job.scenes.exists():
                 raise Refused("the ad already has a plan.")
-            option = self.product_option
-            if option is None:
-                option = product_options.chosen(job)
-            named_option = product_options.named(job, option)
-            checked = check_plan(self, library_of(job), option=named_option)
+            checked = check_plan(
+                self,
+                library_of(job),
+                listed_options=job.product_options,
+                owner_option=(job.chosen_plan or {}).get("product_option"),
+            )
             if checked.problems:
                 raise Refused("the plan has problems:\n- " + "\n- ".join(checked.problems))
 
@@ -45,7 +46,7 @@ class WritePlan(Tool, PlanForm):
             job.person_looks = self.person.looks if self.person else ""
             job.person_voice = self.voice or ""
             job.music_mood = self.music_mood
-            job.product_option = named_option or option
+            job.product_option = checked.product_option
             job.product_colour = colours.entry(self.product_colour or "")
             job.product_photos = list(dict.fromkeys(self.product_photos))
             job.status = Job.Status.PLANNED
@@ -61,10 +62,16 @@ class WritePlan(Tool, PlanForm):
                     "status",
                 ]
             )
-        total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
-        count = len(self.scenes)
-        scenes = "scene" if count == 1 else "scenes"
-        return f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+            total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
+            count = len(self.scenes)
+            scenes = "scene" if count == 1 else "scenes"
+            result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+            # The saved plan and the reply belong to the same checkpoint, even if the
+            # worker stops before the loop marks the call finished.
+            call.result = result
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+        return result
 
 
 def _scene_row(job: Job, number: int, scene: ScenePlan, path: ScenePath) -> Scene:
