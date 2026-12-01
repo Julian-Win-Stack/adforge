@@ -175,7 +175,7 @@ def test_the_one_in_the_ad_and_a_version_the_card_hasnt_got_are_refused(
     assert (in_ad.status_code, in_ad.json()) == (409, {"detail": "v3 is already in the ad."})
     assert (missing.status_code, missing.json()) == (
         409,
-        {"detail": "Scene 2 has no v9 to use."},
+        {"detail": "Scene 2 has no clip 9. Choose from 1, 2, 3."},
     )
     assert (no_scene.status_code, no_scene.json()) == (
         409,

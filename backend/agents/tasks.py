@@ -23,7 +23,7 @@ from chat.models import Attachment, Message, Session
 from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
-from jobs import notices, owner_answers, stale
+from jobs import notices, owner_answers, stale, step_lines
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -85,6 +85,7 @@ def run_producer(session_id: str) -> None:
         with (
             beating,
             monitoring.working_on(session=session_id, ad=session.name, step="producer"),
+            step_lines.for_producer(copy),
         ):
             _work_until_it_stops(session, copy)
     except loop.RequiredStepBlocked as error:

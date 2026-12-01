@@ -1,5 +1,6 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
+from django.db import transaction
 from django.db.models import QuerySet
 from pydantic import AliasChoices, Field
 
@@ -7,9 +8,11 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import (
     assembly,
+    card_versions,
     notices,
     owner_answers,
     stale,
+    step_lines,
     work,
 )
 from jobs.assembly import AssemblyFailed, AssemblyTimedOut
@@ -47,6 +50,8 @@ from jobs.work import (
 from .loop import Failed, Refused, Tool
 from .models import ToolCall
 from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes, _the_job
+
+_KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
 class CreateMusic(Tool):
@@ -173,7 +178,10 @@ class UseVersion(Tool):
     runs_while_paused = True
 
     scene: int = Field(description="The number of the scene.")
-    version: int = Field(description="The number of the version to use: 1 for v1, and so on.")
+    version: int = Field(
+        description="The clip number from the scene card or the version number from read_ad. "
+        "Use 1 for Clip 1 or v1."
+    )
 
     approval: int | None = Field(
         default=None,
@@ -189,16 +197,14 @@ class UseVersion(Tool):
         scene = _a_planned_scene(call, self.scene)
         number = scene.number
         made = versions(scene)
-        if not 1 <= self.version <= len(made):
+        chosen = made[self.version - 1] if 1 <= self.version <= len(made) else None
+        if chosen is None or chosen.clip is None:
             raise Refused(
-                f"scene {number} has versions 1 to {len(made)}, not {self.version}."
-                if made
-                else f"scene {number} has no versions yet: none of its clips has been made."
+                card_versions.missing_clip(
+                    scene, self.version, card_versions.shown(scene, made=made)
+                )
             )
-        chosen = made[self.version - 1]
         if not go_back_is_free(scene, self.version):
-            if chosen.clip is None:
-                raise Refused(f"Scene {number}'s v{self.version} has no clip yet.")
             from . import version_refilms
 
             offered = version_refilms.consent(scene, chosen, call, self.approval, self.confirmation)
@@ -216,7 +222,6 @@ class UseVersion(Tool):
         in_use = _current_clip_in_use(scene)
         if (
             in_use is not None
-            and chosen.clip is not None
             and in_use.file == chosen.clip.file
             and all(
                 getattr(scene, field) == value
@@ -242,21 +247,34 @@ class UseVersion(Tool):
 
 
 class KeepTry(Tool):
-    """Put one of the kept tries at a scene's clip in the ad instead of the current clip.
-    Use the numbers from the scene card. Try 0 is a saved clip from a step that ended without
-    finishing the scene. Once an ad has been shown, it is assembled again with the chosen clip.
-    """
+    """Keep a clip the shop owner names on the scene card, even if it failed a check. Pass
+    its clip number as version. Once an ad has been shown, assemble it again with that clip."""
 
     name = "keep_try"
     # Spends nothing.
     runs_while_paused = True
 
     scene: int = Field(description="The number of the scene.")
-    try_number: int = Field(description="Which try: 0 for the first clip, 1 for try 1, and so on.")
+    version: int | None = Field(
+        default=None, description="The number on the scene card. Use 1 for Clip 1 or v1."
+    )
+    try_number: int | None = Field(
+        default=None,
+        description="Use when a background step or older saved instruction gives a try number. "
+        "Try 0 can keep a clip saved before its step failed.",
+    )
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene)
         number = scene.number
+        if (self.version is None) == (self.try_number is None):
+            raise Refused("give one clip number from the scene card.")
+        if self.version is not None:
+            _keep_card_clip(call, scene, self.version)
+            return (
+                f"Scene {number} keeps clip {self.version}."
+                f"{assembled_again(call.session, scene.job)}"
+            )
         unfinished = kept_before_it_failed(scene)
         if unfinished is not None and self.try_number == 0:
             try:
@@ -299,6 +317,25 @@ class KeepTry(Tool):
             f"{versions(scene)[-1].label}. Nothing was made again."
             f"{_assembled_again(call)}"
         )
+
+
+def _keep_card_clip(call: ToolCall, scene: Scene, number: int) -> None:
+    """Commit the selection with its checkpoint before joining the ad."""
+    with transaction.atomic():
+        call.refresh_from_db(fields=["result"], from_queryset=ToolCall.objects.select_for_update())
+        if call.result.startswith(_KEPT_CARD_CLIP):
+            latest_clip = _latest_clip(scene)
+            if latest_clip is None or call.result != f"{_KEPT_CARD_CLIP}{latest_clip.pk}":
+                raise Refused(f"scene {scene.number}'s clip changed since this selection.")
+            return
+        try:
+            gone = card_versions.use(scene, number)
+        except card_versions.CantUse as refused:
+            raise Refused(str(refused)) from refused
+        clip = gone.version.clip
+        assert clip is not None and not gone.clip_to_make, "keeping a clip restores the saved clip"
+        call.result = f"{_KEPT_CARD_CLIP}{clip.pk}"
+        call.save(update_fields=["result"])
 
 
 def _assembled_again(call: ToolCall) -> str:
@@ -361,16 +398,17 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
         )
     scene_clips = [_clip_and_transcript(scene) for scene in scenes]
     try:
-        timeline = work.ad_timeline(scene_clips, music)
-        # Only compared here. The card's photo is described when the ad is joined.
-        card = end_card_parts(job, say=False).record()
-        for ad in job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, made_from=music).order_by(
-            "-version"
-        ):
-            if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
-                _show(session, ad, made_for)
-                return ad, True
-        ad = assemble_ad(job, scene_clips, music, timeline)
+        with step_lines.showing(job, step_lines.JOINING_AD):
+            timeline = work.ad_timeline(scene_clips, music)
+            # Only compared here. The card's photo is described when the ad is joined.
+            card = end_card_parts(job, say=False).record()
+            for ad in job.produced.filter(
+                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
+            ).order_by("-version"):
+                if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
+                    _show(session, ad, made_for)
+                    return ad, True
+            ad = assemble_ad(job, scene_clips, music, timeline)
     except AssemblyFailed as failed:
         post_notice(
             job,
