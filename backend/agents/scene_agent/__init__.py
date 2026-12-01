@@ -1,10 +1,13 @@
 """A checkpointed scene conversation, with a separate money window for each run."""
 
 from contextlib import nullcontext
+from dataclasses import replace
+from functools import cache
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
+from pydantic import create_model
 
 from agents import asked_changes, loop
 from agents.models import ToolCall
@@ -12,7 +15,7 @@ from agents.owner_quotes import check_session_quotes
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
-from gateway.types import Happened, Said, Shown, ToolUse
+from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
 from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, stale, work
 from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
@@ -79,6 +82,20 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
     return [LookAtLibrary, LookAtTry, picture, FilmSilent, GiveUp]
+
+
+@cache
+def _tool_spec(tool: type[loop.Tool]) -> ToolSpec:
+    """Offer a step line alongside the arguments the tool needs to do its work."""
+    arguments = create_model(tool.__name__, __base__=tool, step_line=(str | None, None))
+    return replace(tool.spec(), arguments=arguments)
+
+
+def _call_fields(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Keep the full line on the checkpoint, apart from the tool's arguments and history."""
+    tool_arguments = arguments.copy()
+    line = step_line_text(tool_arguments.pop("step_line", None))
+    return {"arguments": tool_arguments, "why": line or ""}
 
 
 def current_run(fixing: AgentFix) -> SceneAgentRun:
@@ -414,7 +431,7 @@ def run(step: SceneStep) -> ProducedItem | None:
                 instructions=instructions_for(step.scene, still_shot=still_shot),
                 conversation=_conversation(fixing),
                 tools=[
-                    presenter_words(step.scene.job.person_gender).tool(tool.spec())
+                    presenter_words(step.scene.job.person_gender).tool(_tool_spec(tool))
                     for tool in _tools_for(step.scene)
                 ],
                 since=fixing.created_at,
@@ -440,7 +457,7 @@ def run(step: SceneStep) -> ProducedItem | None:
                     scene_run=window if window.asked_filing_id is not None else None,
                     tool=asked.tool,
                     call_id=asked.call_id,
-                    arguments=asked.arguments,
+                    **_call_fields(asked.arguments),
                 )
                 for asked in turn.calls
             ]
