@@ -354,7 +354,7 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
         for warning in Job.objects.get().warnings
         if warning["level"] == "problem" and "the lid" in warning["text"]
     ]
-    assert "normal recovery" in red
+    assert "the AI service didn't answer" in red
     assert not Message.objects.filter(role="notice", text__contains="the lid").exists()
     assert part_items() == []
 

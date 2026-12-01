@@ -603,9 +603,9 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
         assert AgentFix.objects.get().ended_by_cap
         assert any("None of the 1 tries" in text for text in shown)
     else:
-        # No clip to pick from: the producer takes its recovery run.
+        # No clip to pick from: the failed scene stays in the plan.
         assert not AgentFix.objects.get().ended_by_cap
         assert any(
-            "Scene 3 couldn't be filmed as planned" in text and "different shot" in text
+            "Scene 3 couldn't be filmed as planned" in text and "still in the plan" in text
             for text in shown
         )
