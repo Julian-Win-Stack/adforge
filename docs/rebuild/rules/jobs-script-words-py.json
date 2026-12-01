@@ -1,0 +1,19 @@
+{
+ "file": "backend/jobs/script_words.py",
+ "rules": [
+  {
+   "id": "a4-217",
+   "rule": "Before judging, any words said before the line's first word (a leading false start) are cut from the clip, leaving 0.05 s before the first word.",
+   "example": "'Um, so — This brush...' loses 'Um, so'",
+   "where": [
+    "backend/jobs/clip_words.py:trim_leading_words (line 26)",
+    "backend/jobs/clip_words.py:BEFORE_FIRST_WORD_SECONDS (line 23)",
+    "backend/jobs/script_words.py:leading_words (line 8)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Cuts stray words the voice says before the line."
+  }
+ ]
+}

@@ -1,0 +1,881 @@
+{
+ "file": "backend/agents/scene_agent/instructions.py",
+ "rules": [
+  {
+   "id": "a3-001",
+   "rule": "Each scene has its own AI agent that owns that one scene for the whole life of the ad; the video model makes the scene's picture and her voice together in one clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 33)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Each scene keeps its own helper; one clip carries picture and voice."
+  },
+  {
+   "id": "a3-002",
+   "rule": "The scene agent is told: after the first ad, the owner's clear request beats the default hook, line style, closing line, scene kinds and order, middle B-roll and show-to-lens rules.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your clear ask beats the agent's own defaults."
+  },
+  {
+   "id": "a3-007",
+   "rule": "When the scene agent rewrites a line it must follow the planner's spoken-line style rule (friend-to-friend wording, same facts, two short sentences, etc.), told in full.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 34)",
+    "backend/jobs/planning.py:SPOKEN_LINE_RULE"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line style and tone are taste, not a machine need."
+  },
+  {
+   "id": "a3-008",
+   "rule": "When changing the last scene's talking style: if its 'after' is a result on her body that her free hand shows, the style is never selfie (both hands are busy).",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 35)",
+    "backend/jobs/planning.py:LAST_SCENE_FREE_HAND"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a selfie needs a free hand, so avoid it then."
+  },
+  {
+   "id": "a3-009",
+   "rule": "A talking scene has her face in frame and shows the product in her hands, on her body, or its result while she says the line on camera.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 36)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "What a talking scene must show is an opinion about ads."
+  },
+  {
+   "id": "a3-010",
+   "rule": "A B-roll scene (voice off camera) never shows her face; it may show any other body part with the product: hands, feet, legs, wrist, neck.",
+   "example": "Feet walking in clogs is fine; her face is not.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 38)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Whether faces appear is your idea's choice, not a fixed rule."
+  },
+  {
+   "id": "a3-014",
+   "rule": "In a talking scene, just showing the product to the lens counts as its action only in the first or last scene, except as the last fallback for a failing talking clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 42)",
+    "backend/jobs/plan_rules.py:LENS_ONLY",
+    "docs/agents/proven-broll-rules.md (line 7)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Where showing to the lens is allowed is an opinion."
+  },
+  {
+   "id": "a3-015",
+   "rule": "A talking scene's starting picture is drawn in its planned talking style (camera setup) and product state; code puts those words first in the picture prompt so they set the camera.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 44)",
+    "backend/agents/scene_agent/draw_starting_picture.py:talking_jobs (line 347)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: camera words first help the model follow the camera."
+  },
+  {
+   "id": "a3-016",
+   "rule": "The scene agent reads the scene's kind and the planner's reason in the plan, and works from the page, the whole plan, the library and the planner's note on how the product behaves.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 46)",
+    "backend/agents/scene_agent/__init__.py:_conversation (line 158)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Planner call is gone; the chat agent's plan replaces this procedure."
+  },
+  {
+   "id": "a3-017",
+   "rule": "The producer's instruction is only a starting point; only the owner's checked exact words are locked; the plan's presentation rules are defaults after the first ad.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 55)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Only your exact words are locked; everything else may change."
+  },
+  {
+   "id": "a3-018",
+   "rule": "When the planned action can't be made, the scene agent changes the action itself and says why; it keeps an unmakeable action only when the owner's own words require it.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 57)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent may change its own plans but keeps your words."
+  },
+  {
+   "id": "a3-019",
+   "rule": "Photos the owner sent with a scene's note are library photos to pick; in a talking scene use them for the product she holds or for the action asked.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 52)",
+    "backend/agents/scene_agent/__init__.py:_runs_so_far (line 246)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Photos you send with a note are used as you asked."
+  },
+  {
+   "id": "a3-020",
+   "rule": "Each photo picked for a starting picture must be a library photo with one line saying what to take from it; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 63)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 94)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Each photo used must exist and say what to take from it."
+  },
+  {
+   "id": "a3-021",
+   "rule": "A small product (bottle, wallet, shoe, gadget) is shown whole from one side in every starting picture, its whole outline inside the frame; the frame edge never cuts any part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 67)",
+    "backend/agents/scene_forms.py:PictureForm.size (line 185)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents parts cut off by the frame."
+  },
+  {
+   "id": "a3-025",
+   "rule": "The whole-product rule applies to talking and B-roll scenes and every first draw, redraw and edit, but not to end pictures.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 68)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip on where the whole-product advice applies."
+  },
+  {
+   "id": "a3-026",
+   "rule": "Never plan a product turn, lift, hand move or camera move that uncovers or turns toward a part the starting picture hides, including a part under a hand.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:NO_REVEAL_RULE (line 18)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents sides it has not seen."
+  },
+  {
+   "id": "a3-027",
+   "rule": "A close view of one part is never a starting picture; even for a detail line, start on the whole product. A closer view comes only from a still shot's push-in crop.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:CLOSE_VIEW_RULE (line 24)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: starting close up makes the model invent the rest."
+  },
+  {
+   "id": "a3-028",
+   "rule": "Every starting picture matches the shared person-and-room picture's person and room; a no-face scene uses the room alone.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 69)",
+    "backend/agents/scene_agent/__init__.py:_conversation (line 190)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Who appears and where is your idea, not a fixed rule."
+  },
+  {
+   "id": "a3-033",
+   "rule": "Never invent an unseen product side or unseen contents; keep contents the page doesn't show out of sight.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 74)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents sides and contents it has not seen."
+  },
+  {
+   "id": "a3-034",
+   "rule": "If a missing product part needs the owner's approval, the other scenes continue while this scene waits.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 76)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Other scenes keep going while one waits for your answer."
+  },
+  {
+   "id": "a3-035",
+   "rule": "After each redraw or edit, the agent is shown the previous picture beside the new one and must say whether the wanted change shows before choosing what to film.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 80)",
+    "backend/agents/scene_agent/draw_starting_picture.py:result (line 468)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent compares old and new to see if the change took."
+  },
+  {
+   "id": "a3-036",
+   "rule": "After a picture, the agent chooses: film the new picture, film an earlier passed or unchecked picture of this scene by its ID, or draw again without filming.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 81)",
+    "backend/agents/scene_agent/film.py:Film.picture (line 44)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Lets the agent film any good picture it already made."
+  },
+  {
+   "id": "a3-037",
+   "rule": "Each run gets 6 starting-picture tries; drawing and editing share them. A seventh is refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 83)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 82)",
+    "backend/agents/scene_agent/lifecycle.py:picture_tries_used_up (line 472)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Try counts other than the agreed cap are removed."
+  },
+  {
+   "id": "a3-038",
+   "rule": "Each run gets 6 end-picture tries, a separate budget from starting pictures.",
+   "where": [
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture.run (line 64)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 84)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Try counts other than the agreed cap are removed."
+  },
+  {
+   "id": "a3-040",
+   "rule": "A B-roll scene switched to talking (ladder step 5) gets 2 extra clips of its own, once per run: its limit becomes the larger of 6 and clips used at switch plus 2.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:TALKING_SWITCH_CLIPS, clip_limit (line 538)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 84)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Extra clips for switching styles; pointless with 2 clips per scene."
+  },
+  {
+   "id": "a3-044",
+   "rule": "Filming an earlier picture makes it the working picture for the next edit; drawing again makes the new picture the working one.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 86)",
+    "backend/agents/scene_agent/draw_starting_picture.py:current_picture (line 434)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Keeps track of which picture is the working one."
+  },
+  {
+   "id": "a3-047",
+   "rule": "A talking scene may film its closest failed picture only after all its starting-picture tries in the run are used and all failed, and only with a written reason.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 96)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 91)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Last-resort exception for talking style; styles go away."
+  },
+  {
+   "id": "a3-052",
+   "rule": "The video model receives the starting picture and its end picture when one exists, never the product photos.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 96)",
+    "backend/agents/scene_agent/film.py:Film.run (line 186)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "What the video model takes as inputs."
+  },
+  {
+   "id": "a3-053",
+   "rule": "A page-video scene is filmed in reference mode: start and end pictures go as Image 1 and 2 beside the video piece; prompt adds 'The clip starts exactly like Image 1'.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 97)",
+    "backend/agents/scene_forms.py:video_prompt (line 478)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "How the video model must be fed a page video."
+  },
+  {
+   "id": "a3-058",
+   "rule": "The agent must look at the clip's frames and the judge's words and fix the cause in the same chat.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 98)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "How the agent reacts to the judge is its own call."
+  },
+  {
+   "id": "a3-059",
+   "rule": "An end picture (clip's last frame, edited from the starting picture) may be made from try one: for a result, label push-in, drift, or a set stopping point; examples only.",
+   "example": "A press that stops part way down.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:END_PICTURE_CASES (line 81)",
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture (line 24)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 102)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: end pictures help results and camera moves land."
+  },
+  {
+   "id": "a3-062",
+   "rule": "A failed end picture must be made again before filming, until all end-picture tries are used.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 163)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 106)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A forced remake after a check; checks only report."
+  },
+  {
+   "id": "a3-064",
+   "rule": "A clip the judge failed is never filmed again from the same starting and end picture; draw a new starting picture or make an end picture. Code only logs it if broken.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 108)",
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER (line 137)",
+    "backend/agents/scene_agent/film.py:_note_a_judge_failed_pair (line 385)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip: the same pictures give the same failed clip."
+  },
+  {
+   "id": "a3-065",
+   "rule": "For a failing talking clip: first fix the cause the judge names; then a simpler action that still proves the line; last, show the product to the lens while she talks, in any scene.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 110)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A fixed fix order with forced show-to-lens is an opinion."
+  },
+  {
+   "id": "a3-066",
+   "rule": "A changed line or action is fact-checked against the page and all owner messages (owner's facts win); a failed fact check refuses the change.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_fact_checked (line 271)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 113)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Stops made-up product facts; your own facts always win."
+  },
+  {
+   "id": "a3-067",
+   "rule": "When the action changes but the line stays, the first change call changes nothing and shows the line; the agent must call again to confirm the line still fits.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:REMINDER (line 34), ChangeScene.run (line 147)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 115)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "A forced extra step the machine doesn't need."
+  },
+  {
+   "id": "a3-068",
+   "rule": "Never repeat another scene's action: a changed action equal to another scene's (ignoring case, punctuation and a/an/the) is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_different_action (line 265)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 117)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Whether scenes may repeat an action is taste."
+  },
+  {
+   "id": "a3-069",
+   "rule": "The action changes only through the change-scene tool, before drawing or filming it; the picture and video forms never change the action.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 117)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Changing through one tool keeps pictures from going out of date."
+  },
+  {
+   "id": "a3-088",
+   "rule": "When changing its scene, the agent is told that scene's plan rules for its place (any scene, hook, last scene, B-roll, middle talking).",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:instructions_for (line 183)",
+    "backend/jobs/scene_rules.py:rules_for"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Rules per fixed slot go with the fixed ad shape."
+  },
+  {
+   "id": "a3-089",
+   "rule": "B-roll must sell: every B-roll scene does something with the product that sells it; a hand only holding, placing, setting down, standing up or pointing isn't B-roll.",
+   "where": [
+    "backend/jobs/planning.py:BROLL_SELLS_RULE",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 125)",
+    "docs/agents/proven-broll-rules.md (line 5)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "What B-roll must show is an opinion about ads."
+  },
+  {
+   "id": "a3-097",
+   "rule": "Finishing steps such as putting the product away or wiping up get no clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 125)",
+    "docs/agents/proven-broll-rules.md (line 8)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Which steps get a clip is a taste choice."
+  },
+  {
+   "id": "a3-098",
+   "rule": "One product action per clip, except movements the owner explicitly asks for in order; every redo keeps every step the owner asked for.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 127)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model fails several actions in one clip."
+  },
+  {
+   "id": "a3-099",
+   "rule": "A product action moves the product or changes its shape or state; her face, head and free-hand moves and camera moves don't count as actions.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 129)",
+    "docs/agents/proven-broll-rules.md (line 9)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip on what counts as one product action."
+  },
+  {
+   "id": "a3-100",
+   "rule": "A two-state claim needs two one-action clips joined by a cut.",
+   "example": "Before and after: two scenes.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 130)",
+    "docs/agents/proven-broll-rules.md (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A tip: split a two-state claim into two clips."
+  },
+  {
+   "id": "a3-101",
+   "rule": "Always draw a starting picture; the starting picture (and end picture) is an order the clip must follow.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 132)",
+    "docs/agents/proven-broll-rules.md (line 12)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A clip needs a starting picture to film from."
+  },
+  {
+   "id": "a3-102",
+   "rule": "Photos are for looks only; copying their pose is not their job.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 134)",
+    "docs/agents/proven-broll-rules.md (line 13)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model copies photo poses unless told not to."
+  },
+  {
+   "id": "a3-103",
+   "rule": "The page's how-to photos are followed only for their method (what goes in, the steps, their order); never copy their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 135)",
+    "backend/agents/scene_agent/media.py:HOW_TO_RULE"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: how-to photos give the method, not the pose."
+  },
+  {
+   "id": "a3-106",
+   "rule": "Stay within your own scene.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 136)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Each scene's helper changes only its own scene."
+  },
+  {
+   "id": "a3-107",
+   "rule": "Every video prompt opens with only 'Film this in real-time speed.'; no seconds, no 'slowly/gently'.",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36), video_prompt",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 136)",
+    "docs/agents/proven-broll-rules.md (line 11)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: speed words make the video model film in slow motion."
+  },
+  {
+   "id": "a3-108",
+   "rule": "In a talking scene she is a real person telling a friend about something she found; the agent fills delivery, feeling, product move and sounds.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 137)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Her tone and role are taste, not a machine need."
+  },
+  {
+   "id": "a3-109",
+   "rule": "In a talking scene she moves while she talks (face, head, free hand, one small product move); never tell her to hold still, keep the same grip, stay anchored or freeze.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 139)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 263)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model freezes people told to hold still."
+  },
+  {
+   "id": "a3-110",
+   "rule": "Without her face (except a planned still shot), never tell a hand or the product to hold still, stay in place or freeze; describe the real movement and what it touches reacting.",
+   "example": "A hand pouring sauce tilts the bottle further and the sauce spreads.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 141)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 281)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model freezes hands told to hold still."
+  },
+  {
+   "id": "a3-111",
+   "rule": "Never show a side or part of the product that no photo shows.",
+   "example": "A phone flipped to show a back no photo shows.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "backend/agents/scene_forms.py:PictureForm.pose, VideoForm.camera",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q4)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports when a side no photo shows appears."
+  },
+  {
+   "id": "a3-113",
+   "rule": "A result shows only where the product touched.",
+   "example": "A stain vanishes only where the cloth wiped.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "docs/agents/proven-broll-rules.md (line 15)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: show results only where the product touched."
+  },
+  {
+   "id": "a3-115",
+   "rule": "In a problem scene nobody touches the product; its starting picture shows the problem with no product in it.",
+   "example": "A tangled cable on a desk, nobody touching it.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 147)",
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)",
+    "docs/agents/proven-broll-rules.md (line 16)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "What a problem scene shows is an opinion about ads."
+  },
+  {
+   "id": "a3-116",
+   "rule": "Pick an action that fills the whole clip, or write its reach, action and natural settling second by second.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 148)",
+    "backend/agents/scene_forms.py:VideoForm.beats"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: short actions leave the model filling time oddly."
+  },
+  {
+   "id": "a3-117",
+   "rule": "Describe what should happen in the video form; a short 'no X' may back it up. No ban lists, no contradicting orders.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 150)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model follows what to do better than bans."
+  },
+  {
+   "id": "a3-118",
+   "rule": "The agent is told code's fixed prompt lines word for word and must never write against them.",
+   "example": "Never write 'nothing moves' against 'Movement starts from the very first frame'.",
+   "where": [
+    "backend/agents/scene_forms.py:CODE_LINES (line 89)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 151)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The agent must not contradict the fixed prompt lines."
+  },
+  {
+   "id": "a3-120",
+   "rule": "A planned still shot (B-roll showcase with no hand, for where it fits or how it looks) is never filmed with nothing moving: it is a small camera move.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 153)",
+    "backend/agents/scene_agent/still_shot.py"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a clip with nothing moving looks frozen."
+  },
+  {
+   "id": "a3-121",
+   "rule": "A still shot uses a pull back for 'where it fits' and a push in for 'how it looks', with the crop centred on the product or the detail the line names.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 155)",
+    "backend/agents/scene_agent/film.py:Film.still_shot, crop_x, crop_y (line 53)",
+    "backend/agents/scene_forms.py:StillShot"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Which camera move to use is a look choice."
+  },
+  {
+   "id": "a3-124",
+   "rule": "Never write 'slowly' or 'gently' for a still shot: H3 slows the whole clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 158)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: 'slowly' makes the video model slow the whole clip."
+  },
+  {
+   "id": "a3-127",
+   "rule": "Facts come from the page and all owner messages; the owner's stated facts and corrections win; use the page's method, then common sense when both are silent.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 159)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Facts come from the page and you; your facts win."
+  },
+  {
+   "id": "a3-128",
+   "rule": "Use the library's photos and video moments; when none shows what's needed, make the most ordinary version or take the ladder's next step.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 161)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: use library photos; otherwise draw the most ordinary version."
+  },
+  {
+   "id": "a3-129",
+   "rule": "The scene agent never asks the owner for photos, videos or permission; a give-up reason is for the producer only and requests nothing from the owner.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 163)",
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When the agent may ask you is its own call now."
+  },
+  {
+   "id": "a3-130",
+   "rule": "A note that arrives while the scene is busy opens a new run in the same chat; pending tool calls of the old run are refused until it is read.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 165)",
+    "backend/agents/scene_agent/__init__.py:run (line 417)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Your new note is read before old work carries on."
+  },
+  {
+   "id": "a3-131",
+   "rule": "When code refuses a tool, the agent reads the reason and corrects the call.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 166)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent must read why a step was refused and fix it."
+  },
+  {
+   "id": "a3-132",
+   "rule": "Hard limit: the video model can't spell readable words in the picture; on-screen words go in the producer's overlay drawn by code.",
+   "where": [
+    "docs/h3-limits.md (line 17)",
+    "backend/agents/hard_limits.py:hard_limits",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 167)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: the video model garbles words in the picture."
+  },
+  {
+   "id": "a3-134",
+   "rule": "For a hard-limit request, the scene agent ends before drawing or filming with a hand-back (reason and alternative); never try drawing words or readable tiny print, even after a failure.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 167)",
+    "backend/agents/scene_agent/hand_back.py:HandBack"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "A forced refusal; the agent decides, with the text tips."
+  },
+  {
+   "id": "a3-138",
+   "rule": "Start with the planned action and try it; change it only once a picture or clip of it has failed or code refuses its move, never before.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 171)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "When to change the plan is the agent's call."
+  },
+  {
+   "id": "a3-139",
+   "rule": "Before giving up, work down the six-step try-another-way ladder from what is failing; every step keeps the line's claim.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 173)",
+    "backend/agents/scene_agent/lifecycle.py:LADDER_STEPS (line 95)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A six-step ladder can't fit in 2 clips."
+  },
+  {
+   "id": "a3-151",
+   "rule": "Give up only once the ladder is done, or the owner's words rule out the steps left, with a plain reason naming the steps tried; an empty reason is refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 176)",
+    "backend/agents/scene_agent/give_up.py:GiveUp.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Giving up needs a plain reason so failures aren't hidden."
+  },
+  {
+   "id": "a3-157",
+   "rule": "Every agent turn must call a tool; a turn without one gets the reminder 'Answer with a tool call: a look, a move or give_up.'",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 178)",
+    "backend/agents/scene_agent/media.py:REMINDER, _said"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent must act each turn or the work stalls."
+  },
+  {
+   "id": "a3-272",
+   "rule": "The lock line keeps the product's shape, not its stillness: only the product is locked.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 140, 145)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: lock the product's shape, not its stillness."
+  }
+ ]
+}

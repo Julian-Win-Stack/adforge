@@ -1,0 +1,40 @@
+{
+ "file": "backend/agents/pause.py",
+ "rules": [
+  {
+   "id": "a2-088",
+   "rule": "Pressing pause cancels scene steps no worker has taken yet and lets taken ones finish; the agent gets a note listing both.",
+   "where": [
+    "backend/agents/pause.py:pause (line 25)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Pause stops new spending; the agent knows what still finishes."
+  },
+  {
+   "id": "a2-089",
+   "rule": "If the owner hasn't written since pausing, tell them in one line that you paused and what is still finishing, then wait.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 244)",
+    "backend/agents/pause.py:note (line 115)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner learns the pause took hold and what is still running."
+  },
+  {
+   "id": "a2-090",
+   "rule": "The owner's next message ends the pause; act on it and call again the tools still needed.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 246)",
+    "backend/agents/pause.py:clear (line 88)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's next message resumes work, as they'd expect."
+  }
+ ]
+}

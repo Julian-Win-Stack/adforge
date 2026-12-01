@@ -1,0 +1,126 @@
+{
+ "file": "backend/agents/current_limits.py",
+ "rules": [
+  {
+   "id": "a2-100",
+   "rule": "When something can't be done, say so plainly with why, and offer what can be done, before any paid call.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 255)",
+    "backend/agents/current_limits.py:current_limits (line 19)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner hears plainly what can't be done before any money is spent."
+  },
+  {
+   "id": "a2-201",
+   "rule": "Can't do: captions, on-screen words and end cards have fixed size, font and colours; end card fixed at planning. Offer keywords on screen, spoken edits, brand colours by note.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "Text and end card style are taste; the agent can adapt."
+  },
+  {
+   "id": "a2-202",
+   "rule": "Can't do: two presenters or celebrities; only one made-up presenter.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Who appears is your idea's call, not a fixed rule."
+  },
+  {
+   "id": "a2-203",
+   "rule": "Can't do: silence or the owner's own song; app-made instrumental music only. Offer another mood.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md",
+    "backend/jobs/work.py:MUSIC_PROMPT (line 2536)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Music taste is a style choice."
+  },
+  {
+   "id": "a2-204",
+   "rule": "Can't do: logos or non-English. Offer the brand name on screen.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: logos come out garbled; the brand name on screen works."
+  },
+  {
+   "id": "a2-205",
+   "rule": "Can't do: an exact ad length. Offer fewer scenes or shorter lines and report the resulting length.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clip lengths follow the words, so exact length can't be promised."
+  },
+  {
+   "id": "a2-206",
+   "rule": "Can't do: stop a clip mid-filming; it finishes and is paid for; change the next try instead.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A clip can't be stopped mid-filming and is still paid for."
+  },
+  {
+   "id": "a2-207",
+   "rule": "Can't do: whole-ad changes of product photo, colour or size. Offer per-scene notes.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Agent can plan again; whole-ad changes should be possible."
+  },
+  {
+   "id": "a2-208",
+   "rule": "Can't do: side-by-side versions of the ad. Offer 'Make a copy' after completion.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The app makes one ad per chat; a copy makes a second."
+  },
+  {
+   "id": "a2-209",
+   "rule": "Can't do: insert the owner's footage unchanged; it is used only as a movement reference.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The app can't put the owner's own footage in unchanged."
+  }
+ ]
+}

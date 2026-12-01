@@ -1,0 +1,17 @@
+{
+ "file": "backend/jobs/scene_pictures.py",
+ "rules": [
+  {
+   "id": "a3-050",
+   "rule": "A starting picture is out of date, and can't be filmed, once the scene's line, action, face setting, place, colour or the photos it was drawn from change.",
+   "where": [
+    "backend/jobs/scene_pictures.py:matches (line 47)",
+    "backend/agents/scene_agent/film.py:Film.run (line 138)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An out-of-date picture must not be filmed for a changed scene."
+  }
+ ]
+}

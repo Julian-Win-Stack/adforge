@@ -1,0 +1,18 @@
+{
+ "file": "backend/agents/look.py",
+ "rules": [
+  {
+   "id": "a2-111",
+   "rule": "The agent can't see pictures or videos; it asks the look tool one question and gets what it sees, what's wrong, the cause and a direction; the look decides nothing.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 269)",
+    "backend/agents/look.py:Look (line 260)",
+    "backend/agents/look.py:look_at (line 295)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent can't see pictures itself; it relies on a looking tool."
+  }
+ ]
+}

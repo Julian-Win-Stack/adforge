@@ -1,0 +1,195 @@
+{
+ "file": "backend/jobs/pace.py",
+ "rules": [
+  {
+   "id": "a1-017",
+   "rule": "Ad length is counted as: each clip lasts its words divided by 2.8, plus 0.6 s, rounded up, at least 5 and at most 15 s; then 2 s end card.",
+   "example": "14 words -> 5 + 0.6 = 5.6 -> 6 s clip.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:SECONDS_AFTER_THE_LINE, SHORTEST_CLIP_SECONDS, LONGEST_CLIP_SECONDS (lines 24-26)",
+    "backend/jobs/checks.py:h3_script_seconds (line 46)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 2303)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips must be 5 to 15 seconds; this sizes each clip."
+  },
+  {
+   "id": "a1-018",
+   "rule": "All lines are planned at a fixed speaking speed of 2.8 words per second.",
+   "where": [
+    "backend/jobs/pace.py:FIXED_WORDS_PER_SECOND (line 12)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 437)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Clip length is worked out from how fast she speaks."
+  },
+  {
+   "id": "a1-019",
+   "rule": "With no target, write lines of about 13 to 18 words (4.8 to 6.4 seconds of speech).",
+   "where": [
+    "backend/jobs/pace.py:TYPICAL_LINE_SECONDS (line 20)",
+    "backend/jobs/planning.py:TYPICAL_WORDS, PLAN_INSTRUCTIONS (lines 158, 436)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line length is a preference; the agent decides."
+  },
+  {
+   "id": "a1-020",
+   "rule": "Every line must take 4 to 14 seconds to say: 12 to 39 words at 2.8 words a second.",
+   "where": [
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS, LONGEST_BROLL_LINE_SECONDS (lines 15-16)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 439)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model films only 5 to 15 seconds per clip."
+  },
+  {
+   "id": "a1-029",
+   "rule": "The hook's first sentence lands the problem or result in about 8 words, so the viewer hears it within 3 seconds.",
+   "where": [
+    "backend/jobs/planning.py:HOOK_WORDS (line 165)",
+    "backend/jobs/pace.py:HOOK_POINT_SECONDS (line 29)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Hook and ending styles are taste, not something the app needs."
+  },
+  {
+   "id": "a2-026",
+   "rule": "Each silent scene lasts 1 to 15 seconds.",
+   "where": [
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 181)",
+    "backend/jobs/pace.py:LONGEST_CLIP_SECONDS (line 26)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds."
+  },
+  {
+   "id": "a2-037",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the video model's minimum clip length (5 seconds).",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/pace.py:SHORTEST_CLIP_SECONDS (line 25)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Short owner lines are filmed as given, at the model's shortest clip."
+  },
+  {
+   "id": "a2-190",
+   "rule": "The hook's first sentence lands the problem in about 8 words (within 3 seconds); whole hook aims at 20 words, at most 26, always a finished thought.",
+   "where": [
+    "backend/jobs/planning.py:HOOK_WORDS (line 165)",
+    "backend/jobs/planning.py:HOOK_AIM_WORDS (line 163)",
+    "backend/jobs/pace.py:HOOK_POINT_SECONDS (line 29)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Hook length is a taste choice."
+  },
+  {
+   "id": "a2-223",
+   "rule": "Starting a scene agent is refused if its line takes over 14 seconds at 2.8 words per second, the instruction is blank, no presenter exists, or a step runs.",
+   "example": "A 40-word line is refused.",
+   "where": [
+    "backend/agents/scene_tools.py:StartSceneAgent.run (line 44)",
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:LONGEST_BROLL_LINE_SECONDS (line 16)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film over 15 seconds; inputs must exist."
+  },
+  {
+   "id": "a2-224",
+   "rule": "Clip length is fixed by the line: words / 2.8 + 0.6 seconds, rounded up, between 5 and 15 seconds.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Clip length follows the words, within the model's 5 to 15 seconds."
+  },
+  {
+   "id": "a3-078",
+   "rule": "An app-written line needs at least 12 words (4 seconds at 2.8 words a second) before it can be changed to or filmed; owner exact lines are exempt.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:_validate_line (line 435)",
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS, fewest_words_in_a_broll_line"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "A minimum line length is a preference, not a model limit."
+  },
+  {
+   "id": "a3-079",
+   "rule": "A line taking over 14 seconds to say at 2.8 words a second (40+ words) is refused before filming, never cut.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds, LONGEST_BROLL_LINE_SECONDS",
+    "backend/agents/scene_agent/lifecycle.py:_validate_line",
+    "backend/agents/scene_agent/film.py:Film.run (line 156)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds."
+  },
+  {
+   "id": "a3-080",
+   "rule": "Clip length is the line's words divided by 2.8, plus 0.6 seconds, rounded up to whole seconds, at least 5 and at most 15.",
+   "example": "20 words gives 8 seconds.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds, SECONDS_AFTER_THE_LINE"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Clip length must fit the video model's 5 to 15 seconds."
+  },
+  {
+   "id": "a4-255",
+   "rule": "A clip's length = words / 2.8 + 0.6 s, rounded up, at least 5 s, at most 15 s; a line longer than 14 s to say is refused.",
+   "example": "14 words = 5.6 s -> 6 s clip",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:FIXED_WORDS_PER_SECOND (line 12)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 304)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The video model films 5 to 15 seconds; length follows the words."
+  },
+  {
+   "id": "a4-256",
+   "rule": "Each line must take 4 to 14 s to say at 2.8 words a second; short ones lengthened (2 tries), long ones shortened (3 tries), then producer decides.",
+   "where": [
+    "backend/jobs/work.py:_fit_for (line 116)",
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS (line 15)",
+    "backend/jobs/checks.py:MOST_LENGTHENINGS (line 42)",
+    "backend/jobs/checks.py:MOST_BROLL_SHORTENINGS (line 43)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line length is the agent's choice within the 15-second clip limit."
+  }
+ ]
+}

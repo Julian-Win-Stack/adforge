@@ -1,0 +1,18 @@
+{
+ "file": "backend/gateway/gateway.py",
+ "rules": [
+  {
+   "id": "a4-126",
+   "rule": "A safety-refused video is asked again, then without sound, then halved into parts (down to 5 s, at most 16 probes); refused parts dropped, owner told.",
+   "where": [
+    "backend/jobs/watcher.py:_watch (line 325)",
+    "backend/jobs/watcher.py:LEAST_PART_SECONDS (line 69)",
+    "backend/gateway/gateway.py:MOST_REFUSED_PROBES (line 571)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Safety refusals drop only refused parts; the owner is told."
+  }
+ ]
+}

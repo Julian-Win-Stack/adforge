@@ -1,0 +1,42 @@
+{
+ "file": "backend/jobs/checked_pictures.py",
+ "rules": [
+  {
+   "id": "a3-215",
+   "rule": "A model checks each face swap by comparing features; at most 3 tries, 2 safety refusals end it; failing, the original photo is used with a red owner warning.",
+   "where": [
+    "backend/jobs/face_swap.py:FACE_CHECK, _check",
+    "backend/jobs/checked_pictures.py:MOST_REDRAWS, MOST_REFUSALS"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The face swap is checked; you're warned when it fails."
+  },
+  {
+   "id": "a3-223",
+   "rule": "A failing cut-out or similar checked picture is redrawn at most 2 more times; a second safety refusal ends the tries.",
+   "where": [
+    "backend/jobs/checked_pictures.py:MOST_REDRAWS, MOST_REFUSALS, made_and_checked (line 19)",
+    "backend/jobs/cut_out.py:redraw_with_check"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Stops endless paid redraws of a product cut-out."
+  },
+  {
+   "id": "a4-146",
+   "rule": "A failed picture check (cut-out, owner part, clean picture) redraws the picture at most 2 more times; two safety refusals end the tries.",
+   "where": [
+    "backend/jobs/checked_pictures.py:MOST_REDRAWS (line 18)",
+    "backend/jobs/checked_pictures.py:MOST_REFUSALS (line 21)",
+    "backend/jobs/checked_pictures.py:made_and_checked (line 33)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides whether to redraw."
+  }
+ ]
+}

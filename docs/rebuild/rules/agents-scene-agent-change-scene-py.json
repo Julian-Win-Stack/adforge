@@ -1,0 +1,191 @@
+{
+ "file": "backend/agents/scene_agent/change_scene.py",
+ "rules": [
+  {
+   "id": "a3-003",
+   "rule": "Keep the owner's checked exact words, especially a line they gave word for word; change it only for an unsupported fact or a video-model maximum, and say why.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 162)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Your exact words are kept unless a fact or model limit forbids."
+  },
+  {
+   "id": "a3-004",
+   "rule": "Changing a line the owner wrote is refused unless the agent gives a reason naming the fact problem or video-model limit; the owner is then shown the old and new lines.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 162)",
+    "backend/jobs/owner_direction.py:tell_line_change"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You see the old and new line whenever your words change."
+  },
+  {
+   "id": "a3-011",
+   "rule": "The one exception: a B-roll scene where a one-sided brush works on her hair shows her face, her voice still off camera.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 57)",
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.kind (line 63)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Exception to a scene-kind rule that is being removed."
+  },
+  {
+   "id": "a3-066",
+   "rule": "A changed line or action is fact-checked against the page and all owner messages (owner's facts win); a failed fact check refuses the change.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_fact_checked (line 271)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 113)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Stops made-up product facts; your own facts always win."
+  },
+  {
+   "id": "a3-067",
+   "rule": "When the action changes but the line stays, the first change call changes nothing and shows the line; the agent must call again to confirm the line still fits.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:REMINDER (line 34), ChangeScene.run (line 147)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 115)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "A forced extra step the machine doesn't need."
+  },
+  {
+   "id": "a3-068",
+   "rule": "Never repeat another scene's action: a changed action equal to another scene's (ignoring case, punctuation and a/an/the) is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_different_action (line 265)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 117)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Whether scenes may repeat an action is taste."
+  },
+  {
+   "id": "a3-070",
+   "rule": "A changed scene must keep the plan's still-refused rules: a talking scene without a talking style, product state, or (for a box state) packaging photo is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_keeps_the_plan_rules (line 243)",
+    "backend/jobs/plan_edits.py:packaging_missing"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Enforces old presenter-ad plan fields; the one plan form replaces them."
+  },
+  {
+   "id": "a3-071",
+   "rule": "Other plan rules a scene change breaks are let through, with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 219)",
+    "backend/jobs/plan_edits.py:let_through"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Old plan rules go, so nothing left to let through."
+  },
+  {
+   "id": "a3-072",
+   "rule": "A changed scene must show an action or its result; an empty action is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 108)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Text-only or product-alone scenes may have no action."
+  },
+  {
+   "id": "a3-073",
+   "rule": "Only a B-roll scene of kind 'does a job' may have a result; others are refused. B-roll kinds are fixed: does a job, showcase, shows the problem.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.broll_kind, run (line 61, 110)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed scene kinds go away."
+  },
+  {
+   "id": "a3-074",
+   "rule": "A scene changed to or kept as B-roll must say why her hands can't show the line at arm's length; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 126)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Exists only to justify the B-roll style."
+  },
+  {
+   "id": "a3-075",
+   "rule": "The first scene (the hook) must stay talking to camera; changing it to B-roll is refused unless the owner is steering.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 121)",
+    "backend/jobs/planning.py:check_opening_kind"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed opening shape; the agent picks how to open."
+  },
+  {
+   "id": "a3-076",
+   "rule": "A change to the last scene that drops the brand name its line said is refused unless the owner is steering.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_keeps_the_plan_rules (line 257)",
+    "backend/jobs/planning.py:brand_dropped"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Fixed ending shape; the agent decides the ending."
+  },
+  {
+   "id": "a3-077",
+   "rule": "A blank line is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 139)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "A clip can't be made from an empty line."
+  },
+  {
+   "id": "a3-086",
+   "rule": "Changing a scene's kind or face setting clears its picked scene pictures and page-video piece and sets it back to planned.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 201)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Old pictures no longer fit a scene of a different kind."
+  },
+  {
+   "id": "a3-087",
+   "rule": "A changed action with no shows-to-lens flag is marked as not only showing to the lens.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 113)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Only served a show-to-lens rule that is being removed."
+  }
+ ]
+}

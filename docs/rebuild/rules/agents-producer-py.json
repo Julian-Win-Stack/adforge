@@ -1,0 +1,1923 @@
+{
+ "file": "backend/agents/producer.py",
+ "rules": [
+  {
+   "id": "a1-183",
+   "rule": "Ad style is chosen from the buyer's top doubt: 'is it beautiful, do I want it?' means product shots; 'can I trust it, is it worth it?' means person talking.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle (line 72)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 151)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two ad styles go away, so no style picker."
+  },
+  {
+   "id": "a1-184",
+   "rule": "Name 2 or 3 first-time-buyer doubts and pick one of them; assume new buyers unless the owner says otherwise.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.doubts, run (lines 81, 101)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Part of the style picker; buyers' reviews now guide ideas."
+  },
+  {
+   "id": "a1-185",
+   "rule": "A style the owner asked for in any message is the style; a chat pinned to one style only makes that style. Demo ads are not offered.",
+   "where": [
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 104)",
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 160)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Ad styles and style-pinned chats go away."
+  },
+  {
+   "id": "a1-186",
+   "rule": "Product-shots ads: silent scenes of the product, no presenter, no spoken line, no voice; overlays carry the words, music plays alone, end card last.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 153)",
+    "backend/jobs/product_shots.py (module docstring)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The silent product-shots style goes away."
+  },
+  {
+   "id": "a1-191",
+   "rule": "Product shots start on the real photo wherever the buyer must trust what they see (exact product, size, worn); AI scene only for a mood or setting no photo shows.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 165)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "The fixed product-shots style is being removed."
+  },
+  {
+   "id": "a1-193",
+   "rule": "Product-shots: no person is created; the shop's model photo is used as is, unless the owner asks for a made-up person, swapped into scenes showing the model.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 168)",
+    "backend/agents/shots_tools.py:MakeUpAPerson (line 244)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Each scene picks who is on screen; no style-wide person rule."
+  },
+  {
+   "id": "a2-001",
+   "rule": "Only two ad styles exist, shown to the owner only as 'Product shots' and 'Person talking'; the chat agent must never call them anything else.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 152)",
+    "backend/agents/shots_tools.py:STYLES (line 69)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.style (line 88)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-002",
+   "rule": "A 'Product shots' ad is tall silent scenes of the product: no presenter, no spoken line, no voice; on-screen words carry the message, music plays, end card last.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 153)",
+    "backend/agents/shots_tools.py:PlanProductShots docstring (line 134)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-003",
+   "rule": "Right after the product page is read, the agent must choose the ad style (before planning).",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 100)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-004",
+   "rule": "Style is chosen by naming 2 or 3 first-time-buyer doubts and picking the most important; code requires 2-3 doubts and the pick must match one exactly.",
+   "example": "Three doubts named, 'is it worth it?' chosen.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 156)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.doubts (line 81)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 101)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-005",
+   "rule": "Doubt-to-style map: 'is it beautiful, do I want it?' means Product shots; 'can I trust it, is it worth it?' means Person talking.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 157)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.style (line 88)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The style-choosing step goes away."
+  },
+  {
+   "id": "a2-006",
+   "rule": "A 'how big is it, how does it look on me?' doubt does not pick a style: it becomes a worn scene or a size-reference scene inside either style.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 159)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are going away."
+  },
+  {
+   "id": "a2-007",
+   "rule": "Assume the viewers are new buyers unless the owner says otherwise.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 160)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Who the viewers are is a taste call, not a must."
+  },
+  {
+   "id": "a2-008",
+   "rule": "A style the owner asked for in any message is the style; a newer ask changes it.",
+   "example": "Owner writes 'just show the product' -> Product shots.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 161)",
+    "backend/agents/shots_tools.py:ChooseAdStyle docstring (line 75)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-009",
+   "rule": "Demo ads are not offered as a style.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 161)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "No fixed list of ad kinds; a demo can be one idea."
+  },
+  {
+   "id": "a2-010",
+   "rule": "After choosing, tell the owner the style and why in one short sentence, then carry on planning without waiting for an answer.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 161)",
+    "backend/agents/shots_tools.py:ChooseAdStyle.run (line 127)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Style step goes; you approved proposing ideas, then waiting for go."
+  },
+  {
+   "id": "a2-013",
+   "rule": "For Product shots the chat agent writes the scenes itself with its product-shots planning tool; that tool is refused unless the style is Product shots.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 163)",
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 166)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Style-only tool rule; one plan form for every ad."
+  },
+  {
+   "id": "a2-014",
+   "rule": "The person-talking planning tool is refused while the style is Product shots.",
+   "where": [
+    "backend/agents/producer.py:PlanAd.run (line 693)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Style-only tool rule; one plan form for every ad."
+  },
+  {
+   "id": "a2-015",
+   "rule": "Build a Product shots story on the listing's most unusual selling point (the tool requires naming it).",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 164)",
+    "backend/agents/shots_tools.py:PlanProductShots.built_on (line 146)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style that is going away."
+  },
+  {
+   "id": "a2-016",
+   "rule": "Every on-screen word in a Product shots ad, and the end-card line, uses the page's or the owner's own words.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 164)",
+    "backend/agents/shots_tools.py:SilentScenePlan.overlay (line 40)",
+    "backend/agents/shots_tools.py:PlanProductShots.end_card_line (line 157)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style; the fact check already guards truth."
+  },
+  {
+   "id": "a2-017",
+   "rule": "Start on the shop's real photo wherever the buyer must trust what they see (exact product, size, worn look); AI-drawn scenes only for moods no photo shows.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 165)",
+    "backend/agents/shots_tools.py:SilentScenePlan.start (line 34)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Julian, Nov 30 2026 6:20 PM and 6:22 PM PT: 'i don't like this rule because i don't know the real rule yet' and 'drop it there too'. Not in the starting guide and not a tip: the chat agent and the scene helper decide per shot between the shop's real photo and a drawn picture."
+  },
+  {
+   "id": "a2-018",
+   "rule": "Product shots order: plan, run the planning checks, make music in the plan's mood, then start every scene's agent together.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 167)",
+    "backend/agents/shots_tools.py:PlanProductShots.run (line 238)",
+    "backend/agents/producer.py:_overlays_checked (line 1124)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Fixed order for one style; the agent decides the order."
+  },
+  {
+   "id": "a2-019",
+   "rule": "No presenter is created for a Product shots ad; a photo of the shop's own model is used as it is. The create-person tool refuses such an ad.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 168)",
+    "backend/agents/producer.py:CreatePerson.run (line 776)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Style-only rule; each scene chooses who is on screen."
+  },
+  {
+   "id": "a2-020",
+   "rule": "Only when the owner asks for a made-up person instead of the shop's model: make one, then send a note only to the scenes whose photo shows the model's face.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 169)",
+    "backend/agents/shots_tools.py:MakeUpAPerson (line 244)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Style-only rule; agent decides when a made-up person is needed."
+  },
+  {
+   "id": "a2-023",
+   "rule": "The rules about the presenter, spoken lines, talking and B-roll (product-action) scenes apply only to Person talking ads.",
+   "where": [
+    "backend/agents/producer.py:PRODUCT_SHOTS_RULES (line 171)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-030",
+   "rule": "In a Product shots ad, adding a scene is refused; the whole ad must be planned again instead.",
+   "where": [
+    "backend/agents/producer.py:AddScene.run (line 1752)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Plan-once rule; the agent can plan again any time."
+  },
+  {
+   "id": "a2-031",
+   "rule": "A silent scene can only have its on-screen words or what it shows edited; any other field needs the whole ad planned again.",
+   "where": [
+    "backend/jobs/product_shots.py:SILENT_EDITABLE (line 73)",
+    "backend/agents/producer.py:_edit_silent_scene (line 1715)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Plan-once rule; the agent can plan again any time."
+  },
+  {
+   "id": "a2-032",
+   "rule": "Product shots checks compare on-screen words and end card with the page and owner; on failure plan again with the owner's or page's words, never ask the owner.",
+   "where": [
+    "backend/agents/producer.py:_overlays_checked (line 1118)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides and may ask the owner."
+  },
+  {
+   "id": "a2-034",
+   "rule": "Hook, line style, closing line, scene kinds and order, middle B-roll and showing to the lens are first-ad defaults; after the first ad the owner's clear request wins.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 19)",
+    "backend/jobs/owner_direction.py:owner_steering (line 33)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 342)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "First-ad structure defaults go; the agent has freedom."
+  },
+  {
+   "id": "a2-036",
+   "rule": "Changing an owner's exact line needs a stated reason: an unsupported fact or a video-model maximum; the owner is told the old line, new line and reason.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 23)",
+    "backend/agents/producer.py:EditScene.line_change_reason (line 1689)",
+    "backend/jobs/plan_edits.py:edit_scene (line 155)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The owner is shown any change to their words and why."
+  },
+  {
+   "id": "a2-041",
+   "rule": "A Person talking ad: a person speaks to camera one line per scene; some scenes show the product while her voice says the line; the plan says which.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 180)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The two fixed styles go away."
+  },
+  {
+   "id": "a2-042",
+   "rule": "A separate scene agent owns every scene; it draws the starting picture, films, checks and fixes; code draws the shared room and presenter pictures.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 183)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 195)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "This is how the app splits each scene's work between helpers."
+  },
+  {
+   "id": "a2-043",
+   "rule": "Never tell the owner which scenes are talking and which show the product, or that there are two kinds.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 185)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Scenes now say openly what they are; owner talks them through."
+  },
+  {
+   "id": "a2-044",
+   "rule": "Before a tool that takes a while, say in one short sentence what you're about to do.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 187)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "How chatty the agent is should be its own choice."
+  },
+  {
+   "id": "a2-045",
+   "rule": "Never end a reply with a question to the owner: decide, act, and say what you chose in one short sentence.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 188)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "You approved the opposite: propose ideas, then wait for go."
+  },
+  {
+   "id": "a2-046",
+   "rule": "Usual order: read page, plan, create the presenter, run planning checks, create music, then start each scene's agent once its presenter and checked line exist.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 190)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Fixed order goes; the real needs stay in their own rules."
+  },
+  {
+   "id": "a2-047",
+   "rule": "Start all ready scenes together in one turn, without waiting for one to finish first.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 192)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Order of steps is the agent's choice."
+  },
+  {
+   "id": "a2-048",
+   "rule": "Every scene start or scene note must carry the agent's own instruction plus at least one exact chunk of the owner's messages; code refuses quotes not found in them.",
+   "example": "Quote 'make it brighter' must appear in an owner message.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 193)",
+    "backend/agents/scene_tools.py:StartSceneAgent.quotes (line 31)",
+    "backend/agents/scene_tools.py:PassNote.run (line 152)",
+    "backend/agents/owner_quotes.py:check_quotes (line 22)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner's exact words travel with each scene so they aren't lost."
+  },
+  {
+   "id": "a2-049",
+   "rule": "Starting pictures and drawn product parts need no owner approval.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 197)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Whether to ask for approval is the agent's own call."
+  },
+  {
+   "id": "a2-050",
+   "rule": "Assemble the ad only once every scene is finished and music exists; assembly is refused while any scene's clip is being made or unfinished, or without music.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 198)",
+    "backend/agents/producer.py:assemble_the_ad (line 2390)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The ad can't be put together from unfinished clips."
+  },
+  {
+   "id": "a2-051",
+   "rule": "Never assemble while a scene agent works; wait until told how its latest run ended and what it cost.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 201)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Assembling mid-work would use stale or missing clips."
+  },
+  {
+   "id": "a2-052",
+   "rule": "When planning checks fail, fix it yourself (replace or remove unsupported claims, split long lines) and check again; never ask the owner to resolve a check.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 198)",
+    "backend/agents/producer.py:RunPlanningChecks docstring (line 1061)",
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1089)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent may ask the owner."
+  },
+  {
+   "id": "a2-053",
+   "rule": "A failed fact claim is rewritten or removed using what the page or owner states; the owner's correction wins over the page.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1090)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to change."
+  },
+  {
+   "id": "a2-054",
+   "rule": "The clip length limit applies to every scene, talking scenes included; a too-long line is split or rewritten without asking the owner.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1093)"
+   ],
+   "enforced": "a model checks it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds, talking included."
+  },
+  {
+   "id": "a2-055",
+   "rule": "Only exception: when the owner's own exact line is too long for one clip, ask them 'split into two scenes (one extra clip) or shorten?', with splitting as the pick.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1096)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 200)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner chooses how their too-long line fits the clip limit."
+  },
+  {
+   "id": "a2-056",
+   "rule": "While waiting for that split/shorten answer, make nothing for that scene; the rest of the ad goes on.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1099)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Filming before the owner answers would waste money on the wrong line."
+  },
+  {
+   "id": "a2-057",
+   "rule": "Splitting an owner line: cut at a natural break, keep every word in order, two pieces (more only if still too long), edit plus add scenes marked owner-asked.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1100)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Every owner word is kept, in order, when a line is split."
+  },
+  {
+   "id": "a2-058",
+   "rule": "The shorten-owner-line tool runs only on the owner's own exact line that doesn't fit one clip, after they chose shortening; if still too long, split it.",
+   "where": [
+    "backend/agents/producer.py:ShortenOwnerLine (line 1642)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Owner words are shortened only after the owner chose shortening."
+  },
+  {
+   "id": "a2-059",
+   "rule": "If the ad is still over the owner's target length after shortening, it goes ahead longer and code tells the owner its length.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks docstring (line 1065)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The owner is told the real length; nothing is hidden."
+  },
+  {
+   "id": "a2-060",
+   "rule": "Planning checks are refused before a plan exists.",
+   "where": [
+    "backend/agents/producer.py:RunPlanningChecks.run (line 1073)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "There is nothing to check before a plan exists."
+  },
+  {
+   "id": "a2-061",
+   "rule": "The plan can change at any step; edits remake nothing by themselves: re-run checks on what changed, remake only the stale steps needed, then assemble.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 203)",
+    "backend/agents/producer.py:_plan_edited (line 1818)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Only out-of-date parts are remade, so no money is wasted."
+  },
+  {
+   "id": "a2-062",
+   "rule": "A changed line, or a change to what a scene shows, must pass the fact check again before anything is made for it.",
+   "where": [
+    "backend/agents/producer.py:EditScene docstring (line 1683)",
+    "backend/jobs/plan_edits.py:_apply (line 321)",
+    "backend/agents/producer.py:_a_checked_scene (line 2685)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Changed words get fact-checked so made-up claims don't slip in."
+  },
+  {
+   "id": "a2-063",
+   "rule": "Once a changed ad is shown, tell the owner in one line what changed and what it cost.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 207)",
+    "backend/agents/producer.py:_spent_since_the_ad_before (line 2097)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner always sees what changed and what it cost."
+  },
+  {
+   "id": "a2-064",
+   "rule": "Every scene version is kept; putting an earlier version back is free and restores its words and look too.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 209)",
+    "backend/agents/producer.py:UseVersion (line 2119)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Earlier versions are kept so the owner can go back for free."
+  },
+  {
+   "id": "a2-065",
+   "rule": "Restoring a version made with an older voice or presenter quotes a refilm cost; code needs the quote and the owner's later reply verbatim before restoring.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 210)",
+    "backend/agents/producer.py:UseVersion.run (line 2153)",
+    "backend/agents/version_refilms.py:consent (line 16)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "No refilm money is spent without the owner agreeing to the cost."
+  },
+  {
+   "id": "a2-066",
+   "rule": "Once an ad has been shown, keeping another try or restoring a version re-assembles it automatically; tell the owner in one line what changed, at no cost.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 212)",
+    "backend/agents/producer.py:assembled_again (line 2268)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner's choice shows up in the ad, and they are told."
+  },
+  {
+   "id": "a2-067",
+   "rule": "When the owner swaps a version from a scene's card, the app swaps and re-assembles and tells the agent; the agent must not swap it again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 213)",
+    "backend/agents/card_picks.py:use (line 30)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's own swap is not undone by the agent."
+  },
+  {
+   "id": "a2-068",
+   "rule": "New music in another mood needs the ad assembled again to use it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 215)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "New music only reaches the ad when it is put together again."
+  },
+  {
+   "id": "a2-069",
+   "rule": "When telling the owner the total cost, write the placeholder [total cost]; code puts in the exact figure; never write a figure of your own.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 216)",
+    "backend/agents/loop.py:with_the_total (line 1076)",
+    "backend/agents/snapshot.py:ad_as_it_stands (line 42)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The agent no longer tells the ad's total cost."
+  },
+  {
+   "id": "a2-070",
+   "rule": "No voice sample is ever made; the owner hears the voice only in the clips.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 221)",
+    "backend/agents/producer.py:CreatePerson docstring (line 767)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Whether to offer a voice sample is a design choice."
+  },
+  {
+   "id": "a2-071",
+   "rule": "A voice change must refilm every scene; first call returns a quote (H3 price x predicted clip seconds, one try each) posted to the owner as a question.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 222)",
+    "backend/agents/voice_changes.py:_quote (line 35)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The voice is baked into each clip, so changing it costs money."
+  },
+  {
+   "id": "a2-072",
+   "rule": "Consent is a clear agreement to the quoted cost in the owner's own words; a no, question, unclear reply, silence or agreement to something else is not consent.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 223)",
+    "backend/agents/producer.py:RemakePerson docstring (line 797)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Money is spent only on the owner's clear yes."
+  },
+  {
+   "id": "a2-074",
+   "rule": "A new presenter look: the agent's instruction goes on top of the standard portrait prompt.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 228)",
+    "backend/agents/producer.py:RemakePerson.instruction (line 826)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "A fixed portrait style narrows how the presenter can look."
+  },
+  {
+   "id": "a2-075",
+   "rule": "To make the presenter look like someone in an owner photo, give that photo's number; the photo only works with a look change.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 229)",
+    "backend/agents/producer.py:RemakePerson.run (line 866)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture model needs to know which owner photo to copy."
+  },
+  {
+   "id": "a2-076",
+   "rule": "After a presenter look change, tell the owner the cost of refilming the scenes showing the presenter before starting their agents; nothing films until then.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 230)",
+    "backend/agents/producer.py:RemakePerson docstring (line 802)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "No refilm money is spent before the owner hears the cost."
+  },
+  {
+   "id": "a2-077",
+   "rule": "Presenter remake checks: presenter must exist; new looks need a look remake; new voice words need a voice remake; gender change needs both; voice change needs new words.",
+   "where": [
+    "backend/agents/producer.py:RemakePerson.run (line 852)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops a presenter remake that would leave look and voice mismatched."
+  },
+  {
+   "id": "a2-078",
+   "rule": "If the safety filter refuses an owner's presenter photo, keep the current presenter and tell the owner.",
+   "where": [
+    "backend/agents/producer.py:RemakePerson.run (line 909)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A refused photo is reported, not hidden."
+  },
+  {
+   "id": "a2-079",
+   "rule": "A voice change marks every scene unfilmed; a person change is forwarded to every busy scene agent showing the presenter.",
+   "where": [
+    "backend/agents/producer.py:RemakePerson.run (line 929)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Clips with an old voice or look can't go in the ad."
+  },
+  {
+   "id": "a2-080",
+   "rule": "Giving a scene its own place takes exactly one of: a new place described in full, or a small edit of the current one; edit refused if none drawn yet.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 232)",
+    "backend/agents/producer.py:SetPlace.run (line 1014)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "An edit needs an existing place picture to change."
+  },
+  {
+   "id": "a2-081",
+   "rule": "A place for a scene showing the presenter's face is refused until the presenter exists.",
+   "where": [
+    "backend/agents/producer.py:SetPlace.run (line 1031)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A presenter's face can't be placed before the presenter exists."
+  },
+  {
+   "id": "a2-082",
+   "rule": "Look at a new portrait, place or made picture with the look tool before making anything from it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 233)",
+    "backend/agents/producer.py:SetPlace docstring (line 997)",
+    "backend/agents/producer.py:MakePicture.run (line 1252)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Order of steps is the agent's choice."
+  },
+  {
+   "id": "a2-083",
+   "rule": "Scene tools start work in the background; tell the owner it started, and don't call the tool again to see whether it finished.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 235)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Work runs in the background; calling again doesn't show progress."
+  },
+  {
+   "id": "a2-084",
+   "rule": "The app tells the agent when a step fails, and once nothing is running, of every step that finished; then tell the owner what was made.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 237)",
+    "backend/agents/tasks.py:_a_result_wakes_it (line 274)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Failures and finished work are reported, never silent."
+  },
+  {
+   "id": "a2-085",
+   "rule": "When a step fails, take a way on (make it again or another way named) and tell the owner only what they can act on.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 240)",
+    "backend/agents/tasks.py:_fail (line 825)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Failures are reported and handled, never silent."
+  },
+  {
+   "id": "a2-086",
+   "rule": "While the owner's pause holds, every tool that costs money answers 'paused' and does nothing.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 244)",
+    "backend/agents/loop.py:_held_by_the_pause (line 1014)",
+    "backend/agents/producer.py:_start_step (line 2656)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The owner's pause stops all spending."
+  },
+  {
+   "id": "a2-087",
+   "rule": "Free tools that still run while paused: see page, can't-use-files, assemble, use version, keep try, cost so far, read ad, read earlier call.",
+   "where": [
+    "backend/agents/loop.py:Tool.runs_while_paused (line 184)",
+    "backend/agents/producer.py (lines 659, 1369, 2060, 2128, 2209, 2291, 2343, 2370)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Free tools keep working so the agent can still answer."
+  },
+  {
+   "id": "a2-089",
+   "rule": "If the owner hasn't written since pausing, tell them in one line that you paused and what is still finishing, then wait.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 244)",
+    "backend/agents/pause.py:note (line 115)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner learns the pause took hold and what is still running."
+  },
+  {
+   "id": "a2-090",
+   "rule": "The owner's next message ends the pause; act on it and call again the tools still needed.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 246)",
+    "backend/agents/pause.py:clear (line 88)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's next message resumes work, as they'd expect."
+  },
+  {
+   "id": "a2-091",
+   "rule": "Before the first person-talking plan, call the planner tool (it picks main size/pack and price, uses clear photos, draws missing parts, plans ordinary use).",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 247)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "The separate planner is removed; the agent plans itself."
+  },
+  {
+   "id": "a2-092",
+   "rule": "After planning, tell the owner the planner's choices in one sentence: chosen size or pack and price, any part drawn, any ordinary use the page didn't describe.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 249)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Tied to the separate planner, which is going away."
+  },
+  {
+   "id": "a2-093",
+   "rule": "Code posts the planner's choices to the owner once as a notice and tells the agent 'do not repeat that notice'.",
+   "where": [
+    "backend/agents/producer.py:_tell_plan_choices (line 734)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The separate planner and its notice go away."
+  },
+  {
+   "id": "a2-094",
+   "rule": "Planning a person-talking ad twice does nothing: the first plan is kept and nothing is paid again.",
+   "where": [
+    "backend/agents/producer.py:PlanAd.run (line 698)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Plan-once rule; the agent can plan again any time."
+  },
+  {
+   "id": "a2-095",
+   "rule": "Planning is refused with no product photo, or when none clearly shows the product; the chat asks the owner to attach one.",
+   "where": [
+    "backend/agents/producer.py:PlanAd.run (line 709)",
+    "backend/agents/producer.py:PlanAd.run (line 718)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Without a product photo, pictures can't show the real product."
+  },
+  {
+   "id": "a2-096",
+   "rule": "Only an unreadable page or no product photo at all may stop the ad to ask the owner.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 251)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 262)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Agent may ask anything the page can't answer before making."
+  },
+  {
+   "id": "a2-097",
+   "rule": "Every product fact comes from the page or the owner; a fact neither gives is left out, never guessed and never asked.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 252)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent doesn't make up product facts."
+  },
+  {
+   "id": "a2-098",
+   "rule": "The agent has no web search tool.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 253)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent can't search the web, so it can't promise to."
+  },
+  {
+   "id": "a2-099",
+   "rule": "A vague note is acted on in its likeliest reading, and the agent says which reading it took.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 254)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 279)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When to ask the owner is the agent's own call."
+  },
+  {
+   "id": "a2-100",
+   "rule": "When something can't be done, say so plainly with why, and offer what can be done, before any paid call.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 255)",
+    "backend/agents/current_limits.py:current_limits (line 19)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner hears plainly what can't be done before any money is spent."
+  },
+  {
+   "id": "a2-101",
+   "rule": "If the owner pastes the page's text into the chat instead of the paste panel, take no facts from it; point them to the panel.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 256)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "Ignores facts the owner typed; the owner's words should count."
+  },
+  {
+   "id": "a2-102",
+   "rule": "An unreadable page opens a paste panel; tell the owner in one line they can paste its text and photos there or send a working product link.",
+   "where": [
+    "backend/agents/producer.py:PASTE_IN_THE_PANEL (line 141)",
+    "backend/agents/producer.py:ReadPage._read (line 448)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "A page that can't be read is reported with a way forward."
+  },
+  {
+   "id": "a2-105",
+   "rule": "Failures are the agent's to work around; explain in plain words with no model, service or tool names, library numbers, or requests for photos, videos or permission.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 259)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The agent may ask the owner for photos or permission when it helps."
+  },
+  {
+   "id": "a2-106",
+   "rule": "Cost consent for a paid change the owner requested still must be asked and waited for.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 263)",
+    "backend/agents/tasks.py:_nudge (line 339)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Money is spent only on the owner's clear yes."
+  },
+  {
+   "id": "a2-107",
+   "rule": "A scene may show a product part no photo shows, drawn from the owner's words or an invented ordinary description; its picture is shown as information and filmed without approval.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 264)",
+    "backend/agents/producer.py:_part_drawn (line 2028)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The owner sees any drawn part, so nothing is hidden."
+  },
+  {
+   "id": "a2-108",
+   "rule": "When the owner corrects that drawn part by words or photo, redraw it and keep filming; the part is one thing for the whole ad.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 267)",
+    "backend/agents/producer.py:CorrectOwnerPart (line 1976)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The owner's correction to a drawn part is followed everywhere."
+  },
+  {
+   "id": "a2-109",
+   "rule": "Correcting a drawn part is refused if the scene has no such part, without words or a photo, or while the scene's clip is being made.",
+   "where": [
+    "backend/agents/producer.py:CorrectOwnerPart.run (line 1998)",
+    "backend/agents/producer.py:_no_clip_being_made (line 1448)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops corrections that have nothing to change or hit a clip mid-filming."
+  },
+  {
+   "id": "a2-111",
+   "rule": "The agent can't see pictures or videos; it asks the look tool one question and gets what it sees, what's wrong, the cause and a direction; the look decides nothing.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 269)",
+    "backend/agents/look.py:Look (line 260)",
+    "backend/agents/look.py:look_at (line 295)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent can't see pictures itself; it relies on a looking tool."
+  },
+  {
+   "id": "a2-113",
+   "rule": "Before the ad is planned, every photo the owner sends is treated as a product photo; one of something else isn't added and must come later with a scene note.",
+   "example": "Owner's kitchen photo before planning -> 'send it with a scene note later'.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 272)",
+    "backend/agents/producer.py:UsePhotos.run (line 641)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Owner photos can be people or anything, not only products."
+  },
+  {
+   "id": "a2-114",
+   "rule": "Adding owner product photos must say what every owner photo shows, each once; refused after the ad is planned; photos already added can't be taken out.",
+   "where": [
+    "backend/agents/producer.py:UsePhotos.run (line 594)",
+    "backend/agents/producer.py:UsePhotos.run (line 602)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Treats every owner photo as a product photo; plan-once refusal."
+  },
+  {
+   "id": "a2-115",
+   "rule": "After planning, owner photos and videos go into the ad's library; a file sent for a scene goes in the library and in that scene's note. Refused before planning.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 275)",
+    "backend/agents/producer.py:AddToLibrary.run (line 1291)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Owner photos must be usable any time, not only after planning."
+  },
+  {
+   "id": "a2-116",
+   "rule": "An owner photo enters the library only as a clean redrawn picture of the one thing named, never as sent.",
+   "where": [
+    "backend/agents/producer.py:AddToLibrary docstring (line 1272)",
+    "backend/agents/producer.py:OwnerPhotoShows.shows (line 1265)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: raw owner photos confuse the picture model; clean redraws work."
+  },
+  {
+   "id": "a2-117",
+   "rule": "For a clear scene note, use its attached photo or video without asking what it is for.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 277)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When to ask the owner is the agent's own call."
+  },
+  {
+   "id": "a2-118",
+   "rule": "An owner file that can't be used is named with a plain reason through a free tool that tells the owner and settles the file.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 278)",
+    "backend/agents/producer.py:CantUseOwnerFiles (line 1362)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unusable file is reported to the owner, never silently dropped."
+  },
+  {
+   "id": "a2-119",
+   "rule": "With a vague note and an attachment, look at it, use it the likeliest way, say which reading you took; never stop to ask.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 279)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When to ask the owner is the agent's own call."
+  },
+  {
+   "id": "a2-121",
+   "rule": "On-screen words are set by the chat agent as a scene overlay (free, no refilm, even mid-filming); never send an overlay-only note to a scene agent.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 281)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Text goes on top of the clip, so no paid refilm is needed."
+  },
+  {
+   "id": "a2-125",
+   "rule": "When the owner asks for readable tiny print or label letters, tell them once right away the video can't, offer the overlay, and don't pass it to a scene agent.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 284)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: tiny print comes out unreadable; offer text on top."
+  },
+  {
+   "id": "a2-126",
+   "rule": "When a scene agent hands back a request as impossible, set an overlay for on-screen words, otherwise explain once and offer its alternative; never retry it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 286)",
+    "backend/agents/scene_agent/__init__.py:finished (line 444)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner hears plainly when a change can't be made."
+  },
+  {
+   "id": "a2-127",
+   "rule": "Other scene changes go in one note call with each scene's own instruction and quotes, including words meant for every scene; each scene named once.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 289)",
+    "backend/agents/scene_tools.py:PassNote.run (line 122)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-128",
+   "rule": "Respect owner corrections across messages when writing notes.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 291)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner's corrections hold across messages."
+  },
+  {
+   "id": "a2-129",
+   "rule": "Send a note even while a scene agent works (it opens a fresh run in the same chat), for idle scenes too, and after a pause ends.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 292)",
+    "backend/agents/scene_tools.py:open_note (line 231)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's latest ask reaches the scene right away."
+  },
+  {
+   "id": "a2-130",
+   "rule": "Never take a later 'thanks' as the note.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 293)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-131",
+   "rule": "Each owner-asked note is filed as exactly one of: the number of an asked change already on file, or one plain sentence describing a new result.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 295)",
+    "backend/agents/asked_changes.py:file_note (line 95)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-132",
+   "rule": "A different way of getting the same result still counts as the same asked change.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 297)",
+    "backend/agents/asked_changes.py:_closing_guidance (line 358)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-133",
+   "rule": "Supplying files or answering a scene's question without asking for a different result is a reply, not a filed change.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 299)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-134",
+   "rule": "One new result applying to several scenes gets the same sentence in one note call; later notes about it use its number, even for new scenes.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 301)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-135",
+   "rule": "Send a note only to each scene the owner wants changed in this message.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 303)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-137",
+   "rule": "On a closed change, tell the owner plainly you couldn't make it, what you tried, and the closest alternative; keep it closed even if they reword it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 305)",
+    "backend/agents/asked_changes.py:_closing_guidance (line 354)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-138",
+   "rule": "An alternative the owner accepts with a clearly different result is a new asked change; other results in the same message are filed separately and answered too.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 307)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-139",
+   "rule": "A closed change spanning several scenes: say which scenes have it, offer 3 choices (new shot here only, new approach for all, restore old versions), and wait.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 310)",
+    "backend/agents/asked_changes.py:_linked_choices (line 362)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-140",
+   "rule": "Restoring earlier versions after a closed change happens only if the owner picks it, files nothing and films nothing; where a free reset is impossible, explain and leave the ad.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 312)",
+    "backend/agents/asked_changes.py:_restore_instructions (line 400)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-141",
+   "rule": "Re-sending a note for an open change first shows the try history (refused once); then choose a clearly different kind of action, or resend if already different.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 314)",
+    "backend/agents/asked_changes.py:_brief_repeat (line 150)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-142",
+   "rule": "While tries remain, tell the owner what's still wrong, what was tried and its cost, that the change is still open, without saying it can't be done.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 315)",
+    "backend/agents/asked_changes.py:_unfinished_try_line (line 250)",
+    "backend/agents/asked_changes.py:_brief_repeat (line 166)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-143",
+   "rule": "Mark a note or edit owner-asked only when the owner asked for that change; not for the agent's own re-plans or when told to finish with what exists.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 318)",
+    "backend/agents/scene_tools.py:SceneNote.owner_asked (line 104)",
+    "backend/agents/producer.py:_OwnerChange (line 1558)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-144",
+   "rule": "One owner message gives a scene one paid try; a second owner-asked try for the same scene from the same message is refused.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 319)",
+    "backend/agents/asked_changes.py:_require_owner_try (line 77)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-145",
+   "rule": "Combine every change that can still be tried on a scene into one note.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 319)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-146",
+   "rule": "After an owner-asked try, keep the clip, report what was tried, how it went and cost, and wait for another owner message before trying that scene again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 320)",
+    "backend/agents/asked_changes.py:require_producer_start (line 68)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-147",
+   "rule": "A run that broke before filming a clip doesn't count as a try; the owner's note can be sent again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 321)",
+    "backend/agents/asked_changes.py:counted (line 296)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-148",
+   "rule": "Slower motion can't be done: every clip plays at real-time speed.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 323)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video model always films at real-time speed."
+  },
+  {
+   "id": "a2-149",
+   "rule": "The scene agent picks its photos; the chat agent may not set photo references, only owner exclusions and the page-video moment for a scene.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 324)",
+    "backend/agents/producer.py:SetReferences.run (line 1878)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Narrows what the agent may choose, even when the owner names a photo."
+  },
+  {
+   "id": "a2-150",
+   "rule": "Reference changes are refused for unknown library items, items named twice, items both used and excluded, exclusions on a talking-only scene, or while its clip is being made.",
+   "where": [
+    "backend/agents/producer.py:SetReferences.run (line 1873)",
+    "backend/agents/producer.py:_refuse_unknown_references (line 1936)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops photo choices that point at nothing or contradict each other."
+  },
+  {
+   "id": "a2-151",
+   "rule": "The agent is told when a scene run passes, gives up or reaches its cap, with its cost.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 327)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent learns how each scene ended and its cost."
+  },
+  {
+   "id": "a2-152",
+   "rule": "First ad: a scene that gives up gets one different idea of the agent's own (simpler action, another setting or body area, or the result), not owner-asked.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 328)",
+    "backend/agents/scene_agent/__init__.py:finished (line 439)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Forced extra tries; the agreed cap is 2 clips per scene."
+  },
+  {
+   "id": "a2-154",
+   "rule": "After the extra run, keep whatever clip exists and assemble; if none, code re-films it as a propped talking scene with the same line, even the only product scene.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 332)",
+    "backend/agents/scene_recovery.py:finish_recovery (line 115)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code shouldn't turn a scene into another kind; the agent decides."
+  },
+  {
+   "id": "a2-155",
+   "rule": "If that talking re-film also fails, or the scene is silent, code removes the scene so the rest finishes, and tells the owner.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 333)",
+    "backend/agents/scene_recovery.py:finish_recovery (line 98)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code shouldn't delete scenes on its own; the agent decides."
+  },
+  {
+   "id": "a2-156",
+   "rule": "After a recovery, tell the owner in one line what changed and its cost; never offer a photo/video or relay a give-up as a request to the owner.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 334)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Tied to forced recoveries; the agent may ask the owner for help."
+  },
+  {
+   "id": "a2-157",
+   "rule": "Making a new library picture: send single pictures first; a combined picture only when a scene's references left out one it needs; look before using it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 336)",
+    "backend/agents/producer.py:MakePicture (line 1195)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: single pictures come out cleaner than combined ones."
+  },
+  {
+   "id": "a2-158",
+   "rule": "A made picture is checked once: product unchanged from its references and matching its label; it needs a prompt, a label and existing library items.",
+   "where": [
+    "backend/agents/producer.py:MakePicture.run (line 1220)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture check reports if the product changed."
+  },
+  {
+   "id": "a2-159",
+   "rule": "A page's how-to photo is never sent to the picture model; its steps are followed in words only.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo (line 48)",
+    "backend/agents/producer.py:MakePicture.run (line 1229)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model copies posed hands from how-to photos."
+  },
+  {
+   "id": "a2-160",
+   "rule": "Keep messages short and friendly, written for someone who isn't technical.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 340)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "Tone is a style choice."
+  },
+  {
+   "id": "a2-161",
+   "rule": "Keep the planner's scene rules for the first ad; after it, the owner's clear request wins.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 342)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "The separate planner and first-ad defaults go away."
+  },
+  {
+   "id": "a2-163",
+   "rule": "An ad of 3+ scenes has at least one product (B-roll) scene; if a real demo is hard, film before/after, the feature close up, or the feeling after.",
+   "where": [
+    "backend/jobs/plan_rules.py:AT_LEAST_ONE_BROLL (line 93)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A graded-ads tip: hard demos work as before/after or close-ups."
+  },
+  {
+   "id": "a2-164",
+   "rule": "Middle scenes are product scenes by default; one may be talking only in the 'talking while doing it' style, using the product on herself.",
+   "where": [
+    "backend/jobs/plan_rules.py:MIDDLE_IS_BROLL (line 98)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed scene order goes; each scene picks what it is."
+  },
+  {
+   "id": "a2-165",
+   "rule": "Only the first or the last scene may simply show the product to the lens (flagged as such).",
+   "where": [
+    "backend/jobs/plan_rules.py:LENS_FIRST_OR_LAST (line 107)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A proven tip from graded ads, not a block."
+  },
+  {
+   "id": "a2-170",
+   "rule": "Fixed framing per talking style: selfie at arm's length holding product by her face; propped phone on a table, waist up, both hands free; doing-it filmed propped.",
+   "where": [
+    "backend/jobs/plan_rules.py:SETUP_LOOKS (line 38)",
+    "backend/jobs/plan_rules.py:styles_said (line 84)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 345)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Framing is a style choice."
+  },
+  {
+   "id": "a2-175",
+   "rule": "Adding a scene needs a line and a valid position; removing is refused for the only scene or while its step runs; reordering must name every scene once.",
+   "where": [
+    "backend/agents/producer.py:AddScene.run (line 1756)",
+    "backend/jobs/plan_edits.py:remove_scene (line 215)",
+    "backend/jobs/plan_edits.py:reorder (line 243)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Stops scene edits that would break the plan."
+  },
+  {
+   "id": "a2-177",
+   "rule": "Scene kinds the agent may set: talking or product (B-roll); product kind one of 'does a job', 'shows the problem', 'showcase'; 'does a job' needs a visible end result.",
+   "where": [
+    "backend/agents/producer.py:_SceneFields (line 1569)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed scene kinds go; three free choices per scene."
+  },
+  {
+   "id": "a2-178",
+   "rule": "A product scene must state why her hands can't show the line at arm's length; every scene, both kinds, has one product action.",
+   "where": [
+    "backend/agents/producer.py:_SceneFields.kind_why (line 1573)",
+    "backend/agents/producer.py:_SceneFields.shows (line 1582)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Old scene-kind structure goes."
+  },
+  {
+   "id": "a2-179",
+   "rule": "A product scene never shows her face (any body part is fine, voice off camera); the exception is a one-sided brush working on her hair.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/agents/producer.py:_SceneFields.kind (line 1571)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: faces drift in product close-ups."
+  },
+  {
+   "id": "a2-180",
+   "rule": "Spoken lines sound like a real person telling a friend; same facts, numbers and product name as page or owner; add nothing they don't say.",
+   "where": [
+    "backend/jobs/planning.py:SPOKEN_LINE_RULE (line 192)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 350)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line tone is a taste choice; the fact check guards truth."
+  },
+  {
+   "id": "a2-187",
+   "rule": "When the last scene is talking and its 'after' is a result on her that her free hand shows, its style is never selfie.",
+   "where": [
+    "backend/jobs/planning.py:LAST_SCENE_FREE_HAND (line 249)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 352)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Tied to fixed talking styles, a style choice."
+  },
+  {
+   "id": "a2-210",
+   "rule": "One ad, one product: once a page is read, another product's link is refused; tell the owner to start a new ad with the 'New session' button.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_another_product (line 63)",
+    "backend/agents/producer.py:ReadPage._read (line 411)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Each chat holds one product's ad."
+  },
+  {
+   "id": "a2-214",
+   "rule": "The product link must be an http(s) web link of at most 2,000 characters; requested length 1 to 32,767 seconds or unstated.",
+   "where": [
+    "backend/agents/producer.py:ReadPage._a_link_to_a_page (line 374)",
+    "backend/agents/producer.py:ReadPage._a_length_that_can_be_stored (line 385)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Stops broken links and impossible lengths."
+  },
+  {
+   "id": "a2-215",
+   "rule": "Reading an already-read link again reads and pays nothing; a link that failed before is replaced by the new link in the same ad.",
+   "where": [
+    "backend/agents/producer.py:ReadPage._read (line 418)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Reading a page twice costs nothing; a failed link can be replaced."
+  },
+  {
+   "id": "a2-216",
+   "rule": "If picking the product's own text out of the page fails, the page isn't read; tell the owner they can ask to read it again.",
+   "where": [
+    "backend/agents/producer.py:ReadPage._read (line 474)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "A failed page read is reported with a way forward."
+  },
+  {
+   "id": "a2-217",
+   "rule": "With no product photo on the page, the chat asks the owner to attach one and the agent is told to ask for at least one.",
+   "where": [
+    "backend/agents/producer.py:ReadPage._read (line 534)",
+    "backend/agents/producer.py:ReadPage._read (line 550)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Every scene is made from a product photo."
+  },
+  {
+   "id": "a2-218",
+   "rule": "Photos are 'in doubt' when fewer than 2 were found, the page blocked the reader, or only search-engine photos exist; then plan anyway with the clear ones.",
+   "where": [
+    "backend/agents/producer.py:FEWEST_SURE_PHOTOS (line 2795)",
+    "backend/agents/producer.py:_doubtful (line 2798)",
+    "backend/agents/producer.py:ReadPage._read (line 557)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Thin or blocked photos are flagged, not hidden."
+  },
+  {
+   "id": "a2-219",
+   "rule": "The presenter is created only after the ad is planned (made from the plan); the portrait is shown, the voice heard only in clips.",
+   "where": [
+    "backend/agents/producer.py:CreatePerson.run (line 774)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The presenter is drawn from the plan, so the plan comes first."
+  },
+  {
+   "id": "a2-220",
+   "rule": "Music is made only after the planning checks pass, from a mood only; always instrumental; as long as the script plus a few seconds (product shots: ad + 3 s).",
+   "where": [
+    "backend/agents/producer.py:CreateMusic (line 1135)",
+    "backend/jobs/product_shots.py:MUSIC_SPARE_SECONDS (line 30)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "When and what music to make is the agent's choice."
+  },
+  {
+   "id": "a2-221",
+   "rule": "Music isn't shown to the owner; they hear it in the finished ad. Asking for the same mood again reuses it for free.",
+   "where": [
+    "backend/agents/producer.py:CreateMusic.run (line 1163)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Whether to play music early is a design choice."
+  },
+  {
+   "id": "a2-222",
+   "rule": "Nothing is made for a scene until its line has passed the fact check.",
+   "where": [
+    "backend/agents/producer.py:_a_checked_scene (line 2685)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Made-up claims are caught before money is spent filming them."
+  },
+  {
+   "id": "a2-226",
+   "rule": "A scene agent's question to the owner is answered only by a photo or video they send; words alone change nothing for it.",
+   "where": [
+    "backend/agents/producer.py:_sent_files_since (line 1492)",
+    "backend/agents/producer.py:_hand_the_answer_back (line 1504)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The owner's words should count, not only photos."
+  },
+  {
+   "id": "a2-230",
+   "rule": "The agent may use only its 31 listed tools.",
+   "where": [
+    "backend/agents/producer.py:PRODUCER.tools (line 2854)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The agent can only use the tools the app gives it."
+  },
+  {
+   "id": "a2-235",
+   "rule": "If required work (reading the page, planning, planning checks) is blocked by the safety filter, the whole ad stops and the owner is told to try another product.",
+   "where": [
+    "backend/agents/loop.py:FILTER_STOPPED (line 904)",
+    "backend/agents/producer.py:ReadPage.stops_ad_when_filter_blocks (line 365)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The ad can't go on without the page and plan; owner told."
+  },
+  {
+   "id": "a2-243",
+   "rule": "A chat makes one ad; tools never choose which ad.",
+   "where": [
+    "backend/agents/producer.py:_the_job (line 2702)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "remove",
+   "pick_why": "One chat can hold several ads of one product."
+  }
+ ]
+}

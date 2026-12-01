@@ -1,0 +1,179 @@
+{
+ "file": "backend/agents/scene_agent/silent.py",
+ "rules": [
+  {
+   "id": "a3-049",
+   "rule": "A clip may be filmed only from a starting picture that passed its check or went unchecked.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 125)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to film."
+  },
+  {
+   "id": "a3-129",
+   "rule": "The scene agent never asks the owner for photos, videos or permission; a give-up reason is for the producer only and requests nothing from the owner.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 163)",
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When the agent may ask you is its own call now."
+  },
+  {
+   "id": "a3-137",
+   "rule": "The video form refuses any quoted text (paired quotation marks) in any box: on-screen words belong in the overlay and code supplies the spoken line.",
+   "where": [
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)",
+    "backend/agents/scene_agent/film.py:Film.run (line 146)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: quoted text in prompts confuses the video model."
+  },
+  {
+   "id": "a3-217",
+   "rule": "In a product-shots ad, the shop's own model keeps their real face unless the owner asked for a made-up person.",
+   "where": [
+    "backend/jobs/face_swap.py:for_clip (line 147)",
+    "backend/agents/scene_agent/silent.py:UseRealPhoto.run"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style that is being removed."
+  },
+  {
+   "id": "a3-286",
+   "rule": "A silent scene (product-shots ad) has no presenter, no line, no voice; the ad is product shots, code overlays and music; it uses its own tool set.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 50)",
+    "backend/agents/scene_agent/__init__.py:SILENT_TOOLS"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Product-shots style goes; such scenes join the one plan form."
+  },
+  {
+   "id": "a3-287",
+   "rule": "A real-photo silent scene starts on the shop's own photo fitted to the tall frame by code, pixels kept, cropped around the product's centre given by the agent.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:UseRealPhoto (line 133)",
+    "backend/jobs/real_photo.py:fit"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the shop's own photo is fitted to the tall frame."
+  },
+  {
+   "id": "a3-288",
+   "rule": "A real photo under 400 px wide, or so tall a crop keeps under 60% of its height, can't be used; the scene becomes an AI-drawn scene and the owner is told.",
+   "where": [
+    "backend/jobs/real_photo.py:SMALLEST_WIDTH, LEAST_HEIGHT_KEPT, fit (line 32)",
+    "backend/agents/scene_agent/silent.py:_drawn_instead"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "A forced recovery turning a scene into another kind."
+  },
+  {
+   "id": "a3-291",
+   "rule": "After 2 failed checks of the real photo, the silent scene becomes an AI-drawn scene, and the owner is told.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:REAL_PHOTO_TRIES, UseRealPhoto.run (line 248)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A forced recovery turning a scene into another kind."
+  },
+  {
+   "id": "a3-292",
+   "rule": "Real-photo and AI silent scenes each must use their own drawing tool; the other is refused.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:DrawSilentPicture.run, UseRealPhoto.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Each kind of silent scene needs its own drawing step."
+  },
+  {
+   "id": "a3-293",
+   "rule": "An AI silent scene picks at least the planned photo and draws the product exactly as photos show, large, whole, in a setting matching its style; an unseen part gets its most ordinary look.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 59), DrawSilentPicture.picks"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Tied to the plan's style and photo picks being removed."
+  },
+  {
+   "id": "a3-294",
+   "rule": "Silent scene: no presenter; a hand or worn product is fine when the plan says so, with no face unless the starting photo shows one.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 63)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Style split goes; each scene says who is on screen."
+  },
+  {
+   "id": "a3-296",
+   "rule": "A silent clip is a slow camera move (push in or pull back, as the plan says) between the picture and a 2/3 crop of it; light may move; nothing else moves.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 66), FilmSilent",
+    "backend/agents/scene_forms.py:SILENT_CAMERA, SILENT_STILL"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How a silent clip moves is a look choice."
+  },
+  {
+   "id": "a3-297",
+   "rule": "Silent scene: never ask the product to turn, swing, open or lift; write no spoken words and no quoted text (refused).",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 69), FilmSilent.run (line 341)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Silent-style limits; other rules already guard sides and quoted text."
+  },
+  {
+   "id": "a3-299",
+   "rule": "A silent clip is filmed at its planned length rounded up, 5 to 15 seconds; assembly cuts it to the planned length.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:clip_seconds (line 109)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Clip length must fit the video model's 5 to 15 seconds."
+  },
+  {
+   "id": "a3-300",
+   "rule": "When a silent clip fails, fix the cause (new picture, different crop centre or move, shorter light description) and film again.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 71)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip on fixing a failed silent clip."
+  }
+ ]
+}

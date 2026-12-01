@@ -1,0 +1,53 @@
+{
+ "file": "backend/jobs/library_sheets.py",
+ "rules": [
+  {
+   "id": "a4-105",
+   "rule": "The planner sees the library as sheets of 4 pictures (2 by 2, each tile 600 px) with number and label under each; at most 50 images per call.",
+   "where": [
+    "backend/jobs/library_sheets.py:sheets_of (line 79)",
+    "backend/jobs/library_sheets.py:SHEET_TILE (line 43)",
+    "backend/adforge/settings.py:LIBRARY_SHEET_ACROSS (line 260)",
+    "backend/jobs/clip_judge.py:MOST_PICTURES (line 582)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Shows the planner the whole picture library within model limits."
+  },
+  {
+   "id": "a4-106",
+   "rule": "Pictures beyond what the sheets can show are left out of planning and rewrites, and the chat is told how many.",
+   "where": [
+    "backend/jobs/library_sheets.py:tell_not_shown (line 231)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The chat is told when pictures don't fit."
+  },
+  {
+   "id": "a4-107",
+   "rule": "How-to photos are also shown whole to the planner, at most 25 (half of 50), taking room from the sheets.",
+   "where": [
+    "backend/jobs/library_sheets.py:sheets_of (line 87)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Shows the planner the whole picture library within model limits."
+  },
+  {
+   "id": "a4-108",
+   "rule": "A library sheet the safety filter refuses is shown again picture by picture, so only refused pictures are left out of planning; those are never marked by the plan.",
+   "where": [
+    "backend/jobs/library_sheets.py:past_the_filter (line 137)",
+    "backend/jobs/work.py:plan (line 1271)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Safety refusals drop only the refused pictures."
+  }
+ ]
+}

@@ -1,0 +1,766 @@
+{
+ "what": "The planner's rules sorted keep (ids a1-...): they become checks on the plan the Producer writes.",
+ "rules": [
+  {
+   "id": "a1-014",
+   "rule": "With an owner target length, use as many scenes as needed and fit the target, which counts the end card too.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 437)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 382)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Your asked length is followed, with as many scenes as it needs."
+  },
+  {
+   "id": "a1-015",
+   "rule": "A script fits the owner's target if its whole clips plus end card run at most 2 seconds over it; shorter always fits.",
+   "example": "Target 30 s: up to 32 s passes.",
+   "where": [
+    "backend/jobs/checks.py:LENGTH_ALLOWANCE_SECONDS (line 36)",
+    "backend/jobs/checks.py:target_length_fit (line 67)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips come in whole seconds, so your length needs a little slack."
+  },
+  {
+   "id": "a1-017",
+   "rule": "Ad length is counted as: each clip lasts its words divided by 2.8, plus 0.6 s, rounded up, at least 5 and at most 15 s; then 2 s end card.",
+   "example": "14 words -> 5 + 0.6 = 5.6 -> 6 s clip.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:SECONDS_AFTER_THE_LINE, SHORTEST_CLIP_SECONDS, LONGEST_CLIP_SECONDS (lines 24-26)",
+    "backend/jobs/checks.py:h3_script_seconds (line 46)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 2303)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips must be 5 to 15 seconds; this sizes each clip."
+  },
+  {
+   "id": "a1-018",
+   "rule": "All lines are planned at a fixed speaking speed of 2.8 words per second.",
+   "where": [
+    "backend/jobs/pace.py:FIXED_WORDS_PER_SECOND (line 12)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 437)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Clip length is worked out from how fast she speaks."
+  },
+  {
+   "id": "a1-020",
+   "rule": "Every line must take 4 to 14 seconds to say: 12 to 39 words at 2.8 words a second.",
+   "where": [
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS, LONGEST_BROLL_LINE_SECONDS (lines 15-16)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 439)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model films only 5 to 15 seconds per clip."
+  },
+  {
+   "id": "a1-023",
+   "rule": "Lengthening a line may never add a new product fact, even a true one: only say the same point more fully, or add her feeling or everyday words.",
+   "where": [
+    "backend/jobs/checks.py:LENGTHEN_LINE_INSTRUCTIONS (line 173)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Stops the agent making up product facts when lengthening."
+  },
+  {
+   "id": "a1-043",
+   "rule": "When the page tells a story or world (book plot, game setting, toy characters), every line says it as the product's story, never as if real.",
+   "example": "\"in this book she...\"",
+   "where": [
+    "backend/jobs/planning.py:SAY_WHAT_IT_IS (line 273)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Saying a story world is real would mislead buyers."
+  },
+  {
+   "id": "a1-048",
+   "rule": "A reason to act now (such as a discount) is given only if the page or owner gives one.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 355)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "No made-up discounts or deadlines; only ones you or the page give."
+  },
+  {
+   "id": "a1-050",
+   "rule": "Brand is given exactly as the page text writes it; if the page text never writes a brand, brand stays empty.",
+   "example": "Brand only in the URL: no brand.",
+   "where": [
+    "backend/jobs/planning.py:BRAND_RULE (line 100)",
+    "backend/jobs/planning.py:end_card_problem (line 1340)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The brand is never made up; it comes from the page."
+  },
+  {
+   "id": "a1-056",
+   "rule": "When the owner asks to leave the price out, no line, overlay or end card shows a price, even if the page gives one.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 363, 387)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Your ask to leave the price out is obeyed everywhere."
+  },
+  {
+   "id": "a1-057",
+   "rule": "No price on the page means no price in any line, overlay or end card.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 580)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "No price on the page means none is made up."
+  },
+  {
+   "id": "a1-058",
+   "rule": "When the page sells several sizes, packs, versions or prices, use the option that looks like the main one, with its own size and price; owner's words override.",
+   "example": "Single vs 3-pack vs subscription: pick the main one.",
+   "where": [
+    "backend/jobs/planning.py:PRODUCT_PHOTOS_RULE (line 290)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 577)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "One option keeps size and price the same in every scene."
+  },
+  {
+   "id": "a1-059",
+   "rule": "If the page contradicts itself on a fact a line or overlay would state, leave that fact out.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 581)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A fact the page contradicts could be false, so it's left out."
+  },
+  {
+   "id": "a1-060",
+   "rule": "Every claim in the ad must come from the page or the shop owner's own words; never infer, guess or invent a price, size, material, benefit or colour.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 337, 342)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 129)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Product facts come only from the page or you, never invented."
+  },
+  {
+   "id": "a1-061",
+   "rule": "What the shop's product videos say counts as the shop's own words, like page text; \"music only\" means it says nothing.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 338)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 97)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The shop's videos count as the shop's own words."
+  },
+  {
+   "id": "a1-062",
+   "rule": "The producer's own past chat messages are never a source of product facts, except a 'shows' the producer proposed and the owner approved.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 339)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 132)",
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent's own old messages aren't a source of product facts."
+  },
+  {
+   "id": "a1-063",
+   "rule": "Photos are only for the product's colour and looks: never read any other fact from them, such as label text, price, number or size.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 340)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 124)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Photos can't be trusted for facts like price or size."
+  },
+  {
+   "id": "a1-064",
+   "rule": "The viewer's problem in everyday words and her own opinion or excitement are not claims and need no source; only product facts do.",
+   "example": "\"I'm obsessed\" needs no source.",
+   "where": [
+    "backend/jobs/planning.py:NOT_A_CLAIM (line 255)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 131)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Only product facts need a source, so the agent can speak freely."
+  },
+  {
+   "id": "a1-065",
+   "rule": "Performance promises and absolutes (\"instantly\", \"guaranteed\", \"world's number one\") are product facts and need the page or owner to state them.",
+   "where": [
+    "backend/jobs/planning.py:NOT_A_CLAIM (line 260)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Big promises are product facts and need a real source."
+  },
+  {
+   "id": "a1-066",
+   "rule": "A problem the product solves, a feature or a result must be one the page or owner states; only the everyday words describing the problem are the planner's own.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 380)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Problems, features and results must be ones you or the page state."
+  },
+  {
+   "id": "a1-067",
+   "rule": "The shop owner's stated facts and corrections win over the page, videos and old plan; never replace them with the page's value.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 142)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Your facts and corrections win over the page."
+  },
+  {
+   "id": "a1-068",
+   "rule": "Before rendering, a model fact-checks every line, what each scene shows (with its usage and result), each overlay and the end card against the page, videos and owner.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 90)",
+    "backend/jobs/work.py:run_checks, _fact_check (lines 1633, 1655)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A model checks facts before money is spent on filming."
+  },
+  {
+   "id": "a1-069",
+   "rule": "Fact check: a line is 'ok' only if the page or owner states everything it claims; a claim nobody states is wrong even if probably true.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 129)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The fact check flags any claim nobody states."
+  },
+  {
+   "id": "a1-070",
+   "rule": "Fact check: using the product the normal everyday way, and normal styling, is not a claim in what a scene shows; how the product looks still is.",
+   "example": "Wearing a watch on the wrist is never wrong.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 105)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Normal use isn't a claim, so the fact check won't flag it."
+  },
+  {
+   "id": "a1-071",
+   "rule": "Fact check: where the page or videos tell how to use it, a different method in a scene is wrong unless the owner stated it.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 110)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A different method than the page shows could mislead buyers."
+  },
+  {
+   "id": "a1-072",
+   "rule": "Fact check: a use or result in a scene may be supported by the shop's videos or photos plainly showing it; numbers, sizes and prices only by page or owner words.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 116)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Says what proof counts for uses and for numbers."
+  },
+  {
+   "id": "a1-073",
+   "rule": "Fact check: any detail of a result nobody states or shows, such as how long it lasts or how fast it works, is wrong.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 122)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Invented details like how long it lasts get flagged."
+  },
+  {
+   "id": "a1-074",
+   "rule": "Fact check: a price must be the price a buyer pays today; same-meaning words (ml vs millilitres) aren't a problem.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 136)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The price shown must be today's real price."
+  },
+  {
+   "id": "a1-075",
+   "rule": "The fact check never asks the shop owner to settle a check, and must give a verdict for every scene sent.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 145)",
+    "backend/jobs/checks.py:fact_check_for._one_verdict_per_scene (line 289)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The check must report on every scene so nothing slips past."
+  },
+  {
+   "id": "a1-085",
+   "rule": "The end card price is copied exactly as the page writes it, the price paid today; empty if the page has none or the owner asked to leave it out.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 362)",
+    "backend/jobs/planning.py:_price_on_page, end_card_words_problem (lines 1384, 1363)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "An on-screen price must be real and obeys your ask."
+  },
+  {
+   "id": "a1-087",
+   "rule": "An overlay is at most 30 characters; longer is refused.",
+   "where": [
+    "backend/jobs/planning.py:MOST_OVERLAY_CHARACTERS, overlay_of_a_few_words (lines 616, 619)",
+    "backend/jobs/checks.py:RewrittenScene._a_few_words (line 370)"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Longer text wraps onto a second line, over her face."
+  },
+  {
+   "id": "a1-088",
+   "rule": "An overlay states only what the page or owner states, like a line, and is fact-checked with its scene.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 394)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 126)"
+   ],
+   "enforced": "a model checks it",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Text on screen is fact-checked like the spoken lines."
+  },
+  {
+   "id": "a1-115",
+   "rule": "A 'does a job' result is only one the page or owner states, filmed happening from before to after; a finished thing beside the product doesn't count (except a page-photo result on her body).",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 536)",
+    "backend/jobs/planning.py:RESULT_SHOWN (line 108)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Results shown must be ones the page or you state."
+  },
+  {
+   "id": "a1-130",
+   "rule": "Plan only actions the product really does (page, owner, video moment or ordinary use); never invent a feature or result.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 569, 591)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent never invents a feature or result."
+  },
+  {
+   "id": "a1-132",
+   "rule": "When a claim needs two end states, use two back-to-back B-roll scenes, the second marked 'second state'; never more than two scenes per claim.",
+   "example": "Reversible jacket worn each way; dropped item's unharmed other side.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 462)",
+    "backend/jobs/planning.py:Plan._second_state_after_the_first (line 1184)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The second clip is made from the first, so they must stay linked."
+  },
+  {
+   "id": "a1-147",
+   "rule": "A scene's 'needs' list only how something looks that the main photo can't show, each with photo numbers; never an action, pose or movement.",
+   "example": "What a gel looks like out of the tube.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 546)",
+    "backend/jobs/planning.py:Need (line 638)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Photo notes are for looks, so pictures draw the product right."
+  },
+  {
+   "id": "a1-148",
+   "rule": "Never name a photo that shows the product only in a colour other than the ad's.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 552)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A photo in another colour makes the product the wrong colour."
+  },
+  {
+   "id": "a1-149",
+   "rule": "Each B-roll scene lists its scene pictures from the library in order of importance, each tagged by purpose from a fixed list.",
+   "example": "Purposes: content, result, in-use, place, person, state (plus drawing).",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 554)",
+    "backend/jobs/planning.py:ScenePicture (line 963)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Tells the picture maker which photos to use for each scene."
+  },
+  {
+   "id": "a1-150",
+   "rule": "When a scene's end state depends on the product, name a picture of that end state (page photo or video frame) as its 'result' picture.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 562)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The end picture needs a photo of the real result."
+  },
+  {
+   "id": "a1-151",
+   "rule": "When a video moment shows the scene's action, name it by video and moment number (never seconds); null otherwise.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 566)",
+    "backend/jobs/planning.py:ScenePiece (line 975)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Video moments are found by number, not by time."
+  },
+  {
+   "id": "a1-152",
+   "rule": "Every picture, packaging photo and video moment a plan names must exist in the job's library/videos; otherwise the plan is refused.",
+   "where": [
+    "backend/jobs/planning.py:producer_decision_for._real_photos (line 1292)",
+    "backend/jobs/planning.py:pictures_missing, picture_missing, packaging_missing, piece_missing (lines 892-1470)",
+    "backend/jobs/checks.py:rewritten_scene_for._its_needed_photos_exist (line 425)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A missing photo would break picture making."
+  },
+  {
+   "id": "a1-153",
+   "rule": "When the library has how-to photos, every scene using the product follows their method (ingredients, steps, order), never their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/planning.py:HOW_TO_METHOD (line 281)",
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Following the page's how-to keeps the use true."
+  },
+  {
+   "id": "a1-154",
+   "rule": "A part of the product no photo shows is an invented 'owner part' (one sentence of ordinary looks), drawn and used without asking; only B-roll scenes may have one.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 587)",
+    "backend/jobs/planning.py:OwnerPart, PlannedScene._owner_part_is_filmed (lines 935, 1023)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Unseen parts need a written look so pictures draw them the same."
+  },
+  {
+   "id": "a1-155",
+   "rule": "A part a photo shows must be a 'need', never an owner part; a plan naming the same thing as both is refused.",
+   "where": [
+    "backend/jobs/planning.py:Plan._owner_part_has_no_photo (line 1171)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A part shown in a photo must be drawn from that photo."
+  },
+  {
+   "id": "a1-156",
+   "rule": "The ad's product colour is one of the product's listed colours as photos show it; with several, pick the colour with most clear photos, tie goes to picture 1's colour.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 395)",
+    "backend/jobs/planning.py:producer_decision_for colour, PRODUCT_COLOUR_ANSWERED (lines 1049, 1265)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The colour must be a real one the photos show."
+  },
+  {
+   "id": "a1-157",
+   "rule": "List the photos showing the product clearly in that colour (even among other items); none if none clearly shows it.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 396)",
+    "backend/jobs/planning.py:Plan.colour_photos (line 1063)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Lists which photos to draw the product's colour from."
+  },
+  {
+   "id": "a1-158",
+   "rule": "List every photo of the one exact product sold (one version, one size, any colour), leaving out other sizes/versions/packs; every scene draws from them.",
+   "where": [
+    "backend/jobs/planning.py:PRODUCT_PHOTOS_RULE (line 290)",
+    "backend/jobs/planning.py:Plan.product_photos (line 1073)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops the product's size or version changing between scenes."
+  },
+  {
+   "id": "a1-159",
+   "rule": "Give the product's real size (page size first, else estimated from photos and marked estimated); used only for drawing, never said unless the page states it. Missing size is refused.",
+   "example": "\"250 ml tube, about 18 cm long\"",
+   "where": [
+    "backend/jobs/planning.py:REAL_SIZE_RULE (line 300)",
+    "backend/jobs/planning.py:producer_decision_for._a_real_size (line 1284)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Pictures need the real size to draw the product to scale."
+  },
+  {
+   "id": "a1-160",
+   "rule": "Product size is one of tiny (fits a fingertip), handheld (one or two hands), large (can't be held); it decides how she is posed in talking scenes.",
+   "where": [
+    "backend/jobs/planning.py:ProductSize, PLAN_INSTRUCTIONS (lines 1039, 404)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Size sets her pose so big things aren't held in hand."
+  },
+  {
+   "id": "a1-162",
+   "rule": "If photos are in doubt, plan with photos clearly showing the product; if none does, say so and code stops planning and asks for a usable photo.",
+   "example": "A product small among others or hidden by text isn't clearly shown.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 583)",
+    "backend/jobs/planning.py:ProducerDecision.has_product_photo (line 1236)",
+    "backend/jobs/work.py:plan (line 1243)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Without a usable photo the product can't be drawn."
+  },
+  {
+   "id": "a1-163",
+   "rule": "The presenter is a man or a woman (only two options), and looks and voice must agree with that and each other; missing gender is refused.",
+   "where": [
+    "backend/jobs/planning.py:PersonGender, PLAN_INSTRUCTIONS (lines 1045, 410)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "So the face and voice agree on the presenter."
+  },
+  {
+   "id": "a1-164",
+   "rule": "The presenter suits the product and its buyers, and is never a real, famous person.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 417)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Ads must never show a real famous person."
+  },
+  {
+   "id": "a1-165",
+   "rule": "The person description covers only the person and setting: never the product, anything held, any animal, or scene actions.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 416)",
+    "backend/jobs/planning.py:Plan.person_looks (line 1090)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The portrait maker would draw the product or props wrongly."
+  },
+  {
+   "id": "a1-168",
+   "rule": "The planner writes 'how the product behaves': one short paragraph, at most three sentences, no line breaks, for whoever checks the clips.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 602)",
+    "backend/jobs/planning.py:Plan._one_paragraph (line 1132)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "The clip checker needs to know how the product behaves."
+  },
+  {
+   "id": "a1-169",
+   "rule": "The planner gives the owner one short sentence of choices made: size/pack and price chosen, any invented part, any use the page doesn't describe.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 599)",
+    "backend/jobs/planning.py:ProducerDecision.choices (line 1241)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You are told what choices were made for you."
+  },
+  {
+   "id": "a1-171",
+   "rule": "Lines, product name, colour, person looks, voice and every other required text field may not be empty.",
+   "where": [
+    "backend/jobs/planning.py:ScriptScene._says_something, Plan._not_empty, Need._not_empty (lines 740, 1125, 644)"
+   ],
+   "enforced": "code refuses it",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Empty fields would break the next steps."
+  },
+  {
+   "id": "a1-172",
+   "rule": "A rule broken by a kept plan (whole-plan rules, brand, end card) doesn't send the plan back; it goes ahead with a developer notice.",
+   "where": [
+    "backend/jobs/plan_rules.py:REFUSED_AT_PLANNING (line 206)",
+    "backend/jobs/planning.py:rules_not_kept (line 1320)",
+    "backend/jobs/work.py:_tell_rules_not_kept (line 1316)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A broken rule is reported, not paid for again."
+  },
+  {
+   "id": "a1-175",
+   "rule": "An ad always has at least one scene; removing the only scene is refused.",
+   "where": [
+    "backend/jobs/plan_edits.py:remove_scene (line 215)",
+    "backend/jobs/planning.py:Plan.scenes min_length=1 (line 1056)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "An ad with no scenes can't be made."
+  },
+  {
+   "id": "a1-176",
+   "rule": "Any edit to a scene's line, kind, action or B-roll details sends the scene through the fact check again.",
+   "where": [
+    "backend/jobs/plan_edits.py:CHECKED, _apply (lines 72, 321)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A changed scene must be fact-checked again."
+  },
+  {
+   "id": "a1-178",
+   "rule": "After the first ad, an owner's exact verbatim line is kept; it changes only for an unsupported fact or a video-model limit, with a reason given and the owner told.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE, tell_line_change (lines 18, 62)",
+    "backend/jobs/plan_edits.py:edit_scene (line 149)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact words are kept, and you're told of any change."
+  },
+  {
+   "id": "a1-179",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the minimum clip length.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/work.py:_fit_for (line 2131)",
+    "backend/jobs/checks.py:shortened_script_for (line 526)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact line is never padded or refused for being short."
+  },
+  {
+   "id": "a1-180",
+   "rule": "An owner's exact line too long for one clip is never shortened without asking the owner first.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _owner_line_too_long (lines 2125, 2163)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your line is never cut without asking you first."
+  },
+  {
+   "id": "a1-181",
+   "rule": "When an owner note doesn't say what to change, ask one short question with 2 or 3 concrete options and spend nothing until answered.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unclear ask gets one question before money is spent."
+  },
+  {
+   "id": "a1-182",
+   "rule": "Prompt text is written for a woman presenter and rewritten to he/him/his when the plan's presenter is a man.",
+   "where": [
+    "backend/jobs/presenter_words.py:presenter_words, PresenterWords.render (lines 72, 26)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Prompts must match the presenter's gender."
+  }
+ ]
+}

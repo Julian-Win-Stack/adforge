@@ -1,0 +1,305 @@
+{
+ "file": "backend/agents/scene_agent/film.py",
+ "rules": [
+  {
+   "id": "a3-036",
+   "rule": "After a picture, the agent chooses: film the new picture, film an earlier passed or unchecked picture of this scene by its ID, or draw again without filming.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 81)",
+    "backend/agents/scene_agent/film.py:Film.picture (line 44)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Lets the agent film any good picture it already made."
+  },
+  {
+   "id": "a3-039",
+   "rule": "Each run may film 6 clips.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:MOST_TRIES (line 151)",
+    "backend/agents/scene_agent/film.py:Film.run (line 141)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "The agreed cap is 2 clips per scene, not 6."
+  },
+  {
+   "id": "a3-045",
+   "rule": "A B-roll scene never films a starting or end picture that failed its check.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:FAILED_PICTURE_RULE, NEVER_FILMS_A_FAILED_PICTURE (line 124)",
+    "backend/agents/scene_agent/film.py:Film.run (line 97, 171)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to film."
+  },
+  {
+   "id": "a3-047",
+   "rule": "A talking scene may film its closest failed picture only after all its starting-picture tries in the run are used and all failed, and only with a written reason.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 96)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 91)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Last-resort exception for talking style; styles go away."
+  },
+  {
+   "id": "a3-048",
+   "rule": "For a scene switched to talking, only pictures drawn while it was talking count toward the closest-failed-picture condition.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 99)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Style-switch accounting; goes with the ladder."
+  },
+  {
+   "id": "a3-049",
+   "rule": "A clip may be filmed only from a starting picture that passed its check or went unchecked.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 125)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to film."
+  },
+  {
+   "id": "a3-050",
+   "rule": "A starting picture is out of date, and can't be filmed, once the scene's line, action, face setting, place, colour or the photos it was drawn from change.",
+   "where": [
+    "backend/jobs/scene_pictures.py:matches (line 47)",
+    "backend/agents/scene_agent/film.py:Film.run (line 138)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An out-of-date picture must not be filmed for a changed scene."
+  },
+  {
+   "id": "a3-052",
+   "rule": "The video model receives the starting picture and its end picture when one exists, never the product photos.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 96)",
+    "backend/agents/scene_agent/film.py:Film.run (line 186)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "What the video model takes as inputs."
+  },
+  {
+   "id": "a3-062",
+   "rule": "A failed end picture must be made again before filming, until all end-picture tries are used.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 163)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 106)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "A forced remake after a check; checks only report."
+  },
+  {
+   "id": "a3-063",
+   "rule": "A talking scene that has used all its end-picture tries films with its last end picture even if it failed (developer notice); a B-roll scene can't.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 171, 243)",
+    "backend/agents/scene_agent/lifecycle.py:picture_tries_used_up (line 484)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Splits by style, which goes away; needs one rule for all scenes."
+  },
+  {
+   "id": "a3-064",
+   "rule": "A clip the judge failed is never filmed again from the same starting and end picture; draw a new starting picture or make an end picture. Code only logs it if broken.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 108)",
+    "backend/agents/scene_agent/lifecycle.py:FIX_ORDER (line 137)",
+    "backend/agents/scene_agent/film.py:_note_a_judge_failed_pair (line 385)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "advice",
+   "pick_why": "A tip: the same pictures give the same failed clip."
+  },
+  {
+   "id": "a3-079",
+   "rule": "A line taking over 14 seconds to say at 2.8 words a second (40+ words) is refused before filming, never cut.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds, LONGEST_BROLL_LINE_SECONDS",
+    "backend/agents/scene_agent/lifecycle.py:_validate_line",
+    "backend/agents/scene_agent/film.py:Film.run (line 156)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film longer than 15 seconds."
+  },
+  {
+   "id": "a3-121",
+   "rule": "A still shot uses a pull back for 'where it fits' and a push in for 'how it looks', with the crop centred on the product or the detail the line names.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 155)",
+    "backend/agents/scene_agent/film.py:Film.still_shot, crop_x, crop_y (line 53)",
+    "backend/agents/scene_forms.py:StillShot"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Which camera move to use is a look choice."
+  },
+  {
+   "id": "a3-122",
+   "rule": "Code cuts the still shot's other end from the starting picture's own pixels, keeping 2/3 of its width and height; any end picture is ignored.",
+   "where": [
+    "backend/agents/scene_agent/still_shot.py:CROP_SHARE, crop, frames (line 19)",
+    "backend/agents/scene_agent/film.py:Film.run (line 161)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a cropped end frame gives a clean camera move."
+  },
+  {
+   "id": "a3-123",
+   "rule": "Only a B-roll scene can be a planned still shot; a talking still shot is refused.",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 158)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Ties still shots to one style; styles go away."
+  },
+  {
+   "id": "a3-137",
+   "rule": "The video form refuses any quoted text (paired quotation marks) in any box: on-screen words belong in the overlay and code supplies the spoken line.",
+   "where": [
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)",
+    "backend/agents/scene_agent/film.py:Film.run (line 146)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: quoted text in prompts confuses the video model."
+  },
+  {
+   "id": "a3-158",
+   "rule": "When the last allowed clip fails its judge (or fails to render), the run ends by the cap; its tries stay for the owner to pick.",
+   "where": [
+    "backend/agents/scene_agent/film.py:close_try (line 372), _end_by_the_cap_after_its_last_try"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The run stops at the clip cap; you can pick among tries."
+  },
+  {
+   "id": "a3-159",
+   "rule": "A render that fails for any reason still uses up a clip try.",
+   "where": [
+    "backend/agents/scene_agent/film.py:render_try (line 320)",
+    "backend/agents/scene_agent/film.py:submit_try"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A failed render still costs money, so it counts as a try."
+  },
+  {
+   "id": "a3-160",
+   "rule": "If the video model refuses a clip sent with an end picture, a developer notice is posted and the agent is told the refusal.",
+   "where": [
+    "backend/agents/scene_agent/film.py:render_try (line 326)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The developer is told when the video model refuses a clip."
+  },
+  {
+   "id": "a3-161",
+   "rule": "A clip that passes the judge finishes the scene at once.",
+   "where": [
+    "backend/agents/scene_agent/film.py:close_try (line 365)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Stops spending once a scene has a good clip."
+  },
+  {
+   "id": "a3-162",
+   "rule": "A clip is judged only when quality checks are on; leading extra spoken words are trimmed and real speaking pace is recorded, never failing a clip.",
+   "where": [
+    "backend/agents/scene_agent/film.py:render_try (line 336)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Judging runs only with checks on; extra spoken words are trimmed."
+  },
+  {
+   "id": "a3-213",
+   "rule": "The clip judge gets the same page views the starting picture was drawn and checked with.",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:drawn_with (line 324)",
+    "backend/agents/scene_agent/film.py:Film.run (line 194)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge sees the same photos the picture used."
+  },
+  {
+   "id": "a3-277",
+   "rule": "If scene 1 (the hook) is B-roll, code adds 'in a high-energy, excited delivery' to the off-camera voice.",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 430)",
+    "backend/agents/scene_agent/film.py:Film.run (line 183)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Tied to a fixed opening shape; the agent picks the tone."
+  },
+  {
+   "id": "a3-278",
+   "rule": "Every clip of the ad gets the same voice words (gender first).",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 180)",
+    "backend/jobs/work.py:voice_words"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "advice",
+   "pick_why": "A tip: the same voice words keep one person sounding the same."
+  },
+  {
+   "id": "a4-171",
+   "rule": "The QUALITY_CHECKS setting (on unless set to 0) switches on: the clip judge and its remakes, the leading-false-start trim, the scene picture check, and the owner-photo clean-picture check.",
+   "where": [
+    "backend/adforge/settings.py:QUALITY_CHECKS (line 107)",
+    "backend/agents/scene_agent/film.py (line 336)",
+    "backend/agents/scene_agent/picture_check.py:check (line 168)",
+    "backend/jobs/work.py:owner_photo_check (line 2708)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "One switch turns the paid checks on or off."
+  }
+ ]
+}

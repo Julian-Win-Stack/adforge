@@ -1,0 +1,42 @@
+{
+ "file": "backend/jobs/clip_words.py",
+ "rules": [
+  {
+   "id": "a4-217",
+   "rule": "Before judging, any words said before the line's first word (a leading false start) are cut from the clip, leaving 0.05 s before the first word.",
+   "example": "'Um, so — This brush...' loses 'Um, so'",
+   "where": [
+    "backend/jobs/clip_words.py:trim_leading_words (line 26)",
+    "backend/jobs/clip_words.py:BEFORE_FIRST_WORD_SECONDS (line 23)",
+    "backend/jobs/script_words.py:leading_words (line 8)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Cuts stray words the voice says before the line."
+  },
+  {
+   "id": "a4-218",
+   "rule": "The false-start cut is skipped if word times are unusable or the cut would lose the line's last word.",
+   "where": [
+    "backend/jobs/clip_words.py:trim_leading_words (line 56, 63)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The cut never loses the line's own words."
+  },
+  {
+   "id": "a4-219",
+   "rule": "How fast each clip spoke is only measured and recorded; a slow or fast clip is never failed or refilmed.",
+   "where": [
+    "backend/jobs/clip_words.py:PACE (line 19)",
+    "backend/jobs/clip_words.py:record_pace (line 109)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Speed is only recorded, never used to fail a clip."
+  }
+ ]
+}

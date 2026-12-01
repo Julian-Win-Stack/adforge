@@ -1,0 +1,65 @@
+{
+ "file": "backend/agents/scene_agent/make_end_picture.py",
+ "rules": [
+  {
+   "id": "a3-038",
+   "rule": "Each run gets 6 end-picture tries, a separate budget from starting pictures.",
+   "where": [
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture.run (line 64)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 84)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Try counts other than the agreed cap are removed."
+  },
+  {
+   "id": "a3-051",
+   "rule": "When the starting picture changes, its old end picture is dropped.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:keep_picture (line 281)",
+    "backend/agents/scene_agent/make_end_picture.py:newest_for"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An end picture made for an old start picture no longer fits."
+  },
+  {
+   "id": "a3-059",
+   "rule": "An end picture (clip's last frame, edited from the starting picture) may be made from try one: for a result, label push-in, drift, or a set stopping point; examples only.",
+   "example": "A press that stops part way down.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:END_PICTURE_CASES (line 81)",
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture (line 24)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 102)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: end pictures help results and camera moves land."
+  },
+  {
+   "id": "a3-060",
+   "rule": "An end picture's edit keeps everything else as in the starting picture; for a result, the product or hand stays on the spot that changes.",
+   "where": [
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture.keep, change (line 33)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model drifts unless the edit keeps everything else."
+  },
+  {
+   "id": "a3-061",
+   "rule": "An end picture needs an existing starting picture and a written change; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/make_end_picture.py:MakeEndPicture.run (line 54)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An end picture needs a start picture and a change to make."
+  }
+ ]
+}

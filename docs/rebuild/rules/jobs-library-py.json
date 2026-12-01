@@ -1,0 +1,114 @@
+{
+ "file": "backend/jobs/library.py",
+ "rules": [
+  {
+   "id": "a4-059",
+   "rule": "Each photo gets one 'kind' from a fixed list: side, state, content, in-use, result, line-up, chart, how-to (how-to wins over chart).",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 31)",
+    "backend/jobs/library.py:Kind"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-060",
+   "rule": "Each photo gets a 'side' facing the camera: front, back, side, top, or none.",
+   "where": [
+    "backend/jobs/photos.py:LABEL_FIELDS (line 39)",
+    "backend/jobs/library.py:Side"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels each photo so the agent knows what it shows."
+  },
+  {
+   "id": "a4-088",
+   "rule": "Every picture the app can use goes into a numbered 'library'; numbers run from 1 in the order items enter and never change.",
+   "where": [
+    "backend/jobs/library.py (module docstring)",
+    "backend/jobs/library.py:add_to_library (line 496)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-089",
+   "rule": "A colour written on a library picture must be one lowercase word (hyphens allowed); anything with a space is refused.",
+   "example": "'rose-gold' passes, 'rose gold' is refused",
+   "where": [
+    "backend/jobs/library.py:_one_word (line 91)",
+    "backend/jobs/colours.py:entry (line 24)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-093",
+   "rule": "A recoloured library picture must be in the colour it was recoloured to; and it is never counted as a photo in the ad's colour.",
+   "where": [
+    "backend/jobs/library.py:LibraryEntry._a_version_of_an_earlier_item (line 225)",
+    "backend/jobs/work.py:_PhotosOfPictures (line 1363)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-094",
+   "rule": "A clip may be sent at most 9 pictures and at most 15 seconds of page video in total.",
+   "where": [
+    "backend/jobs/library.py:SentList._within_the_video_apis_limits (line 462)",
+    "backend/gateway/types.py:MOST_EXAMPLE_PICTURES (line 451)",
+    "backend/gateway/types.py:MOST_PIECE_SECONDS (line 458)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video model takes at most 9 pictures and 15 seconds."
+  },
+  {
+   "id": "a4-095",
+   "rule": "Pictures sent for a clip come in 4 tiers: 1 front look photo, 2 the planner's or fixer's pick, 3 the drawn place picture, 4 another side photo.",
+   "where": [
+    "backend/jobs/library.py:PictureRef.tier (line 334)",
+    "backend/jobs/library.py:PAGE_VIEW_TIER (line 80)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Decides which pictures fit the video model's limit."
+  },
+  {
+   "id": "a4-096",
+   "rule": "A tier-2 picked picture may say what it is for, only from: content, result, in-use, place, person, state.",
+   "where": [
+    "backend/jobs/library.py:For (line 76)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Tells the video model what each extra picture is for."
+  },
+  {
+   "id": "a4-097",
+   "rule": "A page-video piece sent with a clip lies inside its moment; untrimmed it is exactly the moment; a trim must give its reason (moment, pieces too long, video ended).",
+   "where": [
+    "backend/jobs/library.py:SentPiece._the_moments_seconds_or_a_trim_of_them (line 395)",
+    "backend/gateway/types.py:PieceTrim (line 462)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Video pieces must match the moment and say why trimmed."
+  }
+ ]
+}

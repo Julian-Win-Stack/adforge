@@ -1,0 +1,1245 @@
+{
+ "file": "backend/jobs/work.py",
+ "rules": [
+  {
+   "id": "a1-016",
+   "rule": "Over the target, the whole script is sent to a shortening model up to 2 times since the owner last spoke; still over, the ad is kept longer and the owner told.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2075)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Agent replans length itself now; no separate automatic shortening step."
+  },
+  {
+   "id": "a1-017",
+   "rule": "Ad length is counted as: each clip lasts its words divided by 2.8, plus 0.6 s, rounded up, at least 5 and at most 15 s; then 2 s end card.",
+   "example": "14 words -> 5 + 0.6 = 5.6 -> 6 s clip.",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:SECONDS_AFTER_THE_LINE, SHORTEST_CLIP_SECONDS, LONGEST_CLIP_SECONDS (lines 24-26)",
+    "backend/jobs/checks.py:h3_script_seconds (line 46)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 2303)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Clips must be 5 to 15 seconds; this sizes each clip."
+  },
+  {
+   "id": "a1-021",
+   "rule": "A line over 14 seconds is rewritten shorter by a model, up to 3 times; still too long, it is handed back to the producer to split the scene or rewrite.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _line_too_long (lines 2118, 2140)",
+    "backend/jobs/checks.py:MOST_BROLL_SHORTENINGS (line 43)",
+    "backend/jobs/checks.py:SHORTEN_LINE_INSTRUCTIONS (line 151)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "The agent decides how to fit a long line, not an automatic rewrite."
+  },
+  {
+   "id": "a1-022",
+   "rule": "A line under 4 seconds is rewritten longer by a model, up to 2 times; still too short, planning stops with an error for the producer.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _fit_length (lines 2131, 2043)",
+    "backend/jobs/checks.py:MOST_LENGTHENINGS (line 42)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Short lines need no forced rewrite; the agent decides."
+  },
+  {
+   "id": "a1-027",
+   "rule": "When shortening a default-length ad (no target), keep every scene, only shorten lines; each line keeps at least 12 words; total must be at most 35 s.",
+   "where": [
+    "backend/jobs/checks.py:shortened_script_for (line 530)",
+    "backend/jobs/work.py:_shorten (line 2318)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Belongs to the 35-second default, which goes away."
+  },
+  {
+   "id": "a1-052",
+   "rule": "Any rewrite, shortening or edit of the last line that drops the brand it said is refused.",
+   "where": [
+    "backend/jobs/checks.py:rewritten_line_for, rewritten_scene_for._the_last_line_says_the_brand, shortened_script_for (lines 333, 437, 523)",
+    "backend/jobs/planning.py:brand_dropped (line 1411)",
+    "backend/jobs/plan_edits.py:_check_the_brand (line 437)",
+    "backend/jobs/work.py:brand_to_keep (line 1786)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Code forcing the brand into the last line goes with the fixed ending."
+  },
+  {
+   "id": "a1-068",
+   "rule": "Before rendering, a model fact-checks every line, what each scene shows (with its usage and result), each overlay and the end card against the page, videos and owner.",
+   "where": [
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 90)",
+    "backend/jobs/work.py:run_checks, _fact_check (lines 1633, 1655)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A model checks facts before money is spent on filming."
+  },
+  {
+   "id": "a1-076",
+   "rule": "A scene failing the fact check is rewritten by a model up to 2 times; still failing, it goes back to the producer to replace or remove the claim.",
+   "where": [
+    "backend/jobs/work.py:_fact_check, _about_line (lines 1667, 1996)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to change."
+  },
+  {
+   "id": "a1-077",
+   "rule": "A fact-check rewrite changes only what failed: if only the line failed, the action stays exactly; if only the action failed, the line stays word for word.",
+   "where": [
+    "backend/jobs/work.py:_ONLY_WHAT_FAILED, _rewrite_scene (lines 1799, 1910)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to change."
+  },
+  {
+   "id": "a1-078",
+   "rule": "A rewritten line keeps its job in the ad: its ask, price, brand and about its length.",
+   "where": [
+    "backend/jobs/work.py:_KEEPS_ITS_JOB (line 1796)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "How lines are written is the agent's choice, not a fixed rule."
+  },
+  {
+   "id": "a1-080",
+   "rule": "A rewrite that drops the end card's price, or whose end card breaks the end card rules, goes ahead with a developer notice.",
+   "where": [
+    "backend/jobs/work.py:_rewrite_end_card (line 1971)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card rules are going away, so this notice isn't needed."
+  },
+  {
+   "id": "a1-134",
+   "rule": "After an edit, a 'second state' scene no longer right after its B-roll first state is silently turned into a normal scene.",
+   "where": [
+    "backend/jobs/plan_edits.py:keep_second_states (line 476)",
+    "backend/jobs/work.py:_rewrite_scene (line 1943)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code silently changing a scene's kind is going away."
+  },
+  {
+   "id": "a1-162",
+   "rule": "If photos are in doubt, plan with photos clearly showing the product; if none does, say so and code stops planning and asks for a usable photo.",
+   "example": "A product small among others or hidden by text isn't clearly shown.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 583)",
+    "backend/jobs/planning.py:ProducerDecision.has_product_photo (line 1236)",
+    "backend/jobs/work.py:plan (line 1243)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Without a usable photo the product can't be drawn."
+  },
+  {
+   "id": "a1-172",
+   "rule": "A rule broken by a kept plan (whole-plan rules, brand, end card) doesn't send the plan back; it goes ahead with a developer notice.",
+   "where": [
+    "backend/jobs/plan_rules.py:REFUSED_AT_PLANNING (line 206)",
+    "backend/jobs/planning.py:rules_not_kept (line 1320)",
+    "backend/jobs/work.py:_tell_rules_not_kept (line 1316)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A broken rule is reported, not paid for again."
+  },
+  {
+   "id": "a1-179",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the minimum clip length.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/work.py:_fit_for (line 2131)",
+    "backend/jobs/checks.py:shortened_script_for (line 526)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact line is never padded or refused for being short."
+  },
+  {
+   "id": "a1-180",
+   "rule": "An owner's exact line too long for one clip is never shortened without asking the owner first.",
+   "where": [
+    "backend/jobs/work.py:_fit_for, _owner_line_too_long (lines 2125, 2163)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your line is never cut without asking you first."
+  },
+  {
+   "id": "a2-203",
+   "rule": "Can't do: silence or the owner's own song; app-made instrumental music only. Offer another mood.",
+   "where": [
+    "backend/agents/current_limits.py:current_limits (line 8)",
+    "docs/limitations.md",
+    "backend/jobs/work.py:MUSIC_PROMPT (line 2536)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Music taste is a style choice."
+  },
+  {
+   "id": "a3-278",
+   "rule": "Every clip of the ad gets the same voice words (gender first).",
+   "where": [
+    "backend/agents/scene_agent/film.py:Film.run (line 180)",
+    "backend/jobs/work.py:voice_words"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "advice",
+   "pick_why": "A tip: the same voice words keep one person sounding the same."
+  },
+  {
+   "id": "a4-001",
+   "rule": "A product link that points to this machine or a private network address is refused before anything is fetched or paid for.",
+   "example": "http://localhost/... or a cloud settings address is never opened",
+   "where": [
+    "backend/jobs/page.py:check_where_it_points (line 184)",
+    "backend/jobs/work.py:fetch_page (line 246)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A pasted link can't make the server reach private places."
+  },
+  {
+   "id": "a4-004",
+   "rule": "A product page bigger than 5,000,000 bytes is refused as too big to be a product page.",
+   "where": [
+    "backend/jobs/page.py:MAX_PAGE_BYTES (line 23)",
+    "backend/jobs/work.py:_plain_download (line 343)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A huge page can't be a product page and would waste money."
+  },
+  {
+   "id": "a4-005",
+   "rule": "A photo file bigger than 15,000,000 bytes is refused and skipped.",
+   "where": [
+    "backend/jobs/page.py:MAX_PHOTO_BYTES (line 24)",
+    "backend/jobs/work.py:_photo_at (line 1103)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Oversized photos can't be sent to the models."
+  },
+  {
+   "id": "a4-008",
+   "rule": "The page is read through Firecrawl (a real browser) with three calls at once: page text, a numbered full-page screenshot, and the shop's product record.",
+   "where": [
+    "backend/jobs/work.py:_firecrawl_answers (line 360)",
+    "backend/jobs/firecrawl.py (module docstring)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-009",
+   "rule": "Without a Firecrawl key, or when Firecrawl fails to open the page, it is read with a plain download instead and the owner is warned text may be missing.",
+   "where": [
+    "backend/jobs/work.py:fetch_page (line 247)",
+    "backend/jobs/work.py:NO_FIRECRAWL (line 221)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "The owner is told when page text may be missing."
+  },
+  {
+   "id": "a4-013",
+   "rule": "A model checks the page is readable: it must name one product and say what it is, enough to script a short video ad.",
+   "where": [
+    "backend/jobs/work.py:CHECK_INSTRUCTIONS (line 194)",
+    "backend/jobs/work.py:check_page (line 880)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Tells the owner when the link can't be read."
+  },
+  {
+   "id": "a4-014",
+   "rule": "The page check rejects as unreadable a page that is mostly empty, a loading screen, cookie wall, bot check or error page.",
+   "where": [
+    "backend/jobs/work.py:CHECK_INSTRUCTIONS (line 199)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Tells the owner when the link can't be read."
+  },
+  {
+   "id": "a4-015",
+   "rule": "The page check rejects a page that lists many products (category, collection or search page) instead of showing one.",
+   "example": "A /collections/shoes link is refused",
+   "where": [
+    "backend/jobs/work.py:CHECK_INSTRUCTIONS (line 201)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Tells the owner when the link can't be read."
+  },
+  {
+   "id": "a4-016",
+   "rule": "Text the shop owner pasted in, when the link couldn't be read, is judged by the same readable/unreadable test.",
+   "where": [
+    "backend/jobs/work.py:CHECK_INSTRUCTIONS (line 203)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Tells the owner when the link can't be read."
+  },
+  {
+   "id": "a4-017",
+   "rule": "The page check gives one sentence saying why, written for the shop owner.",
+   "where": [
+    "backend/jobs/work.py:CHECK_INSTRUCTIONS (line 205)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Tells the owner when the link can't be read."
+  },
+  {
+   "id": "a4-018",
+   "rule": "A page judged unreadable is read once more through Firecrawl's stealth proxy, never from cache, and checked again; if that read passes it is used and the owner told.",
+   "example": "A shop bot-check page gets one fresh second try",
+   "where": [
+    "backend/jobs/work.py:read_and_check_page (line 282)",
+    "backend/jobs/firecrawl.py:FRESH (line 38)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gives a blocked page one more read before giving up."
+  },
+  {
+   "id": "a4-023",
+   "rule": "A cheap model copies out, word for word, every passage describing this one product; only that copied text (plus prices and declared data) reaches the planner.",
+   "where": [
+    "backend/jobs/page_text.py:COPY_INSTRUCTIONS (line 46)",
+    "backend/jobs/work.py:copy_page_text (line 424)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps other products' words out of the ad."
+  },
+  {
+   "id": "a4-038",
+   "rule": "Each sentence of the page's own meta description is added to the product text when it appears nowhere else the planner gets.",
+   "where": [
+    "backend/jobs/work.py:copy_page_text (line 457)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gets the product's words off the page."
+  },
+  {
+   "id": "a4-042",
+   "rule": "If copying the product's text fails, the page is not read at all and the owner is told to ask again.",
+   "where": [
+    "backend/jobs/work.py:copy_and_pick (line 520)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner is told when the page can't be read."
+  },
+  {
+   "id": "a4-043",
+   "rule": "However little text is kept after copying, it is used.",
+   "where": [
+    "backend/jobs/work.py:copy_page_text (line 435)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Uses whatever product words were found."
+  },
+  {
+   "id": "a4-044",
+   "rule": "A model picks this product's photos off the numbered page screenshot, with the shop's record and official photos as a reference.",
+   "where": [
+    "backend/jobs/work.py:pick_photos (line 532)",
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 52)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Picks this product's own photos, not other products'."
+  },
+  {
+   "id": "a4-057",
+   "rule": "The picker says when the screenshot shows a block, error, login or 'verify you're human' page; then no photos are picked off it and the declared photos are used.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 113)",
+    "backend/jobs/work.py:pick_photos (line 597)",
+    "backend/jobs/work.py:PAGE_BLOCKED (line 506)"
+   ],
+   "enforced": "a model checks it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A blocked page doesn't give fake photos; falls back."
+  },
+  {
+   "id": "a4-058",
+   "rule": "Picker labels each picked picture with a 'copy group' number shared by copies of one shot (other size, crop or file); only one copy is kept.",
+   "where": [
+    "backend/jobs/photos.py:PICK_INSTRUCTIONS (line 119)",
+    "backend/jobs/work.py:save_photos (line 906)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops the same photo being kept twice."
+  },
+  {
+   "id": "a4-070",
+   "rule": "The picker sees at most 14 screenshot parts (1,200 px), 24 official photos, 40 hidden pictures (100 px+ a side), 20 videos; 50 pictures total.",
+   "where": [
+    "backend/jobs/photos.py:MOST_PARTS (line 179)",
+    "backend/jobs/photos.py:MOST_RECORD_PHOTOS (line 168)",
+    "backend/jobs/photos.py:MOST_HIDDEN (line 171)",
+    "backend/jobs/photos.py:MOST_VIDEOS (line 174)",
+    "backend/jobs/work.py:MOST_PICKER_IMAGES (line 825)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-072",
+   "rule": "Pictures under 100 px on either side are never treated as product photos: not offered to the picker and skipped when downloaded.",
+   "where": [
+    "backend/jobs/photos.py:SMALLEST_PHOTO (line 187)",
+    "backend/jobs/photos.py:too_small (line 422)",
+    "backend/jobs/work.py:save_photos (line 986)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Fits the photo picker's limits and gets full-size photos."
+  },
+  {
+   "id": "a4-074",
+   "rule": "When the screenshot, the picker, or its pick fails or finds nothing, the page's declared (search-engine) photos are used instead, with a warning.",
+   "where": [
+    "backend/jobs/work.py:pick_photos (line 532)",
+    "backend/jobs/work.py:DECLARED_INSTEAD (line 500)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Falls back to the page's photos and warns."
+  },
+  {
+   "id": "a4-075",
+   "rule": "If the AI safety filter refuses some pictures beside the screenshot, they are found by halving and left out, and the pick goes ahead without them; never the screenshot itself.",
+   "where": [
+    "backend/jobs/work.py:_picked_past_the_safety_filter (line 681)",
+    "backend/jobs/work.py:_past_refused_tiles (line 720)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Safety refusals drop only the refused pictures, with a notice."
+  },
+  {
+   "id": "a4-076",
+   "rule": "A job keeps at most 50 photos from its page; an owner may attach at most 50 to one message.",
+   "where": [
+    "backend/jobs/page.py:MAX_PHOTOS (line 26)",
+    "backend/jobs/work.py:save_photos (line 954)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Model limit: 50 pictures in one call."
+  },
+  {
+   "id": "a4-077",
+   "rule": "A downloaded photo that isn't a readable picture is skipped; any picture format other than PNG, JPEG, WebP or GIF is turned upright and saved as PNG.",
+   "example": "An AVIF photo becomes PNG",
+   "where": [
+    "backend/jobs/photos.py:readable (line 695)",
+    "backend/jobs/work.py:save_photos (line 972)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-078",
+   "rule": "Two photos count as copies when their links differ only in size or their 256-bit fingerprints differ in at most 12 bits; only one is kept.",
+   "where": [
+    "backend/jobs/photos.py:MOST_BITS_APART (line 185)",
+    "backend/jobs/photos.py:alike (line 752)",
+    "backend/jobs/work.py:_alike_kept (line 1023)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-079",
+   "rule": "A picked photo the picker saw drawn under 150 px a side (or not at all) is labelled again from its own file, and its copies found by comparing files.",
+   "where": [
+    "backend/jobs/photos.py:SEEN_BIG (line 191)",
+    "backend/jobs/photos.py:seen_small (line 478)",
+    "backend/jobs/work.py:save_photos (line 927)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-080",
+   "rule": "When one copy of a photo is marked with a face, the kept copy counts as having a face.",
+   "where": [
+    "backend/jobs/work.py:_merge_face (line 1117)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stores photos cleanly, once each, readable by the models."
+  },
+  {
+   "id": "a4-081",
+   "rule": "A kept page photo under 400 px on its longest side is flagged for the developer.",
+   "where": [
+    "backend/jobs/photos.py:TINY_SIDE (line 678)",
+    "backend/jobs/work.py:keep_photo (line 1148)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Warns the developer about very small photos."
+  },
+  {
+   "id": "a4-082",
+   "rule": "A photo the picker never saw gets its own face check: does it show a recognisable face (body, hand, lips, turned-away or tiny faces don't count).",
+   "where": [
+    "backend/jobs/photos.py:NOTE_FACE_INSTRUCTIONS (line 151)",
+    "backend/jobs/work.py:note_face (line 1180)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Labels photos the picker never saw, including faces."
+  },
+  {
+   "id": "a4-083",
+   "rule": "If the face check fails, the photo counts as showing a stranger's face and is used only when no other photo shows what the ad needs.",
+   "where": [
+    "backend/jobs/work.py:note_face (line 1197)",
+    "backend/jobs/work.py:FACE_NOT_NOTED (line 1206)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A photo that may show a stranger is used only when needed."
+  },
+  {
+   "id": "a4-085",
+   "rule": "A picker-kept picture without usable label fields is still kept, with a warning that it may be kept twice.",
+   "where": [
+    "backend/jobs/work.py:_kept_unlabelled (line 669)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Warns that a photo may be kept twice."
+  },
+  {
+   "id": "a4-086",
+   "rule": "A page read again only adds photos the job doesn't have; kept photos are never deleted or renumbered.",
+   "where": [
+    "backend/jobs/work.py:save_photos (line 932)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-087",
+   "rule": "A kept video frame is saved as a photo only if a pulled frame lies within 0.5 s and it copies no page photo or earlier frame.",
+   "where": [
+    "backend/jobs/work.py:save_video_pictures (line 1056)",
+    "backend/jobs/work.py:MOST_SECONDS_OFF (line 1053)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-093",
+   "rule": "A recoloured library picture must be in the colour it was recoloured to; and it is never counted as a photo in the ad's colour.",
+   "where": [
+    "backend/jobs/library.py:LibraryEntry._a_version_of_an_earlier_item (line 225)",
+    "backend/jobs/work.py:_PhotosOfPictures (line 1363)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-108",
+   "rule": "A library sheet the safety filter refuses is shown again picture by picture, so only refused pictures are left out of planning; those are never marked by the plan.",
+   "where": [
+    "backend/jobs/library_sheets.py:past_the_filter (line 137)",
+    "backend/jobs/work.py:plan (line 1271)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Safety refusals drop only the refused pictures."
+  },
+  {
+   "id": "a4-109",
+   "rule": "A plan's picked pictures with no underlying product photo are dropped from scene needs or colour marks, with a red warning.",
+   "where": [
+    "backend/jobs/work.py:_PhotosOfPictures.photos (line 1375)",
+    "backend/jobs/work.py:_PhotosOfPictures.tell (line 1406)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Warns when a planned picture doesn't exist."
+  },
+  {
+   "id": "a4-110",
+   "rule": "Only videos the picker found in the product's own gallery are kept; each video once by its link.",
+   "where": [
+    "backend/jobs/product_videos.py:save_videos (line 74)",
+    "backend/jobs/work.py:_picked_videos (line 814)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-145",
+   "rule": "When a starting picture draws an owner part, the check treats its sentence like a shop photo; fails only if a real one built so can't look that way.",
+   "where": [
+    "backend/jobs/owner_parts.py:CHECK_RULE (line 252)",
+    "backend/jobs/work.py:judge_starting_picture (line 3362)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check reports if the part is drawn impossibly."
+  },
+  {
+   "id": "a4-158",
+   "rule": "A clean picture of an owner's photo whose check gives no answer is kept unchecked (with a notice); with QUALITY_CHECKS off it isn't checked at all.",
+   "where": [
+    "backend/jobs/work.py:owner_photo_check (line 2696)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An unchecked picture is kept with a notice."
+  },
+  {
+   "id": "a4-159",
+   "rule": "A clean picture of an owner's thing is drawn once per ad and reused by every scene with the same photo and thing.",
+   "where": [
+    "backend/jobs/work.py:_clean_picture (line 2640)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "One owner thing looks the same in every scene."
+  },
+  {
+   "id": "a4-160",
+   "rule": "If an owner's photo can't be cleaned after all tries, nothing more is made for that scene and the owner is asked for another photo showing it clearly.",
+   "where": [
+    "backend/jobs/work.py:_clean_picture (line 2676)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is asked for a clearer photo when cleaning fails."
+  },
+  {
+   "id": "a4-171",
+   "rule": "The QUALITY_CHECKS setting (on unless set to 0) switches on: the clip judge and its remakes, the leading-false-start trim, the scene picture check, and the owner-photo clean-picture check.",
+   "where": [
+    "backend/adforge/settings.py:QUALITY_CHECKS (line 107)",
+    "backend/agents/scene_agent/film.py (line 336)",
+    "backend/agents/scene_agent/picture_check.py:check (line 168)",
+    "backend/jobs/work.py:owner_photo_check (line 2708)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "One switch turns the paid checks on or off."
+  },
+  {
+   "id": "a4-184",
+   "rule": "A starting-picture judge looks only for objects that can't exist (headlights on a car's back, door hinged on both sides, six fingers).",
+   "where": [
+    "backend/jobs/picture_check.py:STARTING_PICTURE_CHECK (line 26)",
+    "backend/jobs/work.py:judge_starting_picture (line 3321)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-188",
+   "rule": "Impossible-object judge asks up to 3 times; the picture fails when 2 answers fail it; stops early once settled.",
+   "where": [
+    "backend/jobs/picture_check.py:ASKS (line 20)",
+    "backend/jobs/picture_check.py:FAILS_TO_FAIL (line 21)",
+    "backend/jobs/work.py:judge_starting_picture (line 3350)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-189",
+   "rule": "An impossible-object ask blocked or unanswered counts as not checked, never as a fail; if nothing could be checked the owner is asked to look themselves.",
+   "where": [
+    "backend/jobs/work.py:judge_starting_picture (line 3375, 3388)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A failed ask counts as unchecked, never as a fail."
+  },
+  {
+   "id": "a4-211",
+   "rule": "A clip passes its try unless the judge's verdict is 'fail'; unsure and not-checked clips count as passing.",
+   "where": [
+    "backend/agents/scene_agent/lifecycle.py:passes (line 355)",
+    "backend/jobs/work.py:what_the_judge_did (line 4053)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Only a clear fail counts against a clip."
+  },
+  {
+   "id": "a4-212",
+   "rule": "A failed clip goes to the fixing agent to film again; if no try passes, the last stays in the ad and the owner may pick any try free.",
+   "where": [
+    "backend/jobs/work.py:what_the_judge_did (line 4094)",
+    "backend/jobs/work.py:_as_the_last_try_filmed_it (line 3549)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides whether to film again."
+  },
+  {
+   "id": "a4-234",
+   "rule": "Braces and backslashes are stripped from on-screen text; overlay spacing is collapsed to single spaces.",
+   "where": [
+    "backend/jobs/assembly.py:_shown (line 495)",
+    "backend/jobs/work.py:plan (line 1255)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "Those characters would break the text drawing."
+  },
+  {
+   "id": "a4-235",
+   "rule": "A talking ad's scenes keep their own clip sound; product-shots ads (no voice) play every clip silent with music alone.",
+   "where": [
+    "backend/jobs/work.py:assemble_ad (line 4987)",
+    "backend/jobs/assembly.py:join (line 603)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-237",
+   "rule": "Each clip plays at most 0.5 s after its last spoken word, picture and sound; a clip with no usable word time plays to its end.",
+   "example": "A clip with 1.6 s of silence after the line is cut to 0.5 s",
+   "where": [
+    "backend/jobs/assembly.py:AFTER_LAST_WORD_SECONDS (line 248)",
+    "backend/jobs/assembly.py:closing_silence_end (line 251)",
+    "backend/jobs/work.py:_cuts_and_captions (line 5076)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A tip: passed clips ended within half a second of speech."
+  },
+  {
+   "id": "a4-243",
+   "rule": "Music prompt: '<mood>. Background music for a short video ad, played under a person speaking. Instrumental only, no vocals, no singing.' The producer gives only the mood.",
+   "where": [
+    "backend/jobs/work.py:MUSIC_PROMPT (line 536)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Music style is the agent's and owner's choice."
+  },
+  {
+   "id": "a4-245",
+   "rule": "Music length = the end card plus each scene's clip length (finished, or predicted from words), rounded up; product-shots music is planned length plus 3 s.",
+   "where": [
+    "backend/jobs/work.py:music_seconds (line 554)",
+    "backend/jobs/product_shots.py:MUSIC_SPARE_SECONDS (line 30)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "So the music doesn't run out before the ad ends."
+  },
+  {
+   "id": "a4-246",
+   "rule": "Product-shots ads cut each scene on the music beat nearest its planned length; with no clear beat, at the planned length; no captions.",
+   "where": [
+    "backend/jobs/product_shots.py:cuts (line 163)",
+    "backend/jobs/beats.py:on_the_beat (line 91)",
+    "backend/jobs/work.py:assemble_ad (line 4987)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Tied to the two ad styles, which are being removed."
+  },
+  {
+   "id": "a4-248",
+   "rule": "The ad ends on an end card lasting 2 seconds, over the music alone.",
+   "where": [
+    "backend/jobs/planning.py:END_CARD_SECONDS (line 146)",
+    "backend/jobs/work.py:end_card_of (line 5112)",
+    "backend/jobs/assembly.py:EndCard (line 95)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card length is a style choice."
+  },
+  {
+   "id": "a4-249",
+   "rule": "End card shows: product name, the plan's end-card line, price (if any), and the website (link's host without 'www.'), under a large product photo on white.",
+   "where": [
+    "backend/jobs/work.py:end_card_of (line 5112)",
+    "backend/jobs/assembly.py:website_of (line 170)",
+    "backend/jobs/assembly.py:end_card_text (line 176)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card contents are a style choice."
+  },
+  {
+   "id": "a4-252",
+   "rule": "End card photo: first photo in the ad's colour (product alone preferred), no stranger's face, not a video frame; else first face-free photo; else no photo.",
+   "where": [
+    "backend/jobs/work.py:end_card_photo (line 5125)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "End card photo choice is a style choice."
+  },
+  {
+   "id": "a4-253",
+   "rule": "See-through parts of the end card photo become white; an unreadable photo means a card without a photo, with a warning.",
+   "where": [
+    "backend/jobs/assembly.py:flat_photo (line 153)",
+    "backend/jobs/work.py:assemble_ad (line 5037)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "A broken end card photo posts a warning."
+  },
+  {
+   "id": "a4-254",
+   "rule": "The end card's line and price are fact-checked with the last scene; a rewrite that drops the price or breaks the end-card rule is only flagged.",
+   "where": [
+    "backend/jobs/work.py:_to_check (line 1766)",
+    "backend/jobs/work.py:_rewrite_end_card (line 1971)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The end card line and price aren't made up."
+  },
+  {
+   "id": "a4-255",
+   "rule": "A clip's length = words / 2.8 + 0.6 s, rounded up, at least 5 s, at most 15 s; a line longer than 14 s to say is refused.",
+   "example": "14 words = 5.6 s -> 6 s clip",
+   "where": [
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:FIXED_WORDS_PER_SECOND (line 12)",
+    "backend/jobs/work.py:CLIP_LENGTH_RULE (line 304)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The video model films 5 to 15 seconds; length follows the words."
+  },
+  {
+   "id": "a4-256",
+   "rule": "Each line must take 4 to 14 s to say at 2.8 words a second; short ones lengthened (2 tries), long ones shortened (3 tries), then producer decides.",
+   "where": [
+    "backend/jobs/work.py:_fit_for (line 116)",
+    "backend/jobs/pace.py:SHORTEST_BROLL_LINE_SECONDS (line 15)",
+    "backend/jobs/checks.py:MOST_LENGTHENINGS (line 42)",
+    "backend/jobs/checks.py:MOST_BROLL_SHORTENINGS (line 43)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Line length is the agent's choice within the 15-second clip limit."
+  },
+  {
+   "id": "a4-257",
+   "rule": "The owner's exact line (after the first ad) is never shortened without asking them, and is never lengthened.",
+   "where": [
+    "backend/jobs/work.py:_fit_for (line 2125)",
+    "backend/jobs/work.py:_owner_line_too_long (line 2160)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact line is never changed without asking."
+  },
+  {
+   "id": "a4-258",
+   "rule": "With no target length, whole clips plus end card must be at most 35 s; otherwise lines are shortened toward 30 s, keeping every scene.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2058)",
+    "backend/jobs/work.py:_shorten (line 2322)",
+    "backend/jobs/checks.py:DEFAULT_AD_SECONDS (line 37)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "About 30 seconds is an ad-shape limit you named for removal."
+  },
+  {
+   "id": "a4-259",
+   "rule": "With an owner's target length, the ad may run 2 s over; it is shortened up to 2 times since the owner last spoke, then kept with a notice.",
+   "where": [
+    "backend/jobs/work.py:_fit_length (line 2073)",
+    "backend/jobs/checks.py:LENGTH_ALLOWANCE_SECONDS (line 36)",
+    "backend/jobs/checks.py:MOST_REWRITES (line 40)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Keeps the ad near your asked length, with a notice."
+  },
+  {
+   "id": "a4-260",
+   "rule": "When shortening the whole script, each kept line keeps its scene's action, overlay, part and B-roll details; the last line keeps saying the brand.",
+   "where": [
+    "backend/jobs/work.py:_shorten (line 2310)",
+    "backend/jobs/work.py:brand_to_keep (line 1786)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "A shortened line stays under its own scene's picture."
+  },
+  {
+   "id": "a4-261",
+   "rule": "Every line, overlay, action and end card is fact-checked against the page and owner's words before anything is made; nothing is filmed until all pass.",
+   "where": [
+    "backend/jobs/work.py:run_checks (line 1635)",
+    "backend/jobs/work.py:why_the_checks_havent_passed (line 2485)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Made-up product facts are caught before money is spent."
+  },
+  {
+   "id": "a4-262",
+   "rule": "A scene's looks may be supported by the product photos in the ad's colour and the scenes' picked photos (incl. video frames); talking-only scripts are checked on text alone.",
+   "where": [
+    "backend/jobs/work.py:_ask_fact_check (line 1708)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Made-up product facts are caught before money is spent."
+  },
+  {
+   "id": "a4-263",
+   "rule": "A line failing the fact check is rewritten up to 2 times; still failing, the producer must replace or remove the claim.",
+   "where": [
+    "backend/jobs/work.py:_fact_check (line 1667)",
+    "backend/jobs/work.py:_about_line (line 1996)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides how to fix a claim."
+  },
+  {
+   "id": "a4-264",
+   "rule": "Rewrite prompt: every claim in line, overlay, end card, action needs support from page, owner's words, or photos (looks only); never invent price, number, name, claim.",
+   "where": [
+    "backend/jobs/work.py:_rewrite_scene (line 1849)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Never makes up price, numbers, names or claims."
+  },
+  {
+   "id": "a4-265",
+   "rule": "Rewrite keeps the scene's place and kind; if the line said what the product is, or told the page's story, the new line still does.",
+   "where": [
+    "backend/jobs/work.py:_rewrite_scene (line 1851)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "What each line says is the agent's choice."
+  },
+  {
+   "id": "a4-266",
+   "rule": "A rewrite never gives a scene no action: a talking scene speaks while showing, using or showing a result with the product.",
+   "where": [
+    "backend/jobs/work.py:_rewrite_scene (line 1854)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Not every scene must show the product; your idea decides."
+  },
+  {
+   "id": "a4-267",
+   "rule": "A rewrite changes only what failed: line-only failure keeps action word for word; action-only failure keeps line word for word; a changed line keeps its ask, price, brand and length.",
+   "where": [
+    "backend/jobs/work.py:_ONLY_WHAT_FAILED (line 1805)",
+    "backend/jobs/work.py:_rewrite_scene (line 1923)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "A rewrite changes only what failed, nothing else."
+  },
+  {
+   "id": "a4-268",
+   "rule": "A plan that breaks a planner rule is kept anyway, with a developer notice; no check sends it back.",
+   "where": [
+    "backend/jobs/work.py:_tell_rules_not_kept (line 1316)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A plan is kept with a notice, not sent back."
+  },
+  {
+   "id": "a4-269",
+   "rule": "Presenter portrait prompt: photorealistic vertical head-and-shoulders, looking at camera, friendly, natural light; not a real famous person; no text, logos or products.",
+   "where": [
+    "backend/jobs/work.py:PORTRAIT_PROMPT (line 478)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Stops the app drawing a real famous person."
+  },
+  {
+   "id": "a4-270",
+   "rule": "The portrait and voice always state the plan's gender first, so the picture/video model never picks a gender at random.",
+   "where": [
+    "backend/jobs/work.py:_who_the_person_is (line 1485)",
+    "backend/jobs/work.py:voice_words (line 1511)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Stops the models picking the presenter's gender at random."
+  },
+  {
+   "id": "a4-271",
+   "rule": "The producer's own instruction for a portrait goes on top of the standard prompt and wins where they differ.",
+   "where": [
+    "backend/jobs/work.py:ON_TOP (line 1558)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The agent's own portrait wish wins."
+  },
+  {
+   "id": "a4-272",
+   "rule": "One 'before-picture' of the B-roll place is drawn per ad and every B-roll starting picture is drawn from it, so scenes match.",
+   "where": [
+    "backend/jobs/work.py:_before_picture (line 2740)",
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 16)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: drawing scenes from one place picture keeps them matching."
+  },
+  {
+   "id": "a4-279",
+   "rule": "Talking scenes show the presenter's face; B-roll keeps it out of frame unless the scene asks for it (one-sided brush on her hair).",
+   "where": [
+    "backend/jobs/work.py:person_shown_for (line 2885)",
+    "backend/jobs/work.py:face_kept (line 2893)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Who appears in which scene is the agent's choice."
+  },
+  {
+   "id": "a4-280",
+   "rule": "Talking scenes' starting pictures are drawn from the portrait and room alone, not the presenter-in-room picture; camera setup comes from words.",
+   "where": [
+    "backend/jobs/work.py:talking_portrait_and_room (line 2919)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: drawing from portrait and empty room gave better camera angles."
+  },
+  {
+   "id": "a4-283",
+   "rule": "B-roll clips are sent to the video model with its own prompt enhancement off.",
+   "where": [
+    "backend/jobs/work.py:sent_handoff (line 2262)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video model's own rewriting would change what was planned."
+  },
+  {
+   "id": "a4-284",
+   "rule": "An older clip goes back in the ad free only if made with the current voice and presenter; otherwise the owner is offered a refilm with its cost.",
+   "where": [
+    "backend/jobs/work.py:version_refilm_reason (line 4697)",
+    "backend/jobs/card_versions.py:use (line 110)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Old clips with another voice or presenter cost a refilm."
+  },
+  {
+   "id": "a4-285",
+   "rule": "Only a clip that says the scene's current line, in the current voice and presenter, for what the scene shows now, may finish the scene and go in the ad.",
+   "where": [
+    "backend/jobs/work.py:says_the_line_as_it_stands (line 4848)",
+    "backend/jobs/work.py:finish_with_clip (line 4828)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Only a clip matching the scene now can go in the ad."
+  },
+  {
+   "id": "a4-286",
+   "rule": "A failed clip transcription leaves the clip usable but without timed captions.",
+   "where": [
+    "backend/jobs/work.py:transcribe_clip (line 3448)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "text on screen and end card",
+   "pick": "keep",
+   "pick_why": "The owner still gets the clip, just without captions."
+  },
+  {
+   "id": "a4-287",
+   "rule": "A slow clip render tells the owner it's taking longer than usual.",
+   "where": [
+    "backend/jobs/work.py:_make_clip (line 4198)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is told when a clip is slow."
+  },
+  {
+   "id": "a4-288",
+   "rule": "Assembly tells the owner which judge result happened: unchecked clip kept, unsure clip kept for them to check, or tries filmed and which passed.",
+   "where": [
+    "backend/jobs/work.py:what_the_judge_did (line 4053)",
+    "backend/jobs/work.py:what_the_fix_did (line 4137)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is told what the clip judge found."
+  },
+  {
+   "id": "a4-289",
+   "rule": "Notices (code's messages) and the pasted page are left out of the conversation the planner and checks read.",
+   "where": [
+    "backend/jobs/work.py:_conversation (line 5161)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "App messages and the pasted page aren't treated as owner words."
+  }
+ ]
+}

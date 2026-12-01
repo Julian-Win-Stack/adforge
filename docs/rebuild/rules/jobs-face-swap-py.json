@@ -1,0 +1,53 @@
+{
+ "file": "backend/jobs/face_swap.py",
+ "rules": [
+  {
+   "id": "a3-214",
+   "rule": "Strangers' faces in any photo or view sent for a scene picture are first redrawn as the presenter's face: every face, keeping product, pose, hands and background.",
+   "where": [
+    "backend/jobs/face_swap.py:SWAP_PROMPT, for_clip (line 61)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped",
+    "backend/agents/scene_agent/page_views.py:added"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Strangers' faces in photos are replaced with the presenter's."
+  },
+  {
+   "id": "a3-215",
+   "rule": "A model checks each face swap by comparing features; at most 3 tries, 2 safety refusals end it; failing, the original photo is used with a red owner warning.",
+   "where": [
+    "backend/jobs/face_swap.py:FACE_CHECK, _check",
+    "backend/jobs/checked_pictures.py:MOST_REDRAWS, MOST_REFUSALS"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The face swap is checked; you're warned when it fails."
+  },
+  {
+   "id": "a3-216",
+   "rule": "A photo with a stranger's face asked for before the presenter exists goes as it is, with a warning to the owner.",
+   "where": [
+    "backend/jobs/face_swap.py:_say_no_presenter"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You're warned when a stranger's face can't be swapped yet."
+  },
+  {
+   "id": "a3-217",
+   "rule": "In a product-shots ad, the shop's own model keeps their real face unless the owner asked for a made-up person.",
+   "where": [
+    "backend/jobs/face_swap.py:for_clip (line 147)",
+    "backend/agents/scene_agent/silent.py:UseRealPhoto.run"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style that is being removed."
+  }
+ ]
+}

@@ -1,0 +1,305 @@
+{
+ "file": "backend/jobs/clip_judge.py",
+ "rules": [
+  {
+   "id": "a4-105",
+   "rule": "The planner sees the library as sheets of 4 pictures (2 by 2, each tile 600 px) with number and label under each; at most 50 images per call.",
+   "where": [
+    "backend/jobs/library_sheets.py:sheets_of (line 79)",
+    "backend/jobs/library_sheets.py:SHEET_TILE (line 43)",
+    "backend/adforge/settings.py:LIBRARY_SHEET_ACROSS (line 260)",
+    "backend/jobs/clip_judge.py:MOST_PICTURES (line 582)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Shows the planner the whole picture library within model limits."
+  },
+  {
+   "id": "a4-182",
+   "rule": "Extra page views of the product teach shape, parts and sides only; colour is judged only against the photos picked to draw it (and the starting picture for clips).",
+   "where": [
+    "backend/agents/scene_agent/page_views.py:CHECK_COLOUR_RULE (line 34)",
+    "backend/jobs/clip_judge.py:JUDGE_COLOUR_RULE (line 1137)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Colour is judged against the right photos."
+  },
+  {
+   "id": "a4-191",
+   "rule": "The clip judge asks each check once and acts on that answer; no voting.",
+   "where": [
+    "backend/jobs/clip_judge.py:ASKS (line 63)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-192",
+   "rule": "The clip judge sees exactly what the video model was sent (pictures, piece frames, prompt), the planner's note on how the product behaves, then the clip's frames.",
+   "where": [
+    "backend/jobs/clip_judge.py:_asked_against_sent (line 658)",
+    "backend/jobs/clip_judge.py:BEHAVIOUR_FRAME (line 298)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-193",
+   "rule": "For scene-agent clips the judge sees the starting picture plus the real product photos; the starting picture is drawn, not evidence of the real product.",
+   "where": [
+    "backend/jobs/clip_judge.py:SCENE_REFERENCES_FRAME (line 587)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-194",
+   "rule": "Judge frames: 10 a second for product check, 5 for pass-through and first question; at most 10 frames of sent video pieces; at most 50 pictures per ask.",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_FRAMES_PER_SECOND (line 71)",
+    "backend/jobs/clip_judge.py:FRAMES_PER_SECOND (line 66)",
+    "backend/jobs/clip_judge.py:PIECE_FRAMES_SHOWN (line 1083)",
+    "backend/jobs/clip_judge.py:MOST_PICTURES (line 582)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-195",
+   "rule": "Judge first question: do references and behaviour note show enough of the product to judge the clip? Answers: enough / product not shown / detail not shown.",
+   "where": [
+    "backend/jobs/clip_judge.py:REFERENCES_QUESTION (line 306)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-196",
+   "rule": "'Product not shown' must also say whether the scene's order, prompt or starting picture asked for that side, state or action.",
+   "where": [
+    "backend/jobs/clip_judge.py:REFERENCES_QUESTION (line 326)",
+    "backend/jobs/clip_judge.py:ReferencesVerdict (line 359)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-197",
+   "rule": "The product check is skipped and the clip left 'unsure' for the owner only when the clip shows something the references never show AND the scene asked for it.",
+   "where": [
+    "backend/jobs/clip_judge.py:_asked_against_sent (line 719)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A clip showing what photos never show goes to the owner."
+  },
+  {
+   "id": "a4-198",
+   "rule": "When one detail the references never show appears, the product check ignores that detail and judges the rest; if the clip passes, the owner is asked to watch that part.",
+   "where": [
+    "backend/jobs/clip_judge.py:DETAIL_LEFT_OUT (line 378)",
+    "backend/jobs/clip_judge.py:_say_the_judge_is_unsure (line 883)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-199",
+   "rule": "A first-question answer that breaks its form is asked once more; if still unusable, the product check is skipped and the clip stays unsure for the owner.",
+   "where": [
+    "backend/jobs/clip_judge.py:_asked_against_sent (line 698)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A broken answer leaves the clip for the owner to check."
+  },
+  {
+   "id": "a4-200",
+   "rule": "Product check question: compared with the references, did the product's shape or colour change, or an extra piece appear?",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 191)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-201",
+   "rule": "Product check looks per frame for: a part a real one lacks, a missing or vanishing part, shape change, colour change between frames, a second copy, extra piece.",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 203)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-202",
+   "rule": "A part partly hidden, turned away, edge-on, at a new angle or motion-blurred looking thinner or different is not a fault; fail only on clearly visible wrongness.",
+   "where": [
+    "backend/jobs/clip_judge.py:HIDDEN_PART_RULE (line 182)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-203",
+   "rule": "Never a clip fault: any text, logo or label on the product at any size, readable, blurry or garbled.",
+   "example": "Garbled brand letters pass",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 212)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-204",
+   "rule": "Never a clip fault: what the product does, its output, effects, motion, or whether the action works.",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 214)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-205",
+   "rule": "Never a clip fault: lighting, angle, distance, size in frame, blur, or a colour difference from references by itself; nor the person, place or camera.",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 216)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-206",
+   "rule": "Product check says 'fail' only when sure, naming the fault, the reference compared and frame times; 'unsure' when the clip shows a side or state references never show (owner decides).",
+   "where": [
+    "backend/jobs/clip_judge.py:PRODUCT_CHECK (line 220)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-207",
+   "rule": "Pass-through check: does any moving thing (product part, strap, lid, cord, hand, body) pass through a body or solid object, or jump to its other side?",
+   "example": "A strap ends up on the other side of an arm",
+   "where": [
+    "backend/jobs/clip_judge.py:PASS_THROUGH_CHECK (line 121)"
+   ],
+   "enforced": "a model checks it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-208",
+   "rule": "Pass-through: crossings hidden behind a hand or between frames count; parts fixed at both ends move as one; touching, hand in front, going behind aren't yes.",
+   "where": [
+    "backend/jobs/clip_judge.py:PASS_THROUGH_CHECK (line 136)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-209",
+   "rule": "A 'yes' pass-through answer must name frame times; a 'no' must leave them empty.",
+   "where": [
+    "backend/jobs/clip_judge.py:PassThroughAnswer._usable_answer (line 159)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-210",
+   "rule": "Clip verdict: fail if the product check fails or anything passes through; unsure if either is unsure, skipped, partly refused or unanswered; else pass.",
+   "where": [
+    "backend/jobs/clip_judge.py:judged (line 427)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The clip judge reports a changed product or things passing through."
+  },
+  {
+   "id": "a4-213",
+   "rule": "An unsure clip is kept and the owner asked to watch it, naming what their photos never show.",
+   "where": [
+    "backend/jobs/clip_judge.py:_say_the_judge_is_unsure (line 842)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner is asked to watch clips the judge was unsure of."
+  },
+  {
+   "id": "a4-214",
+   "rule": "The old motion-description check is no longer asked on new clips and can never fail or hold a clip.",
+   "where": [
+    "backend/jobs/clip_judge.py:LEGACY_MOTION_QUESTIONS (line 171)",
+    "backend/jobs/clip_judge.py:judged (line 441)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "An old check can no longer hold a clip."
+  },
+  {
+   "id": "a4-215",
+   "rule": "Reference pictures the safety filter refuses are dropped and the check asked without them; refused clip frames are found by halving and those seconds make the check unsure, never passed.",
+   "where": [
+    "backend/jobs/clip_judge.py:_answer (line 971)",
+    "backend/jobs/clip_judge.py:_past_refused_frames (line 1028)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check that missed part of the clip can't pass it."
+  },
+  {
+   "id": "a4-216",
+   "rule": "For talking clips the judge is told the presenter talks on camera and her mouth moving is expected.",
+   "where": [
+    "backend/jobs/clip_judge.py:TALKING_SCENE_CONTEXT (line 596)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The judge isn't fooled by the presenter's moving mouth."
+  }
+ ]
+}

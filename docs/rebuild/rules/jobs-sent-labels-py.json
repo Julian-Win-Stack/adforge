@@ -1,0 +1,17 @@
+{
+ "file": "backend/jobs/sent_labels.py",
+ "rules": [
+  {
+   "id": "a4-130",
+   "rule": "A video piece sent to the video model has no sound: it shows only how the product moves.",
+   "where": [
+    "backend/jobs/product_videos.py:_cut (line 558)",
+    "backend/jobs/sent_labels.py:PIECE_LABEL (line 3)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video piece only shows movement; its sound isn't used."
+  }
+ ]
+}

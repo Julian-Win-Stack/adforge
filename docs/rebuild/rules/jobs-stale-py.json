@@ -1,0 +1,28 @@
+{
+ "file": "backend/jobs/stale.py",
+ "rules": [
+  {
+   "id": "a4-166",
+   "rule": "Changed inputs make steps stale (new line: audio, transcript, clip; new action or labels: picture and clip), but nothing is remade automatically.",
+   "where": [
+    "backend/jobs/stale.py (module docstring)",
+    "backend/jobs/stale.py:after_edit (line 104)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Old clips can't be used after inputs change; nothing remade automatically."
+  },
+  {
+   "id": "a4-167",
+   "rule": "A finished scene whose clip went stale is set back to planned, so the ad isn't assembled from that clip.",
+   "where": [
+    "backend/jobs/stale.py:after_edit (line 109)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The ad isn't assembled from a stale clip."
+  }
+ ]
+}

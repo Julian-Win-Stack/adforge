@@ -1,0 +1,130 @@
+{
+ "file": "backend/agents/scene_agent/cohesion.py",
+ "rules": [
+  {
+   "id": "a3-082",
+   "rule": "A changed action is checked by a model against the other scenes: a different product version, size or pack, a changed shared object, or broken story order is a mismatch.",
+   "example": "Wood changing in every scene.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS, checked (line 44)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "A check reports when scenes stop matching each other."
+  },
+  {
+   "id": "a3-083",
+   "rule": "The cohesion check refuses at most 3 changes per run; after that, mismatches go through with a developer notice, and no answer never blocks.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:MOST_REFUSALS, checked, let_through (line 40)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report now, so no refusal count is needed."
+  },
+  {
+   "id": "a3-084",
+   "rule": "Cohesion check: another angle, framing, closer/wider shot, simpler action, fewer objects or a new non-replacing object fits; when in doubt, it fits.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 68)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "How the matching check decides; it only reports."
+  },
+  {
+   "id": "a3-085",
+   "rule": "Cohesion check: the owner's latest requested change beats old scene rows, planned photos and real size; never tell the agent to restore what the owner replaced.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 61)"
+   ],
+   "enforced": "a model checks it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your latest ask wins over the old plan."
+  },
+  {
+   "id": "a4-220",
+   "rule": "When a scene agent changes its scene's action, a text check asks if it still fits the other scenes as one product and one story.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 44)",
+    "backend/agents/scene_agent/cohesion.py:checked (line 106)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The cohesion check reports when scenes stop matching."
+  },
+  {
+   "id": "a4-221",
+   "rule": "Cohesion mismatch: another version, size or pack of the product, or a clearly different size than the photos and real size.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 54)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The cohesion check reports when scenes stop matching."
+  },
+  {
+   "id": "a4-222",
+   "rule": "Cohesion mismatch: an object another scene shows (material, pet) appears different in number, material, colour, size or kind, or is replaced by another object doing its job.",
+   "example": "Oak board in scene 2, pine board in scene 3",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 56)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "The cohesion check reports when scenes stop matching."
+  },
+  {
+   "id": "a4-223",
+   "rule": "Cohesion mismatch: breaking the story's order, such as the finished result before the scene showing the problem.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 59)"
+   ],
+   "enforced": "a model checks it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Your idea decides the scene order, not a fixed story."
+  },
+  {
+   "id": "a4-224",
+   "rule": "Cohesion: the owner's latest requested change beats old scene rows, photos and real size; never tell the agent to restore what the owner asked to replace.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 61)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your latest change wins over old scenes and photos."
+  },
+  {
+   "id": "a4-225",
+   "rule": "Cohesion fits: other angles, framing, closer/wider shot, simpler action, fewer objects, a new object replacing none; when in doubt, it fits.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:COHESION_INSTRUCTIONS (line 68)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Keeps the cohesion check from being too strict."
+  },
+  {
+   "id": "a4-226",
+   "rule": "A cohesion mismatch refuses the action change at most 3 times per scene-agent run; after that it goes through with a developer notice. No answer never blocks.",
+   "where": [
+    "backend/agents/scene_agent/cohesion.py:MOST_REFUSALS (line 40)",
+    "backend/agents/scene_agent/cohesion.py:checked (line 120)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides whether to change the scene."
+  }
+ ]
+}

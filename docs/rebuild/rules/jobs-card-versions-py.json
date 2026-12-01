@@ -1,0 +1,17 @@
+{
+ "file": "backend/jobs/card_versions.py",
+ "rules": [
+  {
+   "id": "a4-284",
+   "rule": "An older clip goes back in the ad free only if made with the current voice and presenter; otherwise the owner is offered a refilm with its cost.",
+   "where": [
+    "backend/jobs/work.py:version_refilm_reason (line 4697)",
+    "backend/jobs/card_versions.py:use (line 110)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Old clips with another voice or presenter cost a refilm."
+  }
+ ]
+}

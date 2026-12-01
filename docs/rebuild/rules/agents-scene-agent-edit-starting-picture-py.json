@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/scene_agent/edit_starting_picture.py",
+ "rules": [
+  {
+   "id": "a3-194",
+   "rule": "An edit changes one thing and keeps a named list; use it when one part is wrong, draw again when more is wrong. An empty change or no picture yet is refused.",
+   "where": [
+    "backend/agents/scene_forms.py:EditForm (line 210)",
+    "backend/agents/scene_agent/edit_starting_picture.py:EditStartingPicture.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An edit needs a picture to edit and a change to make."
+  }
+ ]
+}

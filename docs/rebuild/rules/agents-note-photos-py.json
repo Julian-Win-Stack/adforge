@@ -1,0 +1,18 @@
+{
+ "file": "backend/agents/note_photos.py",
+ "rules": [
+  {
+   "id": "a2-120",
+   "rule": "Code won't let the turn end while a file sent with a scene note hasn't reached that scene: up to 2 reminders, then the owner is told it wasn't used.",
+   "where": [
+    "backend/agents/note_photos.py:MOST_REMINDERS (line 23)",
+    "backend/agents/note_photos.py:hold_the_turn (line 26)",
+    "backend/agents/loop.py:_work (line 387)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An owner's file is never quietly dropped."
+  }
+ ]
+}

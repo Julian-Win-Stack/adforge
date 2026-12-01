@@ -1,0 +1,55 @@
+{
+ "file": "backend/jobs/colours.py",
+ "rules": [
+  {
+   "id": "a4-089",
+   "rule": "A colour written on a library picture must be one lowercase word (hyphens allowed); anything with a space is refused.",
+   "example": "'rose-gold' passes, 'rose gold' is refused",
+   "where": [
+    "backend/jobs/library.py:_one_word (line 91)",
+    "backend/jobs/colours.py:entry (line 24)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-090",
+   "rule": "A product colour is compared as an exact entry: lower case, words joined by hyphens; two colours match only if their entries are identical.",
+   "example": "'Sage green' becomes 'sage-green'",
+   "where": [
+    "backend/jobs/colours.py:entry (line 24)",
+    "backend/jobs/colours.py (module docstring)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-091",
+   "rule": "Every model that names a colour (labeller, planner's ad colour, video watcher) must pick from the picker's colour list, or 'none' where the product body isn't seen.",
+   "where": [
+    "backend/jobs/colours.py:answer (line 35)",
+    "backend/jobs/photos.py:photo_label_for (line 363)",
+    "backend/jobs/watcher.py:_answer_for (line 207)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  },
+  {
+   "id": "a4-092",
+   "rule": "'none' colour (product body not visible: contents, result on skin, chart, how-to, face) is never recoloured and never used as a clip's colour.",
+   "where": [
+    "backend/jobs/colours.py:NONE (line 19)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Keeps the picture library numbered, labelled and in the right colours."
+  }
+ ]
+}

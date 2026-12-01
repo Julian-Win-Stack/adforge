@@ -1,0 +1,138 @@
+{
+ "file": "backend/agents/asked_changes.py",
+ "rules": [
+  {
+   "id": "a2-131",
+   "rule": "Each owner-asked note is filed as exactly one of: the number of an asked change already on file, or one plain sentence describing a new result.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 295)",
+    "backend/agents/asked_changes.py:file_note (line 95)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-132",
+   "rule": "A different way of getting the same result still counts as the same asked change.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 297)",
+    "backend/agents/asked_changes.py:_closing_guidance (line 358)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-136",
+   "rule": "Each asked change gets at most 3 paid scene runs per scene; after that it is closed on that scene and further notes for it are refused.",
+   "where": [
+    "backend/adforge/settings.py:ASKED_CHANGE_TRY_LIMIT (line 234)",
+    "backend/agents/asked_changes.py:_closed_refusal (line 334)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-137",
+   "rule": "On a closed change, tell the owner plainly you couldn't make it, what you tried, and the closest alternative; keep it closed even if they reword it.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 305)",
+    "backend/agents/asked_changes.py:_closing_guidance (line 354)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-139",
+   "rule": "A closed change spanning several scenes: say which scenes have it, offer 3 choices (new shot here only, new approach for all, restore old versions), and wait.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 310)",
+    "backend/agents/asked_changes.py:_linked_choices (line 362)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-140",
+   "rule": "Restoring earlier versions after a closed change happens only if the owner picks it, files nothing and films nothing; where a free reset is impossible, explain and leave the ad.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 312)",
+    "backend/agents/asked_changes.py:_restore_instructions (line 400)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-141",
+   "rule": "Re-sending a note for an open change first shows the try history (refused once); then choose a clearly different kind of action, or resend if already different.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 314)",
+    "backend/agents/asked_changes.py:_brief_repeat (line 150)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-142",
+   "rule": "While tries remain, tell the owner what's still wrong, what was tried and its cost, that the change is still open, without saying it can't be done.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 315)",
+    "backend/agents/asked_changes.py:_unfinished_try_line (line 250)",
+    "backend/agents/asked_changes.py:_brief_repeat (line 166)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-144",
+   "rule": "One owner message gives a scene one paid try; a second owner-asked try for the same scene from the same message is refused.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 319)",
+    "backend/agents/asked_changes.py:_require_owner_try (line 77)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-146",
+   "rule": "After an owner-asked try, keep the clip, report what was tried, how it went and cost, and wait for another owner message before trying that scene again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 320)",
+    "backend/agents/asked_changes.py:require_producer_start (line 68)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-147",
+   "rule": "A run that broke before filming a clip doesn't count as a try; the owner's note can be sent again.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 321)",
+    "backend/agents/asked_changes.py:counted (line 296)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  }
+ ]
+}

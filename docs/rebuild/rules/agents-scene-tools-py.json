@@ -1,0 +1,105 @@
+{
+ "file": "backend/agents/scene_tools.py",
+ "rules": [
+  {
+   "id": "a2-033",
+   "rule": "A silent scene's agent can't start until music for this plan exists, because the ad is cut to the music's beat.",
+   "where": [
+    "backend/agents/scene_tools.py:StartSceneAgent.run (line 53)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "Cutting to the music beat is a style choice, not a must."
+  },
+  {
+   "id": "a2-048",
+   "rule": "Every scene start or scene note must carry the agent's own instruction plus at least one exact chunk of the owner's messages; code refuses quotes not found in them.",
+   "example": "Quote 'make it brighter' must appear in an owner message.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 193)",
+    "backend/agents/scene_tools.py:StartSceneAgent.quotes (line 31)",
+    "backend/agents/scene_tools.py:PassNote.run (line 152)",
+    "backend/agents/owner_quotes.py:check_quotes (line 22)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner's exact words travel with each scene so they aren't lost."
+  },
+  {
+   "id": "a2-127",
+   "rule": "Other scene changes go in one note call with each scene's own instruction and quotes, including words meant for every scene; each scene named once.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 289)",
+    "backend/agents/scene_tools.py:PassNote.run (line 122)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-129",
+   "rule": "Send a note even while a scene agent works (it opens a fresh run in the same chat), for idle scenes too, and after a pause ends.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 292)",
+    "backend/agents/scene_tools.py:open_note (line 231)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The owner's latest ask reaches the scene right away."
+  },
+  {
+   "id": "a2-143",
+   "rule": "Mark a note or edit owner-asked only when the owner asked for that change; not for the agent's own re-plans or when told to finish with what exists.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 318)",
+    "backend/agents/scene_tools.py:SceneNote.owner_asked (line 104)",
+    "backend/agents/producer.py:_OwnerChange (line 1558)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Your tested repeated-ask design."
+  },
+  {
+   "id": "a2-153",
+   "rule": "That extra idea is allowed once per scene per owner message; a second is refused, and restarting the scene after a give-up must use a note.",
+   "where": [
+    "backend/agents/scene_recovery.py:retry_quotes (line 40)",
+    "backend/agents/scene_tools.py:StartSceneAgent.run (line 77)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Forced extra tries; the agreed cap is 2 clips per scene."
+  },
+  {
+   "id": "a2-223",
+   "rule": "Starting a scene agent is refused if its line takes over 14 seconds at 2.8 words per second, the instruction is blank, no presenter exists, or a step runs.",
+   "example": "A 40-word line is refused.",
+   "where": [
+    "backend/agents/scene_tools.py:StartSceneAgent.run (line 44)",
+    "backend/jobs/pace.py:h3_clip_seconds (line 32)",
+    "backend/jobs/pace.py:LONGEST_BROLL_LINE_SECONDS (line 16)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The video model can't film over 15 seconds; inputs must exist."
+  },
+  {
+   "id": "a2-225",
+   "rule": "A note that couldn't start after a busy scene finished: resolve it or choose a workable scene and pass it again yourself, respecting pause and cost consent, without waiting.",
+   "where": [
+    "backend/agents/scene_tools.py:start_pending_note (line 337)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An owner's note must not be quietly dropped."
+  }
+ ]
+}

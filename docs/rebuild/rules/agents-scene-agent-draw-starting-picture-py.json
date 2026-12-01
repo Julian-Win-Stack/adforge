@@ -1,0 +1,290 @@
+{
+ "file": "backend/agents/scene_agent/draw_starting_picture.py",
+ "rules": [
+  {
+   "id": "a3-012",
+   "rule": "A worn product is drawn as a page photo shows it worn: copy the outfit, styling and how it is worn from that photo; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 86)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)",
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents outfits; copy the photo's worn look."
+  },
+  {
+   "id": "a3-015",
+   "rule": "A talking scene's starting picture is drawn in its planned talking style (camera setup) and product state; code puts those words first in the picture prompt so they set the camera.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 44)",
+    "backend/agents/scene_agent/draw_starting_picture.py:talking_jobs (line 347)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: camera words first help the model follow the camera."
+  },
+  {
+   "id": "a3-020",
+   "rule": "Each photo picked for a starting picture must be a library photo with one line saying what to take from it; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 63)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 94)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Each photo used must exist and say what to take from it."
+  },
+  {
+   "id": "a3-029",
+   "rule": "A talking scene's starting picture is drawn from her portrait (face and hair only) and the empty room picture, not from the shared picture; camera, framing and pose come from the words.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:PORTRAIT_JOB, ROOM_JOB, _place_photos (line 320)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: these inputs stop the model copying the shared pose."
+  },
+  {
+   "id": "a3-030",
+   "rule": "A B-roll starting picture is drawn from the shared picture, told to keep its look and light, except a worn product's outfit comes from its page photo.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: drawing from the shared picture keeps look and light."
+  },
+  {
+   "id": "a3-031",
+   "rule": "A starting picture can't be drawn until the shared person/room picture exists; refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 141)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A picture can't be drawn from one that doesn't exist yet."
+  },
+  {
+   "id": "a3-035",
+   "rule": "After each redraw or edit, the agent is shown the previous picture beside the new one and must say whether the wanted change shows before choosing what to film.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 80)",
+    "backend/agents/scene_agent/draw_starting_picture.py:result (line 468)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The agent compares old and new to see if the change took."
+  },
+  {
+   "id": "a3-037",
+   "rule": "Each run gets 6 starting-picture tries; drawing and editing share them. A seventh is refused.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 83)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 82)",
+    "backend/agents/scene_agent/lifecycle.py:picture_tries_used_up (line 472)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Try counts other than the agreed cap are removed."
+  },
+  {
+   "id": "a3-044",
+   "rule": "Filming an earlier picture makes it the working picture for the next edit; drawing again makes the new picture the working one.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 86)",
+    "backend/agents/scene_agent/draw_starting_picture.py:current_picture (line 434)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "Keeps track of which picture is the working one."
+  },
+  {
+   "id": "a3-051",
+   "rule": "When the starting picture changes, its old end picture is dropped.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:keep_picture (line 281)",
+    "backend/agents/scene_agent/make_end_picture.py:newest_for"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "An end picture made for an old start picture no longer fits."
+  },
+  {
+   "id": "a3-055",
+   "rule": "A page-video scene's product is drawn in the page video's colour; the video's colour wins over the ad colour, and other photos are recoloured to it.",
+   "where": [
+    "backend/agents/scene_agent/__init__.py:_conversation (line 180)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 166), swapped (line 486)",
+    "backend/jobs/cut_and_send.py:planned_colour"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The product must match the page video's colour in the clip."
+  },
+  {
+   "id": "a3-056",
+   "rule": "Every photo sent for a picture is one colour: a photo in another colour is recoloured by the picture model ('make the product the exact colour of picture 2, change nothing else').",
+   "where": [
+    "backend/jobs/recolour.py:RECOLOUR_PROMPT, recolour (line 47)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped (line 486)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Mixed colours in photos would draw the wrong product colour."
+  },
+  {
+   "id": "a3-057",
+   "rule": "A recolour is never checked; if the picture model refuses it twice, the original colour photo goes instead, with a red notice. No colour reference: original kept, developer notice.",
+   "where": [
+    "backend/jobs/recolour.py:recolour, _say_it_fell_back",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped (line 500)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "You and the developer are told when recolouring fails."
+  },
+  {
+   "id": "a3-104",
+   "rule": "A how-to photo (or a version of one) is never sent to the picture model; picking it is refused.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_how_to_photo",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 97)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model copies how-to photos too closely."
+  },
+  {
+   "id": "a3-195",
+   "rule": "At most 15 photos may be picked for one picture (the picture model takes 16 incl. the edited picture); counting a code-added packaging photo; 14 for a talking scene.",
+   "where": [
+    "backend/agents/scene_agent/photos.py:MOST_EDIT_PHOTOS (line 12)",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 87, 101, 108)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The picture model takes at most 16 pictures."
+  },
+  {
+   "id": "a3-197",
+   "rule": "A photo the owner excluded for the scene can't be picked; refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 92)",
+    "backend/jobs/scene_references.py:excluded_among"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A photo you excluded is never used."
+  },
+  {
+   "id": "a3-198",
+   "rule": "Every new starting picture must pick at least one of the plan's product photos, so it is the same product at the same size in every scene; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_refuse_without_a_product_photo (line 362)",
+    "backend/agents/scene_agent/media.py:the_product"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: use a product photo so the product stays the same."
+  },
+  {
+   "id": "a3-199",
+   "rule": "If all the plan's product photos are excluded or gone, the picture is drawn without one, with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_refuse_without_a_product_photo (line 374)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The developer is told when a picture has no product photo."
+  },
+  {
+   "id": "a3-200",
+   "rule": "A talking scene with a box product state gets its packaging photo added by code ('draw its box as this photo shows it'); with none named, the box is drawn unseen, developer notice.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:_packaging_photo (line 393)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The box photo is added, with a notice when missing."
+  },
+  {
+   "id": "a3-201",
+   "rule": "A picture of an owner's own part (or one made from it) may be used only in scenes that hold that part; refused elsewhere.",
+   "where": [
+    "backend/agents/hard_list.py:refuse_part_picture_elsewhere",
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 96)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Your own part's picture is used only where that part appears."
+  },
+  {
+   "id": "a3-202",
+   "rule": "A picked page photo that isn't the product alone is sent to the picture model as a true crop cut by code from its real pixels around the product.",
+   "where": [
+    "backend/jobs/side_photos.py:for_a_pick (line 192)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The photo is cut from real pixels so nothing else leaks in."
+  },
+  {
+   "id": "a3-214",
+   "rule": "Strangers' faces in any photo or view sent for a scene picture are first redrawn as the presenter's face: every face, keeping product, pose, hands and background.",
+   "where": [
+    "backend/jobs/face_swap.py:SWAP_PROMPT, for_clip (line 61)",
+    "backend/agents/scene_agent/draw_starting_picture.py:swapped",
+    "backend/agents/scene_agent/page_views.py:added"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Strangers' faces in photos are replaced with the presenter's."
+  },
+  {
+   "id": "a3-238",
+   "rule": "A drawing blocked by the picture model's safety filter is refused, with a notice that no starting picture was drawn.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 207)"
+   ],
+   "enforced": "code refuses it",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "You're told when the safety filter blocks a picture."
+  },
+  {
+   "id": "a3-239",
+   "rule": "Each new starting picture is shown to the owner in the chat while the scene has no clip yet.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:keep_picture (line 302)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You see each new starting picture in the chat."
+  }
+ ]
+}

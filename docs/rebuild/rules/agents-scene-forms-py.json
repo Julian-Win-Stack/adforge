@@ -1,0 +1,1290 @@
+{
+ "file": "backend/agents/scene_forms.py",
+ "rules": [
+  {
+   "id": "a2-028",
+   "rule": "A silent scene starts either on the real photo (its pixels kept) or an AI scene, and its camera move is only 'push in' or 'pull back'.",
+   "where": [
+    "backend/agents/shots_tools.py:SilentScenePlan (line 34)",
+    "backend/agents/scene_forms.py:CameraMove (line 491)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Style-only camera rule; scenes now say what they are."
+  },
+  {
+   "id": "a2-246",
+   "rule": "Starting picture prompts always end: don't alter the product design; no retouching, beauty filter, text on props, studio lighting, ring light or bokeh.",
+   "where": [
+    "backend/agents/scene_forms.py:PICTURE_ENDING (line 20)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model alters or retouches products unless told."
+  },
+  {
+   "id": "a2-247",
+   "rule": "A small product is shown whole inside the frame; a big spread-out product may be cut by the frame, and the clip never moves into the cut part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: shrinking a big product stretches it oddly."
+  },
+  {
+   "id": "a2-248",
+   "rule": "Every video prompt starts 'Film this in real-time speed.' then 'Movement starts from the very first frame, never a still opening.'",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36)",
+    "backend/agents/scene_forms.py:FIRST_FRAME_LINE (line 62)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model drifts to slow motion unless told real time."
+  },
+  {
+   "id": "a2-249",
+   "rule": "Video openers: product scenes 'Live-action vertical phone footage, UGC' (never handheld); talking adds 'filmed on a steady phone' plus a no-sway, no-shake line.",
+   "where": [
+    "backend/agents/scene_forms.py:BROLL_OPENER (line 65)",
+    "backend/agents/scene_forms.py:STEADY_PHONE_LINE (line 67)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera look is a style choice."
+  },
+  {
+   "id": "a2-250",
+   "rule": "Talking clips add 'Her mouth moves in sync with every word'; product clips have the presenter speak the line off camera; sound is room tone, no music.",
+   "where": [
+    "backend/agents/scene_forms.py:LIP_SYNC_LINE (line 68)",
+    "backend/agents/scene_forms.py:video_prompt (line 450)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: asking for mouth sync keeps lips matching the words."
+  },
+  {
+   "id": "a2-251",
+   "rule": "A product clip in the hook scene asks for a 'high-energy, excited delivery' of the off-camera line.",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 430)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Delivery energy is a style choice."
+  },
+  {
+   "id": "a2-252",
+   "rule": "Hook face stays natural and relaxed: at most one small cue (slight smile, light laugh, head tilt); no wide eyes, big grin, smirk, eyebrow raise, or nod after.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_FACE (line 42)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model overacts faces unless kept to one small cue."
+  },
+  {
+   "id": "a2-253",
+   "rule": "In the hook, beats are only her free hand, shoulders and body; ending is a calm settle looking at the lens, product back where it was.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_BEATS (line 49)",
+    "backend/agents/scene_forms.py:HOOK_SETTLE (line 53)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Hook movements are a style choice."
+  },
+  {
+   "id": "a2-254",
+   "rule": "A planned still shot moves only the camera (pull back or push in); nothing in the scene opens, slides, turns or lifts.",
+   "where": [
+    "backend/agents/scene_forms.py:STILL_SHOT_CAMERA (line 79)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: moving parts in still shots make the product drift."
+  },
+  {
+   "id": "a2-255",
+   "rule": "Picture form: everything the clip shows must take its look from a library photo or page words; 'nothing on the page' means it stays out of sight.",
+   "where": [
+    "backend/agents/scene_forms.py:Thing (line 126)",
+    "backend/agents/scene_forms.py:PictureForm.everything_shown (line 154)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents what no photo shows."
+  },
+  {
+   "id": "a2-256",
+   "rule": "Picture form: talking scenes use their named camera setup only; faceless scenes show only needed body parts; room names 3 to 5 things from the shared picture.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.camera (line 161)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Framing and setting are style choices."
+  },
+  {
+   "id": "a2-257",
+   "rule": "Worn products copy outfit and styling from a page photo of it worn; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 87)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 170)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: made-up outfits drift from how the product really looks worn."
+  },
+  {
+   "id": "a2-258",
+   "rule": "Hide printed words the photos don't show clearly by turning the plain side to camera, never by placing a hand over them.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 174)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: hands over labels make unnatural grips."
+  },
+  {
+   "id": "a2-259",
+   "rule": "Picture moment: repeating action starts mid-action; single move at its start; a problem scene shows the problem with no product in it.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: start pictures mid-action so the clip moves naturally."
+  },
+  {
+   "id": "a2-260",
+   "rule": "Picture form also states light direction from the shared picture and exact body-part counts joined to arms.",
+   "example": "'Exactly two hands, each joined to its arm.'",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.light (line 199)",
+    "backend/agents/scene_forms.py:PictureForm.bodies (line 203)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: stating body-part counts stops extra hands and arms."
+  },
+  {
+   "id": "a2-261",
+   "rule": "A picture edit changes one thing and keeps everything else; draw again when more than one part is wrong.",
+   "where": [
+    "backend/agents/scene_forms.py:EditForm (line 210)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: picture edits go wrong when changing several things at once."
+  },
+  {
+   "id": "a2-262",
+   "rule": "Video prompt: describe it as real, no style words; never write spoken words or quoted speech; don't spell on-screen text; call her 'the woman'; about 106 to 150 words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm (line 227)",
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: how to word a video prompt so it films cleanly."
+  },
+  {
+   "id": "a2-263",
+   "rule": "Talking scene camera stays perfectly steady, even in a selfie; never sway, shake or drift; a slow push in is the only camera move.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.camera (line 251)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera movement is a style choice."
+  },
+  {
+   "id": "a2-264",
+   "rule": "Talking beats: she moves like a real person; never told to hold still or freeze; the product move goes only in its own box.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 257)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: told to hold still, the video model freezes people."
+  },
+  {
+   "id": "a2-265",
+   "rule": "Hook naming a problem: her free hand acts it out on her body as she starts talking, with no extra prop; a hook opening on the result gets no gesture.",
+   "example": "Rubbing a stiff neck.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 268)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Hook gestures are a style choice."
+  },
+  {
+   "id": "a2-266",
+   "rule": "Last scene with a result on her: her free hand shows it during the 'after' words; never a result on skin.",
+   "example": "Fingers through her hair.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 274)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How the last scene shows results is a style choice."
+  },
+  {
+   "id": "a2-267",
+   "rule": "In faceless scenes (not still shots), never tell a hand or the product to hold still; describe the real movement and what it touches reacting.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 281)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: told to hold still, hands and products freeze unnaturally."
+  },
+  {
+   "id": "a2-268",
+   "rule": "With an end picture, finish the change at an early counted beat and describe the result as a finished state backed by a short 'no X'.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 286)",
+    "backend/agents/scene_forms.py:VideoForm.shows_up_later (line 292)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: how to word a change so it finishes cleanly."
+  },
+  {
+   "id": "a2-269",
+   "rule": "Talking delivery: few casual words matched to the feeling; never ad, announcer, presenter or energy words, nor 'clear', 'articulation', 'unhurried', 'precise'.",
+   "example": "'warm and pleased'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.delivery (line 300)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: announcer words make the video model's delivery stiff."
+  },
+  {
+   "id": "a2-270",
+   "rule": "Talking feeling: 2 to 4 visible face moves fitting the line's job (problem: fed up; demo: delighted; result: warm); light laugh only in hook or last scene.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 309)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Facial expression per line is a style choice."
+  },
+  {
+   "id": "a2-271",
+   "rule": "Last scene: one clear reaction during the 'after' words, then she says the ask warmly; moves tied to sentences, never to quoted words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 317)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Last scene reactions are a style choice."
+  },
+  {
+   "id": "a2-272",
+   "rule": "Talking scene's one product action: one small move (closer, small shake, tilt) tied to a sentence, then back; photographed side stays to camera.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.product_move (line 326)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: keep the photographed side to camera so no side is invented."
+  },
+  {
+   "id": "a2-273",
+   "rule": "Talking sounds: one or two quiet concrete room sounds; no music, no other voices.",
+   "example": "'a fridge humming softly'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.sounds (line 335)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model adds music or voices unless told not to."
+  },
+  {
+   "id": "a2-274",
+   "rule": "Every clip ends on an action after the last word, and with the lock line 'The [product] keeps its exact shape, colour and printed words', growing after failures.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.after_last_word (line 348)",
+    "backend/agents/scene_forms.py:VideoForm.lock_line (line 354)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: this wording helps the product keep its shape."
+  },
+  {
+   "id": "a2-275",
+   "rule": "Silent AI picture: tall premium product photograph, no presenter, product drawn exactly as photos show, no text, logo or watermark; setting matches the product's style.",
+   "where": [
+    "backend/agents/scene_forms.py:SILENT_PICTURE_OPENING (line 513)",
+    "backend/agents/scene_forms.py:SILENT_PICTURE_ENDING (line 514)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Tied to an ad style that is going away."
+  },
+  {
+   "id": "a2-276",
+   "rule": "Silent clip: premium vertical close-up; only a slow camera push or pull; nothing turns, swings, opens or lifts; no sound at all.",
+   "where": [
+    "backend/agents/scene_forms.py:silent_video_prompt (line 563)",
+    "backend/agents/scene_forms.py:SILENT_SOUND (line 560)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: moving parts make the product drift in close-ups."
+  },
+  {
+   "id": "a3-012",
+   "rule": "A worn product is drawn as a page photo shows it worn: copy the outfit, styling and how it is worn from that photo; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 86)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)",
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents outfits; copy the photo's worn look."
+  },
+  {
+   "id": "a3-021",
+   "rule": "A small product (bottle, wallet, shoe, gadget) is shown whole from one side in every starting picture, its whole outline inside the frame; the frame edge never cuts any part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 67)",
+    "backend/agents/scene_forms.py:PictureForm.size (line 185)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents parts cut off by the frame."
+  },
+  {
+   "id": "a3-022",
+   "rule": "A big product spread out in the scene (sheet on a bed, rug on a floor) may be cut by the frame, but the clip never moves into the cut-off part.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the clip invents what lies beyond the frame edge."
+  },
+  {
+   "id": "a3-023",
+   "rule": "The agent judges product size from the scene itself, not from the plan's size field.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE comment (line 25)",
+    "docs/h3-limits.md item 21"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: judge product size from the scene itself."
+  },
+  {
+   "id": "a3-024",
+   "rule": "A hand may cover part of the product with a natural grip.",
+   "where": [
+    "backend/agents/scene_forms.py:WHOLE_PRODUCT_RULE (line 33)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a natural grip may cover part of the product."
+  },
+  {
+   "id": "a3-053",
+   "rule": "A page-video scene is filmed in reference mode: start and end pictures go as Image 1 and 2 beside the video piece; prompt adds 'The clip starts exactly like Image 1'.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 97)",
+    "backend/agents/scene_forms.py:video_prompt (line 478)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "How the video model must be fed a page video."
+  },
+  {
+   "id": "a3-054",
+   "rule": "Before filming a page-video scene the agent must have opened that video moment's frames and must say in the video form what to take from it; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/reference.py:pieces_for (line 11)",
+    "backend/agents/scene_forms.py:VideoForm.video_for (line 343)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "A forced step; the agent decides how to use the video."
+  },
+  {
+   "id": "a3-107",
+   "rule": "Every video prompt opens with only 'Film this in real-time speed.'; no seconds, no 'slowly/gently'.",
+   "where": [
+    "backend/agents/scene_forms.py:SPEED_LINE (line 36), video_prompt",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 136)",
+    "docs/agents/proven-broll-rules.md (line 11)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: speed words make the video model film in slow motion."
+  },
+  {
+   "id": "a3-109",
+   "rule": "In a talking scene she moves while she talks (face, head, free hand, one small product move); never tell her to hold still, keep the same grip, stay anchored or freeze.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 139)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 263)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model freezes people told to hold still."
+  },
+  {
+   "id": "a3-110",
+   "rule": "Without her face (except a planned still shot), never tell a hand or the product to hold still, stay in place or freeze; describe the real movement and what it touches reacting.",
+   "example": "A hand pouring sauce tilts the bottle further and the sauce spreads.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 141)",
+    "backend/agents/scene_forms.py:VideoForm.beats (line 281)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model freezes hands told to hold still."
+  },
+  {
+   "id": "a3-111",
+   "rule": "Never show a side or part of the product that no photo shows.",
+   "example": "A phone flipped to show a back no photo shows.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "backend/agents/scene_forms.py:PictureForm.pose, VideoForm.camera",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q4)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports when a side no photo shows appears."
+  },
+  {
+   "id": "a3-115",
+   "rule": "In a problem scene nobody touches the product; its starting picture shows the problem with no product in it.",
+   "example": "A tangled cable on a desk, nobody touching it.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 147)",
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)",
+    "docs/agents/proven-broll-rules.md (line 16)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "What a problem scene shows is an opinion about ads."
+  },
+  {
+   "id": "a3-116",
+   "rule": "Pick an action that fills the whole clip, or write its reach, action and natural settling second by second.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 148)",
+    "backend/agents/scene_forms.py:VideoForm.beats"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: short actions leave the model filling time oddly."
+  },
+  {
+   "id": "a3-118",
+   "rule": "The agent is told code's fixed prompt lines word for word and must never write against them.",
+   "example": "Never write 'nothing moves' against 'Movement starts from the very first frame'.",
+   "where": [
+    "backend/agents/scene_forms.py:CODE_LINES (line 89)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 151)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The agent must not contradict the fixed prompt lines."
+  },
+  {
+   "id": "a3-119",
+   "rule": "Every video prompt's second line is 'Movement starts from the very first frame, never a still opening.'",
+   "where": [
+    "backend/agents/scene_forms.py:FIRST_FRAME_LINE (line 62), video_prompt"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model otherwise opens clips on a still frame."
+  },
+  {
+   "id": "a3-121",
+   "rule": "A still shot uses a pull back for 'where it fits' and a push in for 'how it looks', with the crop centred on the product or the detail the line names.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 155)",
+    "backend/agents/scene_agent/film.py:Film.still_shot, crop_x, crop_y (line 53)",
+    "backend/agents/scene_forms.py:StillShot"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Which camera move to use is a look choice."
+  },
+  {
+   "id": "a3-125",
+   "rule": "A still shot's prompt adds: 'Only the camera moves ... The product and everything around it stay exactly where they are; nothing opens, slides, turns or lifts.'",
+   "where": [
+    "backend/agents/scene_forms.py:STILL_SHOT_CAMERA (line 79)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: these words keep the product still in camera-only shots."
+  },
+  {
+   "id": "a3-126",
+   "rule": "A still shot's beats have no hand and no product move: its one beat is the camera's small pull back or push in; never write that nothing moves.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 278)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: in camera-only shots, only the camera moves."
+  },
+  {
+   "id": "a3-137",
+   "rule": "The video form refuses any quoted text (paired quotation marks) in any box: on-screen words belong in the overlay and code supplies the spoken line.",
+   "where": [
+    "backend/agents/scene_forms.py:has_quoted_text (line 105)",
+    "backend/agents/scene_agent/film.py:Film.run (line 146)",
+    "backend/agents/scene_agent/silent.py:FilmSilent.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: quoted text in prompts confuses the video model."
+  },
+  {
+   "id": "a3-170",
+   "rule": "Picture form: first list everything the clip shows (product, parts, contents, result), each with where its look comes from: a library photo first, else quoted page words.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.everything_shown, Thing (line 126)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: name where each thing's look comes from, so nothing's invented."
+  },
+  {
+   "id": "a3-171",
+   "rule": "A thing no page photo or page words show stays out of sight, or the action changes; nothing is guessed.",
+   "where": [
+    "backend/agents/scene_forms.py:Thing.looks_from, PictureForm.everything_shown, inside (line 137)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: keep unseen things out of sight; the model invents them."
+  },
+  {
+   "id": "a3-172",
+   "rule": "What is there at the start is drawn visible; what shows up later goes in the video form, not the picture.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.everything_shown (line 157)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the picture shows the start; later things go in the clip."
+  },
+  {
+   "id": "a3-173",
+   "rule": "Picture form camera box: one frame of a phone video (who holds or props it, height, distance); a talking scene uses only its planned camera setup.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.camera (line 161)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera setup is a look choice."
+  },
+  {
+   "id": "a3-174",
+   "rule": "Picture form: the person as the shared picture shows them (no-face scene: only body parts the action needs), and the lived-in room naming 3 to 5 things from the shared picture.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "How the room is dressed is a look choice."
+  },
+  {
+   "id": "a3-175",
+   "rule": "Picture form pose box: state the pose, the grip, and which side of the product faces the camera, with the reason.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 174)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: name the side facing camera so nothing's invented."
+  },
+  {
+   "id": "a3-176",
+   "rule": "Grip: held as a real person does; small product between thumb and two fingers; big one gripped in the whole hand, fingers wrapped round its side.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 41)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model draws odd grips; describe a natural one."
+  },
+  {
+   "id": "a3-178",
+   "rule": "A natural grip matters more than a fully readable label; fingers may cover part of it.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 47)",
+    "backend/agents/scene_forms.py:PictureForm.pose (line 178)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: a natural grip matters more than a readable label."
+  },
+  {
+   "id": "a3-179",
+   "rule": "Printed words the photos don't show clearly are hidden by turning the plain side to the camera, never by placing a hand over them.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.pose (line 176)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: unclear printed words come out garbled; turn them away."
+  },
+  {
+   "id": "a3-180",
+   "rule": "The product is shown opened or ready for its action (pack torn, cap off) only when a page photo shows what it looks like open.",
+   "example": "A sealed stick pack 'poured' without opening.",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_forms.py:PictureForm.pose",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q3)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports an opened product the page never shows."
+  },
+  {
+   "id": "a3-181",
+   "rule": "One-sided hair brush: her face in shot, brush covers the hair being done, done hair shows the result; bristles into the hair, back to the camera.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip from graded ads on filming one-sided brushes."
+  },
+  {
+   "id": "a3-185",
+   "rule": "Picture form inside box: contents visible at the start, each with its look from a page photo, else page words; nothing guessed.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.inside (line 180)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "advice",
+   "pick_why": "A tip: take contents' look from photos or page words only."
+  },
+  {
+   "id": "a3-186",
+   "rule": "A scene that only shows the product to the lens holds it close so its letters are big; a product in use has no size rule.",
+   "where": [
+    "backend/jobs/picture_rules.py:LABEL_RULE (line 8)",
+    "backend/agents/scene_forms.py:PictureForm.size"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "How big the product looks to the lens is a look choice."
+  },
+  {
+   "id": "a3-187",
+   "rule": "Describe the whole product inside the frame even when held close to the lens.",
+   "example": "The jar held close to the lens, its label to the camera.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.size (line 187)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: keep the whole product in frame, even close up."
+  },
+  {
+   "id": "a3-189",
+   "rule": "Picture moment: a repeating action starts mid-action; a single move starts at its start.",
+   "example": "Paint roller already halfway up the wall.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.moment (line 191)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip on which moment of the action the picture shows."
+  },
+  {
+   "id": "a3-190",
+   "rule": "Picture light: where the light comes from as in the shared picture, which side is lit and which in shadow.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.light (line 199)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Lighting is a look choice."
+  },
+  {
+   "id": "a3-191",
+   "rule": "Picture bodies box: say how many of each body part show and what each joins to.",
+   "example": "Exactly two hands, each joined to its arm.",
+   "where": [
+    "backend/agents/scene_forms.py:PictureForm.bodies (line 203)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: counting body parts stops extra limbs being drawn."
+  },
+  {
+   "id": "a3-192",
+   "rule": "The 'anything else' box holds only what no other box covers, never repeats a box; every box may say 'not needed here'.",
+   "where": [
+    "backend/agents/scene_forms.py:ANYTHING_ELSE (line 110), PictureForm docstring"
+   ],
+   "enforced": "instruction to the model",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "How the picture form's boxes are filled."
+  },
+  {
+   "id": "a3-193",
+   "rule": "Every starting picture prompt ends: 'Do not alter the product design. No retouching, no beauty filter, no text on props, no studio lighting, no ring light, no bokeh.'",
+   "where": [
+    "backend/agents/scene_forms.py:PICTURE_ENDING (line 20)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: tell the model not to change the product's design."
+  },
+  {
+   "id": "a3-194",
+   "rule": "An edit changes one thing and keeps a named list; use it when one part is wrong, draw again when more is wrong. An empty change or no picture yet is refused.",
+   "where": [
+    "backend/agents/scene_forms.py:EditForm (line 210)",
+    "backend/agents/scene_agent/edit_starting_picture.py:EditStartingPicture.run"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An edit needs a picture to edit and a change to make."
+  },
+  {
+   "id": "a3-240",
+   "rule": "Video form: written once the picture passed, with it in view; describe the scene as real, with no picture labels and no style words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 228)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: describe the scene as real, without style words."
+  },
+  {
+   "id": "a3-241",
+   "rule": "Never write or change spoken words in a video form box; code supplies the line and voice.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 232)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The spoken line comes from code, so your words stay exact."
+  },
+  {
+   "id": "a3-242",
+   "rule": "Describe on-screen text and visible printing without spelling out its words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 233), VideoForm.product"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "advice",
+   "pick_why": "A tip: spelled-out words get garbled in the clip."
+  },
+  {
+   "id": "a3-243",
+   "rule": "Keep spoken-style numbers and clock times out of the action description; a counted beat such as 'after the third bounce' is allowed.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 234)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model mishandles numbers and clock times."
+  },
+  {
+   "id": "a3-244",
+   "rule": "In a talking scene the video form calls her 'the woman', never 'the presenter', in every box.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 236), VideoForm.beats"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "advice",
+   "pick_why": "A tip: 'the presenter' confuses the video model."
+  },
+  {
+   "id": "a3-245",
+   "rule": "The video form should total about 106 to 150 words.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm docstring (line 237)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: video prompts work best around 106 to 150 words."
+  },
+  {
+   "id": "a3-246",
+   "rule": "Video form boxes: shot size; what the frame shows in the picture form's words; the product in one phrase of colour, material and shape.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.shot_size, frame_shows, product (line 240)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip on what the video prompt should describe."
+  },
+  {
+   "id": "a3-247",
+   "rule": "Camera box: a camera word, then what the camera does in plain words, never showing an unseen side.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.camera (line 251)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: camera moves must not reveal unseen sides."
+  },
+  {
+   "id": "a3-248",
+   "rule": "In a talking scene the phone stays perfectly steady, even in a selfie: never sway, shake, wobble, drift or handheld movement; a slow push in is the only camera move.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.camera (line 253)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model adds shake unless told the phone is steady."
+  },
+  {
+   "id": "a3-249",
+   "rule": "Talking prompts open 'Live-action vertical phone footage, UGC, filmed on a steady phone' and add 'The phone stays perfectly steady the whole time: no sway, no shake.'",
+   "where": [
+    "backend/agents/scene_forms.py:TALKING_OPENER, STEADY_PHONE_LINE (line 66)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: these words keep talking clips steady."
+  },
+  {
+   "id": "a3-250",
+   "rule": "B-roll prompts open 'Live-action vertical phone footage, UGC', never 'handheld'.",
+   "where": [
+    "backend/agents/scene_forms.py:BROLL_OPENER (line 65)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: 'handheld' makes the video model shake the clip."
+  },
+  {
+   "id": "a3-251",
+   "rule": "Beats fill the whole clip in order, joined by 'then'; a repeating action says it repeats.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 258), video_prompt"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: fill the clip with ordered beats so nothing stalls."
+  },
+  {
+   "id": "a3-252",
+   "rule": "In B-roll the beats are its one action with the product.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 260)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: keep B-roll to one product action."
+  },
+  {
+   "id": "a3-253",
+   "rule": "In a talking scene beats are her face, head and free-hand moves; the product move goes only in its own box, and the hand holding the product makes no other move.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 262)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the product hand doing extra moves comes out wrong."
+  },
+  {
+   "id": "a3-254",
+   "rule": "In the hook (scene 1) beats are only her free hand, shoulders and body; face and head moves go only in the feeling box.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_BEATS (line 49)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How the opening scene moves is taste."
+  },
+  {
+   "id": "a3-255",
+   "rule": "When the hook's line names a problem, her free hand acts it out on her body as she starts talking, with no prop; a hook opening on the result gets no gesture.",
+   "example": "Rubbing a stiff neck.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 268)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How the opening scene acts is taste."
+  },
+  {
+   "id": "a3-256",
+   "rule": "In the last scene, when its after is a result on her where the product touched, her free hand shows it during the after's first sentence; never a result on skin.",
+   "example": "Running fingers through her hair.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 274)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How the last scene shows results is taste."
+  },
+  {
+   "id": "a3-257",
+   "rule": "With an end picture, the hand keeps working at the changing spot, the change finishes at an early counted beat, then say what happens after.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.beats (line 286)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: finish the change early in clips with an end picture."
+  },
+  {
+   "id": "a3-258",
+   "rule": "What shows up later is in the page's words; with an end picture, describe the result as a finished state backed by a short 'no X', not a gradual quality.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.shows_up_later (line 289)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: describe results as a finished state, not gradual."
+  },
+  {
+   "id": "a3-259",
+   "rule": "Small life (blinks, breath, weight shift) is written when a person is in shot; in talking scenes it is left out because feeling replaces it.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.small_life (line 295), video_prompt (line 474)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: small life movements make people look real."
+  },
+  {
+   "id": "a3-260",
+   "rule": "Delivery: a few casual words like telling a friend; never ad, announcer, presenter or energy words, nor 'clear', 'articulation', 'unhurried' or 'precise'.",
+   "example": "'amused and a bit fed up'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.delivery (line 300)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Delivery words and banned words are taste."
+  },
+  {
+   "id": "a3-261",
+   "rule": "Feeling: one feeling acted as 2 to 4 visible face and head moves before, during and after the line, never a still state.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 309)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How feelings are acted is taste."
+  },
+  {
+   "id": "a3-262",
+   "rule": "Feeling by scene job: problem scene amused or a bit fed up; demo surprised and delighted; result warm and pleased.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 313)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Which feeling each scene has is taste."
+  },
+  {
+   "id": "a3-263",
+   "rule": "The hook's face stays natural and relaxed: at most one small cue (slight smile, light laugh, small tilt); no wide eyes, big grin, smirk, eyebrow raise or nod after the line.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_FACE (line 42)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "The opening scene's face is taste."
+  },
+  {
+   "id": "a3-264",
+   "rule": "The last scene's feeling: one clear reaction during the after's first sentence, never after the line ends, then she says the ask warmly.",
+   "example": "A slow exhale and a smile for relief.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 317)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "The last scene's reaction is taste."
+  },
+  {
+   "id": "a3-265",
+   "rule": "A light laugh fits only the hook or the last scene, not every scene.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling (line 321)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Where she laughs is taste."
+  },
+  {
+   "id": "a3-266",
+   "rule": "Tie a face or product move to a moment by its sentence, never by a quoted word.",
+   "example": "'at the end of the first sentence'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.feeling, product_move (line 322)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: quoted words in prompts get spelled or spoken oddly."
+  },
+  {
+   "id": "a3-267",
+   "rule": "Talking product move: one small move tied to a sentence, then back (lift closer, small shake, tilt toward camera); its photographed side stays to the camera.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.product_move (line 326)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: keep the photographed side to camera when she moves it."
+  },
+  {
+   "id": "a3-268",
+   "rule": "Talking sounds: one or two quiet, concrete room or action sounds a phone would pick up; no music, no other voices; don't repeat room tone.",
+   "example": "'a fridge humming softly'",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.sounds (line 335), video_prompt (line 440)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Which sounds the clip has is taste."
+  },
+  {
+   "id": "a3-269",
+   "rule": "After the last word: write what she does so the clip ends on an action, never words; with an end picture, end in its pose.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.after_last_word (line 348)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: end on an action so the clip doesn't add words."
+  },
+  {
+   "id": "a3-270",
+   "rule": "In the hook, the after-last-word is a calm settle: hands and shoulders settle, she keeps looking at the lens, a held product settles back, no new face reaction.",
+   "where": [
+    "backend/agents/scene_forms.py:HOOK_SETTLE (line 53)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How the opening scene settles is taste."
+  },
+  {
+   "id": "a3-271",
+   "rule": "The lock line comes last: 'The [product] keeps its exact shape, colour and printed words.'; after a failed clip it grows to name every part that must keep its shape.",
+   "where": [
+    "backend/agents/scene_forms.py:VideoForm.lock_line (line 354)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the lock line helps the model keep the product's shape."
+  },
+  {
+   "id": "a3-273",
+   "rule": "Code builds the prompt in fixed order: speed, first-frame, opener plus shot, frame, product, camera, steady phone, still-shot line, beats, later items, extras, talking lines, after-last-word, references, lock line, sound.",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 463)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "How code puts the video prompt together."
+  },
+  {
+   "id": "a3-274",
+   "rule": "Talking prompt: 'She talks straight to the lens, [delivery], and says with [voice words]: <d>[English] line</d> Her mouth moves in sync with every word.'",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 442), LIP_SYNC_LINE"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The prompt keeps her mouth in sync with the line."
+  },
+  {
+   "id": "a3-275",
+   "rule": "Talking sound line: 'Sound: room tone, [sounds], her clear close voice. No music.'",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 450)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Clip music would clash with the ad's own music."
+  },
+  {
+   "id": "a3-276",
+   "rule": "B-roll ends: 'Off camera, the presenter says with [voice words]: <d>line</d> Sound: room tone, the action's sounds and the presenter's voice. No music.'",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 455)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "How the off-camera line and sound are given to the model."
+  },
+  {
+   "id": "a3-277",
+   "rule": "If scene 1 (the hook) is B-roll, code adds 'in a high-energy, excited delivery' to the off-camera voice.",
+   "where": [
+    "backend/agents/scene_forms.py:video_prompt (line 430)",
+    "backend/agents/scene_agent/film.py:Film.run (line 183)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Tied to a fixed opening shape; the agent picks the tone."
+  },
+  {
+   "id": "a3-295",
+   "rule": "Silent picture prompt opens 'A tall vertical product photograph for a premium ad, with no presenter' and ends 'Draw the product exactly as the photos show it... No text, no logo, no watermark.'",
+   "where": [
+    "backend/agents/scene_forms.py:SILENT_PICTURE_OPENING, SILENT_PICTURE_ENDING (line 513)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Wording for the old product-shots style; rewrite per scene."
+  },
+  {
+   "id": "a3-296",
+   "rule": "A silent clip is a slow camera move (push in or pull back, as the plan says) between the picture and a 2/3 crop of it; light may move; nothing else moves.",
+   "where": [
+    "backend/agents/scene_agent/silent.py:SILENT_INSTRUCTIONS (line 66), FilmSilent",
+    "backend/agents/scene_forms.py:SILENT_CAMERA, SILENT_STILL"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "How a silent clip moves is a look choice."
+  },
+  {
+   "id": "a3-298",
+   "rule": "A silent clip's prompt is fixed around the boxes: real-time speed, first-frame motion, 'Premium vertical product video, close-up', lock line keeping shape, colour and details, 'Sound: none. No speech, no voices, no music.'",
+   "where": [
+    "backend/agents/scene_forms.py:silent_video_prompt, SILENT_SOUND (line 560)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: these prompt words worked for silent product clips."
+  }
+ ]
+}

@@ -1,0 +1,133 @@
+{
+ "file": "backend/jobs/product_only.py",
+ "rules": [
+  {
+   "id": "a3-204",
+   "rule": "If the side picker failed, or the pick is an owner's photo, a not-alone pick goes as the picture model's redrawn product-only cut-out instead.",
+   "where": [
+    "backend/jobs/side_photos.py:for_a_pick (line 199)",
+    "backend/jobs/product_only.py:to_send"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A fallback product cut-out when the crop can't be made."
+  },
+  {
+   "id": "a3-218",
+   "rule": "A product-only cut-out is made only when a photo shows the product with other things (or is a line-up), once, when first sent; never up front.",
+   "where": [
+    "backend/jobs/product_only.py:for_clip",
+    "backend/jobs/library_items.py:needs_product_only"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A cut-out is made only when a photo needs one."
+  },
+  {
+   "id": "a3-219",
+   "rule": "Before a cut-out, a model says whether a product part is hidden or cut off in the photo and names up to 8 library pictures that show that part.",
+   "where": [
+    "backend/jobs/product_only.py:HELPER_INSTRUCTIONS, MOST_HELPERS (line 63)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A check finds hidden parts and photos that show them."
+  },
+  {
+   "id": "a3-220",
+   "rule": "If a part is hidden in the photo and no other picture shows it, no cut-out is drawn; the photo is unusable for good.",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 205)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A hidden part with no photo would have to be made up."
+  },
+  {
+   "id": "a3-221",
+   "rule": "Cut-out prompt: only the product exactly as it looks, nothing else, never any person's face, never an unseen side, plain light grey background, even soft light; hidden part's shape only from helpers.",
+   "where": [
+    "backend/jobs/reference_photos.py:clean_photo_of (line 43)",
+    "backend/jobs/product_only.py:_prompt"
+   ],
+   "enforced": "fixed value in code",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "How the product cut-out is asked for."
+  },
+  {
+   "id": "a3-224",
+   "rule": "An unusable cut-out photo is left out of video-model clips, but sent whole to other picture steps with a red notice; an outage sends it whole for now and retries later.",
+   "where": [
+    "backend/jobs/product_only.py:for_clip, to_send, _tried_again"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "You're told when a cut-out photo can't be used."
+  },
+  {
+   "id": "a4-153",
+   "rule": "A product-only cut-out's check must see the original photo; if it can't, the cut-out counts as unchecked and is not used.",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 191)",
+    "backend/jobs/cut_out.py:check_cut_out (line 139)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An unchecked cut-out could change the product; it isn't used."
+  },
+  {
+   "id": "a4-154",
+   "rule": "Before cutting out, a model says if part of the product is hidden or cut off (not just facing away), listing up to 8 library pictures showing it.",
+   "where": [
+    "backend/jobs/product_only.py:HELPER_INSTRUCTIONS (line 57)",
+    "backend/jobs/product_only.py:MOST_HELPERS (line 54)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Finds hidden parts so they aren't made up."
+  },
+  {
+   "id": "a4-155",
+   "rule": "A photo with a hidden part that no other library picture shows gets no cut-out; it is left out of clips (sent whole to other picture steps).",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 172)",
+    "backend/jobs/product_only.py (module docstring)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents parts no photo shows."
+  },
+  {
+   "id": "a4-156",
+   "rule": "A photo whose cut-out still fails after redraws, or is refused by the safety filter, is left out of the clip for good.",
+   "where": [
+    "backend/jobs/product_only.py:_cut (line 197)",
+    "backend/jobs/product_only.py:for_clip (line 108)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides what to send."
+  },
+  {
+   "id": "a4-157",
+   "rule": "A cut-out stopped by an outage is retried next time; meanwhile the photo is sent whole.",
+   "where": [
+    "backend/jobs/product_only.py:for_clip (line 121)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "An outage doesn't stop the scene; the photo is sent whole."
+  }
+ ]
+}

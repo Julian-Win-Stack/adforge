@@ -1,0 +1,89 @@
+{
+ "file": "backend/jobs/product_videos.py",
+ "rules": [
+  {
+   "id": "a4-110",
+   "rule": "Only videos the picker found in the product's own gallery are kept; each video once by its link.",
+   "where": [
+    "backend/jobs/product_videos.py:save_videos (line 74)",
+    "backend/jobs/work.py:_picked_videos (line 814)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-111",
+   "rule": "YouTube videos are never downloaded; they are kept only as their link and thumbnail.",
+   "where": [
+    "backend/jobs/product_videos.py:_fetched (line 198)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "YouTube refuses cloud machines; the link is kept instead."
+  },
+  {
+   "id": "a4-112",
+   "rule": "Embedded-player videos (Vimeo, Wistia, etc.) are downloaded at best 720p with sound; live streams are never downloaded.",
+   "where": [
+    "backend/jobs/product_videos.py:_PLAYER_FORMAT (line 64)",
+    "backend/jobs/product_videos.py:download_player (line 214)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-113",
+   "rule": "A video fetch over 2 GB or 600 seconds is stopped and the video left out (or kept as a link), with a notice; there is no other size cap.",
+   "where": [
+    "backend/jobs/product_videos.py:NEVER_ENDING_BYTES (line 43)",
+    "backend/jobs/product_videos.py:NEVER_ENDING_SECONDS (line 44)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Stops never-ending downloads like live streams, with a notice."
+  },
+  {
+   "id": "a4-114",
+   "rule": "Each kept video stores its first frame at 0.5 s (or halfway for shorter) and 4 frames from the middle of 4 equal parts.",
+   "where": [
+    "backend/jobs/product_videos.py:first_frame_time (line 371)",
+    "backend/jobs/product_videos.py:FRAMES (line 49)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Reads the product's own videos and finds usable moments."
+  },
+  {
+   "id": "a4-129",
+   "rule": "A clip is sent at most 1 page-video piece; each piece is at least 2 s, never sped up; pieces add up to at most 15 s.",
+   "where": [
+    "backend/adforge/settings.py:BROLL_MOST_PIECES (line 231)",
+    "backend/jobs/product_videos.py:cut_pieces (line 471)",
+    "backend/gateway/types.py:LEAST_PIECE_SECONDS (line 457)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Fits what the video model accepts from page video."
+  },
+  {
+   "id": "a4-130",
+   "rule": "A video piece sent to the video model has no sound: it shows only how the product moves.",
+   "where": [
+    "backend/jobs/product_videos.py:_cut (line 558)",
+    "backend/jobs/sent_labels.py:PIECE_LABEL (line 3)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video piece only shows movement; its sound isn't used."
+  }
+ ]
+}

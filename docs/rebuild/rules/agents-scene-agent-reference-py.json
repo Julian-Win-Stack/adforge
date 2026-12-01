@@ -1,0 +1,17 @@
+{
+ "file": "backend/agents/scene_agent/reference.py",
+ "rules": [
+  {
+   "id": "a3-054",
+   "rule": "Before filming a page-video scene the agent must have opened that video moment's frames and must say in the video form what to take from it; otherwise refused.",
+   "where": [
+    "backend/agents/scene_agent/reference.py:pieces_for (line 11)",
+    "backend/agents/scene_forms.py:VideoForm.video_for (line 343)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "remove",
+   "pick_why": "A forced step; the agent decides how to use the video."
+  }
+ ]
+}

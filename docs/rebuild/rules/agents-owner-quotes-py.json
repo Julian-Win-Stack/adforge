@@ -1,0 +1,20 @@
+{
+ "file": "backend/agents/owner_quotes.py",
+ "rules": [
+  {
+   "id": "a2-048",
+   "rule": "Every scene start or scene note must carry the agent's own instruction plus at least one exact chunk of the owner's messages; code refuses quotes not found in them.",
+   "example": "Quote 'make it brighter' must appear in an owner message.",
+   "where": [
+    "backend/agents/producer.py:INSTRUCTIONS (line 193)",
+    "backend/agents/scene_tools.py:StartSceneAgent.quotes (line 31)",
+    "backend/agents/scene_tools.py:PassNote.run (line 152)",
+    "backend/agents/owner_quotes.py:check_quotes (line 22)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "The owner's exact words travel with each scene so they aren't lost."
+  }
+ ]
+}

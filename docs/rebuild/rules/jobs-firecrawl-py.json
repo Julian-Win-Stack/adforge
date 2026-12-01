@@ -1,0 +1,77 @@
+{
+ "file": "backend/jobs/firecrawl.py",
+ "rules": [
+  {
+   "id": "a4-006",
+   "rule": "A page answering with a 4xx error (other than 429) is unreadable and not retried; 429 and 5xx are retried as 'site down'.",
+   "example": "A 404 page stops the read at once",
+   "where": [
+    "backend/jobs/page.py:_fetched (line 167)",
+    "backend/jobs/firecrawl.py:read_page (line 159)"
+   ],
+   "enforced": "code refuses it",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-008",
+   "rule": "The page is read through Firecrawl (a real browser) with three calls at once: page text, a numbered full-page screenshot, and the shop's product record.",
+   "where": [
+    "backend/jobs/work.py:_firecrawl_answers (line 360)",
+    "backend/jobs/firecrawl.py (module docstring)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-010",
+   "rule": "Before the screenshot, Firecrawl waits 3 s, runs held-back scripts, scrolls 10 times (0.5 s each), returns to top, opens closed tabs, numbers every visible picture and text.",
+   "where": [
+    "backend/jobs/firecrawl.py:ACTIONS (line 55)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Keeps product page reading safe and working."
+  },
+  {
+   "id": "a4-011",
+   "rule": "Firecrawl may take at most 5 minutes on a page; a timeout counts as a failure and the page falls back to the plain download.",
+   "where": [
+    "backend/jobs/firecrawl.py:TIMEOUT_MS (line 28)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "A stuck page read must end and fall back."
+  },
+  {
+   "id": "a4-012",
+   "rule": "When Firecrawl's per-minute limit is hit, wait up to 6 times (each 1 to 120 s, 60 s if unsaid) before giving up.",
+   "where": [
+    "backend/jobs/firecrawl.py:RATE_LIMIT_WAITS (line 41)",
+    "backend/jobs/firecrawl.py:_rate_limit_wait (line 140)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "Waits out the reading service's rate limit instead of failing."
+  },
+  {
+   "id": "a4-018",
+   "rule": "A page judged unreadable is read once more through Firecrawl's stealth proxy, never from cache, and checked again; if that read passes it is used and the owner told.",
+   "example": "A shop bot-check page gets one fresh second try",
+   "where": [
+    "backend/jobs/work.py:read_and_check_page (line 282)",
+    "backend/jobs/firecrawl.py:FRESH (line 38)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "reading the page",
+   "pick": "keep",
+   "pick_why": "Gives a blocked page one more read before giving up."
+  }
+ ]
+}

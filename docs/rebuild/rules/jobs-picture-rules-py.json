@@ -1,0 +1,344 @@
+{
+ "file": "backend/jobs/picture_rules.py",
+ "rules": [
+  {
+   "id": "a1-098",
+   "rule": "A talking scene with a 'shows to lens' action holds the product close to the lens so its printed letters are big; a product in use has no size rule.",
+   "where": [
+    "backend/jobs/picture_rules.py:LABEL_RULE (line 8)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 479)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: label letters come out garbled when held far away."
+  },
+  {
+   "id": "a1-117",
+   "rule": "A B-roll scene never shows her face; any other body part may appear, her voice off camera (one exception: one-sided brush on her hair).",
+   "example": "Feet walking in clogs is fine.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (lines 426, 530)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip from a graded ad: faces in product shots went wrong."
+  },
+  {
+   "id": "a1-124",
+   "rule": "Never show a side or part of the product no photo shows (other than an invented 'owner part').",
+   "where": [
+    "backend/jobs/planning.py:BROLL_ONE_ACTION_INSTRUCTIONS (line 135)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 473)",
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents sides it has not seen."
+  },
+  {
+   "id": "a1-142",
+   "rule": "Hair tools: a one-sided brush shows her face, bristles into hair, back to camera; with no photo of its back, film the finished hair instead.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 476)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip from graded hair ads: what films well with brushes."
+  },
+  {
+   "id": "a1-143",
+   "rule": "Hair tools the hair wraps around (round brush, curler, curling iron) never film the wrapping; she shows the after hair, clearly different from earlier scenes.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 77)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model fails filming hair wrapping around a tool."
+  },
+  {
+   "id": "a1-144",
+   "rule": "Product is shown opened (pack torn, cap off) only when a page photo shows it open; otherwise pick an action not needing it open; opening filmed only if it's the line's point.",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE, PLAN_OPEN_RULE (lines 15, 21)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model opens sealed packs wrongly unless a photo shows it."
+  },
+  {
+   "id": "a1-153",
+   "rule": "When the library has how-to photos, every scene using the product follows their method (ingredients, steps, order), never their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/planning.py:HOW_TO_METHOD (line 281)",
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Following the page's how-to keeps the use true."
+  },
+  {
+   "id": "a2-179",
+   "rule": "A product scene never shows her face (any body part is fine, voice off camera); the exception is a one-sided brush working on her hair.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/agents/producer.py:_SceneFields.kind (line 1571)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: faces drift in product close-ups."
+  },
+  {
+   "id": "a2-195",
+   "rule": "Hair brushes and styling tools: one-sided brush shows her face, bristles into hair, back to camera, or film the result; never film hair wrapping a round tool.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/jobs/scene_rules.py:EVERY_SCENE_RULES (line 37)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model fails hair wrapping round tools."
+  },
+  {
+   "id": "a2-199",
+   "rule": "When the library has how-to photos, scenes using the product follow their method (contents, steps, order), never their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/planning.py:HOW_TO_METHOD (line 281)",
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the picture model copies how-to photos' poses and hands."
+  },
+  {
+   "id": "a2-257",
+   "rule": "Worn products copy outfit and styling from a page photo of it worn; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 87)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 170)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: made-up outfits drift from how the product really looks worn."
+  },
+  {
+   "id": "a3-010",
+   "rule": "A B-roll scene (voice off camera) never shows her face; it may show any other body part with the product: hands, feet, legs, wrist, neck.",
+   "example": "Feet walking in clogs is fine; her face is not.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 55)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 38)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Whether faces appear is your idea's choice, not a fixed rule."
+  },
+  {
+   "id": "a3-011",
+   "rule": "The one exception: a B-roll scene where a one-sided brush works on her hair shows her face, her voice still off camera.",
+   "where": [
+    "backend/jobs/picture_rules.py:NO_FACE_RULE (line 57)",
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.kind (line 63)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Exception to a scene-kind rule that is being removed."
+  },
+  {
+   "id": "a3-012",
+   "rule": "A worn product is drawn as a page photo shows it worn: copy the outfit, styling and how it is worn from that photo; never make up an outfit.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 86)",
+    "backend/agents/scene_forms.py:PictureForm.person_and_room (line 167)",
+    "backend/agents/scene_agent/draw_starting_picture.py:_place_photos (line 338)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents outfits; copy the photo's worn look."
+  },
+  {
+   "id": "a3-013",
+   "rule": "For a worn product the face, room and pose are not copied from the page photo: the room stays the ad's shared room and the pose follows the scene's action.",
+   "where": [
+    "backend/jobs/picture_rules.py:WORN_RULE (line 89)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Which room and pose to use is a look choice."
+  },
+  {
+   "id": "a3-103",
+   "rule": "The page's how-to photos are followed only for their method (what goes in, the steps, their order); never copy their pose, hands, framing or printed words.",
+   "where": [
+    "backend/jobs/picture_rules.py:HOW_TO_METHOD_ONLY (line 31)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 135)",
+    "backend/agents/scene_agent/media.py:HOW_TO_RULE"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: how-to photos give the method, not the pose."
+  },
+  {
+   "id": "a3-111",
+   "rule": "Never show a side or part of the product that no photo shows.",
+   "example": "A phone flipped to show a back no photo shows.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 146)",
+    "backend/agents/scene_forms.py:PictureForm.pose, VideoForm.camera",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q4)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports when a side no photo shows appears."
+  },
+  {
+   "id": "a3-176",
+   "rule": "Grip: held as a real person does; small product between thumb and two fingers; big one gripped in the whole hand, fingers wrapped round its side.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 41)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model draws odd grips; describe a natural one."
+  },
+  {
+   "id": "a3-177",
+   "rule": "Never balance the product on a fingertip, pinch it by one edge, or hold it up by one finger.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 46)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: odd grips come out wrong in the model."
+  },
+  {
+   "id": "a3-178",
+   "rule": "A natural grip matters more than a fully readable label; fingers may cover part of it.",
+   "where": [
+    "backend/jobs/picture_rules.py:GRIP_RULE (line 47)",
+    "backend/agents/scene_forms.py:PictureForm.pose (line 178)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: a natural grip matters more than a readable label."
+  },
+  {
+   "id": "a3-180",
+   "rule": "The product is shown opened or ready for its action (pack torn, cap off) only when a page photo shows what it looks like open.",
+   "example": "A sealed stick pack 'poured' without opening.",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_forms.py:PictureForm.pose",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (q3)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "A check reports an opened product the page never shows."
+  },
+  {
+   "id": "a3-181",
+   "rule": "One-sided hair brush: her face in shot, brush covers the hair being done, done hair shows the result; bristles into the hair, back to the camera.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 68)",
+    "backend/agents/scene_forms.py:PictureForm.pose"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip from graded ads on filming one-sided brushes."
+  },
+  {
+   "id": "a3-182",
+   "rule": "With no page photo of the brush's back, film the result instead (she holds the brush and shows finished hair), never the brush turned round.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 74)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents a brush back it hasn't seen."
+  },
+  {
+   "id": "a3-183",
+   "rule": "Tools the hair wraps around (round brush, volumizer, curler, curling iron): never film the wrapping; show the after hair, clearly different from earlier scenes.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 77)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the model fails hair wrapping around tools."
+  },
+  {
+   "id": "a3-184",
+   "rule": "The hair-tool rule never drops a use on her hair from the plan, and applies unless the shop owner says otherwise.",
+   "where": [
+    "backend/jobs/picture_rules.py:HAIR_TOOL_RULE (line 69, 76)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A tip: the hair-tool advice never drops a planned use."
+  },
+  {
+   "id": "a3-186",
+   "rule": "A scene that only shows the product to the lens holds it close so its letters are big; a product in use has no size rule.",
+   "where": [
+    "backend/jobs/picture_rules.py:LABEL_RULE (line 8)",
+    "backend/agents/scene_forms.py:PictureForm.size"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "How big the product looks to the lens is a look choice."
+  },
+  {
+   "id": "a4-178",
+   "rule": "The product is shown opened/ready only when a page photo shows what it looks like open (dropper, pump, powder).",
+   "where": [
+    "backend/jobs/picture_rules.py:OPEN_RULE (line 15)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 50)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents how an unseen open product looks."
+  },
+  {
+   "id": "a4-179",
+   "rule": "Starting picture check Q4: never show a side or part no photo shows; a back, inside, or open dropper/pump/powder no photo shows fails.",
+   "where": [
+    "backend/jobs/picture_rules.py:SIDE_RULE (line 28)",
+    "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 54)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents sides no photo shows."
+  }
+ ]
+}

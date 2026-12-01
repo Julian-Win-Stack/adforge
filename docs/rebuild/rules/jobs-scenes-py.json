@@ -1,0 +1,108 @@
+{
+ "file": "backend/jobs/scenes.py",
+ "rules": [
+  {
+   "id": "a4-272",
+   "rule": "One 'before-picture' of the B-roll place is drawn per ad and every B-roll starting picture is drawn from it, so scenes match.",
+   "where": [
+    "backend/jobs/work.py:_before_picture (line 2740)",
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 16)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: drawing scenes from one place picture keeps them matching."
+  },
+  {
+   "id": "a4-273",
+   "rule": "Before-picture prompt opens 'An upright 9:16 photo in a real, ordinary <place>' with one place every scene can happen in.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 23)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "One shared place for every scene is a style choice."
+  },
+  {
+   "id": "a4-274",
+   "rule": "Before-picture names each thing the scenes act on as a real, ordinary shop item, and every problem shown, with colour, size, count and left/right position.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 25)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: naming colour, size and position keeps scenes matching."
+  },
+  {
+   "id": "a4-275",
+   "rule": "Before-picture: camera position, height and angle so each thing is seen whole; no product, person or hand; no action.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 30)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: add product and people from their own pictures later."
+  },
+  {
+   "id": "a4-276",
+   "rule": "Before-picture: make nothing up the scenes don't need; no added text, captions or logos; follow the owner's wishes on looks.",
+   "where": [
+    "backend/jobs/scenes.py:BEFORE_PICTURE_INSTRUCTIONS (line 34)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: made-up text and logos come out garbled."
+  },
+  {
+   "id": "a4-277",
+   "rule": "'Room alone' picture: same camera and light, room kept, every other thing, mark, stain or mess removed; no person, hand, text or logos.",
+   "where": [
+    "backend/jobs/scenes.py:ROOM_ALONE_PROMPT (line 44)",
+    "backend/jobs/scenes.py:ROOM_FROM_PERSON_PROMPT (line 54)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Gives talking scenes an empty room to draw from."
+  },
+  {
+   "id": "a4-278",
+   "rule": "Presenter-in-room picture: real everyday customer, face and hair from the portrait, lived-in room in its own light, no ring light, filter or blur, relaxed, nothing happening.",
+   "where": [
+    "backend/jobs/scenes.py:PERSON_IN_ROOM_PROMPT (line 68)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a pasted-in portrait looks fake; draw the person in the room."
+  },
+  {
+   "id": "a4-281",
+   "rule": "Talking pose by size: tiny held between finger and thumb; handheld at chest beside face; large on the floor, hand on it; label to camera, top and bottom clear.",
+   "where": [
+    "backend/jobs/scenes.py:POSES (line 112)",
+    "backend/jobs/scenes.py:pose_for (line 132)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: a mismatched pose makes the model invent extra limbs."
+  },
+  {
+   "id": "a4-282",
+   "rule": "A scene's own place edit redraws with only that change, same camera and light, no text or logos; a new place has no person, hand, text, logos.",
+   "where": [
+    "backend/jobs/scenes.py:SCENE_PLACE_EDIT_PROMPT (line 94)",
+    "backend/jobs/scenes.py:SCENE_NEW_PLACE_PROMPT (line 99)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "A place edit changes only what was asked."
+  }
+ ]
+}

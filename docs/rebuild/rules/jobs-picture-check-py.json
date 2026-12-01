@@ -1,0 +1,87 @@
+{
+ "file": "backend/jobs/picture_check.py",
+ "rules": [
+  {
+   "id": "a4-139",
+   "rule": "Picture checks describe what they see first, then judge; a fail must say what is wrong in one sentence.",
+   "where": [
+    "backend/jobs/owner_parts.py:PartPictureVerdict (line 385)",
+    "backend/jobs/cut_out.py:CutOutVerdict (line 87)",
+    "backend/jobs/picture_check.py:StartingPictureVerdict (line 70)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Checks must say what they saw and what's wrong."
+  },
+  {
+   "id": "a4-184",
+   "rule": "A starting-picture judge looks only for objects that can't exist (headlights on a car's back, door hinged on both sides, six fingers).",
+   "where": [
+    "backend/jobs/picture_check.py:STARTING_PICTURE_CHECK (line 26)",
+    "backend/jobs/work.py:judge_starting_picture (line 3321)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-185",
+   "rule": "Impossible-object judge: list each main object's facing side and visible parts, then ask if a real one could show exactly those parts there.",
+   "where": [
+    "backend/jobs/picture_check.py:STARTING_PICTURE_CHECK (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-186",
+   "rule": "Impossible-object judge fails only when sure: part on an impossible side, two sides at once, fused parts, impossible body part; passes size/proportion differences, odd poses, blurry print, mess, lighting.",
+   "where": [
+    "backend/jobs/picture_check.py:STARTING_PICTURE_CHECK (line 41)"
+   ],
+   "enforced": "a model checks it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-187",
+   "rule": "Impossible-object judge uses the shop photo only for how the product is built; never compares size, angle, colour or print; a label that didn't turn fails.",
+   "where": [
+    "backend/jobs/picture_check.py:STARTING_PICTURE_CHECK (line 47)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-188",
+   "rule": "Impossible-object judge asks up to 3 times; the picture fails when 2 answers fail it; stops early once settled.",
+   "where": [
+    "backend/jobs/picture_check.py:ASKS (line 20)",
+    "backend/jobs/picture_check.py:FAILS_TO_FAIL (line 21)",
+    "backend/jobs/work.py:judge_starting_picture (line 3350)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "The check reports objects that can't exist."
+  },
+  {
+   "id": "a4-190",
+   "rule": "A failed starting picture is redrawn at most 2 times.",
+   "where": [
+    "backend/jobs/picture_check.py:MOST_REDRAWS (line 15)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "tries and money",
+   "pick": "remove",
+   "pick_why": "Checks only report; the agent decides whether to redraw."
+  }
+ ]
+}

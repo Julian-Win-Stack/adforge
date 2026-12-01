@@ -1,0 +1,288 @@
+{
+ "file": "backend/jobs/plan_edits.py",
+ "rules": [
+  {
+   "id": "a1-052",
+   "rule": "Any rewrite, shortening or edit of the last line that drops the brand it said is refused.",
+   "where": [
+    "backend/jobs/checks.py:rewritten_line_for, rewritten_scene_for._the_last_line_says_the_brand, shortened_script_for (lines 333, 437, 523)",
+    "backend/jobs/planning.py:brand_dropped (line 1411)",
+    "backend/jobs/plan_edits.py:_check_the_brand (line 437)",
+    "backend/jobs/work.py:brand_to_keep (line 1786)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Code forcing the brand into the last line goes with the fixed ending."
+  },
+  {
+   "id": "a1-094",
+   "rule": "The first scene is always the person talking to camera, even if it can only show the product to the lens; a B-roll first scene is refused.",
+   "where": [
+    "backend/jobs/plan_rules.py:FIRST_IS_TALKING (line 92)",
+    "backend/jobs/planning.py:Plan._opens_on_the_person, check_opening_kind (lines 1165, 1499)",
+    "backend/jobs/plan_edits.py:renumber, _check (lines 268, 346)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "You named first scene a person talking as a rule to drop."
+  },
+  {
+   "id": "a1-106",
+   "rule": "A B-roll scene has no talking style, product state or packaging photo; code clears them if given.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 431)",
+    "backend/jobs/planning.py:ScriptScene.quality_fields (line 824)",
+    "backend/jobs/plan_edits.py:_apply (line 314)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Field cleanup for the old two kinds."
+  },
+  {
+   "id": "a1-108",
+   "rule": "A B-roll scene's action appears in no other scene (words compared ignoring case, punctuation, articles); talking scenes may share one.",
+   "example": "First and last scene may both show the product to the lens.",
+   "where": [
+    "backend/jobs/planning.py:ACTION_IN_NO_OTHER_SCENE, repeated_action, Plan._a_different_action_in_each_broll_scene (lines 867, 874, 1141)",
+    "backend/jobs/plan_edits.py:_check_the_actions (line 464)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A proven B-roll tip from graded ads; not enforced."
+  },
+  {
+   "id": "a1-134",
+   "rule": "After an edit, a 'second state' scene no longer right after its B-roll first state is silently turned into a normal scene.",
+   "where": [
+    "backend/jobs/plan_edits.py:keep_second_states (line 476)",
+    "backend/jobs/work.py:_rewrite_scene (line 1943)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code silently changing a scene's kind is going away."
+  },
+  {
+   "id": "a1-173",
+   "rule": "A plan edit (add, remove, reorder) that newly breaks a whole-plan rule the plan kept before is refused; an owner request after the first ad overrides, with a notice.",
+   "where": [
+    "backend/jobs/plan_edits.py:_check_the_plan (line 411)",
+    "backend/jobs/plan_rules.py:newly_broken (line 220)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Guards whole-plan rules that mostly go away."
+  },
+  {
+   "id": "a1-174",
+   "rule": "A change to one scene is refused only if it newly breaks the talking style/state or packaging rule; other newly broken rules pass with a developer notice.",
+   "where": [
+    "backend/jobs/plan_rules.py:STILL_REFUSE_A_SCENE_CHANGE, a_scene_change_breaks (lines 237, 249)",
+    "backend/jobs/plan_edits.py:_check_the_scene_change, let_through (lines 424, 443)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Guards style and state rules that go; packaging rule stays separately."
+  },
+  {
+   "id": "a1-175",
+   "rule": "An ad always has at least one scene; removing the only scene is refused.",
+   "where": [
+    "backend/jobs/plan_edits.py:remove_scene (line 215)",
+    "backend/jobs/planning.py:Plan.scenes min_length=1 (line 1056)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "An ad with no scenes can't be made."
+  },
+  {
+   "id": "a1-176",
+   "rule": "Any edit to a scene's line, kind, action or B-roll details sends the scene through the fact check again.",
+   "where": [
+    "backend/jobs/plan_edits.py:CHECKED, _apply (lines 72, 321)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A changed scene must be fact-checked again."
+  },
+  {
+   "id": "a1-178",
+   "rule": "After the first ad, an owner's exact verbatim line is kept; it changes only for an unsupported fact or a video-model limit, with a reason given and the owner told.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE, tell_line_change (lines 18, 62)",
+    "backend/jobs/plan_edits.py:edit_scene (line 149)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact words are kept, and you're told of any change."
+  },
+  {
+   "id": "a2-035",
+   "rule": "Keep the owner's checked exact words, especially a line or script given verbatim; never rewrite it just to fit a default.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 21)",
+    "backend/jobs/plan_edits.py:edit_scene (line 149)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The owner's exact words are kept."
+  },
+  {
+   "id": "a2-036",
+   "rule": "Changing an owner's exact line needs a stated reason: an unsupported fact or a video-model maximum; the owner is told the old line, new line and reason.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 23)",
+    "backend/agents/producer.py:EditScene.line_change_reason (line 1689)",
+    "backend/jobs/plan_edits.py:edit_scene (line 155)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The owner is shown any change to their words and why."
+  },
+  {
+   "id": "a2-062",
+   "rule": "A changed line, or a change to what a scene shows, must pass the fact check again before anything is made for it.",
+   "where": [
+    "backend/agents/producer.py:EditScene docstring (line 1683)",
+    "backend/jobs/plan_edits.py:_apply (line 321)",
+    "backend/agents/producer.py:_a_checked_scene (line 2685)"
+   ],
+   "enforced": "code refuses it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Changed words get fact-checked so made-up claims don't slip in."
+  },
+  {
+   "id": "a2-122",
+   "rule": "Editing anything but the overlay of a scene whose agent or fixing agent is working is refused; send a note instead.",
+   "where": [
+    "backend/jobs/plan_edits.py:edit_scene (line 121)",
+    "backend/jobs/plan_edits.py:edit_scene (line 130)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A working scene would overwrite the edit."
+  },
+  {
+   "id": "a2-162",
+   "rule": "The first scene is always the person talking to camera; edits or reorders making scene 1 a product scene are refused unless owner-asked after the first ad.",
+   "where": [
+    "backend/jobs/plan_rules.py:FIRST_IS_TALKING (line 92)",
+    "backend/jobs/planning.py:check_opening_kind (line 1499)",
+    "backend/jobs/plan_edits.py:renumber (line 266)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed first-scene rule; each scene says what it is."
+  },
+  {
+   "id": "a2-168",
+   "rule": "Box states need a library photo of the packaging, named by number; a packaging photo the library lacks is refused.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_NEEDS_PACKAGING (line 124)",
+    "backend/jobs/plan_edits.py:packaging_missing (line 327)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: without a box photo the model invents the packaging."
+  },
+  {
+   "id": "a2-172",
+   "rule": "An agent's plan edit that newly breaks a whole-plan rule is refused, unless owner-asked after the first ad (then logged); one-scene edits refused only for style/state or packaging.",
+   "where": [
+    "backend/jobs/plan_edits.py:_check_the_plan (line 411)",
+    "backend/jobs/plan_edits.py:_check_the_scene_change (line 424)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Code guards on ad structure go; freedom over fixed rules."
+  },
+  {
+   "id": "a2-173",
+   "rule": "An edit that drops the brand from the last scene's line, when it said it before, is refused (except owner steering on single-scene edits).",
+   "where": [
+    "backend/jobs/plan_edits.py:_check_the_brand (line 437)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "remove",
+   "pick_why": "Code guard on structure goes; brand mention can be a tip."
+  },
+  {
+   "id": "a2-174",
+   "rule": "A product scene's action may appear in no other scene; an edit repeating one is refused.",
+   "where": [
+    "backend/jobs/planning.py:ACTION_IN_NO_OTHER_SCENE (line 867)",
+    "backend/jobs/plan_edits.py:_check_the_actions (line 464)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Repeating an action is a style choice."
+  },
+  {
+   "id": "a2-175",
+   "rule": "Adding a scene needs a line and a valid position; removing is refused for the only scene or while its step runs; reordering must name every scene once.",
+   "where": [
+    "backend/agents/producer.py:AddScene.run (line 1756)",
+    "backend/jobs/plan_edits.py:remove_scene (line 215)",
+    "backend/jobs/plan_edits.py:reorder (line 243)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "keep",
+   "pick_why": "Stops scene edits that would break the plan."
+  },
+  {
+   "id": "a2-176",
+   "rule": "Turning a scene into a product scene drops its talking style, state and packaging photo; a talking scene loses its 'why product scene' reason; stale second-state links are cleared.",
+   "where": [
+    "backend/jobs/plan_edits.py:_apply (line 298)",
+    "backend/jobs/plan_edits.py:keep_second_states (line 476)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Cleanup for fixed scene kinds that go away."
+  },
+  {
+   "id": "a3-070",
+   "rule": "A changed scene must keep the plan's still-refused rules: a talking scene without a talking style, product state, or (for a box state) packaging photo is refused.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:_keeps_the_plan_rules (line 243)",
+    "backend/jobs/plan_edits.py:packaging_missing"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Enforces old presenter-ad plan fields; the one plan form replaces them."
+  },
+  {
+   "id": "a3-071",
+   "rule": "Other plan rules a scene change breaks are let through, with a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 219)",
+    "backend/jobs/plan_edits.py:let_through"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Old plan rules go, so nothing left to let through."
+  }
+ ]
+}

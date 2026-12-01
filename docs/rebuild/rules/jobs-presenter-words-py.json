@@ -1,0 +1,16 @@
+{
+ "file": "backend/jobs/presenter_words.py",
+ "rules": [
+  {
+   "id": "a1-182",
+   "rule": "Prompt text is written for a woman presenter and rewritten to he/him/his when the plan's presenter is a man.",
+   "where": [
+    "backend/jobs/presenter_words.py:presenter_words, PresenterWords.render (lines 72, 26)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "other",
+   "pick": "keep",
+   "pick_why": "Prompts must match the presenter's gender."
+  }
+ ]
+}

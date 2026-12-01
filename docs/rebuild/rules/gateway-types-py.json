@@ -1,0 +1,43 @@
+{
+ "file": "backend/gateway/types.py",
+ "rules": [
+  {
+   "id": "a4-094",
+   "rule": "A clip may be sent at most 9 pictures and at most 15 seconds of page video in total.",
+   "where": [
+    "backend/jobs/library.py:SentList._within_the_video_apis_limits (line 462)",
+    "backend/gateway/types.py:MOST_EXAMPLE_PICTURES (line 451)",
+    "backend/gateway/types.py:MOST_PIECE_SECONDS (line 458)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "The video model takes at most 9 pictures and 15 seconds."
+  },
+  {
+   "id": "a4-097",
+   "rule": "A page-video piece sent with a clip lies inside its moment; untrimmed it is exactly the moment; a trim must give its reason (moment, pieces too long, video ended).",
+   "where": [
+    "backend/jobs/library.py:SentPiece._the_moments_seconds_or_a_trim_of_them (line 395)",
+    "backend/gateway/types.py:PieceTrim (line 462)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Video pieces must match the moment and say why trimmed."
+  },
+  {
+   "id": "a4-129",
+   "rule": "A clip is sent at most 1 page-video piece; each piece is at least 2 s, never sped up; pieces add up to at most 15 s.",
+   "where": [
+    "backend/adforge/settings.py:BROLL_MOST_PIECES (line 231)",
+    "backend/jobs/product_videos.py:cut_pieces (line 471)",
+    "backend/gateway/types.py:LEAST_PIECE_SECONDS (line 457)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "keep",
+   "pick_why": "Fits what the video model accepts from page video."
+  }
+ ]
+}

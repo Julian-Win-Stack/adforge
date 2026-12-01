@@ -1,0 +1,221 @@
+{
+ "file": "backend/jobs/owner_direction.py",
+ "rules": [
+  {
+   "id": "a1-062",
+   "rule": "The producer's own past chat messages are never a source of product facts, except a 'shows' the producer proposed and the owner approved.",
+   "where": [
+    "backend/jobs/planning.py:PLAN_INSTRUCTIONS (line 339)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 132)",
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The agent's own old messages aren't a source of product facts."
+  },
+  {
+   "id": "a1-067",
+   "rule": "The shop owner's stated facts and corrections win over the page, videos and old plan; never replace them with the page's value.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)",
+    "backend/jobs/checks.py:FACT_CHECK_INSTRUCTIONS (line 142)"
+   ],
+   "enforced": "a model checks it",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "Your facts and corrections win over the page."
+  },
+  {
+   "id": "a1-177",
+   "rule": "Hook, line style, closing line, scene kinds and order, middle B-roll and lens rule are defaults for the first ad only; after it, the owner's clear request wins.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE, owner_steering (lines 18, 33)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "First-ad defaults go; the owner can change anything anytime."
+  },
+  {
+   "id": "a1-178",
+   "rule": "After the first ad, an owner's exact verbatim line is kept; it changes only for an unsupported fact or a video-model limit, with a reason given and the owner told.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE, tell_line_change (lines 18, 62)",
+    "backend/jobs/plan_edits.py:edit_scene (line 149)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact words are kept, and you're told of any change."
+  },
+  {
+   "id": "a1-179",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the minimum clip length.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/work.py:_fit_for (line 2131)",
+    "backend/jobs/checks.py:shortened_script_for (line 526)"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your exact line is never padded or refused for being short."
+  },
+  {
+   "id": "a1-181",
+   "rule": "When an owner note doesn't say what to change, ask one short question with 2 or 3 concrete options and spend nothing until answered.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "An unclear ask gets one question before money is spent."
+  },
+  {
+   "id": "a2-034",
+   "rule": "Hook, line style, closing line, scene kinds and order, middle B-roll and showing to the lens are first-ad defaults; after the first ad the owner's clear request wins.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 19)",
+    "backend/jobs/owner_direction.py:owner_steering (line 33)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 342)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "First-ad structure defaults go; the agent has freedom."
+  },
+  {
+   "id": "a2-035",
+   "rule": "Keep the owner's checked exact words, especially a line or script given verbatim; never rewrite it just to fit a default.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 21)",
+    "backend/jobs/plan_edits.py:edit_scene (line 149)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The owner's exact words are kept."
+  },
+  {
+   "id": "a2-036",
+   "rule": "Changing an owner's exact line needs a stated reason: an unsupported fact or a video-model maximum; the owner is told the old line, new line and reason.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 23)",
+    "backend/agents/producer.py:EditScene.line_change_reason (line 1689)",
+    "backend/jobs/plan_edits.py:edit_scene (line 155)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "The owner is shown any change to their words and why."
+  },
+  {
+   "id": "a2-037",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the video model's minimum clip length (5 seconds).",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 24)",
+    "backend/jobs/pace.py:SHORTEST_CLIP_SECONDS (line 25)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Short owner lines are filmed as given, at the model's shortest clip."
+  },
+  {
+   "id": "a2-038",
+   "rule": "Never invent facts, change the product, or bypass the video model's limits or the photo evidence, even when following the owner.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 25)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "remove",
+   "pick_why": "A truth rule must not block what the owner explicitly asks."
+  },
+  {
+   "id": "a2-039",
+   "rule": "When an owner note doesn't say what to change, ask one short question with 2 or 3 concrete options and spend nothing until they answer.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "When to ask the owner is the agent's own call."
+  },
+  {
+   "id": "a2-040",
+   "rule": "The owner's stated facts, including later corrections, beat the page, its videos and the old plan; the agent's own messages are never a source of facts.",
+   "example": "Owner says '200 ml', page says 250 ml -> 200 ml.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_FACTS_RULE (line 10)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "truth and claims",
+   "pick": "keep",
+   "pick_why": "The owner's facts and corrections win; the agent never invents facts."
+  },
+  {
+   "id": "a3-002",
+   "rule": "The scene agent is told: after the first ad, the owner's clear request beats the default hook, line style, closing line, scene kinds and order, middle B-roll and show-to-lens rules.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 31)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "Your clear ask beats the agent's own defaults."
+  },
+  {
+   "id": "a3-003",
+   "rule": "Keep the owner's checked exact words, especially a line they gave word for word; change it only for an unsupported fact or a video-model maximum, and say why.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 162)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Your exact words are kept unless a fact or model limit forbids."
+  },
+  {
+   "id": "a3-004",
+   "rule": "Changing a line the owner wrote is refused unless the agent gives a reason naming the fact problem or video-model limit; the owner is then shown the old and new lines.",
+   "where": [
+    "backend/agents/scene_agent/change_scene.py:ChangeScene.run (line 162)",
+    "backend/jobs/owner_direction.py:tell_line_change"
+   ],
+   "enforced": "code refuses it",
+   "about": "talking to the owner",
+   "pick": "keep",
+   "pick_why": "You see the old and new line whenever your words change."
+  },
+  {
+   "id": "a3-005",
+   "rule": "An owner's exact line is never lengthened or refused for being short; it is filmed at the video model's shortest clip, 5 seconds.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 18)",
+    "backend/agents/scene_agent/lifecycle.py:_validate_line (line 435)"
+   ],
+   "enforced": "code refuses it",
+   "about": "script and words",
+   "pick": "keep",
+   "pick_why": "Your own short line is filmed as written, never padded."
+  },
+  {
+   "id": "a3-006",
+   "rule": "The scene agent is also told the owner-direction rule's line: when a note doesn't say what to change, ask one short question with 2 or 3 options and spend nothing.",
+   "example": "Conflicts with the scene agent's own 'never ask the owner' rule.",
+   "where": [
+    "backend/jobs/owner_direction.py:OWNER_WORDS_RULE (line 28)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "talking to the owner",
+   "pick": "remove",
+   "pick_why": "The chat agent asks you questions; the scene helper can't talk to you."
+  }
+ ]
+}

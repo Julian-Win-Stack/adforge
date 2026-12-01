@@ -1,0 +1,313 @@
+{
+ "file": "backend/jobs/plan_rules.py",
+ "rules": [
+  {
+   "id": "a1-094",
+   "rule": "The first scene is always the person talking to camera, even if it can only show the product to the lens; a B-roll first scene is refused.",
+   "where": [
+    "backend/jobs/plan_rules.py:FIRST_IS_TALKING (line 92)",
+    "backend/jobs/planning.py:Plan._opens_on_the_person, check_opening_kind (lines 1165, 1499)",
+    "backend/jobs/plan_edits.py:renumber, _check (lines 268, 346)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "You named first scene a person talking as a rule to drop."
+  },
+  {
+   "id": "a1-095",
+   "rule": "Middle scenes (between first and last) are B-roll by default; one may be talking only in the style 'talking while doing it', using the product on herself.",
+   "where": [
+    "backend/jobs/plan_rules.py:MIDDLE_IS_BROLL, _middle_talking (lines 98, 291)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Middle scenes being cutaways is fixed shape; goes."
+  },
+  {
+   "id": "a1-096",
+   "rule": "Every ad of 3 or more scenes has at least one B-roll scene centred on the product; if a demo is hard, film before/after, a feature close-up or the feeling after.",
+   "example": "Greasy stovetop before a degreaser, spotless after.",
+   "where": [
+    "backend/jobs/plan_rules.py:AT_LEAST_ONE_BROLL, _no_broll (lines 93, 285)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Your idea decides the scenes, not a fixed list."
+  },
+  {
+   "id": "a1-097",
+   "rule": "Only the first or last scene may just show the product to the lens; such a scene is marked as showing to the lens.",
+   "where": [
+    "backend/jobs/plan_rules.py:LENS_ONLY, LENS_FIRST_OR_LAST, _lens_in_the_middle (lines 106, 107, 300)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixes which scenes may show product to lens; agent decides."
+  },
+  {
+   "id": "a1-099",
+   "rule": "Each talking scene names a talking style from 3 (selfie, propped, talking while doing it) and a product state from 4 (in its box, out of the box, in use, beside its box). No mirrors.",
+   "where": [
+    "backend/jobs/plan_rules.py:TalkingStyle, ProductState, STYLE_AND_STATE, _style_or_state_missing (lines 18, 23, 111, 309)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Fixed style and state lists go; the no-mirrors part should stay."
+  },
+  {
+   "id": "a1-100",
+   "rule": "Selfie style: phone held at arm's length a little above eye level, face a third of frame width, cut at mid-chest, product held up beside face in lower third.",
+   "where": [
+    "backend/jobs/plan_rules.py:SETUP_LOOKS['selfie'] (line 39)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera and framing are taste; the agent decides."
+  },
+  {
+   "id": "a1-101",
+   "rule": "Propped style: phone set on counter/table a little below eye level, waist-up, both hands free, eyes mostly on her hands with glances at lens.",
+   "where": [
+    "backend/jobs/plan_rules.py:SETUP_LOOKS['propped'] (line 50)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera and framing are taste; the agent decides."
+  },
+  {
+   "id": "a1-102",
+   "rule": "'Talking while doing it' is filmed propped, and she uses the product on herself while talking (never applying body contents).",
+   "where": [
+    "backend/jobs/plan_rules.py:STYLE_LOOKS, DOING_IT (lines 28, 68)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera and framing are taste; the agent decides."
+  },
+  {
+   "id": "a1-103",
+   "rule": "A talking scene's camera setup and product state each differ from the previous talking scene's, even with B-roll between.",
+   "example": "Selfie then propped; out of the box then in its box.",
+   "where": [
+    "backend/jobs/plan_rules.py:DIFFERENT_STYLE_AND_STATE (line 119)",
+    "backend/jobs/planning.py:ScriptScene.talking_style, product_state descriptions (lines 718, 723)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Forced rotation of style and box state goes."
+  },
+  {
+   "id": "a1-104",
+   "rule": "Box states ('in its box', 'beside its box') need a page photo showing the packaging, given by number; 'out of the box' means product alone, no box.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_NEEDS_PACKAGING, _box_with_no_packaging (lines 124, 321)",
+    "backend/jobs/plan_rules.py:STATE_LOOKS (line 76)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: the model invents packaging it has never seen."
+  },
+  {
+   "id": "a1-105",
+   "rule": "When a library photo shows packaging and the last scene is talking, the last scene shows the box and another talking scene shows the product itself; no packaging photo, no box state.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_AND_PRODUCT (line 132)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "photos and the product's look",
+   "pick": "remove",
+   "pick_why": "Fixed box-then-product structure; the agent decides."
+  },
+  {
+   "id": "a1-141",
+   "rule": "Body-use contents B-roll films only: the finished spot (product in one hand, free hand near), or contents coming onto fingertip/palm/applicator; else make it talking.",
+   "where": [
+    "backend/jobs/planning.py:CONTENTS_RULE (line 90)",
+    "backend/jobs/plan_rules.py:SPREAD_WHILE_TALKING (line 60)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: these are the body-use shots that film well."
+  },
+  {
+   "id": "a1-172",
+   "rule": "A rule broken by a kept plan (whole-plan rules, brand, end card) doesn't send the plan back; it goes ahead with a developer notice.",
+   "where": [
+    "backend/jobs/plan_rules.py:REFUSED_AT_PLANNING (line 206)",
+    "backend/jobs/planning.py:rules_not_kept (line 1320)",
+    "backend/jobs/work.py:_tell_rules_not_kept (line 1316)"
+   ],
+   "enforced": "code corrects it silently",
+   "about": "tries and money",
+   "pick": "keep",
+   "pick_why": "A broken rule is reported, not paid for again."
+  },
+  {
+   "id": "a1-173",
+   "rule": "A plan edit (add, remove, reorder) that newly breaks a whole-plan rule the plan kept before is refused; an owner request after the first ad overrides, with a notice.",
+   "where": [
+    "backend/jobs/plan_edits.py:_check_the_plan (line 411)",
+    "backend/jobs/plan_rules.py:newly_broken (line 220)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Guards whole-plan rules that mostly go away."
+  },
+  {
+   "id": "a1-174",
+   "rule": "A change to one scene is refused only if it newly breaks the talking style/state or packaging rule; other newly broken rules pass with a developer notice.",
+   "where": [
+    "backend/jobs/plan_rules.py:STILL_REFUSE_A_SCENE_CHANGE, a_scene_change_breaks (lines 237, 249)",
+    "backend/jobs/plan_edits.py:_check_the_scene_change, let_through (lines 424, 443)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Guards style and state rules that go; packaging rule stays separately."
+  },
+  {
+   "id": "a2-162",
+   "rule": "The first scene is always the person talking to camera; edits or reorders making scene 1 a product scene are refused unless owner-asked after the first ad.",
+   "where": [
+    "backend/jobs/plan_rules.py:FIRST_IS_TALKING (line 92)",
+    "backend/jobs/planning.py:check_opening_kind (line 1499)",
+    "backend/jobs/plan_edits.py:renumber (line 266)"
+   ],
+   "enforced": "code refuses it",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed first-scene rule; each scene says what it is."
+  },
+  {
+   "id": "a2-163",
+   "rule": "An ad of 3+ scenes has at least one product (B-roll) scene; if a real demo is hard, film before/after, the feature close up, or the feeling after.",
+   "where": [
+    "backend/jobs/plan_rules.py:AT_LEAST_ONE_BROLL (line 93)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A graded-ads tip: hard demos work as before/after or close-ups."
+  },
+  {
+   "id": "a2-164",
+   "rule": "Middle scenes are product scenes by default; one may be talking only in the 'talking while doing it' style, using the product on herself.",
+   "where": [
+    "backend/jobs/plan_rules.py:MIDDLE_IS_BROLL (line 98)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Fixed scene order goes; each scene picks what it is."
+  },
+  {
+   "id": "a2-165",
+   "rule": "Only the first or the last scene may simply show the product to the lens (flagged as such).",
+   "where": [
+    "backend/jobs/plan_rules.py:LENS_FIRST_OR_LAST (line 107)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 344)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "advice",
+   "pick_why": "A proven tip from graded ads, not a block."
+  },
+  {
+   "id": "a2-166",
+   "rule": "Each talking scene names a style (selfie, propped, talking while doing it) and product state (in its box, out of the box, in use, beside its box); no mirrors.",
+   "where": [
+    "backend/jobs/plan_rules.py:STYLE_AND_STATE (line 111)",
+    "backend/jobs/plan_rules.py:STILL_REFUSE_A_SCENE_CHANGE (line 237)"
+   ],
+   "enforced": "code refuses it",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Fixed talking styles go; agent describes each scene freely."
+  },
+  {
+   "id": "a2-167",
+   "rule": "Each talking scene's camera setup and product state differ from the previous talking scene's, even with product scenes between.",
+   "where": [
+    "backend/jobs/plan_rules.py:DIFFERENT_STYLE_AND_STATE (line 119)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Camera setup is a style choice."
+  },
+  {
+   "id": "a2-168",
+   "rule": "Box states need a library photo of the packaging, named by number; a packaging photo the library lacks is refused.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_NEEDS_PACKAGING (line 124)",
+    "backend/jobs/plan_edits.py:packaging_missing (line 327)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "advice",
+   "pick_why": "A tip: without a box photo the model invents the packaging."
+  },
+  {
+   "id": "a2-169",
+   "rule": "With a packaging photo and a talking last scene, the last scene shows the box and another talking scene shows the product itself; without one, no box states.",
+   "where": [
+    "backend/jobs/plan_rules.py:BOX_AND_PRODUCT (line 132)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Which scene shows the box is a style choice."
+  },
+  {
+   "id": "a2-170",
+   "rule": "Fixed framing per talking style: selfie at arm's length holding product by her face; propped phone on a table, waist up, both hands free; doing-it filmed propped.",
+   "where": [
+    "backend/jobs/plan_rules.py:SETUP_LOOKS (line 38)",
+    "backend/jobs/plan_rules.py:styles_said (line 84)",
+    "backend/agents/producer.py:INSTRUCTIONS (line 345)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "remove",
+   "pick_why": "Framing is a style choice."
+  },
+  {
+   "id": "a2-171",
+   "rule": "In a talking-while-doing-it scene, creams, gels, makeup etc. are never applied: show the finished spot or contents coming out onto a fingertip.",
+   "where": [
+    "backend/jobs/plan_rules.py:SPREAD_WHILE_TALKING (line 60)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "how a shot is filmed",
+   "pick": "advice",
+   "pick_why": "A tip: the video model can't show creams being applied."
+  },
+  {
+   "id": "a3-014",
+   "rule": "In a talking scene, just showing the product to the lens counts as its action only in the first or last scene, except as the last fallback for a failing talking clip.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 42)",
+    "backend/jobs/plan_rules.py:LENS_ONLY",
+    "docs/agents/proven-broll-rules.md (line 7)"
+   ],
+   "enforced": "instruction to the model",
+   "about": "shape of the ad",
+   "pick": "remove",
+   "pick_why": "Where showing to the lens is allowed is an opinion."
+  }
+ ]
+}

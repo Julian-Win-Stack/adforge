@@ -1,0 +1,17 @@
+{
+ "file": "backend/jobs/scene_references.py",
+ "rules": [
+  {
+   "id": "a3-197",
+   "rule": "A photo the owner excluded for the scene can't be picked; refused.",
+   "where": [
+    "backend/agents/scene_agent/draw_starting_picture.py:make_picture (line 92)",
+    "backend/jobs/scene_references.py:excluded_among"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "A photo you excluded is never used."
+  }
+ ]
+}

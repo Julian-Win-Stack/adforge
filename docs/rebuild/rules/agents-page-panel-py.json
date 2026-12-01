@@ -1,0 +1,28 @@
+{
+ "file": "backend/agents/page_panel.py",
+ "rules": [
+  {
+   "id": "a2-103",
+   "rule": "A pasted page is accepted only while the panel is open, no other paste is being checked, with at least one photo, and before any page is read.",
+   "where": [
+    "backend/chat/api.py:_refuse_paste (line 686)",
+    "backend/agents/page_panel.py:_take (line 63)"
+   ],
+   "enforced": "code refuses it",
+   "about": "photos and the product's look",
+   "pick": "keep",
+   "pick_why": "Stops broken pastes; an ad needs at least one product photo."
+  },
+  {
+   "id": "a2-104",
+   "rule": "A pasted page passing the page check becomes the page; the agent is told to read it again, and fewer than 2 photos are flagged as doubtful.",
+   "where": [
+    "backend/agents/page_panel.py:_told (line 166)"
+   ],
+   "enforced": "fixed value in code",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "The pasted page is used, and thin photos are flagged."
+  }
+ ]
+}

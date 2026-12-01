@@ -1,0 +1,28 @@
+{
+ "file": "backend/agents/scene_agent/hand_back.py",
+ "rules": [
+  {
+   "id": "a3-134",
+   "rule": "For a hard-limit request, the scene agent ends before drawing or filming with a hand-back (reason and alternative); never try drawing words or readable tiny print, even after a failure.",
+   "where": [
+    "backend/agents/scene_agent/instructions.py:INSTRUCTIONS (line 167)",
+    "backend/agents/scene_agent/hand_back.py:HandBack"
+   ],
+   "enforced": "instruction to the model",
+   "about": "text on screen and end card",
+   "pick": "remove",
+   "pick_why": "A forced refusal; the agent decides, with the text tips."
+  },
+  {
+   "id": "a3-135",
+   "rule": "A hand-back is allowed only before any picture or clip in the run and needs a reason and an alternative; otherwise refused. Each posts a developer notice.",
+   "where": [
+    "backend/agents/scene_agent/hand_back.py:HandBack.run (line 27)"
+   ],
+   "enforced": "code refuses it",
+   "about": "order of steps",
+   "pick": "keep",
+   "pick_why": "A hand-back gives a reason and is logged, so nothing hides."
+  }
+ ]
+}
