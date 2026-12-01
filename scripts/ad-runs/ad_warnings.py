@@ -7,11 +7,10 @@ output in the run notes and in the reply to Julian.
 
   python ad_warnings.py <run-dir>/ads.json [out.md]
 
-ads.json is what run.py writes: {"<key>": "<session id>", ...}. Reads
-each session's warnings through the app's API (the app must still be running): job.warnings,
-every fallback and failure the app recorded, whether or not the shop owner's chat shows it
-(Oct 30 2026, spec #272: the chat shows the owner only what they can act on). Lists every
-red warning (level "problem"), in order, with its kind; grey ones (level "info") separately.
+run.py writes ads.json as a mapping from ad keys to session IDs. The running app's session
+warnings API includes every fallback and failure it recorded. The chat shows the shop owner
+only notices they can act on (Oct 30 2026, spec #272). The report lists red warnings (level
+"problem") in order with their kinds and groups grey warnings (level "info") separately.
 A red chat notice with no warning line (a session that never got a job) is listed too.
 Exits 1 if any red warning was recorded, so a run with a warning can't pass quietly.
 """

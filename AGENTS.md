@@ -19,7 +19,7 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 ## Coding standards
 
 - Prompt rules must be general, never hardcoded to a tested product: `CODING_STANDARDS.md`. Find the root cause first.
-- **No silent failures.** Every fallback or failure posts a notice of a `Kind` (`backend/jobs/notices.py`). Owner kinds reach the chat; developer kinds go to `job.warnings` and Sentry.
+- **Notices.** Record every fallback or failure with a `Kind` in `backend/jobs/notices.py`. Store it on the ad or shared Product. Owner kinds appear in chat, and failure kinds go to Sentry.
 - One kebab-case branch per piece of work, cut from latest `main` (or the unmerged branch it depends on); finished work gets a PR into `main`. Commit messages matter.
 - PRs are squash-merged, so the PR title and body become the commit: title an imperative outcome under 70 chars; body only **Why** (evidence, `Closes #N`), **What changed** (behaviour bullets), **How I tested** (commands, before/after numbers).
 - Known limitations (don't build without his go): `docs/limitations.md`.
