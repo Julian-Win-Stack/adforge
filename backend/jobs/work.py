@@ -4466,13 +4466,29 @@ def versions(scene: Scene, *, landing: Sequence[ProducedItem] = ()) -> list[Vers
         .order_by("created_at", "id")
         if made in landing or _was_shown(made)
     ]
+    # A scene agent may film from an earlier draw after already filming a clip from a
+    # later one. The earlier picture enters the history with its first clip, so it cannot
+    # insert a version before a clip the owner already saw. Explicit restores keep their slot.
+    filmed_pictures = {made.picture_id for made in shown if made.kind == ProducedItem.Kind.CLIP}
+    pictures_with_clips = {
+        made.pk: made
+        for made in shown
+        if made.kind == ProducedItem.Kind.STARTING_PICTURE
+        and made.pk in filmed_pictures
+        and made.back_to is None
+        and made.step is not None
+        and made.step.kind == SceneStep.Kind.SCENE_AGENT
+    }
     found: list[Version] = []
     for made in shown:
         last = found[-1] if found else None
         tried = _tried(made)
         if made.kind == ProducedItem.Kind.STARTING_PICTURE:
-            found.append(Version(len(found) + 1, made.change, made, None, made.back_to))
-        elif (
+            if made.pk not in pictures_with_clips:
+                found.append(Version(len(found) + 1, made.change, made, None, made.back_to))
+            continue
+        picture = pictures_with_clips.pop(made.picture_id, None) if made.picture_id else None
+        if (
             last is not None
             and last.clip is None
             and last.picture is not None
@@ -4483,7 +4499,14 @@ def versions(scene: Scene, *, landing: Sequence[ProducedItem] = ()) -> list[Vers
             found[-1] = Version(last.number, last.change, last.picture, made, last.back_to, tried)
         else:
             found.append(
-                Version(len(found) + 1, made.change, made.picture, made, made.back_to, tried)
+                Version(
+                    len(found) + 1,
+                    picture.change if picture is not None else made.change,
+                    made.picture,
+                    made,
+                    made.back_to,
+                    tried,
+                )
             )
     return found
 

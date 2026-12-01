@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ScenePanel } from "./ScenePanel";
@@ -112,6 +112,118 @@ test("each clip has a dedicated fullscreen button even in a narrow sidebar", asy
 
   expect(request).toHaveBeenCalledOnce();
 });
+
+test("scene clips appear while checking and stay visible for a redo without another message", async () => {
+  vi.useFakeTimers();
+  try {
+    const started = {
+      ...said([]),
+      step: { scene: 1, kind: "clip", state: "started" } as const,
+    };
+    const first: CardVersion = {
+      number: 1,
+      label: "v1 first version",
+      url: "/first.mp4",
+      picture: "/p1.png",
+      verdict: "not_checked",
+      status: "checking",
+      problem: "",
+      in_ad: false,
+      free: false,
+    };
+    const second = { ...first, number: 2, label: "v2 new version", url: "/second.mp4" };
+    let versions: CardVersion[] = [];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([{ scene: 1, versions }])));
+    await act(async () => render(<Panel sessionId="one" messages={[started]} />));
+    const card = within(screen.getByRole("article", { name: "Scene 1" }));
+    expect(card.queryByLabelText("Scene 1's clip")).toBeNull();
+
+    versions = [first];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Checking")).toBeTruthy();
+    expect(card.getByText("Clip 1")).toBeTruthy();
+    expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/first.mp4");
+
+    versions = [
+      { ...first, verdict: "fail", status: "redoing", problem: "The mug floats." },
+      second,
+    ];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Redoing")).toBeTruthy();
+    expect(card.getByText("The mug floats.")).toBeTruthy();
+    expect(card.getByText("Checking")).toBeTruthy();
+    expect(card.getByText("Clip 2")).toBeTruthy();
+    expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/second.mp4");
+
+    versions = [
+      { ...first, verdict: "fail", status: null, problem: "The mug floats." },
+      { ...second, verdict: "pass", status: "kept", in_ad: true },
+    ];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Kept")).toBeTruthy();
+    expect(card.getByText("Clip 1")).toBeTruthy();
+    expect(card.queryByText("Checking")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a live clip previews on the card while the earlier clip stays kept", async () => {
+  const first: CardVersion = {
+    number: 1,
+    label: "v1",
+    url: "/c1.mp4",
+    picture: "/p1.png",
+    status: "kept",
+    verdict: "pass",
+    problem: "",
+    in_ad: true,
+    free: false,
+  };
+  const second: CardVersion = {
+    ...first,
+    number: 2,
+    label: "v2",
+    url: "/new.mp4",
+    status: "checking",
+    verdict: "not_checked",
+    in_ad: false,
+    free: true,
+  };
+  vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [first, second] }]));
+  const started: Message = { ...said([]), step: { scene: 1, kind: "clip", state: "started" } };
+  render(<Panel sessionId="one" messages={[...SCENES, started]} />);
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect((await card.findByLabelText("Scene 1's preview of clip 2")).getAttribute("src")).toBe(
+    "/new.mp4",
+  );
+  expect(card.getByText("Kept")).toBeTruthy();
+  const kept = card.getByRole("button", { name: /Clip 1, Kept/ });
+  await userEvent.click(kept);
+  expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/c1.mp4");
+});
+
+test.each([null, "kept"] as const)(
+  "a finished card with one clip has no strip (%s)",
+  async (status) => {
+    const version: CardVersion = {
+      number: 1,
+      label: "v1",
+      url: "/c1.mp4",
+      picture: "/p1.png",
+      status,
+      verdict: "pass",
+      problem: "",
+      in_ad: status === "kept",
+      free: false,
+    };
+    vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [version] }]));
+    render(<Panel sessionId="one" messages={SCENES} />);
+    const card = within(screen.getByRole("article", { name: "Scene 1" }));
+    await card.findByText(status === "kept" ? "Clip 1 · Kept" : "Clip 1");
+    expect(card.queryByRole("list", { name: "Scene 1's clips" })).toBeNull();
+  },
+);
 
 test("the sidebar carries each version's own timed captions when the owner previews another clip", async () => {
   const versions: CardVersion[] = [

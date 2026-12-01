@@ -14,6 +14,8 @@ import {
 /** The photos the owner may send with one scene's note (Julian, Oct 15). */
 export const MOST_NOTE_PHOTOS = 3;
 
+const CLIP_POLL_MS = 2000;
+
 /** A photo or video sent with a scene's note, and that scene. */
 export type NoteAttachment = { file: File; scene: number };
 
@@ -25,7 +27,7 @@ export type WatchClip = { scene: number; clip: number; request: number };
  * written in one shows in the other and goes once. */
 export type SceneWork = {
   cards: SceneCard[];
-  /** Each scene's clips as the server has them now: empty until it has said. */
+  /** Each scene's saved clips, including the ones whose checks are still running. */
   versions: ReadonlyMap<number, CardVersion[]>;
   /** Put a scene's version in the ad; rejects with the server's reason when it can't. */
   putInAd: (scene: number, version: number) => Promise<void>;
@@ -73,42 +75,39 @@ export function useSceneWork({
   const [versions, setVersions] = useState<ReadonlyMap<number, CardVersion[]>>(new Map());
   const lastSeq = messages.at(-1)?.seq ?? 0;
   const anyCard = cards.length > 0;
+  const working = cards.some((card) => card.busy);
   // Counts what was asked of the server about the clips, so an answer to an older question,
   // as a fetch a swap overtook, never undoes a newer one.
   const asked = useRef(0);
   useEffect(() => {
     if (sessionId === null || !anyCard) return;
     let current = true;
-    const question = ++asked.current;
-    let retry: ReturnType<typeof setTimeout>;
-    function load() {
-      getSceneVersions(sessionId as string).then(
-        (found) => {
-          if (!current || question !== asked.current) return;
+    let next: ReturnType<typeof setTimeout>;
+    async function load(id: string) {
+      const question = ++asked.current;
+      let looking = watch !== null;
+      try {
+        const found = await getSceneVersions(id);
+        if (current && question === asked.current) {
           setVersions(new Map(found.map(({ scene, versions }) => [scene, versions])));
-          // The judge posts its notice before the step finishes publishing the clip.
-          // Keep asking until that exact clip reaches the card's versions.
-          if (
-            watch &&
+          looking =
+            watch !== null &&
             !found
               .find((one) => one.scene === watch.scene)
-              ?.versions.some((one) => one.clip === watch.clip)
-          ) {
-            retry = setTimeout(load, 2000);
-          }
-        },
-        // The chat's poll already reports a lost connection. A requested clip keeps trying.
-        () => {
-          if (current && watch) retry = setTimeout(load, 2000);
-        },
-      );
+              ?.versions.some((one) => one.clip === watch.clip);
+        }
+      } catch {
+        // The chat's poll reports a lost connection. Active scenes and requests retry.
+      }
+      // Saving a clip and finishing its check can both happen between chat messages.
+      if (current && (working || looking)) next = setTimeout(() => load(id), CLIP_POLL_MS);
     }
-    load();
+    load(sessionId);
     return () => {
       current = false;
-      clearTimeout(retry);
+      clearTimeout(next);
     };
-  }, [sessionId, lastSeq, anyCard, watch]);
+  }, [sessionId, lastSeq, anyCard, watch, working]);
 
   // A suggested note fills a scene's box until the owner types in it, clearing it included.
   const [typed, setTyped] = useState<ReadonlyMap<number, { text: string; over: number | null }>>(
@@ -137,6 +136,7 @@ export function useSceneWork({
     async putInAd(scene, version) {
       ++asked.current;
       const after = await putVersionInAd(sessionId as string, scene, version);
+      ++asked.current;
       setVersions((had) => new Map(had).set(after.scene, after.versions));
     },
     notes,
