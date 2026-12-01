@@ -21,6 +21,7 @@ _SILENT_REAL = ScenePath(Scene.Kind.SILENT, silent_start="real photo")
 _PATHS: dict[tuple[OnScreen, StartsFrom, Sound], ScenePath] = {
     ("talking", "drawn", "speaking"): ScenePath(Scene.Kind.TALKING),
     ("using", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
+    ("using", "drawn", "music"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
     ("product", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.NO_FACE),
     ("using", "real_photo", "music"): _SILENT_REAL,
     ("product", "real_photo", "music"): _SILENT_REAL,
@@ -44,7 +45,7 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
         return "Only-text scenes with music cannot be made yet."
     if sound == "voice_over":
         return "Voice-over on a shot starting from a shop photo cannot be filmed yet."
-    return "Filming a drawn person using the product with only music isn't available yet."
+    return "This combination of shot, starting picture and sound cannot be filmed yet."
 
 
 def describe_choices(scene: Scene) -> str:

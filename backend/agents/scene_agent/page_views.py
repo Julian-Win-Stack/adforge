@@ -107,7 +107,6 @@ def added(
         )
     return [
         SelectedPhoto(
-            # A stranger's face in a view is swapped for the presenter, as in a pick.
             file=face_swap.for_scene(scene, view.sent).file,
             line=f"Image {number}: {_drawing_line(view, colour)}",
             library_number=view.number,
@@ -349,7 +348,7 @@ def _words(item: LibraryEntry, side: str, shows: str | None) -> str:
 
 
 def _other_colour(item: _Sided, colour: str) -> str:
-    if item.colour in (colour, "none"):
+    if not colour or item.colour in (colour, "none"):
         return ""
     return (
         f" This photo shows the product in {item.colour}; it shows the shape only. The ad's "

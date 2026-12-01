@@ -498,7 +498,7 @@ def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry)
     colour = cut_and_send.planned_colour(scene)
     ad = cut_and_send.ad_colour(scene.job)
     own = cut_and_send.in_their_own_colour(scene.job, originals)
-    if item.colour in (colour, "none") or original.number in own:
+    if not colour or item.colour in (colour, "none") or original.number in own:
         return item
     video = scene.piece.get("video") if scene.piece else None
     reference = cut_and_send.colour_reference(

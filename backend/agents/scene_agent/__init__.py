@@ -171,7 +171,12 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     silent = is_silent(scene)
     if silent and not scene.on_screen:
         return _silent_conversation(fixing, scenes)
-    clip_length = clip_seconds(scene) if silent else h3_clip_seconds(len(scene.line.split()))
+    if silent:
+        clip_length = clip_seconds(scene)
+    elif scene.sound == "music" and scene.seconds is not None:
+        clip_length = scene.seconds
+    else:
+        clip_length = h3_clip_seconds(len(scene.line.split()))
     plan = "\n".join(
         media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
     )
@@ -183,7 +188,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
             media._library_words(job),
             f"How this product behaves, as the planner wrote it: {job.product_behaviour}",
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_length} s. Describe the action without clock times.",
+            f"Clip length: {clip_length:g} s. Describe the action without clock times.",
             f"The page's words:\n{job.page_text}",
             *(
                 [

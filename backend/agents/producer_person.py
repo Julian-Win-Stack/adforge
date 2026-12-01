@@ -80,9 +80,9 @@ class CreatePerson(Tool):
 class RemakePerson(Tool):
     """Make the presenter again: their look, voice words, or both. New descriptions replace
     the plan's description. A new look draws and shows a portrait; the instruction goes on
-    top of its standard prompt. A voice change first quotes the cost of filming every scene
-    again; judge whether the owner's later reply clearly agrees to the quoted cost. A no,
-    question or unclear reply is not consent. After agreement in their own words, give
+    top of its standard prompt. A voice change first quotes what it costs to refilm the scenes
+    that use the voice. Check whether the owner's later reply clearly agrees to the quoted cost.
+    A no, question or unclear reply is not consent. After agreement in their own words, give
     cost_quote and their exact full reply as confirmation. No advance voice sample is made.
     To copy a person from an owner chat photo, give its photo number with look or both.
     Tell the owner the cost of refilming the scenes showing the presenter before calling
@@ -139,6 +139,7 @@ class RemakePerson(Tool):
             raise Refused("the person hasn't been made yet: create the person first.")
         look = self.remake in ("look", "both")
         voice = self.remake in ("voice", "both")
+        refilm = voice_changes.affected_scenes(job, look=look, voice=voice)
         if self.looks is not None and not look:
             raise Refused('new looks are drawn in a new portrait: remake "look" or "both".')
         if self.voice is not None and not voice:
@@ -166,6 +167,8 @@ class RemakePerson(Tool):
             if value is not None
         }
         if voice:
+            if not refilm:
+                raise Refused("this ad has no spoken scenes to refilm with a new voice.")
             if (
                 not self.instruction
                 and changed.get("person_voice", job.person_voice) == job.person_voice
@@ -176,7 +179,12 @@ class RemakePerson(Tool):
                 )
             proposal = self.model_dump(exclude={"cost_quote", "confirmation"})
             quote = voice_changes.consent(
-                job, call, proposal, quote_id=self.cost_quote, confirmation=self.confirmation
+                job,
+                call,
+                proposal,
+                refilm,
+                quote_id=self.cost_quote,
+                confirmation=self.confirmation,
             )
             if quote is not None:
                 return quote
@@ -213,13 +221,14 @@ class RemakePerson(Tool):
                 messages.add(call.session, role=Message.Role.AGENT, carrying=shown)
             voice_changes.checkpoint(call, voice_changed=voice, text="")
             if voice:
-                job.scenes.update(status=Scene.Status.PLANNED)
+                job.scenes.exclude(sound="music").update(status=Scene.Status.PLANNED)
             result = (
                 "Changed the H3 person. "
                 + ("The new portrait is made. " if look else "")
                 + (
                     "The voice words are kept; no voice sample is made. "
-                    "Refilm every scene with start_scene_agent, then assemble the ad. "
+                    f"Refilm {voice_changes.refilm_scope(job, refilm)} with start_scene_agent, "
+                    "then assemble the ad. "
                     if voice
                     else ""
                 )
@@ -227,17 +236,17 @@ class RemakePerson(Tool):
             )
             from .scene_tools import forward_change
 
-            for scene in job.scenes.order_by("number"):
-                if voice or (
-                    look
-                    and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None)
-                ):
-                    result += " " + forward_change(
-                        call,
-                        scene,
-                        "person changed: use the current presenter and voice words; "
-                        "draw a fresh starting picture and film again.",
-                    )
+            for scene in refilm:
+                direction = (
+                    "use the current saved person"
+                    if scene.sound == "music"
+                    else "use the current presenter and voice words"
+                )
+                result += " " + forward_change(
+                    call,
+                    scene,
+                    f"person changed: {direction}; draw a fresh starting picture and film again.",
+                )
             # Description, owner attachments and recovery result commit together,
             # after provider calls have already kept their paid checkpoints.
             voice_changes.checkpoint(call, voice_changed=voice, text=result)
@@ -281,9 +290,9 @@ def _person_stale(job: Job, new_look: bool) -> list[str]:
 class SetPlace(Tool):
     """Give a scene that shows the product a place of its own, for that scene only: a new
     place drawn fresh from your words (new_place), or a small edit of the picture of the place
-    it has now (edit), which is cheaper and keeps the look already seen. A scene showing the
-    presenter's face is drawn with the presenter standing in it; one showing nobody, the room
-    alone. That picture is what its clips are sent of where it happens. Hands back the
+    it has now (edit), which is cheaper and keeps the look already seen. If the scene uses the
+    saved person, they are drawn in the new place. Other scenes use the room alone.
+    That picture is what its clips are sent of where it happens. Hands back the
     picture made and which steps it made stale: nothing is filmed until you make the scene's
     clip again. Look at it (look, what "place") before you do."""
 
