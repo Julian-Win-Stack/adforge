@@ -25,8 +25,7 @@ Each rule:
 
 - `id`: stable id (`a1-007`). Tickets name rules by id.
 - `rule`: the rule in plain words.
-- `example`: the rule on a real ad.
-- `where`: `file:function` places that hold it, as of `ed506b3`. Check the code before you rely on one.
+- `where`: the `file:function` places that hold it, as of `ed506b3`. Check the code before you rely on one.
 - `enforced`: whether code enforces it or a prompt only says it.
 - `about`: what part of the ad it is about.
 - `pick`, `pick_why`: the group and the reason.
