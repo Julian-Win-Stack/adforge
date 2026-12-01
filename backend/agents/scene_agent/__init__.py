@@ -453,8 +453,8 @@ def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
 NO_USABLE_CLIP = "The scene has no usable clip and stays in the plan."
 
 
-def failed(step: SceneStep) -> str:
-    """Close the failed run, undoing its unfilmed edits where they are still live."""
+def failed(step: SceneStep) -> tuple[bool, str]:
+    """Close the failed run, undoing its unfilmed edits. Return clip availability and the result."""
     run = SceneAgentRun.objects.filter(agent_fix__step=step).order_by("number").last()
     scene = Scene.objects.get(pk=step.scene_id)
     if run is not None:
@@ -495,7 +495,7 @@ def failed(step: SceneStep) -> str:
     if scene.status != status:
         Scene.objects.filter(pk=scene.pk).update(status=status)
     missing_clip = f" {NO_USABLE_CLIP}" if not has_clip else ""
-    return missing_clip + (asked_changes.run_ended(step, run) if run is not None else "")
+    return has_clip, missing_clip + (asked_changes.run_ended(step, run) if run is not None else "")
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:

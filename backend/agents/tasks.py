@@ -836,13 +836,20 @@ def _fail(
     step.status = SceneStep.Status.FAILED
     step.reason = reason
     step.finished_at = timezone.now()
-    scene_failure = scene_agent.failed(step) if step.kind == SceneStep.Kind.SCENE_AGENT else ""
-    ways_on = _ended_partway_ways_on(step) if ended_partway else ""
-    step.result = (
-        f"Background step failed: {_step_name(step)} couldn't be made: {reason} "
-        f"{ways_on}{_kept_clips_ways_on(step)}Take a way on; tell the shop owner only if they "
-        f"can help.{scene_failure}"
+    has_clip, scene_failure = (
+        scene_agent.failed(step) if step.kind == SceneStep.Kind.SCENE_AGENT else (True, "")
     )
+    step.result = f"Background step failed: {_step_name(step)} couldn't be made: {reason}"
+    if has_clip:
+        ways_on = _ended_partway_ways_on(step) if ended_partway else ""
+        step.result += (
+            f" {ways_on}{_kept_clips_ways_on(step)}Take a way on; tell the shop owner only if they "
+            f"can help.{scene_failure}"
+        )
+    else:
+        step.result += (
+            f"{scene_failure} Offer to film it again or remove it, and wait for the owner's choice."
+        )
     step.save(update_fields=["status", "reason", "result", "finished_at"])
     if plainly is not None:
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help)

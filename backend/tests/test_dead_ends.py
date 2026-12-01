@@ -344,10 +344,8 @@ def test_a_step_whose_worker_was_killed_is_failed_and_its_scene_made_again(
     assert step.result == (
         "Background step failed: scene 2's scene agent couldn't be made: "
         "Its work stopped partway, and "
-        "it was never heard from again. Start it again with start_scene_agent for scene 2, "
-        "or skip it: "
-        "remove scene 2 with remove_scene, and the ad is made without it. Take a way on; tell "
-        "the shop owner only if they can help."
+        "it was never heard from again. The scene has no usable clip and stays in the plan. "
+        "Offer to film it again or remove it, and wait for the owner's choice."
     )
     # Recorded in red, the scene's card told with no words (spec #272), and the run goes on:
     # the producer took its turn on it.
