@@ -156,10 +156,11 @@ class LookFrame(_Shape):
 
 class OwnerPart(_Shape):
     """The picture of an owner part (a part the page doesn't show): the part's `what`, as the
-    scene's owner part names it."""
+    scene's owner part names it, and the ad whose scenes can change it."""
 
     came_from: Literal["owner_part"] = "owner_part"
     part: Sentence
+    ad: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ProductOnly(_Shape):

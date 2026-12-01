@@ -35,38 +35,11 @@ from jobs.work import (
 from . import (
     voice_changes,
 )
-from .loop import Refused, Tool
+from .loop import Refused
 from .models import ToolCall
 from .money import dollars
-from .producer_common import _a_planned_scene, _owner_photos, _scenes
+from .producer_common import AdTool, _a_planned_scene, _owner_photos, _scenes, _the_ad
 from .scene_agent.lifecycle import PLACE_NAMES
-
-
-class _PresenterTool(Tool):
-    ad: int | None = Field(
-        default=None,
-        description="The number of the ad whose presenter is changed. May be left out for one ad.",
-    )
-
-    def _job(self, call: ToolCall) -> Job | None:
-        if call.job is not None and call.job.session_id == call.session_id:
-            return call.job
-        # Until ad numbers are stored, number the session's jobs in the order they were made.
-        ads = list(call.session.jobs.order_by("created_at", "pk"))
-        if not ads:
-            return None
-        number = self.ad
-        if number is None:
-            if len(ads) > 1:
-                raise Refused(f"this chat has {len(ads)} ads. Say which ad by number.")
-            number = 1
-        if not 1 <= number <= len(ads):
-            raise Refused(f"there is no ad {number} in this chat. Its ads are 1 to {len(ads)}.")
-        job = ads[number - 1]
-        if call.job_id != job.pk:
-            call.job = job
-            call.save(update_fields=["job"])
-        return job
 
 
 def _presenter_photo(call: ToolCall, number: int) -> str:
@@ -76,7 +49,7 @@ def _presenter_photo(call: ToolCall, number: int) -> str:
     return attached[number - 1].file
 
 
-class CreatePerson(_PresenterTool):
+class CreatePerson(AdTool):
     """Set the ad's first presenter picture. Give an owner photo number to keep that photo
     as the portrait, or draw from the plan. The voice is heard in the clips."""
 
@@ -88,7 +61,7 @@ class CreatePerson(_PresenterTool):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = self._job(call)
+        job = _the_ad(call, self.ad)
         if job is None or (self.photo is None and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
         if product_shots.is_product_shots(job):
@@ -114,7 +87,7 @@ class CreatePerson(_PresenterTool):
         )
 
 
-class RemakePerson(_PresenterTool):
+class RemakePerson(AdTool):
     """Make the presenter again: their look, voice words, or both. New descriptions replace
     the plan's description. For a drawn portrait the instruction goes on top of its standard
     prompt. A voice change first quotes what it costs to refilm the scenes that use the voice.
@@ -171,7 +144,7 @@ class RemakePerson(_PresenterTool):
     def run(self, call: ToolCall) -> str:
         if completed := voice_changes.completed(call):
             return completed
-        job = self._job(call)
+        job = _the_ad(call, self.ad)
         if job is None or (
             (self.photo is None or product_shots.is_product_shots(job))
             and latest(job, ProducedItem.Kind.PORTRAIT) is None
@@ -319,7 +292,7 @@ def _person_stale(job: Job, new_look: bool) -> list[str]:
     return said
 
 
-class SetPlace(Tool):
+class SetPlace(AdTool):
     """Give a scene that shows the product a place of its own, for that scene only: a new
     place drawn fresh from your words (new_place), or a small edit of the picture of the place
     it has now (edit), which is cheaper and keeps the look already seen. If the scene uses the
@@ -342,7 +315,7 @@ class SetPlace(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         words = [each for each in (self.new_place, self.edit) if each is not None]
         if len(words) != 1:
             raise Refused("give a new place or an edit, one of the two.")

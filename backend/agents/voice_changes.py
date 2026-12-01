@@ -15,13 +15,13 @@ from gateway.catalog import PRICE_PER_SECOND_OF_VIDEO
 from jobs.models import Job, Scene
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
+from .ad_approvals import VOICE_CHANGED as _APPLIED
+from .ad_approvals import VOICE_OFFER as _QUOTE
+from .ad_approvals import confirms_offer, named_offer
 from .loop import Refused
 from .models import ToolCall
 from .money import dollars
 from .producer_common import _scenes
-
-_QUOTE = "voice-change-quote:v1 "
-_APPLIED = "voice-change-applied:v1 "
 
 
 def affected_scenes(job: Job, *, look: bool, voice: bool) -> list[Scene]:
@@ -76,10 +76,11 @@ def _quote(
     estimate = dollars(PRICE_PER_SECOND_OF_VIDEO["creatify/boreal-h3"] * seconds)
     scope = refilm_scope(job, scenes)
     change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
-    question = (
+    question = named_offer(
+        job,
         reason + f"Changing the {change} means filming {scope} again. The estimated clip cost is "
         f"{estimate} for one try per scene; pictures, checks and retries can add to it. "
-        "Do you agree to that cost?"
+        "Do you agree to that cost?",
     )
     if not call.session.messages.filter(
         role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
@@ -146,6 +147,8 @@ def consent(
             "the owner has not confirmed this cost quote. Ask for agreement to the cost "
             "and wait for their reply; pass their full reply exactly as written."
         )
+    if not confirms_offer(job, call, quoted, reply):
+        raise Refused("that reply does not confirm this voice change. Say which ad you mean.")
     return None
 
 

@@ -7,10 +7,10 @@ from chat.models import Message
 from jobs import work
 from jobs.models import Scene
 
+from .ad_approvals import REFILM_OFFER as PREFIX
+from .ad_approvals import confirms_offer, named_offer
 from .loop import Refused
 from .models import ToolCall
-
-PREFIX = "version-refilm-quote:v1 "
 
 
 def consent(
@@ -24,7 +24,11 @@ def consent(
         "offer": offer,
     }
     if quote is None:
-        messages.add(call.session, role=Message.Role.AGENT, text=offer)
+        question = named_offer(scene.job, offer)
+        if not call.session.messages.filter(
+            role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
+        ).exists():
+            messages.add(call.session, role=Message.Role.AGENT, text=question)
         return (
             PREFIX
             + json.dumps(proposal)
@@ -40,8 +44,13 @@ def consent(
     if saved != proposal:
         raise Refused("That refilm quote has changed. Quote it again before filming.")
     reply = call.session.messages.filter(
-        role=Message.Role.USER, created_at__gt=quoted.created_at
+        role=Message.Role.USER,
+        pasted_page=False,
+        created_at__gt=quoted.finished_at or quoted.created_at,
+        created_at__lt=call.created_at,
     ).last()
     if reply is None or not confirmation or reply.text != confirmation:
         raise Refused("Wait for the owner's agreement to the quoted refilm cost.")
+    if not confirms_offer(scene.job, call, quoted, reply):
+        raise Refused("that reply does not confirm this refilm. Say which ad you mean.")
     return None

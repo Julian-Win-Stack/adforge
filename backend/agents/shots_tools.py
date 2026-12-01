@@ -16,8 +16,9 @@ from jobs.planning import END_CARD_SECONDS
 from jobs.product_card import keep_card
 from jobs.product_shots import is_product_shots
 
-from .loop import Refused, Tool
+from .loop import Refused
 from .models import ToolCall
+from .producer_common import AdTool, _the_ad, _with_its_page
 from .scene_agent.silent import Start
 from .scene_forms import SilentMove
 
@@ -73,7 +74,7 @@ def take_out_the_scenes(job: Job) -> None:
 STYLES = {"product shots": AdStyle.PRODUCT_SHOTS, "person talking": AdStyle.PERSON_TALKING}
 
 
-class ChooseAdStyle(Tool):
+class ChooseAdStyle(AdTool):
     """Choose the ad's style after the page is read, from the buyer's doubt: name the 2 or 3
     doubts a first-time buyer has about this product, pick the one that matters most, and
     take its style. A style the shop owner asked for in any message is the style. Kept for
@@ -99,9 +100,7 @@ class ChooseAdStyle(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        from .producer import _with_its_page
-
-        job = _with_its_page(call, "the style is chosen from the page")
+        job = _with_its_page(call, "the style is chosen from the page", ad=self.ad)
         if self.chosen_doubt not in self.doubts:
             raise Refused("chosen_doubt must be one of the doubts you named, word for word.")
         style = STYLES[self.style]
@@ -134,7 +133,7 @@ class ChooseAdStyle(Tool):
         )
 
 
-class PlanProductShots(Tool):
+class PlanProductShots(AdTool):
     """Plan a product-shots ad yourself, when it is the ad's style: silent scenes of the
     product filmed without sound; code draws the overlays, the music plays
     alone, and the end card comes last. Build the story on the listing's most unusual selling
@@ -164,9 +163,7 @@ class PlanProductShots(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        from .producer import _with_its_page
-
-        job = _with_its_page(call, "a product-shots ad is planned from the page")
+        job = _with_its_page(call, "a product-shots ad is planned from the page", ad=self.ad)
         if not is_product_shots(job):
             raise Refused('choose the "Product shots" style with choose_ad_style first.')
         if not 1 <= len(self.scenes) <= MOST_SCENES:
@@ -246,7 +243,7 @@ class PlanProductShots(Tool):
         )
 
 
-class MakeUpAPerson(Tool):
+class MakeUpAPerson(AdTool):
     """Only when the shop owner asks for a made-up person in place of the model in their
     photos, in a product-shots ad: make that person's portrait, and hand back the scenes
     whose photo shows the model. Pass a note to only those scenes, with the owner's words:
@@ -270,13 +267,13 @@ class MakeUpAPerson(Tool):
         from jobs import face_swap, work
 
         from .owner_quotes import QuoteNotFound, check_session_quotes
-        from .producer import _shown_before, _the_job
+        from .producer import _shown_before
 
         try:
             check_session_quotes(call.session, self.quotes)
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not is_product_shots(job) or not job.scenes.exists():
             raise Refused(
                 "a made-up person replaces the shop's model in a planned product-shots ad; a "
