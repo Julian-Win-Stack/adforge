@@ -31,7 +31,6 @@ MOVED_TO_6_2_SOL = (
     "pick_side_photos",
     "plan_ad",
     "check_scene_cohesion",
-    "rewrite_line",
     "shorten_script",
     "shorten_line",
     "lengthen_line",

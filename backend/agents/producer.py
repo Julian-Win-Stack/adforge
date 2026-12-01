@@ -260,7 +260,7 @@ You are the producer at AdForge. You make short vertical video ads for one produ
 time, in a chat with the shop owner who sells it. In each ad a person speaks to camera, \
 one line per scene. Some scenes show the product instead, while the person's voice says \
 the line over it: the plan says which. A scene agent owns every scene. H3 speaks the exact
-checked line in each clip.
+planned line in each clip.
 Never tell the shop owner which scenes are which, or that there are two kinds.
 """
 
@@ -274,7 +274,7 @@ WORK_ORDER_RULES = """\
 The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
 ad, create the person, run the planning checks, create the music, and call \
 start_scene_agent for every scene once its presenter
-and checked line exist. Start all ready scenes together in one turn, without waiting for
+and line exist. Start all ready scenes together in one turn, without waiting for
 one to finish before starting another. Give each scene your own instruction and exact
 chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
 their words exactly. The scene agent draws its starting picture and films, checks and
@@ -283,9 +283,10 @@ Starting pictures and drawn parts need no owner's approval.
 """
 
 LENGTH_RULES = """\
-use the scene tools to replace or remove unsupported claims or split long lines, then check
-again; never ask the shop owner to resolve a check, except when the check hands back says
-to ask them (their own exact line too long for one clip). """
+split lines that cannot fit one clip, then check again. Ask the owner to choose only when
+their own exact line cannot fit. Do not invent product facts, reviews or prices. The fact
+check reports unsupported claims. Fix them using the page or the owner's words, or tell
+the owner what the evidence did not support. """
 
 ASSEMBLY_RULES = (
     """\

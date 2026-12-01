@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 class StartSceneAgent(Tool):
     """Start one scene's agent in the background, with the producer's instruction.
-    A talking or B-roll scene needs a checked line and a presenter; a silent scene needs its
-    checked overlay and the music."""
+    A talking or B-roll scene needs a line that fits one clip and a presenter. A silent
+    scene needs the music."""
 
     name = "start_scene_agent"
     scene: int
@@ -46,7 +46,7 @@ class StartSceneAgent(Tool):
                 h3_clip_seconds(len(scene.line.split()))
             except ValueError as error:
                 raise Refused(
-                    f"{error} Run the planning checks and get a shorter line before filming."
+                    f"Scene {scene.number} cannot be filmed in one clip. {error} Shorten it first."
                 ) from error
         if not self.instruction.strip():
             raise Refused("say what this scene must do in the producer's instruction.")

@@ -155,13 +155,8 @@ def ad_made_through_the_chat(
 
     fake_model.respond("check_page", READABLE)
     fake_model.respond("plan_ad", PLANNED)
-    # Scene 2's pour fails the fact check, so it is rewritten to show something the page
-    # supports, and checked again.
+    # The Producer replaces the unsupported action and asks the check again.
     fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(2))
-    fake_model.respond(
-        "rewrite_line",
-        broll({"line": SAID_OVER, "shows": TURNED}),
-    )
     fake_model.respond("shorten_script", SHORTENED)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     chatting(
@@ -169,6 +164,8 @@ def ad_made_through_the_chat(
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 15})]),
         turn(calls=[("plan_ad", {})]),
         turn(calls=[("create_person", {})]),
+        turn(calls=[("run_planning_checks", NO_CHOICES)]),
+        turn(calls=[("edit_scene", {"scene": 2, "shows": TURNED})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="Done: your script fits 15 seconds now."),
     )
@@ -201,7 +198,7 @@ def test_the_b_roll_scene_plays_in_its_turn_with_the_voice_heard_over_it(
     assert loudness(heard, "voice", between=(6, 7)) > -40
 
 
-def test_the_scene_agent_gets_the_rewritten_action_after_shortening(
+def test_the_scene_agent_gets_the_producers_edited_action_after_shortening(
     ad_made_through_the_chat: None,
 ) -> None:
     shown = "\n".join(part.get("text", "") for part in handoffs("scene_agent")[2]["conversation"])
@@ -225,7 +222,7 @@ def test_nothing_in_the_whole_flow_is_paid_for_twice(ad_made_through_the_chat: N
         "check_clip_motion": 0,
         "check_clip_pass_through": 3,
         "shorten_script": 1,
-        "rewrite_line": 1,
+        "rewrite_line": 0,
     }.items():
         assert paid_for().count(purpose) == count
     assert not {"design_voice", "measure_voice", "speak_line", "make_talking_clip"} & set(

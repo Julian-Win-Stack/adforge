@@ -104,19 +104,13 @@ def normalised_note(note: str | None) -> str:
 
 
 def _a_checked_scene(call: ToolCall, number: int) -> Scene:
-    """The scene a scene tool was asked to work on, once its line has passed the fact check.
-    Every scene tool starts here, so none makes anything for a line that hasn't."""
+    """The scene a scene tool was asked to work on. The planning check does not gate it."""
     job = _the_job(call)
     if job is None or not job.scenes.exists():
         raise Refused("the ad hasn't been planned yet, and its scenes come from the plan.")
     scene = job.scenes.filter(number=number).first()
     if scene is None:
         raise Refused(f"the ad has no scene {number}: its scenes are 1 to {job.scenes.count()}.")
-    if not scene.fact_checked:
-        raise Refused(
-            f"scene {number}'s line hasn't passed the fact check, and nothing is made for a "
-            "line until it has. Run the planning checks first."
-        )
     return scene
 
 

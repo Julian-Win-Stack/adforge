@@ -181,7 +181,11 @@ class PlansBoundary:
             self.checkpoint("page", str(call.session_id))
         if job is None or not job.scenes.exists():
             return
-        if call.tool == "run_planning_checks" and why_the_checks_havent_passed(job) is None:
+        if (
+            call.tool == "run_planning_checks"
+            and not job.scenes.filter(fact_checked=False).exists()
+            and why_the_checks_havent_passed(job) is None
+        ):
             raise PlanReached()
         if self.checking or call.tool not in self.PLAN_EDITS:
             return

@@ -56,7 +56,8 @@ from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes,
 
 class CreateMusic(Tool):
     """Create instrumental background music for the plan and its end card. Use the ad's
-    planned mood unless you want to change it. Only once the planning checks have passed."""
+    planned mood unless you want to change it. For an older plan, fit its lines to the clips
+    before creating music."""
 
     name = "create_music"
 
