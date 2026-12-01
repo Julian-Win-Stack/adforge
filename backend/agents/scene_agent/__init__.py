@@ -124,7 +124,7 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
         run.reason = reason
         run.finished_at = fixing.finished_at
         run.save(update_fields=["reason", "finished_at"])
-        kept = restore_earlier(fixing, scene)
+        kept = restore_earlier(fixing, run, scene)
         if not kept:
             _leave_planned(scene)
         number = fixing.step.scene.number
@@ -486,7 +486,7 @@ def failed(step: SceneStep) -> tuple[bool, str]:
             keep_latest(fixing, run, step.reason)
         scene.refresh_from_db()
         if run.kept_id is None and fixing.passed_id is None:
-            has_clip = restore_earlier(fixing, scene)
+            has_clip = restore_earlier(fixing, run, scene)
         else:
             clip = fixing.kept or fixing.passed
             has_clip = clip is not None and work.says_the_line_as_it_stands(scene, clip)

@@ -141,9 +141,9 @@ def kept_before(step: SceneStep) -> ProducedItem | None:
     )
 
 
-def restore_earlier(fixing: AgentFix, scene: Scene) -> bool:
-    """Restore the step's previous selection after a run ended with no usable clip."""
-    restore_edits(scene, fixing, {})
+def restore_earlier(fixing: AgentFix, window: SceneAgentRun, scene: Scene) -> bool:
+    """Undo this window's work and retain the earlier clip if it still fits the plan."""
+    restore_edits(scene, fixing.scene_runs.filter(pk=window.pk), {})
     earlier = fixing.first_clip
     if earlier is None or not work.says_the_line_as_it_stands(scene, earlier):
         return False
@@ -152,13 +152,11 @@ def restore_earlier(fixing: AgentFix, scene: Scene) -> bool:
     return True
 
 
-def restore_edits(scene: Scene, fixing: AgentFix, snapshot: dict[str, Any]) -> None:
+def restore_edits(scene: Scene, windows: QuerySet[SceneAgentRun], snapshot: dict[str, Any]) -> None:
     """Put back tentative scene-agent edits without overwriting later outside changes."""
     restored: dict[str, Any] = {}
     for edits in (
-        fixing.scene_runs.exclude(scene_edits={})
-        .order_by("-number")
-        .values_list("scene_edits", flat=True)
+        windows.exclude(scene_edits={}).order_by("-number").values_list("scene_edits", flat=True)
     ):
         for field, (original, last) in edits.items():
             if restored.get(field, getattr(scene, field)) == last:
@@ -179,7 +177,7 @@ def _keep(
     reason: str = "",
 ) -> None:
     scene = Scene.objects.select_for_update().get(pk=fixing.step.scene_id)
-    restore_edits(scene, fixing, snapshot)
+    restore_edits(scene, fixing.scene_runs.all(), snapshot)
     if not work.says_the_line_as_it_stands(scene, clip):
         raise Refused(work.stale_clip_reason(scene, clip))
 
