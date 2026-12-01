@@ -19,7 +19,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed
-from jobs import assembly, product_shots, real_photo, work
+from jobs import assembly, product_shots, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.planning import END_CARD_SECONDS
 
