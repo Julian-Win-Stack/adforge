@@ -25,7 +25,6 @@ from jobs.reference_photos import ReferencePhotoUnusable
 from . import (
     hard_list,
     owner_quotes,
-    plan_card,
 )
 from .loop import Failed, Refused, Tool, post_notice_or_record
 from .models import ToolCall
@@ -76,8 +75,6 @@ class MakePicture(Tool):
         if self.standalone_request is not None:
             _check_standalone_request(call, self.standalone_request)
         standalone = job is None or self.standalone_request is not None
-        if not standalone:
-            plan_card.hold(call)
         library_job = (
             job if job is not None and (_page_checked(job) or job.library.exists()) else None
         )

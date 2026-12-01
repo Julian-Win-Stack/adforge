@@ -339,34 +339,6 @@ def test_a_picture_made_from_chat_and_library_references_also_joins_the_library(
     assert made.source == Made(references=[1], chat_pictures=[1])
 
 
-@pytest.mark.plan_card
-def test_the_plan_card_holds_ad_pictures_but_allows_the_owners_picture_only_request(
-    fake_model: FakeModel, library: Job, say: Say
-) -> None:
-    args = {"prompt": PROMPT, "references": [1], "label": LABEL}
-    request = "Please make only that picture for me now."
-    fake_model.respond(
-        "produce",
-        turn(calls=[("make_picture", args)]),
-        turn(says="I'll wait for your plan choice."),
-        turn(calls=[("make_picture", {**args, "standalone_request": request})]),
-        turn(says="Here's your picture."),
-    )
-    fake_model.respond("check_made_picture", PASSES)
-
-    say("Make the ad.")
-
-    assert ToolCall.objects.filter(tool="make_picture").get().answer == "cant"
-    assert asked("make_picture") == []
-
-    say(request)
-
-    assert ToolCall.objects.filter(tool="make_picture").latest("pk").answer == "made"
-    assert len(asked("make_picture")) == 1
-    assert len(library_of(library)) == 3
-    assert not library.scenes.exists()
-
-
 def prepare_scenes(fake_model: FakeModel, say: Say, steps: HeldSteps, *scenes: Scene) -> None:
     """Prepare stored scene fixtures through the producer's real person/audio tools."""
     from .test_producer_broll import calling, run
