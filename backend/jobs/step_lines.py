@@ -3,6 +3,8 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from uuid import UUID
 
 from django.db import transaction
 from django.db.models import F, Q
@@ -16,6 +18,23 @@ logger = logging.getLogger(__name__)
 
 MAKING_STARTING_PICTURE = "making the starting picture"
 CHECKING_PICTURE = "checking the picture"
+MAKING_PERSON = "Making the person"
+MAKING_PLACE = "Making the place"
+MAKING_MUSIC = "Making the music"
+JOINING_AD = "Joining the ad"
+
+
+_producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
+
+
+@contextmanager
+def for_producer(copy: UUID) -> Iterator[None]:
+    """Give the Producer's Step lines the same lifetime as its claim on the session."""
+    token = _producer_copy.set(copy)
+    try:
+        yield
+    finally:
+        _producer_copy.reset(token)
 
 
 @contextmanager
@@ -45,6 +64,7 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
                 action=action,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
+                producer_copy=_producer_copy.get() if scene_step is None else None,
             )
     except Exception as error:
         _failed(job, action, "record", error)
@@ -60,6 +80,7 @@ def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
     latest = (
         StepLine.objects.filter(job__session=session, active=True)
+        .filter(Q(producer_copy__isnull=True) | Q(producer_copy=F("job__session__producer_copy")))
         .filter(
             Q(scene_step__isnull=True)
             | Q(
