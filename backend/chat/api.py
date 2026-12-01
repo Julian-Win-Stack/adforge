@@ -543,9 +543,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
-        TAKEN_MESSAGES_HEADER: ",".join(
-            str(seq) for seq in taken.values_list("seq", flat=True)
-        ),
+        TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     if (line := step_lines.current(found)) is not None:
         # JSON keeps any future non-ASCII text safe in the header while preserving the list.
