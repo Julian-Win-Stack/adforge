@@ -81,6 +81,7 @@ from . import (
     photo_quality,
     photos,
     picker_grids,
+    product_card,
     product_options,
     reference_photos,
     selling_facts,
@@ -155,7 +156,6 @@ from .planning import (
     producer_decision_for,
     rules_not_kept,
 )
-from .product_card import keep_card
 from .reference_photos import ReferencePhotoUnusable
 from .scene_rules import scene_rules_of
 from .scenes import (
@@ -885,9 +885,14 @@ def _picker_images(
 
 
 def keep_page(
-    job: Job, download: page.Download, product_page: page.ProductPage, copied: PageCopy
+    job: Job,
+    download: page.Download,
+    product_page: page.ProductPage,
+    copied: PageCopy,
+    *,
+    pasted: bool = False,
 ) -> None:
-    """Store the accepted page and schedule its optional shop branding."""
+    """Store the accepted page and schedule its Product card and shop branding."""
     from .tasks import queue_page_branding
 
     product = job.product
@@ -904,6 +909,7 @@ def keep_page(
     product.page_branding_queued_at = timezone.now()
     product.page_branding_retried = False
     with transaction.atomic():
+        card_fields = product_card.pending_fields(product, pasted=pasted)
         product.save(
             update_fields=[
                 "page_text",
@@ -917,10 +923,13 @@ def keep_page(
                 "brand_colours",
                 "page_branding_queued_at",
                 "page_branding_retried",
+                *card_fields,
             ]
         )
         job.status = Job.Status.PAGE_READ
         job.save(update_fields=["status"])
+        if card_fields:
+            transaction.on_commit(lambda: product_card.resume(job))
         queue_page_branding(job, product.page_html_key, download.charset)
 
 
@@ -1329,14 +1338,6 @@ def plan(job: Job) -> ProducerDecision:
                 piece=scene.piece.model_dump() if scene.piece else None,
             )
             for number, scene in enumerate(planned.scenes, start=1)
-        )
-        keep_card(
-            job,
-            name=planned.product_name,
-            brand=planned.brand.strip(),
-            real_size=" ".join(planned.real_size.split()),
-            real_size_estimated=planned.real_size_estimated,
-            behaviour=planned.product_behaviour,
         )
         job.product_colour = colours.entry(planned.product_colour)
         job.product_size = planned.product_size
@@ -1982,7 +1983,8 @@ def brand_to_keep(job: Job, scene: Scene) -> str:
 
 
 def _kept_brand(job: Job, last_line: str) -> str:
-    return job.brand if brand_missing(last_line, job.brand) is None else ""
+    brand = product_card.card_of(job).brand
+    return brand if brand_missing(last_line, brand) is None else ""
 
 
 def _estimated_scene_seconds(scene: Scene) -> float | None:
@@ -4938,7 +4940,7 @@ def end_card_parts(job: Job, *, say: bool = True) -> CardParts:
     return CardParts.of(
         {
             PartKind.PHOTO: {"file": photo.file if photo is not None else ""},
-            PartKind.HEADLINE: {"text": job.product_name},
+            PartKind.HEADLINE: {"text": product_card.card_of(job).name},
             PartKind.PRICE: {"text": job.end_card_price},
             PartKind.SMALL_LINE: {"text": job.end_card_line},
             PartKind.SHOP_LINE: {"text": assembly.website_of(job.product_url)},

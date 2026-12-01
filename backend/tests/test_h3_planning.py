@@ -151,7 +151,7 @@ def test_repeated_claims_go_straight_from_planning_to_the_planning_checks(
     job = Job.objects.get()
     shown = api.get(f"/api/jobs/{job.pk}/").json()
     assert [scene["line"] for scene in shown["scenes"]] == lines
-    assert paid_for() == [
+    assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
         "note_face",
@@ -394,7 +394,7 @@ def test_the_page_words_of_the_brand_and_end_card_are_matched_however_they_are_w
 
     job = Job.objects.get()
     assert (job.brand, job.end_card_line, job.end_card_price) == (
-        "kiln & co",
+        "Kiln & Co",
         "Hand thrown, holds 350 ml",
         "$24",
     )

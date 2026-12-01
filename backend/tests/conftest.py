@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from itertools import groupby
@@ -44,9 +45,10 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, notices, planning
+from jobs import assembly, notices, planning, product_card
 from jobs.library import SentList
 from jobs.models import Job
+from jobs.page import DECLARED_DATA_HEADING
 
 from . import ffmpeg_replay, shards
 from .monitored import sentry_events  # noqa: F401 (fixture)
@@ -592,8 +594,9 @@ def side_picker_refused(fake_model: FakeModel) -> None:
 
 
 @pytest.fixture
-def fake_model() -> Iterator[FakeModel]:
+def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
     fake = FakeModel()
+    fake.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
     fake.answer_unscripted("copy_page_text", copy_every_line)
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
@@ -618,7 +621,7 @@ def fake_model() -> Iterator[FakeModel]:
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted("scene_agent", keep_last_film)
-    with use_model(fake):
+    with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
 
@@ -646,6 +649,28 @@ def copy_every_line(request: ModelRequest[Any]) -> dict[str, Any]:
     given, so the product's own text is the whole page, as before it was copied out."""
     given = request.handoff.model_dump()
     return {"product": given["product"], "passages": given["page_text"].splitlines()}
+
+
+def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
+    words, _, declared = request.handoff.model_dump()["page_text"].partition(DECLARED_DATA_HEADING)
+    details = json.loads(declared.split("\n", 1)[0]) if declared else {}
+    brand = details.get("brand", "")
+    name = details.get("name") or words.split("\n", 1)[0].strip()
+    return {
+        "name": name,
+        "brand": brand.get("name", "") if isinstance(brand, dict) else brand,
+        "real_size": "350 ml" if "holds 350 ml" in words else "",
+        "estimated": False,
+        "behaviour": "Holds a drink while upright." if name == "Stoneware Mug" else "",
+    }
+
+
+@contextmanager
+def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Join the reads before the fake model exits and Django clears the test database."""
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+        patch.setattr(product_card, "_reading", pool)
+        yield
 
 
 @pytest.fixture
@@ -922,15 +947,15 @@ FIRST_CLIP_JUDGED = SENT_LIST_JUDGED
 _JUDGE_ORDER = [*SENT_LIST_JUDGED, "check_clip_motion"]
 
 
-def paid_for() -> list[str]:
+def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
-    ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first."""
-    paid = list(
-        ModelCall.objects.exclude(purpose="produce")
-        .order_by("created_at", "id")
-        .values_list("purpose", flat=True)
-    )
+    ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
+    Exclude the Product card when asserting the order of the other steps of a page read."""
+    calls = ModelCall.objects.exclude(purpose="produce")
+    if not including_card:
+        calls = calls.exclude(purpose=product_card.PURPOSE)
+    paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
     listed: list[str] = []
     for judging, together in groupby(paid, key=lambda purpose: purpose.startswith("check_clip_")):
         run = list(together)
@@ -1284,7 +1309,9 @@ def openai_turn(
 
 
 @pytest.fixture
-def openai_server(httpserver: HTTPServer, settings: Settings) -> Iterator[Callable[..., None]]:
+def openai_server(
+    httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., None]]:
     """Our real OpenAI code, talking to a stand-in OpenAI server on this machine.
     Call it with the replies the server should send, one per request, in order."""
     settings.OPENAI_API_KEY = "sk-test"
@@ -1296,7 +1323,7 @@ def openai_server(httpserver: HTTPServer, settings: Settings) -> Iterator[Callab
                 reply
             )
 
-    with use_model(OpenAIText()):
+    with use_model(OpenAIText()), _product_card_workers(monkeypatch):
         yield reply_with
 
 
@@ -1309,10 +1336,13 @@ class OpenAIText(FakeModel):
     def __init__(self) -> None:
         super().__init__()
         self._openai = OpenAIProvider()
+        self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
     ) -> ModelReply[Out]:
+        if request.purpose == product_card.PURPOSE:
+            return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:

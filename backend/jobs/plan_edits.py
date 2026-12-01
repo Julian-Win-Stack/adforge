@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from chat.models import Attachment, Message
 
-from . import notices, stale
+from . import notices, product_card, stale
 from .library import library_of
 from .models import (
     BROLL_FIELDS,
@@ -649,7 +649,7 @@ def _check_the_scene_change(job: Job, before: Before, *, owner_asked: bool = Fal
 
 
 def _check_the_brand(job: Job, before: Before) -> None:
-    dropped = brand_dropped(before.last_line, last_line(job), job.brand)
+    dropped = brand_dropped(before.last_line, last_line(job), product_card.card_of(job).brand)
     if dropped is not None:
         raise CantEdit(dropped)
 

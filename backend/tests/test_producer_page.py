@@ -810,7 +810,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     assert "![" not in given["page_text"] and ".jpg" not in given["page_text"]
     assert "[TRAVEL (3 OZ)](/products/detox-shampoo-travel)" in given["page_text"]
     assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in given["page_text"]
-    assert sorted(paid_for()) == ["check_page", "copy_page_text", "pick_photos"]
+    assert sorted(paid_for(including_card=False)) == ["check_page", "copy_page_text", "pick_photos"]
     assert notices(api, session_id) == []
     assert [warning["kind"] for warning in job.warnings] == ["shop_logo_missing"]
 
@@ -1066,7 +1066,7 @@ def test_a_page_read_again_doesnt_pay_for_the_copy_or_the_picker_twice(
     say("Try it again")
 
     assert len(results_of("read_page")) == 2
-    assert sorted(paid_for()) == ["check_page", "copy_page_text", "pick_photos"]
+    assert sorted(paid_for(including_card=False)) == ["check_page", "copy_page_text", "pick_photos"]
     # Each of Firecrawl's three calls was made once.
     assert len(firecrawl.requests) == 3
     no_photo = (

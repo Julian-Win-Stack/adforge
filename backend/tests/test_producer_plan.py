@@ -16,6 +16,7 @@ from pytest_httpserver import HTTPServer
 from adforge import file_store
 from gateway.fake import DEFAULT_WHY, FakeModel, meanwhile, turn
 from gateway.models import ModelCall
+from jobs import product_card
 from jobs.library import PagePhoto, PictureLabel, VideoWatch, add_to_library, keep_watch
 from jobs.models import Job, ProductVideo
 from jobs.page_text import PRICES_HEADING
@@ -583,7 +584,7 @@ def test_a_plan_that_breaks_the_rules_is_handed_back_keeps_nothing_and_is_still_
         ("failed", Decimal("0.0054")),
     ]
     # Nothing is made from a plan that broke the rules.
-    assert paid_for() == [
+    assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
         "note_face",
@@ -695,6 +696,16 @@ def a_library_plan(*broll_scenes: dict[str, Any], **changes: Any) -> dict[str, A
 def test_each_broll_scene_keeps_its_scene_pictures_and_its_piece_and_the_job_its_behaviour(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
+    fake_model.respond(
+        product_card.PURPOSE,
+        {
+            "name": "Stoneware Mug",
+            "brand": "Kiln & Co",
+            "real_size": "mug, about 10 cm tall",
+            "estimated": True,
+            "behaviour": BEHAVES,
+        },
+    )
     planning_from_the_library(
         fake_model,
         product_page_url,
@@ -721,7 +732,7 @@ def test_each_broll_scene_keeps_its_scene_pictures_and_its_piece_and_the_job_its
         (4, [], None),
     ]
     assert job.product_behaviour == BEHAVES
-    # The plan's one product, each photo once, and its size.
+    # The plan's product photos, each once, beside the size from the Product card.
     assert (job.product_photos, job.real_size, job.real_size_estimated) == (
         [2, 1],
         "mug, about 10 cm tall",

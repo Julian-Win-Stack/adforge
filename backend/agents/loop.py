@@ -55,7 +55,7 @@ from gateway.types import (
     UnusableReply,
     rules_broken,
 )
-from jobs import notices, page
+from jobs import notices, page, product_card
 from jobs.models import Job, Product, SceneStep
 from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
@@ -302,7 +302,7 @@ def traced_ad(session: Session, job: Job | None = None) -> tracing.Ad:
         # would be written again for each message and scene step of the ad (#288, S1).
         logger.exception("Couldn't read the site of Product %s's page for its trace", product.pk)
         site = ""
-    return tracing.Ad(session.name, product.product_name, site, first_said=named_from)
+    return tracing.Ad(session.name, product_card.card_of(product).name, site, first_said=named_from)
 
 
 @dataclass(frozen=True)
