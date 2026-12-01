@@ -1,6 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, getSceneVersions, putVersionInAd } from "./api";
-import type { CardStartingPicture, CardVersion, Message, SceneVersions } from "./api";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ApiError,
+  INITIAL_SCENE_PLAN,
+  getSceneVersions,
+  putVersionInAd,
+  revisionOf,
+  sameScenePlan,
+} from "./api";
+import type {
+  CardStartingPicture,
+  CardVersion,
+  Message,
+  ScenePlanRevision,
+  SceneVersions,
+} from "./api";
 import {
   adsInHistory,
   emptySceneCard,
@@ -31,6 +44,7 @@ export type WatchClip = { ad: number; scene: number; clip: number; request: numb
  * written in one shows in the other and goes once. */
 export type SceneWork = {
   ad: number;
+  revision: number;
   cards: SceneCard[];
   /** Each scene's saved clips, including the ones whose checks are still running. */
   versions: ReadonlyMap<number, CardVersion[]>;
@@ -93,11 +107,13 @@ export function useSceneWork({
   sessionId,
   messages,
   watch,
+  scenePlan = INITIAL_SCENE_PLAN,
   onSend,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
+  scenePlan?: ScenePlanRevision;
   onSend: (text: string, attachments: NoteAttachment[], ad?: number) => Promise<void>;
 }): {
   byAd: ReadonlyMap<number, SceneWork>;
@@ -115,6 +131,18 @@ export function useSceneWork({
   }, [messages]);
   const [saved, setSaved] = useState<SceneVersions[]>([]);
   const [edits, setEdits] = useState<ReadonlyMap<number, AdEdits>>(new Map());
+  const [knownPlan, setKnownPlan] = useState(scenePlan);
+  if (!sameScenePlan(knownPlan, scenePlan)) {
+    // Only the changed ad's scene numbers may now point to different rows.
+    const unchanged = (ad: number) => revisionOf(knownPlan, ad) === revisionOf(scenePlan, ad);
+    setKnownPlan(scenePlan);
+    setSaved(saved.filter(({ ad = 1 }) => unchanged(ad)));
+    setEdits(new Map([...edits].filter(([ad]) => unchanged(ad))));
+  }
+  const currentPlan = useRef(scenePlan);
+  useLayoutEffect(() => {
+    currentPlan.current = scenePlan;
+  }, [scenePlan]);
   const lastSeq = messages.at(-1)?.seq ?? 0;
   const anyAd = history.size > 0;
   const working = [...history.values()].some(({ cards }) => cards.some((card) => card.busy));
@@ -129,8 +157,13 @@ export function useSceneWork({
       const atStart = swapRevision.current;
       let looking = watch !== null;
       try {
-        const found = await getSceneVersions(id);
-        if (current) {
+        const { scenes: found, scenePlan: foundPlan, stale } = await getSceneVersions(id);
+        if (
+          current &&
+          sameScenePlan(currentPlan.current, scenePlan) &&
+          !stale &&
+          sameScenePlan(foundPlan, scenePlan)
+        ) {
           const swapped = new Set(
             [...lastSwap.current].filter(([, revision]) => revision > atStart).map(([key]) => key),
           );
@@ -143,6 +176,9 @@ export function useSceneWork({
             !found
               .find((one) => (one.ad ?? 1) === watch.ad && one.scene === watch.scene)
               ?.versions.some((one) => one.clip === watch.clip);
+        } else if (current) {
+          // An empty fenced read is a retry, even if there is no active work.
+          looking = true;
         }
       } catch {
         // The chat's poll reports a lost connection. Active scenes and requests retry.
@@ -155,9 +191,14 @@ export function useSceneWork({
       current = false;
       clearTimeout(next);
     };
-  }, [sessionId, lastSeq, anyAd, watch, working]);
+  }, [sessionId, lastSeq, anyAd, watch, working, scenePlan]);
+
+  function currentFor(ad: number): boolean {
+    return revisionOf(currentPlan.current, ad) === revisionOf(scenePlan, ad);
+  }
 
   function updateAd(ad: number, change: (old: AdEdits) => Partial<AdEdits>) {
+    if (!currentFor(ad)) return;
     setEdits((all) => {
       const had = all.get(ad) ?? NO_EDITS;
       return new Map(all).set(ad, { ...had, ...change(had) });
@@ -194,16 +235,19 @@ export function useSceneWork({
     }
     byAd.set(ad, {
       ad,
+      revision: revisionOf(scenePlan, ad),
       cards: [...cards.values()].sort((a, b) => a.scene - b.scene),
       versions: new Map(current.map(({ scene, versions }) => [scene, versions])),
       pictures: new Map(current.map(({ scene, pictures }) => [scene, pictures ?? []])),
       async putInAd(scene, version) {
+        if (!currentFor(ad)) return;
         const after = await putVersionInAd(
           sessionId as string,
           scene,
           version,
           multiAd ? ad : undefined,
         );
+        if (!currentFor(ad)) return;
         const key = sceneKey({ ad, scene });
         lastSwap.current.set(key, ++swapRevision.current);
         setSaved((before) => [
@@ -252,7 +296,7 @@ export function useSceneWork({
       sending,
       error,
       async send() {
-        if (sending || !sendable) return;
+        if (sending || !sendable || !currentFor(ad)) return;
         updateAd(ad, () => ({ sending: true, error: null }));
         try {
           await onSend(

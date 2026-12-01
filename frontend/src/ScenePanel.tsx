@@ -141,7 +141,7 @@ export function ScenePanel({
         <form className="scene-form" onSubmit={submit} onFocus={() => choose(true)}>
           <ol className="scene-cards" aria-label={adChoices ? `Ad ${work.ad} scenes` : undefined}>
             {cards.map((card) => (
-              <li key={`${work.ad}:${card.scene}`}>
+              <li key={`${work.ad}:${work.revision}:${card.scene}`}>
                 <SceneCardView
                   card={card}
                   watch={watch?.scene === card.scene ? watch : null}

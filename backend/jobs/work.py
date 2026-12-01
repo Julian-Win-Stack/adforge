@@ -1619,11 +1619,16 @@ def voice_words(job: Job) -> str:
     gender put in front when the description doesn't already say it, so an off-camera
     clip never leaves H3 to pick a gender at random. A job planned before the plan said
     the gender has only the description."""
-    voice = job.person_voice.strip()
-    says_it = _SAYS_THE_GENDER.get(job.person_gender)
+    return voice_description(job.person_voice, job.person_gender)
+
+
+def voice_description(voice: str, gender: str) -> str:
+    """The same voice words for saved scenes and proposed plans."""
+    voice = voice.strip()
+    says_it = _SAYS_THE_GENDER.get(gender)
     if says_it is None or says_it.search(voice):
         return voice
-    return f"a {job.person_gender}'s voice. {voice}"
+    return f"a {gender}'s voice. {voice}"
 
 
 def _older_voice_words(job: Job) -> str:
@@ -2151,6 +2156,10 @@ def _fit_length(job: Job) -> bool | PlanningProblem:
     Rewrite where possible and hand remaining line problems to the producer. An ad still
     over its target after shortening continues longer, with an owner notice."""
     words_per_second = FIXED_WORDS_PER_SECOND
+    if _written_seconds(job) is not None:
+        # Written plans already checked each requested cut against the clip it needs.
+        # A newly changed line above the filming limit is still handed back.
+        return _line_over_the_film_limit(job) or True
     to_fit = _a_line_to_fit(job, words_per_second)
     if to_fit is not None:
         scene, fit = to_fit
@@ -2580,6 +2589,30 @@ def _shorten(job: Job) -> None:
                 scene.delete()
 
 
+def _written_seconds(job: Job) -> float | None:
+    """The plan's chosen cut lengths, including any verified earlier scene kept in a replan."""
+    lengths = list(job.scenes.values_list("seconds", flat=True))
+    if not lengths or any(seconds is None for seconds in lengths):
+        return None
+    return round(sum(seconds for seconds in lengths if seconds is not None) + END_CARD_SECONDS, 3)
+
+
+def _line_over_the_film_limit(job: Job) -> PlanningProblem | None:
+    """Keep written plans as written and report any line that the model cannot film."""
+    for scene in job.scenes.exclude(kind=Scene.Kind.SILENT, sound="").exclude(sound="music"):
+        seconds = line_seconds(scene.line, FIXED_WORDS_PER_SECOND)
+        if seconds > LONGEST_BROLL_LINE_SECONDS:
+            if keeps_exact_line(scene):
+                return _owner_line_too_long(scene, FIXED_WORDS_PER_SECOND)
+            return PlanningProblem(
+                about="line_length",
+                detail=f"Scene {scene.number}'s line takes about {seconds:.1f} seconds to say.",
+                reason=f"One clip can speak at most {LONGEST_BROLL_LINE_SECONDS:g} seconds.",
+                scene=scene,
+            )
+    return None
+
+
 def why_the_checks_passed(job: Job) -> str:
     """One sentence on why the script can go on to be rendered."""
     facts = (
@@ -2587,6 +2620,15 @@ def why_the_checks_passed(job: Job) -> str:
         if job.produced.filter(kind="finished_ad").exists()
         else "Every line matches the product page."
     )
+    planned = _written_seconds(job)
+    if planned is not None:
+        duration = f"The plan runs {planned:g} seconds including the end card."
+        if (
+            job.target_seconds is not None
+            and planned > job.target_seconds + LENGTH_ALLOWANCE_SECONDS
+        ):
+            duration += f" That is {planned - job.target_seconds:g} seconds over the target."
+        return f"{facts} {duration}"
     if job.target_seconds is None:
         return facts
     fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), job.target_seconds)
@@ -2611,9 +2653,11 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
         )
     from . import product_shots
 
-    if product_shots.is_product_shots(job) or not job.scenes.filter(on_screen="").exists():
-        # These plans entered their scene lengths directly and checked them on save.
+    if product_shots.is_product_shots(job):
         return None
+    if _written_seconds(job) is not None:
+        problem = _line_over_the_film_limit(job)
+        return problem.detail if problem is not None else None
     words_per_second = FIXED_WORDS_PER_SECOND
     to_fit = _a_line_to_fit(job, words_per_second)
     if to_fit is not None:
@@ -4235,58 +4279,19 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
 
 
 def what_the_judge_did(step: SceneStep, clip: ProducedItem) -> str:
-    """What the clip judge and the fixing agent did before `clip` was kept as a B-roll clip
-    step's clip, as a sentence to follow another, for the producer to tell the shop owner:
-    nothing when the judge passed its first clip or didn't judge it. A first clip the judge
-    couldn't check is kept as it is, and the shop owner is told (Julian, 2026-10-14: "treat
-    that as pass"); so is one it couldn't tell is right, for the shop owner to decide (#228)."""
-    first = _clip_tries(step)[0]
-    verdict = (first.ruling or {}).get("verdict")
+    """Report the kept clip's findings for a historical clip step."""
+    verdict = (clip.ruling or {}).get("verdict")
     if verdict == "not_checked":
         return " The clip judge couldn't check this clip, so it is kept unchecked."
     if verdict == "unsure":
-        # The shop owner was told in the chat what the references never show (#228).
         return (
             " The clip judge couldn't tell whether this clip is right, so it is kept for the "
             "shop owner to check."
         )
-    if verdict != "fail":
-        return ""
-    faults = " ".join(dict.fromkeys(clip_judge.still_failing(_ruling(first))))
-    failed = f' The clip judge failed the first clip it made ("{faults}")'
-    ended = agent_fix(step)
-    if ended is None:
-        return f"{failed}, and it couldn't be made again, so it is kept as it is."
-    if ended.passed is not None:
-        passed = ended.passed.remake
-        from jobs import owner_answers  # It imports the watcher, which imports this module.
-
-        answered = (
-            " once the shop owner answered its question," if owner_answers.answered(step) else ""
-        )
-        return (
-            f"{failed}, so the fixing agent filmed it again, and{answered} the judge passed try "
-            f"{passed}.{_assemble_again(step)}"
-        )
-    filmed = len(_clip_tries(step)) - 1
-    tried = {0: "before filming a try", 1: "after 1 try"}.get(filmed, f"after {filmed} tries")
-    if ended.paused_at is not None:
-        return (
-            f"{failed}, and {tried} the fixing agent's fix stopped for the shop owner's pause, "
-            f"so {_what_is_kept(step)} is in the ad meanwhile. {_carry_it_on(step)}"
-        )
-    gave_up = (
-        f"{failed}, and the fixing agent filmed as many tries as it may ({filmed}), none passing"
-        if ended.ended_by_cap
-        else f"{failed}, and the fixing agent gave up after {filmed} tries"
-    )
-    if _kept_a_try(step, ended):
-        return (
-            f"{gave_up}, so {_what_is_kept(step)} is in the ad. Scene {step.scene.number}'s card "
-            "shows the shop owner every try, so they can put one in the ad from it, for "
-            f"nothing.{_assemble_again(step)}"
-        )
-    return f"{gave_up}.{_assemble_again(step)}"
+    if verdict == "fail":
+        findings = " ".join(dict.fromkeys(clip_judge.still_failing(_ruling(clip))))
+        return f" The kept clip has these findings: {findings}{_assemble_again(step)}"
+    return _assemble_again(step)
 
 
 def _assemble_again(step: SceneStep) -> str:

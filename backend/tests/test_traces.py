@@ -1123,7 +1123,7 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
     assert not [part for each in everything for part in each.find(name="check_clip_motion")]
     crossings = [part for each in everything for part in each.find(name="check_clip_pass_through")]
     assert len(crossings) == 3
-    # Scene 2's scene-agent step owns the draw and film, and records its input and result.
+    # Scene 2's scene-agent step owns the draw, film and choice, and records its result.
     (scene_work,) = [
         part
         for each in everything
@@ -1135,10 +1135,11 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
     assert scene_work.value("output") == {"result": step.result}
     assert len(scene_work.find(name="draw_starting_picture", kind="tool")) == 1
     assert len(scene_work.find(name="film", kind="tool")) == 1
+    assert len(scene_work.find(name="keep_clip", kind="tool")) == 1
     scene_turns = scene_work.find(name="scene_agent", kind="generation")
     assert (
         len(scene_turns)
         == ModelCall.objects.filter(purpose="scene_agent", tool_call__agent_fix__step=step).count()
-        == 2
+        == 3
     )
     assert {part.value("output")["output"]["reasoning"] for part in scene_turns} == {REASONING}

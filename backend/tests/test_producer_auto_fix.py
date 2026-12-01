@@ -210,7 +210,7 @@ def test_failed_clips_are_fixed_in_the_scene_agents_same_chat(
     assert not [request for request in fake_model.turns_taken if request.purpose == "fix_scene"]
     assert "remake_clip_prompt" not in paid_for()
     assert "rewrite_clip_prompt" not in paid_for()
-    assert "passed" in fixed_on_second_clip.result
+    assert "kept try 2" in fixed_on_second_clip.result
 
 
 def test_each_filmed_try_is_a_card_version_with_its_starting_picture(
@@ -230,7 +230,7 @@ def test_each_filmed_try_is_a_card_version_with_its_starting_picture(
     assert paid_for().count("make_broll_clip") == 2
 
 
-def test_the_producer_is_told_once_when_the_scene_passes(
+def test_the_producer_is_told_once_when_the_scene_agent_picks_a_clip(
     fixed_on_second_clip: SceneStep,
 ) -> None:
     from .conftest import handoffs
@@ -240,13 +240,13 @@ def test_the_producer_is_told_once_when_the_scene_passes(
         for request in handoffs("produce")
         for event in request["conversation"]
         if event.get("kind") == "step_finished"
-        and "scene 2's agent passed" in event.get("text", "")
+        and "scene 2's agent kept try 2" in event.get("text", "")
     ]
     assert len(ended) == 1
     assert "cost" not in ended[0]["text"].lower()
 
 
-def test_a_first_clip_that_passes_finishes_its_scene_agent(
+def test_a_first_clip_that_passes_can_be_kept_without_further_filming(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
@@ -258,10 +258,10 @@ def test_a_first_clip_that_passes_finishes_its_scene_agent(
     step = start_live_scene(fake_model, steps, say)
     run(fake_model, steps)
     step.refresh_from_db()
-    assert "passed" in step.result
+    assert "kept try 1" in step.result
     assert paid_for().count("make_broll_clip") == 1
     assert paid_for().count("draw_scene_picture") == 1
-    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 2
+    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 3
 
 
 def test_a_talking_scene_runs_its_word_and_clip_checks_in_its_agent(
@@ -281,7 +281,7 @@ def test_a_talking_scene_runs_its_word_and_clip_checks_in_its_agent(
 
 
 @override_settings(QUALITY_CHECKS=False)
-def test_checks_off_still_runs_the_scene_agent_and_stops_after_its_first_clip(
+def test_checks_off_still_runs_the_scene_agent_and_keeps_its_first_clip(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
@@ -293,11 +293,11 @@ def test_checks_off_still_runs_the_scene_agent_and_stops_after_its_first_clip(
     step = start_live_scene(fake_model, steps, say)
     run(fake_model, steps)
     step.refresh_from_db()
-    assert "passed" in step.result
+    assert "kept try 1" in step.result
     assert not [purpose for purpose in paid_for() if purpose.startswith("check_clip_")]
     assert "check_scene_picture" not in paid_for()
     assert paid_for().count("make_broll_clip") == 1
-    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 2
+    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 3
 
 
 def test_a_scene_agent_give_up_keeps_its_filmed_try_without_requesting_a_photo(
@@ -310,7 +310,7 @@ def test_a_scene_agent_give_up_keeps_its_filmed_try_without_requesting_a_photo(
 ) -> None:
     from gateway.fake import turn
 
-    from .conftest import chat
+    from .conftest import chat, recorded
     from .test_scene_film import FILM
     from .test_scene_pictures import PICTURE_FORM
 
@@ -324,11 +324,10 @@ def test_a_scene_agent_give_up_keeps_its_filmed_try_without_requesting_a_photo(
     step = start_live_scene(fake_model, steps, say)
     run(fake_model, steps)
     step.refresh_from_db()
-    assert "gave up" in step.result
+    assert "kept try 1" in step.result
     shown = str(chat(api, session_id))
-    assert "last clip stays" in shown
     assert "send a photo" not in shown
-    assert "Any try can be picked on its card" in shown
+    assert any("stopped without choosing" in text for _, text in recorded(api, session_id))
     card = next(
         each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
     )

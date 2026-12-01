@@ -211,6 +211,7 @@ def make_the_ad(
                 )
             ]
         ),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     script_scene_agents(fake_model)
     chatting("Keep going", turn(calls=clip_calls((2,))), turn(says="Making clips."))

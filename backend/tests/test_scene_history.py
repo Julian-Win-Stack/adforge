@@ -1,6 +1,7 @@
 """Retired retry instructions are left out of reconstructed scene conversations."""
 
 from agents.scene_agent.history import tool_result
+from agents.scene_agent.lifecycle import CLIP_LIMIT_REACHED
 
 TRIES = "Used in this run: starting pictures 6 of 9, end pictures 0 of 6, clips 6 of 6."
 SWITCH = (
@@ -28,7 +29,7 @@ def test_old_film_results_preserve_the_judges_findings() -> None:
     assert tool_result("film", before) == f"{finding}\nIt fails.\n{TRIES}"
     assert tool_result("film_silent", before) == f"{finding}\nIt fails.\n{TRIES}"
     assert tool_result("film", f"Refused: {SWITCH} Nothing was done.") == (
-        "Refused: This run has used both of its clips. Nothing was done."
+        f"Refused: {CLIP_LIMIT_REACHED} Nothing was done."
     )
     assert tool_result("look_at_library", before) == before
 

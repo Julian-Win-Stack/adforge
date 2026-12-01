@@ -76,7 +76,7 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The failed product needs another view."})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": FAULT if expected == "fail" else ""})]),
     )
     calling(
         fake_model,
@@ -99,13 +99,13 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
     assert ("check_clip_product" in paid_for()) is (asked_for is False)
     if asked_for is not None:
         assert ruling["answers"]["references"]["asked_for"] is asked_for
+    [filmed] = results_of("film")
+    assert ("It passes." in filmed.splitlines()) is (expected == "pass")
     if expected == "fail":
-        assert "It fails." in str(results_of("film"))
-        assert FAULT in str(results_of("film"))
-    else:
-        [filmed] = results_of("film")
-        assert filmed.splitlines()[-2] == "It passes."
+        assert "It fails." in filmed
+        assert FAULT in filmed
     if expected == "unsure":
+        assert "You may keep this clip." in filmed
         assert any("Please watch scene 2's clip" in text for _, text in chat(api, session_id))
     if asked_for is None:
         assert ModelCall.objects.filter(purpose="check_clip_references").count() == 2

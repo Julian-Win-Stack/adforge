@@ -413,7 +413,8 @@ def try_parts(
     """Try `number` of `fixing` as its clip and the judge's ruling on it, or None when it has
     no such try. Try 0 is the clip it fixes, with the ruling handed over."""
     if number == 0:
-        return fixing.first_clip, fixing.ruling
+        earlier = fixing.first_clip
+        return earlier, fixing.ruling or (earlier.ruling if earlier is not None else None)
     row = fixing.tries.filter(number=number).first()
     if row is None:
         return None

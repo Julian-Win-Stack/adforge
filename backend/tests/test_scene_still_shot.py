@@ -63,7 +63,7 @@ def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", still)]),
-        GIVE_UP,
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     started(fake_model, say, 2)
     run(fake_model, steps)
@@ -80,12 +80,13 @@ def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
     assert crop != picture
     assert _opened(crop).size == _opened(picture).size
     # The scene agent was told how to film a still shot and code's exact fixed lines.
-    (told,) = {
+    told = [
         call.system_prompt.instructions
         for call in ModelCall.objects.filter(purpose="scene_agent")
         if call.system_prompt is not None
-    }
-    assert CODE_LINES in told
+    ]
+    assert len(told) == 3
+    assert all(CODE_LINES in prompt for prompt in told)
 
 
 def test_only_a_broll_scene_can_be_a_still_shot(
