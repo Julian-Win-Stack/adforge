@@ -18,7 +18,13 @@ from .test_clip_judge import product
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
-from .test_scene_pictures import FRONT, PAGE_SAYS, PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_pictures import (  # noqa: F401
+    FRONT,
+    PAGE_SAYS,
+    PICTURE_FORM,
+    PICTURE_PASSES,
+    picture_checked,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 END_PICTURE = {
@@ -245,12 +251,13 @@ def test_new_starting_picture_drops_its_old_end_picture(
 def test_h3_refusal_of_an_end_picture_is_told_to_agent_and_recorded_for_developer(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: Any,
     session_id: str,
 ) -> None:
+    failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
+    fake_model.respond("check_scene_picture", PICTURE_PASSES, failed)
     fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
     fake_model.respond("make_clip", {}, ClipFailed("The end image is refused"))
     fake_model.respond(
@@ -269,6 +276,10 @@ def test_h3_refusal_of_an_end_picture_is_told_to_agent_and_recorded_for_develope
     run(fake_model, steps)
     assert "H3 refused" in results_of("film")[-1]
     assert any("H3 refused" in text for _, text in recorded(api, session_id))
+    assert all(
+        warning["kind"] != "failed_end_picture_filmed"
+        for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
+    )
     assert not any(
         "H3 refused" in message["text"]
         for message in api.get(f"/api/sessions/{session_id}/messages/").json()
@@ -314,55 +325,6 @@ def test_five_starting_picture_tries_leave_six_end_picture_tries(
     assert ProducedItem.objects.filter(kind="starting_picture", scene__number=2).count() == 6
     assert "All 6 starting-picture tries" in results_of(starting[0])[-1]
     assert "6 end-picture tries" in results_of("make_end_picture")[0]
-
-
-def test_a_talking_scene_films_a_failed_end_picture_only_after_its_six_tries_with_a_notice(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
-) -> None:
-    from .test_scene_pictures import PICTURE_PASSES
-
-    failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
-    fake_model.respond("check_scene_picture", PICTURE_PASSES, *([failed] * 6))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(5)],
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 3, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-
-    assert "end picture failed" in results_of("film")[0]
-    assert "6 end-picture tries" in results_of("film")[0]
-    assert "It passes." in results_of("film")[1]
-    assert paid_for().count("make_end_picture") == 6
-    [clip] = handoffs("make_broll_clip")
-    last = ProducedItem.objects.filter(kind="end_picture").latest("version")
-    assert clip["end_picture"] == last.file
-    [notice] = [
-        warning
-        for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
-        if warning["kind"] == "failed_end_picture_filmed"
-    ]
-    assert f"end picture {last.pk}" in notice["text"]
-    assert "6 end-picture tries" in notice["text"]
-    assert ("problem", notice["text"]) in recorded(api, session_id)
-    assert not any(
-        message["text"] == notice["text"]
-        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
-    )
 
 
 def test_missing_start_and_failed_end_picture_are_explained_without_swapping_the_start(

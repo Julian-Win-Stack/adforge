@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
+from gateway.types import Turn
 
 from .conftest import HeldSteps, paid_for, results_of
 from .test_producer_broll import calling, checked, run  # noqa: F401
@@ -224,21 +225,14 @@ def test_a_first_clip_is_judged_without_a_description(
         assert retired not in page
 
 
-@pytest.mark.parametrize("draw_failed_picture", [False, True])
-def test_film_without_a_checked_picture_is_refused_without_paying(
+def test_film_without_a_starting_picture_is_refused_without_paying(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    draw_failed_picture: bool,
 ) -> None:
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    failure = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "A square rim."}}
-    fake_model.respond("check_scene_picture", failure)
     fake_model.respond(
         "scene_agent",
-        *([turn(calls=[("draw_starting_picture", PICTURE_FORM)])] if draw_failed_picture else []),
         turn(calls=[("film", FILM)]),
         turn(calls=[("give_up", {"reason": "Need a picture."})]),
     )
@@ -248,7 +242,7 @@ def test_film_without_a_checked_picture_is_refused_without_paying(
         ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
     )
     run(fake_model, steps)
-    assert "starting picture has passed" in str(results_of("film"))
+    assert "no starting picture" in results_of("film")[0]
     assert "make_broll_clip" not in paid_for()
 
 
@@ -340,23 +334,41 @@ def test_failed_clip_is_fixed_in_the_same_scene_chat(
     assert "passed" in str(handoffs("produce"))
 
 
-def test_worker_restart_collects_the_in_flight_clip_without_paying_twice(
+@pytest.mark.parametrize("failed_frame", ["starting", "end"])
+def test_worker_restart_collects_the_in_flight_clip_with_its_failed_picture_notice(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
+    api: Any,
+    session_id: str,
+    failed_frame: str,
 ) -> None:
     from agents import tasks
+    from jobs.models import ProducedItem
 
-    from .conftest import WorkerStopped, handoffs
-    from .test_scene_pictures import PICTURE_FORM
+    from .conftest import WorkerStopped, handoffs, recorded
+    from .test_scene_end_pictures import END_PICTURE
+    from .test_scene_pictures import PICTURE_PASSES
+
+    failed = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The mug floats."}}
+    if failed_frame == "starting":
+        fake_model.respond("check_scene_picture", failed)
+    else:
+        fake_model.respond("check_scene_picture", PICTURE_PASSES, failed)
+
+    def film_with_legacy_arguments() -> Turn:
+        picture = ProducedItem.objects.get(kind="starting_picture", scene__number=2)
+        return turn(
+            calls=[("film", {**FILM, "picture": None, "closest_picture": picture.pk, "reason": ""})]
+        )
 
     fake_model.respond("collect_clip", WorkerStopped())
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
+        *([turn(calls=[("make_end_picture", END_PICTURE)])] if failed_frame == "end" else []),
+        film_with_legacy_arguments,
     )
     calling(
         fake_model,
@@ -366,11 +378,32 @@ def test_worker_restart_collects_the_in_flight_clip_without_paying_twice(
     with pytest.raises(WorkerStopped):
         steps.run_held()
     assert paid_for().count("make_broll_clip") == 1
+    assert all(
+        warning["kind"] != f"failed_{failed_frame}_picture_filmed"
+        for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
+    )
+
+    selected = ProducedItem.objects.get(kind=f"{failed_frame}_picture", scene__number=2)
+    if failed_frame == "end":
+        # A newer end picture with the same file must never take the reserved one's place.
+        ProducedItem.objects.create(
+            job=selected.job,
+            scene=selected.scene,
+            kind=selected.kind,
+            made_from=selected.made_from,
+            version=selected.version + 1,
+            file=selected.file,
+            ruling=selected.ruling,
+        )
+
     fake_model.respond("produce", turn(says="The scene is ready."))
     tasks.carry_on_after_the_worker_starts()
     steps.run_held()
     assert paid_for().count("make_broll_clip") == 1
     assert "passed" in str(handoffs("produce"))
+    notices = [text for _, text in recorded(api, session_id) if "despite its failed check" in text]
+    assert len(notices) == 1
+    assert f"{failed_frame} picture {selected.pk} despite its failed check" in notices[0]
 
 
 @pytest.mark.parametrize("checks_on", [True, False])
@@ -493,134 +526,6 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
         assert any("2 tries" in text for kind, text in visible)
     else:
         assert any("last clip stays" in text for kind, text in visible)
-
-
-@pytest.mark.parametrize("end_pictures", [0, 1])
-def test_a_talking_scene_with_six_failed_pictures_films_the_named_closest_one_with_a_notice(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
-    end_pictures: int,
-) -> None:
-    from gateway.types import Turn
-    from jobs.models import ProducedItem
-
-    from .conftest import handoffs, recorded
-    from .test_scene_end_pictures import END_PICTURE
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    failed = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The object floats."}}
-    fake_model.answer_unscripted("check_scene_picture", lambda _: failed)
-    selected: list[int] = []
-
-    def closest() -> Turn:
-        picture = ProducedItem.objects.filter(kind="starting_picture", scene__number=3).earliest(
-            "version"
-        )
-        selected.append(picture.pk)
-        return turn(
-            calls=[
-                (
-                    "film",
-                    {
-                        **FILM,
-                        "closest_picture": picture.pk,
-                        "reason": "Its shape is the closest to the photos.",
-                    },
-                )
-            ]
-        )
-
-    fake_model.respond(
-        "scene_agent",
-        *[turn(calls=[("draw_starting_picture", PICTURE_FORM)]) for _ in range(6)],
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(end_pictures)],
-        closest,
-        turn(calls=[("give_up", {"reason": "This clip should have passed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 3, "instruction": "Show use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    clip = ProducedItem.objects.get(kind="clip", scene__number=3)
-    assert clip.picture_id == selected[0]
-    assert paid_for().count("draw_scene_picture") == 6
-    assert paid_for().count("make_broll_clip") == 1
-    assert "check_clip_product" in paid_for()
-    notices = [text for _, text in recorded(api, session_id) if "closest failed picture" in text]
-    assert len(notices) == 1
-    # The ad goes on and the owner has nothing to do, so the chat isn't told.
-    chat = api.get(f"/api/sessions/{session_id}/messages/").json()
-    assert not any("closest failed picture" in message["text"] for message in chat)
-    assert "passed" in str(handoffs("produce"))
-
-
-@pytest.mark.parametrize("end_pictures", [0, 1])
-@pytest.mark.parametrize(
-    ("draws", "reason", "unknown", "refusal"),
-    [
-        (5, "The shape is closest.", False, "all 6 starting pictures of this run failed"),
-        (6, "", False, "Say why this failed picture"),
-        (6, "The shape is closest.", True, "current run"),
-    ],
-)
-def test_a_talking_closest_picture_needs_six_failures_a_reason_and_a_picture_from_this_run(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    draws: int,
-    end_pictures: int,
-    reason: str,
-    unknown: bool,
-    refusal: str,
-) -> None:
-    from gateway.types import Turn
-    from jobs.models import ProducedItem
-
-    from .test_scene_end_pictures import END_PICTURE
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    failed = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The object floats."}}
-    fake_model.answer_unscripted("check_scene_picture", lambda _: failed)
-
-    def closest() -> Turn:
-        picture = ProducedItem.objects.filter(kind="starting_picture", scene__number=3).earliest(
-            "version"
-        )
-        return turn(
-            calls=[
-                (
-                    "film",
-                    {
-                        **FILM,
-                        "closest_picture": picture.pk + (1000 if unknown else 0),
-                        "reason": reason,
-                    },
-                )
-            ]
-        )
-
-    fake_model.respond(
-        "scene_agent",
-        *[turn(calls=[("draw_starting_picture", PICTURE_FORM)]) for _ in range(draws)],
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(end_pictures)],
-        closest,
-        turn(calls=[("give_up", {"reason": "Needs another view."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 3, "instruction": "Show use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert refusal in str(results_of("film"))
-    assert "make_broll_clip" not in paid_for()
 
 
 def test_a_refused_h3_render_is_told_to_the_agent_and_kept_in_the_warnings_report(

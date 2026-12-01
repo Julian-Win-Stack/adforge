@@ -1,12 +1,12 @@
-"""Film a checked scene picture and return the clip judge's answer."""
+"""Film a scene picture and return the clip judge's answer."""
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
@@ -25,7 +25,7 @@ from jobs import (
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.owner_direction import keeps_exact_line
 
-from . import lifecycle, page_views
+from . import history, lifecycle, page_views
 from . import still_shot as stills
 from .draw_starting_picture import current_picture
 from .make_end_picture import newest_for
@@ -34,7 +34,7 @@ from .reference import pieces_for
 
 
 class Film(Tool):
-    """Film a passed or unchecked starting picture from this scene.
+    """Film a starting picture from this scene.
     Fill the video form after looking at the picture;
     read the clip's frames and judge's answer, then fix the picture or film again as needed.
     """
@@ -45,11 +45,6 @@ class Film(Tool):
         default=None,
         description="Starting picture ID from this scene; omit to use the current working picture.",
     )
-    closest_picture: int | None = Field(
-        default=None,
-        description="Only after all starting pictures failed: name the closest picture's ID.",
-    )
-    reason: str = Field(default="", description="Why the named failed picture is the closest.")
     still_shot: stills.StillShot = Field(
         default=stills.NOT_STILL,
         description="Only for a planned still shot (a B-roll showcase with no hand, for a "
@@ -75,6 +70,13 @@ class Film(Tool):
         "height from its top edge.",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_saved_arguments(cls, arguments: Any) -> Any:
+        if isinstance(arguments, dict):
+            return history.tool_arguments(cls.name, arguments)
+        return arguments
+
     def run(self, call: ToolCall) -> ToolResult:
         from . import current_run
 
@@ -86,56 +88,13 @@ class Film(Tool):
             window = current_run(fixing)
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
-            if self.picture is not None and self.closest_picture is not None:
-                raise Refused("Choose picture or closest_picture, not both.")
-            picture = current_picture(call)
-            if self.picture is not None:
-                picture = scene.produced.filter(
-                    kind=ProducedItem.Kind.STARTING_PICTURE, pk=self.picture
-                ).first()
-                if picture is None:
-                    raise Refused("Name a starting picture from this scene.")
-            if self.closest_picture is not None:
-                if scene.kind == Scene.Kind.BROLL:
-                    raise Refused(lifecycle.NEVER_FILMS_A_FAILED_PICTURE)
-                own = list(
-                    scene.produced.filter(
-                        kind=ProducedItem.Kind.STARTING_PICTURE, sent__run=window.pk
-                    )
-                )
-                failed = [each for each in own if (each.ruling or {}).get("status") == "failed"]
-                if (
-                    window.starting_pictures < window.starting_picture_limit
-                    or not own
-                    or len(failed) != len(own)
-                ):
-                    raise Refused(
-                        f"Choose a failed picture only after all {window.starting_picture_limit} "
-                        "starting pictures of this run failed the check."
-                    )
-                if not self.reason.strip():
-                    raise Refused(
-                        "Say why this failed picture is the closest to the product photos."
-                    )
-                picture = next((each for each in failed if each.pk == self.closest_picture), None)
-                if picture is None:
-                    raise Refused("Name a failed starting picture from this scene's current run.")
+            # The old tool refused two choices before reservation. Keep that for saved calls.
             if (
-                picture is None
-                or (picture.ruling or {}).get("status")
-                not in {
-                    "passed",
-                    "unchecked",
-                }
-                and self.closest_picture is None
+                call.arguments.get("picture") is not None
+                and call.arguments.get("closest_picture") is not None
             ):
-                raise Refused(
-                    "Film only after the selected starting picture has passed its check "
-                    "or gone unchecked."
-                )
-            if not scene_pictures.matches(picture, scene):
-                raise Refused("The starting picture is out of date; draw and check a new picture.")
-            window = current_run(fixing)
+                raise Refused("Choose one starting picture ID.")
+            picture = starting_picture(call, self.picture)
             # Code's fixed lines are exempt; only the agent's form boxes are checked.
             boxes: list[str] = []
             for value in self.form.model_dump().values():
@@ -154,16 +113,6 @@ class Film(Tool):
             # A still shot's other end is a crop of the starting picture, never an end picture.
             end_picture = None if still else newest_for(picture)
             _note_a_judge_failed_pair(scene, picture, end_picture)
-            if end_picture is not None and (end_picture.ruling or {}).get("status") == "failed":
-                if window.end_pictures < window.end_picture_limit:
-                    raise Refused(
-                        "The end picture failed its check; make it again before filming. "
-                        f"Only after all {window.end_picture_limit} end-picture tries are used "
-                        "may a talking scene film with the last failed end picture. "
-                        "Starting-picture tries do not use that budget."
-                    )
-                if scene.kind == Scene.Kind.BROLL:
-                    raise Refused(lifecycle.NEVER_FILMS_A_FAILED_PICTURE)
             execution_boundary.before_film(call, fixing, picture, end_picture)
             pieces = pieces_for(call, self.form)
             prompt = video_prompt(
@@ -217,6 +166,12 @@ class Film(Tool):
                 mode="reference" if pieces else "start_frame",
                 starting_picture=library.StartingPicture(file=first_file),
                 end_picture=library.StartingPicture(file=last_file) if last_file else None,
+                failed_end_picture_id=(
+                    end_picture.pk
+                    if end_picture is not None
+                    and (end_picture.ruling or {}).get("status") == "failed"
+                    else None
+                ),
                 scene_run=window.pk,
                 voice_words=work.voice_words(scene.job),
                 picture_photos=[
@@ -232,36 +187,28 @@ class Film(Tool):
                     for number, (photo, label) in enumerate(zip(photos, labels, strict=True), 1)
                 ],
             )
-            with transaction.atomic():
-                row = submit_try(fixing, call, window, picture, prompt, sent)
-                if end_picture is not None and (end_picture.ruling or {}).get("status") == "failed":
-                    notices.post_notice(
-                        scene.job,
-                        notices.FAILED_END_PICTURE_FILMED,
-                        f"Scene {scene.number}: filming with failed end picture {end_picture.pk} "
-                        f"after all {window.end_picture_limit} end-picture tries were used "
-                        f"(try {row.number}).",
-                        Message.Level.PROBLEM,
-                    )
+            row = submit_try(fixing, call, window, picture, prompt, sent)
         window = render_try(fixing, row, transcribe=True)
-        if self.closest_picture is not None:
-            # Record it only once the clip exists, including after checkpoint recovery.
-            text = (
-                f"Scene {scene.number}'s starting picture never passed its check, so the closest "
-                "failed picture was filmed: the clip may show what the check failed."
-            )
-            with transaction.atomic():
-                locked = Job.objects.select_for_update().get(pk=scene.job_id)
-                if not any(
-                    warning.get("kind") == notices.CLOSEST_PICTURE_FILMED.name
-                    and warning.get("text") == text
-                    and warning.get("at", "") >= window.created_at.isoformat()
-                    for warning in locked.warnings
-                ):
-                    notices.post_notice(
-                        locked, notices.CLOSEST_PICTURE_FILMED, text, Message.Level.PROBLEM
-                    )
         return close_try(fixing, row, window)
+
+
+def starting_picture(call: ToolCall, requested: int | None) -> ProducedItem:
+    """Select a current starting picture from the scene, whatever its check reported."""
+    assert call.agent_fix is not None
+    scene = call.agent_fix.step.scene
+    if requested is None:
+        picture = current_picture(call)
+        if picture is None:
+            raise Refused("There is no starting picture yet; draw one first.")
+    else:
+        picture = scene.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, pk=requested
+        ).first()
+        if picture is None:
+            raise Refused("Name a starting picture from this scene.")
+    if not scene_pictures.matches(picture, scene):
+        raise Refused("The starting picture is out of date; draw a new picture.")
+    return picture
 
 
 def submit_try(
@@ -349,10 +296,39 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
         row.clip = clip
         row.save(update_fields=["clip"])
         lifecycle._done(step)
+    _note_failed_pictures(scene, row, sent)
     # Recompute saved tries from the clip judge, ignoring retired check verdicts.
     row.passed = lifecycle.passes(row)
     row.save(update_fields=["passed"])
     return window
+
+
+def _note_failed_pictures(scene: Scene, row: AgentFixTry, sent: library.SentList) -> None:
+    """Record the pictures that failed their check once their clip exists."""
+    picture = row.picture
+    failed_start = (
+        picture.pk
+        if picture is not None and (picture.ruling or {}).get("status") == "failed"
+        else None
+    )
+    failed_end = sent.failed_end_picture_id
+    if failed_start is None and failed_end is None:
+        return
+    assert row.clip_id is not None
+    with transaction.atomic():
+        locked = Job.objects.select_for_update().get(pk=scene.job_id)
+        for number, label, kind in (
+            (failed_start, "starting picture", notices.FAILED_STARTING_PICTURE_FILMED),
+            (failed_end, "end picture", notices.FAILED_END_PICTURE_FILMED),
+        ):
+            if number is None:
+                continue
+            text = (
+                f"Scene {scene.number}: filmed {label} {number} despite its failed check "
+                f"(clip {row.clip_id})."
+            )
+            if all(warning.get("text") != text for warning in locked.warnings):
+                notices.post_notice(locked, kind, text, Message.Level.PROBLEM, scene=scene.number)
 
 
 def close_try(fixing: AgentFix, row: AgentFixTry, window: SceneAgentRun) -> ToolResult:

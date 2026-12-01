@@ -52,3 +52,20 @@ def test_old_picture_and_change_results_keep_the_check_and_saved_changes() -> No
 
     assert tool_result("draw_starting_picture", old_picture) == f"{finding}\n{TRIES}"
     assert tool_result("change_scene", old_change) == change
+
+
+def test_old_picture_check_refusals_replay_as_past_events() -> None:
+    for reason in (
+        "A B-roll scene never films a failed picture: change the scene with the ladder.",
+        "A B-roll scene cannot film a failed picture.",
+        "Film only after the selected starting picture has passed its check or gone unchecked.",
+        "The end picture failed its check; make it again before filming. Only after all 6 "
+        "end-picture tries are used may a talking scene film with the last failed end picture. "
+        "Starting-picture tries do not use that budget.",
+    ):
+        saved = f"Refused: {reason} Nothing was done."
+        assert tool_result("film", saved) == (
+            "Refused: Earlier picture-check rules blocked this attempt. Nothing was done."
+        )
+    stale = "Refused: The starting picture is out of date; draw and check a new picture."
+    assert tool_result("film", stale) == stale

@@ -150,7 +150,6 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
         assert len(sent["reference_videos"]) == 1
 
 
-# A B-roll scene never films a failed picture (#518), so only a passed one is filmed here.
 @pytest.mark.without_end_card_rules
 def test_page_video_scene_sends_its_starting_picture_and_the_piece_only(
     fake_model: FakeModel,

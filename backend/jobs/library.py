@@ -458,6 +458,8 @@ class SentList(_Shape):
     end_picture: StartingPicture | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The chosen end picture's failed check at reservation, used to report a completed clip.
+    failed_end_picture_id: int | None = Field(default=None, exclude_if=lambda value: value is None)
     picture_photos: list[SentPicture] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )

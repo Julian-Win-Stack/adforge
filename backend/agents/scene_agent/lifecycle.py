@@ -347,9 +347,6 @@ def _row(scene: Scene) -> dict[str, Any]:
     return {field: getattr(scene, field) for field in ROW}
 
 
-NEVER_FILMS_A_FAILED_PICTURE = "A B-roll scene cannot film a failed picture."
-
-
 def picture_tries_used_up(run: SceneAgentRun, kind: Literal["starting", "end"]) -> str:
     """Explain why the run cannot make another picture of this kind."""
     limit = run.starting_picture_limit if kind == "starting" else run.end_picture_limit
