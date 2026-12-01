@@ -396,7 +396,8 @@ def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does
         if message["step"] is not None and message["step"]["state"] == "not_made"
     ]
     assert ended == [
-        ("info", {"scene": scene, "kind": "clip", "state": "not_made"}) for scene in (1, 2, 3)
+        ("info", {"ad": 1, "scene": scene, "kind": "clip", "state": "not_made"})
+        for scene in (1, 2, 3)
     ]
 
     fake_model.respond("produce", turn(says="What should change?"))

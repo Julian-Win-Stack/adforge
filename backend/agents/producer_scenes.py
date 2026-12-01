@@ -1,5 +1,6 @@
 """Plan, change and start work on scenes for the Producer."""
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
@@ -27,6 +28,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.notices import post_notice
+from jobs.plan_form import SavedPerson, ScenePlan
 from jobs.plan_rules import ProductState, TalkingStyle
 from jobs.planning import (
     NO_FACE_RULE,
@@ -39,7 +41,7 @@ from jobs.planning import (
     pictures_missing,
     piece_missing,
 )
-from jobs.scene_paths import describe_choices
+from jobs.scene_paths import describe_planned_scene
 from jobs.work import (
     LineTooShort,
     latest,
@@ -55,10 +57,11 @@ from . import (
     snapshot,
     step_signals,
 )
-from .loop import Refused, Tool
+from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
 from .money import dollars
 from .producer_common import (
+    AdTool,
     _a_checked_scene,
     _a_planned_job,
     _a_planned_scene,
@@ -67,14 +70,14 @@ from .producer_common import (
     _photos_in_use,
     _scenes,
     _spent,
-    _the_job,
+    _the_ad,
     _with_its_page,
     listed_numbers,
 )
 from .producer_pictures import _part_drawn
 
 
-class PlanAd(Tool):
+class PlanAd(AdTool):
     """Plan the ad from the product page, its photos and everything said in this chat: the
     scenes and each one's line, the product's colour and the photos that show it, and the
     person who presents it. Choose with the evidence available and report the choices."""
@@ -83,7 +86,7 @@ class PlanAd(Tool):
     stops_ad_when_filter_blocks = True
 
     def run(self, call: ToolCall) -> str:
-        job = _with_its_page(call, "the ad is planned from it")
+        job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         if product_shots.is_product_shots(job):
             raise Refused(
                 'the ad\'s style is "Product shots": plan it with plan_product_shots, or '
@@ -174,7 +177,7 @@ def _parts_drawn(job: Job) -> str:
     return said
 
 
-class RunPlanningChecks(Tool):
+class RunPlanningChecks(AdTool):
     """Check every scene against the page and its clip limit, then shorten toward the
     target length. Remaining fact or line-length failures are yours to fix: rewrite,
     split or remove scenes with the scene tools and run these checks again. Never ask the
@@ -186,7 +189,7 @@ class RunPlanningChecks(Tool):
     stops_ad_when_filter_blocks = True
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
         if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
@@ -291,47 +294,42 @@ def _made_for_the_plan(scene: Scene) -> dict[str, Any]:
     return made_for
 
 
-def _sent_files_since(call: ToolCall, question: OwnerQuestion) -> bool:
-    """Whether the shop owner attached a photo or a video since the fixing agent's question:
-    only that answers it. Words alone change nothing, so a later note is fixed as any is."""
-    sent = Attachment.objects.filter(
-        message__session=call.session,
-        message__role=Message.Role.USER,
-        message__created_at__gt=question.asked_at,
-        message__created_at__lte=call.created_at,
-        kind__in=[Attachment.Kind.PICTURE, Attachment.Kind.VIDEO],
-    )
-    if call.read_up_to is not None:
-        sent = sent.filter(message__seq__lte=call.read_up_to)
-    return sent.exists()
-
-
 def _hand_the_answer_back(
     call: ToolCall,
     scene: Scene,
     question: OwnerQuestion,
     instruction: str,
-    checked_quotes: list[dict[str, Any]] | None = None,
+    checked_quotes: list[dict[str, Any]],
     *,
+    several_ads: bool,
     asked_filing: AskedChangeFiling | None = None,
-) -> str:
-    """Hand the shop owner's answer to the fixing agent's question to the scene's fix (spec
-    #247 point 11, as the round 7 spec's section 4 changed it): every message they wrote since
-    it was asked, word for word, with the photos and videos attached, and the producer's
-    `instruction`. Only a photo or a video reaches the fix; words alone change nothing."""
+) -> str | None:
+    """Hand back the owner's media reply, or let a note without media use its usual path."""
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=call.session_id)
-        since = locked.messages.filter(
+        replies = locked.messages.filter(
             role=Message.Role.USER,
             created_at__gt=question.asked_at,
             created_at__lte=call.created_at,
         )
         if call.read_up_to is not None:
-            since = since.filter(seq__lte=call.read_up_to)
-        written = list(since.prefetch_related("attachments").order_by("seq"))
+            replies = replies.filter(seq__lte=call.read_up_to)
+        if several_ads:
+            replies = replies.filter(
+                pk__in=[quote["message_id"] for quote in checked_quotes], pasted_page=False
+            )
+        written = list(replies.prefetch_related("attachments").order_by("seq"))
+        files = [
+            file
+            for each in written
+            for file in each.attachments.all()
+            if file.kind in (Attachment.Kind.PICTURE, Attachment.Kind.VIDEO)
+            and (not several_ads or file.note_for_id in (None, scene.pk))
+        ]
+        if not files:
+            return None
         waiting_messages.mark_taken(locked, written)
     words = "\n".join(each.text.strip() for each in written if each.text.strip())
-    files = [attached for each in written for attached in each.attachments.all()]
     try:
         handed = owner_answers.answer(
             question,
@@ -362,7 +360,7 @@ def _hand_the_answer_back(
     )
 
 
-class _OwnerChange(Tool):
+class _OwnerChange(AdTool):
     owner_asked: bool = Field(
         default=False,
         description="True when the owner asked for this change. False for your own re-plan.",
@@ -372,6 +370,16 @@ class _OwnerChange(Tool):
 class _SceneFields(_OwnerChange):
     """What a plan edit can give a scene, each null to leave it as it is."""
 
+    scene_plan: ScenePlan | None = Field(
+        default=None, description="For a plan written on the plan form, give the whole new scene."
+    )
+    person: SavedPerson | None = Field(
+        default=None,
+        description="Choose a saved person if this edit needs one and the ad has none.",
+    )
+    voice: str | None = Field(
+        default=None, description="Choose a voice if this edit needs one and the ad has none."
+    )
     kind: Literal["talking", "broll"] | None = Field(
         default=None,
         description=f"Talking on camera, or B-roll. {NO_FACE_RULE} Null keeps it.",
@@ -444,8 +452,14 @@ class _SceneFields(_OwnerChange):
     def _fields(self) -> dict[str, Any]:
         return {name: getattr(self, name) for name in plan_edits.EDITABLE}
 
+    def _refuse_mixed_fields(self) -> None:
+        if any(value is not None for key, value in self._fields().items() if key != "overlay"):
+            raise Refused(
+                "for the plan form, give the new scene in scene_plan and leave the old fields null."
+            )
 
-class ShortenOwnerLine(Tool):
+
+class ShortenOwnerLine(AdTool):
     """Shorten the shop owner's own too-long line, only after they chose shortening over
     splitting it. They are told the old line and the new one. Run the planning checks after."""
 
@@ -456,7 +470,7 @@ class ShortenOwnerLine(Tool):
     def run(self, call: ToolCall) -> str:
         from jobs.owner_direction import keeps_exact_line
 
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if not keeps_exact_line(scene):
             raise Refused(f"scene {scene.number}'s line isn't the shop owner's own exact line.")
         if work.fits_one_clip(scene.line):
@@ -483,11 +497,9 @@ class ShortenOwnerLine(Tool):
 
 
 class EditScene(_SceneFields):
-    """Change any of a scene's fields in the plan: its line, whether it shows the product or
-    the person talking and what it shows, its labels, its part, its overlay. Hands back which
-    of the scene's steps the change made stale; nothing is made again until you call the
-    scene tools for it. A changed line, or a change to what the scene shows, is checked
-    against the page again: run the planning checks before making anything for it."""
+    """Change a scene on the plan form with scene_plan. Give every choice in the replacement.
+    The tool returns all plan problems, or says what changed and which work is out of date.
+    Run the fact checks again when the tool asks. For a legacy plan, use the individual fields."""
 
     name = "edit_scene"
 
@@ -501,7 +513,26 @@ class EditScene(_SceneFields):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
+        if scene.on_screen:
+            self._refuse_mixed_fields()
+            if self.scene_plan is None and self.overlay is None:
+                raise Refused("give the whole changed scene with scene_plan.")
+            return _run_form_edit(
+                call,
+                scene.job,
+                lambda: plan_edits.edit_form_scene(
+                    scene.job,
+                    self.scene,
+                    self.scene_plan,
+                    self.overlay,
+                    line_change_reason=self.line_change_reason,
+                    person=self.person,
+                    voice=self.voice,
+                ),
+            )
+        if self.scene_plan is not None or self.person is not None or self.voice is not None:
+            raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
         fields = self._fields()
         if product_shots.is_silent(scene):
             if scene.sound != "voice_over" or self.line is None:
@@ -550,16 +581,48 @@ def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
     )
 
 
+def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited]) -> str:
+    """Keep a completed form edit and its answer together for checkpoint recovery."""
+    try:
+        with transaction.atomic():
+            changed = edit()
+            result = (
+                _plan_edited(job, changed)
+                if changed.changed
+                else "The plan already is as asked, so nothing changed."
+            )
+            call.result = result
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+            return result
+    except plan_edits.CantEdit as cant:
+        raise Refused(str(cant)) from None
+
+
 class AddScene(_SceneFields):
     """Add a scene to the plan at the number you give, the scenes from there on moved one
-    later. It has nothing made yet: run the planning checks on it, then make its steps."""
+    later. Use scene_plan for the plan form and the individual fields for a legacy plan.
+    Run the fact checks on the new scene before making its steps."""
 
     name = "add_scene"
 
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
 
     def run(self, call: ToolCall) -> str:
-        job = _a_planned_job(call)
+        job = _a_planned_job(call, ad=self.ad)
+        if job.scenes.exclude(on_screen="").exists():
+            self._refuse_mixed_fields()
+            if (new := self.scene_plan) is None:
+                raise Refused("give the whole new scene with scene_plan.")
+            return _run_form_edit(
+                call,
+                job,
+                lambda: plan_edits.add_form_scene(
+                    job, self.at, new, self.overlay, person=self.person, voice=self.voice
+                ),
+            )
+        if self.scene_plan is not None or self.person is not None or self.voice is not None:
+            raise Refused("this ad has a legacy plan. Add its scene using the individual fields.")
         if product_shots.is_product_shots(job):
             raise Refused(
                 "a product-shots ad gets a new scene by planning it again with plan_product_shots."
@@ -584,7 +647,9 @@ class RemoveScene(_OwnerChange):
     scene: int = Field(description="The number of the scene.")
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
+        if scene.on_screen:
+            return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
         try:
             edited = plan_edits.remove_scene(scene, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:
@@ -603,7 +668,9 @@ class ReorderScenes(_OwnerChange):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = _a_planned_job(call)
+        job = _a_planned_job(call, ad=self.ad)
+        if job.scenes.exclude(on_screen="").exists():
+            return _run_form_edit(call, job, lambda: plan_edits.reorder(job, self.order))
         try:
             edited = plan_edits.reorder(job, self.order, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:
@@ -637,7 +704,7 @@ def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
     return "\n".join([" ".join(said), _script(job), _overlays(job)])
 
 
-class SetReferences(Tool):
+class SetReferences(AdTool):
     """Choose a watched video moment for any scene, talking or B-roll, or remove it with
     no_piece. The scene agent chooses its photos: leave pictures null. Keep owner
     exclusions in exclude for scenes that show the product. Changes make dependent work
@@ -665,7 +732,7 @@ class SetReferences(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_checked_scene(call, self.scene)
+        scene = _a_checked_scene(call, self.scene, ad=self.ad)
         if not scene.shows and self.exclude is not None:
             raise Refused(
                 f"scene {scene.number} is said to camera: its clip is sent no pictures from "
@@ -769,7 +836,7 @@ def _references_words(scene: Scene) -> str:
     )
 
 
-class ReadAd(Tool):
+class ReadAd(AdTool):
     """Read a part of the ad in full, as it stands now: one scene, with its plan, each of its
     versions, what each clip was sent (every picture with its tier, every piece of a page
     video, what was left out, the recolours and the prompt) and what its work cost; or, with
@@ -783,7 +850,7 @@ class ReadAd(Tool):
     scene: int | None = Field(description="The number of the scene to read, or null for all.")
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, so there is nothing of it to read.")
         if self.scene is not None:
@@ -913,15 +980,13 @@ def _the_plan(job: Job, reason: str) -> str:
 def _script(job: Job) -> str:
     """Each scene's kind, a talking scene's style and product state, its line, and what it
     shows while the voice says it: what the whole-plan rules read of the plan."""
-    lines = []
-    for scene in job.scenes.all():
-        if scene.on_screen:
-            line = f' Line: "{scene.line}".' if scene.line else ""
-            lines.append(f"{scene.number}. [{describe_choices(scene)}] Shows: {scene.shows}{line}")
-        else:
-            shows = f" (Shows, while the voice says it: {scene.shows})" if scene.shows else ""
-            lines.append(f"{scene.number}. [{_kind_said(scene)}] {scene.line}{shows}")
-    return "The script:\n" + "\n".join(lines)
+    return "The script:\n" + "\n".join(
+        describe_planned_scene(scene)
+        if scene.on_screen
+        else f"{scene.number}. [{_kind_said(scene)}] {scene.line}"
+        + (f" (Shows, while the voice says it: {scene.shows})" if scene.shows else "")
+        for scene in job.scenes.all()
+    )
 
 
 def _kind_said(scene: Scene) -> str:

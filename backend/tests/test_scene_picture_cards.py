@@ -71,7 +71,7 @@ def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
     assert card["versions"][0]["sent"]["end_picture"]["file"] in end["url"]
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     signals = [message["step"] for message in messages if message["step"] is not None]
-    assert signals[-1] == {"scene": 2, "kind": "clip", "state": "made"}
+    assert signals[-1] == {"ad": 1, "scene": 2, "kind": "clip", "state": "made"}
 
 
 @pytest.mark.parametrize(

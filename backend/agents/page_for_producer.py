@@ -19,11 +19,8 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
     return ToolResult(f"{told}\n\n{words}", pictures)
 
 
-def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
-    """The page and videos in words, with the current library in words and pictures."""
-    product = Product.objects.only(
-        "selling_facts", "shop_logo", "brand_colours", "page_branding_queued_at", "page_reviews"
-    ).get(pk=job.product_id)
+def page_words(product: Product) -> list[str]:
+    """The shared product facts and reviews, without fetching any library pictures."""
     facts = product.selling_facts
     missing = (
         "Still reading the page's branding."
@@ -32,7 +29,7 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
     )
     parts = [
         PAGE_HEADING,
-        page.for_model(job.page_text) or "(no text)",
+        page.for_model(product.page_text) or "(no text)",
         "Stock:",
         *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
         "Rating:",
@@ -49,6 +46,20 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
             "Reviews (buyers' words, separate from the shop's claims):",
             *product.page_reviews,
         ]
+    return parts
+
+
+def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
+    """The page and videos in words, with the current library in words and pictures."""
+    product = Product.objects.only(
+        "page_text",
+        "selling_facts",
+        "shop_logo",
+        "brand_colours",
+        "page_branding_queued_at",
+        "page_reviews",
+    ).get(pk=job.product_id)
+    parts = page_words(product)
     moments = library_sheets.moments_text(job)
     if moments:
         parts += ["Moments in the product videos:", moments]

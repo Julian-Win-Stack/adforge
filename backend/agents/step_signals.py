@@ -27,7 +27,7 @@ def signal(step: SceneStep, state: Message.StepState) -> messages.StepSignal | N
     followed = FOLLOWED.get(SceneStep.Kind(step.kind))
     if followed is None:
         return None
-    return messages.StepSignal(step.scene.number, followed[0], state)
+    return messages.StepSignal(step.scene.number, followed[0], state, ad=step.scene.job.number)
 
 
 def say_started(step: SceneStep) -> None:
