@@ -25,6 +25,17 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
         yield
         return
 
+    if scene_step is not None:
+        # Phases in one scene claim run in order. Hide a leftover row even if the
+        # previous phase could neither deactivate nor delete it.
+        try:
+            with transaction.atomic():
+                StepLine.objects.filter(
+                    scene_step=scene_step, scene_taken_at=scene_step.taken_at, active=True
+                ).update(active=False)
+        except Exception as error:
+            _failed(job, action, "replace", error)
+
     line = None
     try:
         # Keep a failed write from poisoning the caller's surrounding transaction.
@@ -42,17 +53,13 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
         yield
     finally:
         if line is not None:
-            try:
-                with transaction.atomic():
-                    line.delete()
-            except Exception as error:
-                _failed(job, action, "clear", error)
+            _clear(line)
 
 
 def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
     latest = (
-        StepLine.objects.filter(job__session=session)
+        StepLine.objects.filter(job__session=session, active=True)
         .filter(
             Q(scene_step__isnull=True)
             | Q(
@@ -68,6 +75,21 @@ def current(session: Session) -> str | None:
         return None
     action, number = latest
     return f"Scene {number}: {action}" if number is not None else action
+
+
+def _clear(line: StepLine) -> None:
+    # Hiding the line and reclaiming its row have separate commits. A failed
+    # delete must not make a completed phase eligible for the bubble again.
+    try:
+        with transaction.atomic():
+            StepLine.objects.filter(pk=line.pk).update(active=False)
+    except Exception as error:
+        _failed(line.job, line.action, "hide", error)
+    try:
+        with transaction.atomic():
+            line.delete()
+    except Exception as error:
+        _failed(line.job, line.action, "clear", error)
 
 
 def _failed(job: Job, action: str, operation: str, error: Exception) -> None:

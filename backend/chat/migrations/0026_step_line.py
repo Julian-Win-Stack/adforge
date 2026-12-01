@@ -18,6 +18,7 @@ class Migration(migrations.Migration):
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('action', models.TextField()),
                 ('started_at', models.DateTimeField(auto_now_add=True)),
+                ('active', models.BooleanField(default=True)),
                 ('scene_taken_at', models.DateTimeField(null=True)),
                 ('job', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='jobs.job')),
                 ('scene_step', models.ForeignKey(null=True, on_delete=django.db.models.deletion.CASCADE, to='jobs.scenestep')),

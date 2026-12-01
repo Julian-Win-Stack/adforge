@@ -102,6 +102,7 @@ class StepLine(models.Model):
     job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE)
     action = models.TextField()
     started_at = models.DateTimeField(auto_now_add=True)
+    active = models.BooleanField(default=True)
     scene_step = models.ForeignKey("jobs.SceneStep", on_delete=models.CASCADE, null=True)
     # A worker restart can put the same scene step back in the queue. The old claim then
     # no longer owns a line, even if that worker never got to the cleanup.

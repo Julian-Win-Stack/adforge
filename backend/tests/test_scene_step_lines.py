@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from chat.models import StepLine
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, Turn
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, recorded
 from .test_pause import pause
@@ -227,5 +227,47 @@ def test_a_missing_step_line_is_recorded_for_developers_and_the_picture_still_fi
     assert any(
         attachment["kind"] == "picture" and attachment["scene"] == 2
         for message in polled.json()
+        for attachment in message["attachments"]
+    )
+
+
+def test_a_line_that_cannot_be_deleted_stays_hidden_when_the_picture_is_ready(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    after_picture: list[str | None] = []
+
+    def cannot_delete(_line: StepLine) -> None:
+        raise OSError("Deletion unavailable")
+
+    def picture_is_ready() -> Turn:
+        after_picture.append(_line(api, session_id))
+        return turn(calls=[("give_up", {"reason": "The picture is ready."})])
+
+    monkeypatch.setattr(StepLine, "delete", cannot_delete)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond(
+        "scene_agent", turn(calls=[("draw_starting_picture", PICTURE_FORM)]), picture_is_ready
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Draw it.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+
+    assert after_picture == [None]
+    assert (
+        "problem",
+        "Could not clear the step line for making the starting picture: Deletion unavailable",
+    ) in recorded(api, session_id)
+    assert any(
+        attachment["kind"] == "picture" and attachment["scene"] == 2
+        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
         for attachment in message["attachments"]
     )
