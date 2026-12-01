@@ -47,7 +47,7 @@ from gateway.types import (
 )
 from jobs.presenter_words import presenter_words
 
-from . import assembly, notices
+from . import assembly, notices, product_card
 from .library import PAGE_VIEW_TIER, VIDEO_API_MOST_PIECE_SECONDS, SentList, sent_list_of
 from .models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
@@ -671,12 +671,13 @@ def _asked_against_sent(
     shown = [Image(label=each["label"], key=each["key"]) for each in pictures["references"]]
     job = step.scene.job
     talking = step.scene.kind == Scene.Kind.TALKING
+    card = product_card.card_of(job)
     told: dict[str, Any] = {
-        "product": job.product_name,
+        "product": card.name,
         "prompt_sent_to_the_video_api": sent.prompt,
         "references": sent_said(sent),
         "clip_seconds": clip.seconds,
-        "how_this_product_behaves": job.product_behaviour,
+        "how_this_product_behaves": card.behaviour,
         "order": step.shows,
     }
     facts = _sent_ruling_facts(step, clip)
@@ -835,7 +836,7 @@ def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
             )
         },
         "pictures": (clip.ruling or {}).get("pictures"),
-        "behaviour": step.scene.job.product_behaviour,
+        "behaviour": product_card.card_of(step.scene.job).behaviour,
     }
 
 

@@ -18,6 +18,7 @@ from jobs import (
     page,
     page_branding,
     photos,
+    product_card,
     product_options,
     step_lines,
 )
@@ -140,6 +141,7 @@ class ReadPage(Tool):
             # A read that stopped once the page was kept may have left photos out of the
             # job's library: they join it now.
             add_kept_photos(job)
+            product_card.resume(job)
             return (
                 f"{self.link} was already read for this ad, so it was not read again. The ad has "
                 f"{_photos(job.photos.filter(from_video=None).count())}."
@@ -149,6 +151,9 @@ class ReadPage(Tool):
             # ad is the same one, from this link, and has no page until this one is read.
             with transaction.atomic():
                 product = job.product
+                discarded_card = (
+                    product_card.clear(product) if product.product_url != self.link else []
+                )
                 product.product_url = self.link
                 product.page_text = ""
                 product.page_reviews = []
@@ -171,6 +176,7 @@ class ReadPage(Tool):
                         "page_branding_retried",
                         "page_text_full",
                         "page_html_key",
+                        *discarded_card,
                     ]
                 )
                 job.target_seconds = self.target_seconds
@@ -201,6 +207,7 @@ class ReadPage(Tool):
             raise Failed(
                 f"the page was read but can't be used: {check.reason} {PASTE_IN_THE_PANEL}"
             )
+        product_card.start(job, product_page.text)
         # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
         # The photos are picked while the text is copied.
         try:

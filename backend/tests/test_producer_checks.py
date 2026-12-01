@@ -1232,7 +1232,7 @@ def test_a_scene_dropped_in_shortening_takes_its_overlay_and_a_moved_line_isnt_c
     assert list(Job.objects.get().scenes.values_list("overlay", flat=True)) == ["", "$24.00"]
     # The price's line moved up, but had already passed the fact check: no fact check after
     # the shortening.
-    assert paid_for() == [
+    assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
         "note_face",

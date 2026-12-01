@@ -36,7 +36,13 @@ def test_a_starting_picture_can_use_a_reference_outside_the_plans_product_photos
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
     Job.objects.update(product_photos=[1])
-    Product.objects.update(real_size="8 fl oz bottle", real_size_estimated=True)
+    Product.objects.update(
+        product_name="Stoneware Mug",
+        brand="Kiln & Co",
+        real_size="8 fl oz mug",
+        real_size_estimated=True,
+        product_behaviour="The mug holds hot or cold drinks.",
+    )
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     only_the_side = {**PICTURE_FORM, "picks": [{"item": 2, "take": "Copy the handle."}]}
     beside_the_side = {
@@ -53,8 +59,11 @@ def test_a_starting_picture_can_use_a_reference_outside_the_plans_product_photos
     run(fake_model, steps)
 
     intro = handoffs("scene_agent")[0]["conversation"][0]["text"]
-    assert "library item 1" in intro
-    assert "8 fl oz bottle" in intro
+    assert "Name: Stoneware Mug." in intro
+    assert "Brand: Kiln & Co." in intro
+    assert "Product photos: library item 1." in intro
+    assert "8 fl oz mug (an estimate from the photos)" in intro
+    assert "The mug holds hot or cold drinks." in intro
     pictures = list(ProducedItem.objects.filter(kind="starting_picture").order_by("version"))
     assert len(pictures) == 2
     first, second = pictures
@@ -105,7 +114,7 @@ def test_a_mismatched_change_is_saved_and_the_scene_agent_gets_the_finding(
     assert asked["new_action"] == action
     assert [scene["number"] for scene in asked["other_scenes"]] == [1, 3]
     assert asked["product_photos"][0].startswith("1. ")
-    assert asked["real_size"] == "350 ml mug, about 10 cm tall"
+    assert asked["real_size"] == "350 ml"
     assert any(level == "problem" and reason in note for level, note in recorded(api, session_id))
     # The give-up puts the planned action back.
     assert Scene.objects.get(number=2).shows == planned

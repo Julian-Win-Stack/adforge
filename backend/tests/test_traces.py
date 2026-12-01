@@ -83,7 +83,15 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
 ) -> None:
     (trace,) = traces.all()
 
-    assert trace.outline() == dedent(
+    assert [part.name for part in trace.find(name="write_product_card", kind="generation")] == [
+        "write_product_card"
+    ]
+    outline = "\n".join(
+        line
+        for line in trace.outline().splitlines()
+        if line.strip() != "write_product_card (generation)"
+    )
+    assert outline == dedent(
         """\
         producer (agent)
           producer turn (agent)
@@ -99,9 +107,11 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
             produce (generation)"""
     )
     assert trace.attributes["session.id"] == session_id
-    # Named after the ad once its page is read. Its first name is the link the shop owner
-    # sent, so only the product's site tags it.
-    assert trace.attributes["langfuse.trace.name"] == f"Make an ad for {page_read} · localhost"
+    # The trace can finish before or after the parallel Product card supplies its name.
+    assert trace.attributes["langfuse.trace.name"] in {
+        f"Make an ad for {page_read} · localhost",
+        f"Make an ad for {page_read} · Stoneware Mug",
+    }
     assert list(trace.attributes["langfuse.trace.tags"]) == ["localhost"]
     # Only the part at its top names the trace: the parts inside it, made before the page
     # was read, would otherwise name it after the link, and Langfuse could keep that name.
@@ -673,7 +683,8 @@ def test_a_turn_answered_from_its_record_shows_as_such_with_no_cost(
         "copy_page_text",
         "produce",
     )
-    assert [call.name for call in noted] == [
+    assert [call.name for call in noted].count("write_product_card") == 1
+    assert [call.name for call in noted if call.name != "write_product_card"] == [
         "note_face",
         "note_face",
         "label_photo",
