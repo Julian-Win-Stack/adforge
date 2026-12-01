@@ -1,5 +1,6 @@
 """Whole versions return through the card and chat without another paid check."""
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -8,7 +9,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from jobs.models import AgentFixTry, Scene
 
-from .conftest import HeldSteps, facts_ok, paid_for, results_of
+from .conftest import HeldSteps, facts_ok, handoffs, paid_for, results_of
 from .test_card_versions import cards
 from .test_pick_from_tries import current_clip, use_on_card
 from .test_producer_broll import checked, run  # noqa: F401
@@ -137,7 +138,7 @@ def test_old_voice_version_asks_to_refilm_before_restoring_anything(
         "Yes, change the voice",
         (
             "remake_person",
-            {**proposal, "approval": quote.pk, "confirmation": "Yes, change the voice"},
+            {**proposal, "cost_quote": quote.pk, "confirmation": "Yes, change the voice"},
         ),
     )
     before = current_clip(2)
@@ -155,6 +156,19 @@ def test_old_voice_version_asks_to_refilm_before_restoring_anything(
     )
     assert any("$" not in notice and "refilm" in notice for notice in notices)
     refilm_quote = ToolCall.objects.filter(tool="use_version").latest("pk")
+    prefix = "version-refilm-quote:v1 "
+    saved, _, _ = refilm_quote.result.removeprefix(prefix).partition("\n")
+    offer = json.loads(saved)
+    offer["offer"] = (
+        "v1 was made with the old voice. Filming it again costs about $0.20 for one try; "
+        "pictures, checks and retries may add to it. Would you like to refilm it?"
+    )
+    refilm_quote.result = (
+        prefix + json.dumps(offer) + "\nNothing changed or paid for. Wait for the owner's answer. "
+        f"If they agree, call use_version with cost_quote={refilm_quote.pk} and their full reply "
+        "as confirmation."
+    )
+    refilm_quote.save(update_fields=["result"])
     owner_says(
         fake_model,
         say,
@@ -164,13 +178,17 @@ def test_old_voice_version_asks_to_refilm_before_restoring_anything(
             {
                 "scene": 2,
                 "version": 1,
-                "approval": refilm_quote.pk,
+                "cost_quote": refilm_quote.pk,
                 "confirmation": "Yes, refilm that version",
             },
         ),
     )
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert paid_for() == paid
+    history = handoffs("produce")[-1]["conversation"]
+    assert "$0.20" not in str(history)
+    assert "cost_quote" not in str(history)
+    assert "Would you like to refilm it?" in str(history)
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import playbooks
 from agents.models import ToolCall
-from agents.producer import PASTE_IN_THE_PANEL
+from agents.producer import PASTE_IN_THE_PANEL, PRODUCTION_AMOUNTS_RULE
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
@@ -286,6 +286,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         request.get_json() for request, _ in httpserver.log if request.path == "/v1/responses"
     ]
     assert first["model"] == "gpt-6.2-sol"
+    assert PRODUCTION_AMOUNTS_RULE in first["instructions"]
     assert first["input"] == [
         {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"},
         {"role": "developer", "content": ANY},
@@ -329,6 +330,9 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "read_earlier_call",
     ]
     assert {(tool["type"], tool["strict"]) for tool in tools.values()} == {("function", True)}
+    for tool in ("remake_person", "use_version"):
+        properties = tools[tool]["parameters"]["properties"]
+        assert "approval" in properties and "cost_quote" not in properties
     read_page = tools["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
     assert read_page["parameters"]["required"] == ["link", "target_seconds", "why"]

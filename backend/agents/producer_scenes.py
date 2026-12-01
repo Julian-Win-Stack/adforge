@@ -562,8 +562,8 @@ class AddScene(_SceneFields):
 
 
 class RemoveScene(_OwnerChange):
-    """Take a scene out of the plan, the scenes after it moved one earlier. What was made and
-    paid for it is kept, out of the ad."""
+    """Take a scene out of the plan, the scenes after it moved one earlier. Keep the work
+    already made for it outside the ad."""
 
     name = "remove_scene"
 

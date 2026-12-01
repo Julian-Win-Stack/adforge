@@ -1109,7 +1109,7 @@ def _as_given(
     if isinstance(happened, SceneStep):
         return StepFinished(text=producer_history.step_answer(happened.result))
     if isinstance(happened, SystemNote):
-        return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
+        return StepFinished(text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
@@ -1122,19 +1122,22 @@ def _as_given(
             result=result,
         )
     if isinstance(happened, ToolCall):
+        arguments = happened.arguments
+        if happened.tool in ("remake_person", "use_version") and "cost_quote" in arguments:
+            arguments = arguments.copy()
+            old_approval = arguments.pop("cost_quote")
+            arguments.setdefault("approval", old_approval)
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
             # As the agent made the call: its why, kept apart on the row, too.
-            arguments={**happened.arguments, "why": happened.why}
-            if happened.why
-            else happened.arguments,
+            arguments={**arguments, "why": happened.why} if happened.why else arguments,
             result=producer_history.tool_answer(happened.tool, happened.result),
             pictures=[Shown(**picture) for picture in happened.pictures],
         )
     text = messages.as_read(happened, numbered=True)
     if happened.role == Message.Role.AGENT:
-        text = producer_history.approval_question(text)
+        text = producer_history.agent_reply(text)
     if happened.role == Message.Role.USER and happened.answers_plan_card is not None:
         # Imported here: the plan card's tool is built on this module.
         from .plan_card import for_producer

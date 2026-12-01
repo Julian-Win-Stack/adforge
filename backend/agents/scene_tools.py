@@ -339,7 +339,8 @@ def start_pending_note(step: SceneStep) -> bool:
                 f"Instruction: {pending.instruction} "
                 f"Owner quotes: {[quote['text'] for quote in pending.quotes]}. "
                 "Resolve the reason or choose a workable scene, then pass it again with "
-                "pass_note yourself. Respect the owner’s pause and paid-change consent; "
+                "pass_note yourself. Respect the owner’s pause and ask for agreement before "
+                "changing the voice or refilming an old version. "
                 "otherwise continue without waiting for another owner message."
             )
             pending.step_failed = True

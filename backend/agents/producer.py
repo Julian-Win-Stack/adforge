@@ -522,10 +522,15 @@ in one, only when a scene's references left out a picture the scene needs. Look 
 you made, with look on its library item, before you send it.
 """
 
-REPLY_RULES = """\
-Keep your messages short and friendly, written for someone who isn't technical.
-Discuss the ad, including the price of the product. Keep amounts for making or changing the ad
-out of the chat."""
+PRODUCTION_AMOUNTS_RULE = (
+    "Discuss the ad, including the price of the product. Keep amounts for making or changing "
+    "the ad out of the chat."
+)
+
+REPLY_RULES = (
+    "Keep your messages short and friendly, written for someone who isn't technical.\n"
+    + PRODUCTION_AMOUNTS_RULE
+)
 
 WHOLE_PLAN_RULES = (
     "\nHow the scenes of a plan go together, the rules the planner made it by: keep to them "

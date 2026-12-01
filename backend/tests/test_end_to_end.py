@@ -508,8 +508,11 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     fold_past(settings, point)
     said_before = producer.said()
 
+    portrait = ToolCall.objects.get(tool="create_person")
     producer.told(
-        "What is in the ad?", ("read_ad", {"scene": None}), "The mug is shown in three scenes."
+        "Who presents the ad?",
+        ("read_earlier_call", {"call_id": portrait.call_id}),
+        "The ad has one presenter.",
     )
 
     # The oldest calls folded to one line each, kept on the row: the page read and the plan
@@ -520,7 +523,7 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     assert read_page.fold_line.startswith("read_page: made") and "\n" not in read_page.fold_line
     # Nothing is deleted: the row keeps its whole answer.
     assert len(read_page.result) > len(read_page.fold_line)
-    assert ToolCall.objects.get(tool="read_ad").fold_line == ""
+    assert ToolCall.objects.get(tool="read_earlier_call").fold_line == ""
     # The latest library stays visible. The plan still folds, and the snapshot comes last.
     given = {
         each["tool"]: each["result"]
@@ -534,7 +537,7 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # It fits: the turn after the fold is under the fold point.
     assert last_turn_tokens() < point
     # The shop owner sees nothing of it.
-    assert producer.said() == [*said_before, "The mug is shown in three scenes."]
+    assert producer.said() == [*said_before, "The ad has one presenter."]
 
 
 def test_nothing_of_the_old_path_remains_a_note_after_the_ad_is_the_producers_to_answer(
