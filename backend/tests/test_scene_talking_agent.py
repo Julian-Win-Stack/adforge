@@ -143,7 +143,7 @@ def test_a_busy_talking_scene_reads_the_owners_checked_note_in_its_same_chat(
     assert "new note" in str(results_of("give_up")).lower()
 
 
-def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
+def test_changing_kind_can_reuse_another_scenes_action_without_giving_a_why(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
@@ -151,32 +151,17 @@ def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
 ) -> None:
     fields = {
         "line": h3_plan()["plan"]["scenes"][2]["line"],
-        "shows": "Tea is stirred in the mug with a spoon.",
+        "shows": h3_plan()["plan"]["scenes"][1]["shows"],
         "usage": "",
         "result": "",
         "broll_kind": "showcase",
         "person_shown": "no face",
         "kind": "broll",
     }
-    why = "A close view inside the mug is needed."
     fake_model.respond("fact_check", facts_ok(3))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("change_scene", fields)]),
-        turn(
-            calls=[
-                (
-                    "change_scene",
-                    {
-                        **fields,
-                        "shows": h3_plan()["plan"]["scenes"][1]["shows"],
-                        "kind_why": why,
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("change_scene", {**fields, "kind_why": why})]),
-        turn(calls=[("change_scene", {**fields, "kind_why": why})]),
         turn(calls=[("give_up", {"reason": "Need another view."})]),
     )
     calling(
@@ -192,11 +177,8 @@ def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
         ),
     )
     run(fake_model, steps)
-    results = results_of("change_scene")
-    assert "say why her hands cannot show" in results[0]
-    assert "scene 2 already films this action" in results[1]
-    assert "Nothing was changed" in results[2]
-    assert "The scene row changed" in results[3]
+    [result] = results_of("change_scene")
+    assert "The scene row changed" in result
     assert "scene kind: broll" in str(handoffs("scene_agent")[-1])
     # A give-up restores the kind as well as the action before the producer sees it.
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need a photo."})]))

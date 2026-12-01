@@ -47,6 +47,7 @@ INSTRUCTIONS = (
     "Without an end picture, only Image 1 goes beside it. The prompt adds "
     "'The clip starts exactly like Image 1.'\n"
     "Change the action only through change_scene, before drawing or filming it. "
+    "Read any cohesion finding the change reports about how the scene fits the rest of the ad. "
     "The picture and video forms never change the action. "
     "A changed line or action is fact checked before the change is saved. A failed fact "
     "check refuses the change. H3 will speak the checked line when you film.\n" + CODE_LINES + "\n"

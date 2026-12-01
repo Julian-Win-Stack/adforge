@@ -10,11 +10,7 @@ from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
-from jobs.plan_rules import (
-    BOX_NEEDS_PACKAGING,
-    LENS_FIRST_OR_LAST,
-    SETUP_LOOKS,
-)
+from jobs.plan_rules import SETUP_LOOKS
 from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
@@ -39,7 +35,7 @@ def change(**fields: Any) -> tuple[str, dict[str, Any]]:
     }
 
 
-def test_changed_action_shows_the_kept_line_once_then_changes_without_filming(
+def test_changed_action_keeps_the_line_and_changes_without_filming(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -48,7 +44,6 @@ def test_changed_action_shows_the_kept_line_once_then_changes_without_filming(
     fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond(
         "scene_agent",
-        turn(calls=[change()]),
         turn(calls=[change()]),
         turn(calls=[("give_up", {"reason": "Need another product view."})]),
     )
@@ -61,11 +56,10 @@ def test_changed_action_shows_the_kept_line_once_then_changes_without_filming(
         ),
     )
     run(fake_model, steps)
-    requests = handoffs("scene_agent")
-    assert f'The scene\'s line says: "{LINE_2}"' in requests[1]["conversation"][-1]["result"]
-    assert "Nothing was changed" in requests[1]["conversation"][-1]["result"]
-    assert "The scene row changed" in str(requests[2])
-    assert handoffs("fact_check")[-1]["lines"][0]["shows"] == ACTION
+    assert result_of(1).startswith("The scene row changed: shows")
+    assert "Nothing was drawn or filmed" in result_of(1)
+    [checked_line] = handoffs("fact_check")[-1]["lines"]
+    assert (checked_line["line"], checked_line["shows"]) == (LINE_2, ACTION)
 
 
 def test_a_give_up_that_keeps_its_filmed_try_keeps_the_action_it_was_filmed_with(
@@ -83,7 +77,6 @@ def test_a_give_up_that_keeps_its_filmed_try_keeps_the_action_it_was_filmed_with
     fake_model.respond("check_clip_product", failing(FLOATS))
     fake_model.respond(
         "scene_agent",
-        turn(calls=[change()]),
         turn(calls=[change()]),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
@@ -216,7 +209,7 @@ def test_a_line_over_fourteen_seconds_is_refused_before_filming(
     assert "more than 14 seconds" in result
 
 
-def test_an_action_another_scene_films_is_refused_without_another_check(
+def test_a_scene_can_share_another_scenes_action(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -237,7 +230,7 @@ def test_an_action_another_scene_films_is_refused_without_another_check(
             },
         ),
     )
-    checks = len(handoffs("fact_check"))
+    fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond(
         "scene_agent",
         turn(calls=[change()]),
@@ -252,9 +245,52 @@ def test_an_action_another_scene_films_is_refused_without_another_check(
         ),
     )
     run(fake_model, steps)
-    result = handoffs("scene_agent")[1]["conversation"][-1]["result"]
-    assert "Refused: scene 3 already films this action." in result
-    assert len(handoffs("fact_check")) == checks
+    assert result_of(1).startswith("The scene row changed: shows")
+    assert handoffs("fact_check")[-1]["lines"][0]["shows"] == ACTION
+
+
+def test_the_opening_can_show_a_result_without_an_action_or_a_fixed_broll_kind(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    opening = Scene.objects.get(number=1)
+    result = "The mug is full of tea beside the presenter."
+    fake_model.respond("fact_check", facts_ok(1))
+
+    def changed() -> Any:
+        scene = Scene.objects.get(number=1)
+        assert (scene.kind, scene.broll_kind, scene.shows, scene.result, scene.person_shown) == (
+            Scene.Kind.BROLL,
+            "tea ready",
+            "",
+            result,
+            Scene.PersonShown.HAS_FACE,
+        )
+        return GIVE_UP
+
+    fake_model.respond(
+        "scene_agent",
+        turn(
+            calls=[
+                change(
+                    line=opening.line,
+                    shows="",
+                    result=result,
+                    broll_kind="tea ready",
+                    kind="broll",
+                    person_shown="has face",
+                )
+            ]
+        ),
+        changed,
+    )
+    started(fake_model, say, 1)
+    run(fake_model, steps)
+
+    assert result_of(1).startswith("The scene row changed:")
+    assert handoffs("check_scene_cohesion")[-1]["new_result"] == result
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
@@ -425,7 +461,6 @@ def test_the_scene_agent_can_turn_the_last_scene_into_broll(
     fake_model.respond(
         "scene_agent",
         turn(calls=[as_broll]),
-        turn(calls=[as_broll]),
         kept_broll,
     )
     calling(
@@ -435,31 +470,23 @@ def test_the_scene_agent_can_turn_the_last_scene_into_broll(
     )
     run(fake_model, steps)
 
-    result = handoffs("scene_agent")[2]["conversation"][-1]["result"]
-    assert "The scene row changed" in result
-    assert "Refused:" not in result
+    assert result_of(1).startswith("The scene row changed")
 
 
-def test_a_last_line_that_drops_the_brand_is_refused_and_nothing_changes(
+def test_a_last_line_can_drop_the_brand_after_a_fact_check(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    # The casual ask says the brand after every later change (Julian, Nov 8 2026).
     last = Scene.objects.get(number=3)
     assert last.job.brand and last.job.brand in last.line
+    line = "If you like the glaze, get the mug for twenty four dollars."
+    fake_model.respond("fact_check", facts_ok(3))
     fake_model.respond(
         "scene_agent",
-        turn(
-            calls=[
-                change(
-                    line="Honestly, my tea stays warm all morning. It's $24.00, just get one.",
-                    shows=last.shows,
-                )
-            ]
-        ),
-        turn(calls=[("give_up", {"reason": "Another view is needed."})]),
+        turn(calls=[change(line=line, shows=last.shows)]),
+        GIVE_UP,
     )
     calling(
         fake_model,
@@ -468,12 +495,8 @@ def test_a_last_line_that_drops_the_brand_is_refused_and_nothing_changes(
     )
     run(fake_model, steps)
 
-    refused = " ".join(handoffs("scene_agent")[1]["conversation"][-1]["result"].split())
-    assert refused == (
-        f'Refused: The last scene\'s line must say the brand, "{last.job.brand}", in its casual '
-        "ask. Nothing was done."
-    )
-    assert Scene.objects.get(number=3).line == last.line
+    assert result_of(1).startswith("The scene row changed: line")
+    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
 
 
 def test_an_excluded_packaging_photo_is_left_out_of_the_picture_with_a_notice(
@@ -573,14 +596,12 @@ TO_THE_LENS = change(
 )
 
 
-def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_notice(
+def test_a_middle_scene_can_show_the_product_to_the_lens(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    # Round 12's KONG scene 3 was lost when this fallback was refused (Julian, Nov 9 2026): a
-    # change to one scene goes ahead, and the rules it now breaks are recorded.
     from .test_scene_review_fixes import TALKING_2, broll_before_the_last, check_middle_scenes
 
     broll_before_the_last(fake_model, say, "A hand sets the mug down on the table.")
@@ -603,54 +624,53 @@ def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_not
     run(fake_model, steps)
 
     assert result_of(1).startswith("The scene row changed:")
-    [notice] = [
-        warning["text"]
+    assert all(
+        warning["kind"] != notices.PLAN_RULE_LET_THROUGH.name
         for warning in Job.objects.get().warnings
-        if warning["kind"] == notices.PLAN_RULE_LET_THROUGH.name
-    ]
-    assert notice.startswith("The scene agent changed scene 2 and it went ahead")
-    assert f"Scene 2 only shows the product to the lens. {LENS_FIRST_OR_LAST}" in notice
+    )
 
 
-@pytest.mark.parametrize(
-    ("changed", "refused"),
-    [
-        pytest.param(
-            {"talking_style": "walking to camera"},
-            "it was called with arguments it can't use (talking_style:",
-            id="a style not from the list",
-        ),
-        pytest.param(
-            {"product_state": "in its box"},
-            f'Scene 3 is "in its box" with no packaging photo. {BOX_NEEDS_PACKAGING}',
-            id="a box state with no packaging photo",
-        ),
-    ],
-)
-def test_a_changed_talking_scene_breaking_a_talking_rule_is_refused(
+def test_a_changed_talking_scene_still_requires_a_known_camera_setup(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    changed: dict[str, Any],
-    refused: str,
 ) -> None:
     last = Scene.objects.get(number=3)
     fake_model.respond(
         "scene_agent",
-        turn(calls=[change(line=last.line, shows=last.shows, **changed)]),
+        turn(calls=[change(line=last.line, shows=last.shows, talking_style="walking to camera")]),
         GIVE_UP,
     )
     started(fake_model, say, 3)
     run(fake_model, steps)
 
-    assert refused in result_of(1)
-    assert result_of(1).startswith("Refused:")
+    assert result_of(1).startswith("Refused: it was called with arguments it can't use")
     after = Scene.objects.get(number=3)
     assert (after.talking_style, after.product_state) == (
         last.talking_style,
         last.product_state,
     )
+
+
+def test_a_changed_talking_scene_can_show_the_product_in_its_box_without_a_packaging_photo(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    last = Scene.objects.get(number=3)
+    assert last.packaging_photo is None
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[change(line=last.line, shows=last.shows, product_state="in its box")]),
+        GIVE_UP,
+    )
+    started(fake_model, say, 3)
+    run(fake_model, steps)
+
+    assert result_of(1).startswith("The scene row changed:")
+    assert "product_state" in result_of(1)
 
 
 @pytest.mark.parametrize(
@@ -682,7 +702,7 @@ def test_a_talking_scene_changed_to_the_previous_ones_style_or_state_is_kept(
     assert name in result_of(1)
 
 
-def test_a_new_action_with_the_lens_flag_left_out_is_not_a_lens_shot(
+def test_a_new_action_leaves_the_existing_lens_flag_when_omitted(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -695,12 +715,12 @@ def test_a_new_action_with_the_lens_flag_left_out_is_not_a_lens_shot(
     fake_model.respond("fact_check", facts_ok(1))
 
     def changed() -> Any:
-        assert Scene.objects.get(number=1).shows_to_lens is False
+        assert Scene.objects.get(number=1).shows_to_lens is True
         return GIVE_UP
 
-    fake_model.respond("scene_agent", turn(calls=[sipped]), turn(calls=[sipped]), changed)
+    fake_model.respond("scene_agent", turn(calls=[sipped]), changed)
     started(fake_model, say, 1)
     run(fake_model, steps)
 
-    assert result_of(2).startswith("The scene row changed: shows")
-    assert "shows_to_lens" in result_of(2)
+    assert result_of(1).startswith("The scene row changed: shows")
+    assert "shows_to_lens" not in result_of(1)

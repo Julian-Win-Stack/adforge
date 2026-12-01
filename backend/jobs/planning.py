@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from chat.messages import ChatMessage as ChatMessage
 from gateway.types import Handoff, Judgement
 
 from .library import For
@@ -51,6 +52,7 @@ from .plan_rules import (
     told_rules_broken,
 )
 from .reference_photos import same_thing
+from .scene_details import packaging_photo_number as packaging_photo_number
 
 # The proven B-roll rule (docs/agents/proven-broll-rules.md): Julian's round 2 rule "B-roll
 # must sell: every clip does something" (Oct 9), back with his OK on Nov 7 2026 (#437) in place
@@ -651,13 +653,6 @@ class Need(BaseModel):
         if not what.strip():
             raise ValueError("This can't be empty.")
         return what
-
-
-def packaging_photo_number(number: int | None) -> int | None:
-    """`number` as a packaging photo: a library number, which starts at 1, or None."""
-    if number is not None and number < 1:
-        raise ValueError("packaging_photo is a picture's library number, from 1, or null for none.")
-    return number
 
 
 class ScriptScene(BaseModel):
@@ -1477,14 +1472,6 @@ def piece_missing(number: int, piece: ScenePiece | None, moments: Mapping[int, i
             f"1 to {moments[video]}."
         )
     return None
-
-
-class ChatMessage(Handoff):
-    """One message in the conversation with the shop owner: theirs ("user"), or the
-    producer's."""
-
-    by: Literal["user", "producer"]
-    text: str
 
 
 class PlanHandoff(Handoff):
