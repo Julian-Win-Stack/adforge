@@ -620,6 +620,7 @@ WATCHED_VIDEO: dict[str, Any] = {
     ],
     "look_frames": [3.0],
     "colour": "green",
+    "transcript": "",
 }
 
 # The planner's note on how the mug behaves, one short paragraph.
