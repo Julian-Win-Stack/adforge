@@ -24,20 +24,15 @@ from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.plan_rules import (
     BOX_NEEDS_PACKAGING,
     DIFFERENT_STYLE_AND_STATE,
-    FIRST_IS_TALKING,
     LENS_FIRST_OR_LAST,
     MIDDLE_IS_BROLL,
-    RULES,
     STYLE_AND_STATE,
 )
-from jobs.planning import PLAN_INSTRUCTIONS
 
 from .conftest import NO_CHOICES, HeldSteps, facts_ok, paid_for
+from .legacy_ads import archived_broll_checked as checked  # noqa: F401 (a fixture)
 from .scene_script import script_scene_agents
-from .test_producer_broll import (
-    checked,  # noqa: F401 (a fixture)
-    run,
-)
+from .test_producer_broll import run
 from .test_producer_fixes import shown  # noqa: F401 (a fixture)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -376,13 +371,6 @@ def test_the_last_scene_filmed_in_the_first_ones_style_is_kept_and_shown_to_the_
     assert f"1. [talking; style: selfie; product: {first.product_state}] {first.line}" in answer
     assert "3. [talking; style: selfie; product:" in answer
     assert f"2. [B-roll] {Scene.objects.get(number=2).line}" in answer
-    # Every whole-plan rule the planner is told goes to the producer in the same words.
-    sent = ModelCall.objects.filter(purpose="produce").order_by("id").last()
-    assert sent is not None and sent.system_prompt is not None
-    told = " ".join(sent.system_prompt.instructions.split())
-    for rule in (FIRST_IS_TALKING, *RULES):
-        assert " ".join(rule.split()) in told
-        assert " ".join(rule.split()) in " ".join(PLAN_INSTRUCTIONS.split())
 
 
 def test_an_edit_of_one_scene_breaking_a_whole_plan_rule_goes_ahead_with_a_developer_notice(

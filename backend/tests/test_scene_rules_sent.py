@@ -22,6 +22,7 @@ from jobs.planning import (
 )
 
 from .conftest import HeldSteps, ScriptedProducer, facts_ok, handoffs, picture, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_h3_planning import h3_plan
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_producer_checks import failing
@@ -178,7 +179,7 @@ def test_a_broll_scene_gets_its_playbooks_without_the_planners_shape_rules(
 
 def test_the_scene_agent_gets_new_playbooks_after_a_kind_change(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:

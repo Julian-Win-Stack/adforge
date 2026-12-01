@@ -34,6 +34,7 @@ from .conftest import (
     results_of,
     silences,
 )
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -284,7 +285,7 @@ def unlabelled(
 )
 def test_a_scene_whose_broll_labels_changed_gets_its_clip_written_from_them(
     fake_model: FakeModel,
-    ready: None,
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     change: dict[str, Any],

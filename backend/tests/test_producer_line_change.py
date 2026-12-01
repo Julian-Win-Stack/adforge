@@ -9,7 +9,7 @@ import pytest
 from agents.money import dollars
 from gateway.catalog import MODEL_FOR_PURPOSE, transcription_cost_usd
 from gateway.fake import FakeModel, turn
-from jobs import library, work
+from jobs import library, plan_edits, work
 from jobs.models import ProducedItem, Scene
 
 from .conftest import NO_CHOICES, HeldSteps, facts_ok, handoffs, paid_for
@@ -62,7 +62,13 @@ def new_line(fake_model: FakeModel, steps: HeldSteps, say: Say, number: int, lin
     """Edit and check the words, then refilm through the scene's live agent."""
     from .scene_script import make_scene_clip
 
-    owner_says(fake_model, say, "Change the line.", ("edit_scene", {"scene": number, "line": line}))
+    previous = plan_edits.scene_plan(Scene.objects.get(number=number)).model_dump()
+    owner_says(
+        fake_model,
+        say,
+        "Change the line.",
+        ("edit_scene", {"scene": number, "scene_plan": {**previous, "line": line}}),
+    )
     fake_model.respond("fact_check", facts_ok(number))
     owner_says(fake_model, say, "Go on", ("run_planning_checks", NO_CHOICES))
     make_scene_clip(fake_model, steps, say, scene=number)
