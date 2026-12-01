@@ -5,6 +5,7 @@ import io
 import math
 import re
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import Any, Literal, assert_never
 
 import PIL.Image
@@ -12,7 +13,7 @@ from pydantic import Field
 
 from adforge import file_store
 from gateway.types import Image
-from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, work
+from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, step_lines, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
 from . import page_for_producer, picture_budget
@@ -211,6 +212,12 @@ class See(Tool):
         "the first library number to show, or null to start at 1. Null for clip, person and place.",
     )
 
+    def while_working(self, call: ToolCall) -> AbstractContextManager[None]:
+        action = _look_action(self.what, self.scene, self.number)
+        if action is not None and (job := _the_job(call)) is not None:
+            return step_lines.showing(job, action)
+        return super().while_working(call)
+
     def run(self, call: ToolCall) -> ToolResult:
         job = _the_job(call)
         if job is None:
@@ -234,6 +241,23 @@ class See(Tool):
         if scene is not None:
             parts.append(scene_facts(scene))
         return ToolResult("\n\n".join(parts), fitted(pictures, picture_budget.MOST_SEE_PICTURES))
+
+
+def _look_action(what: What, scene: int | None, number: int | None) -> str | None:
+    if what == "library":
+        target = "the library sheets"
+    elif what == "person":
+        target = "the presenter's portrait"
+    elif what == "library_item" and number is not None:
+        target = f"library item {number}"
+    elif what in _SCENE_MEDIA and scene is not None:
+        name = what.replace("_", " ")
+        numbered = f" {number}" if number is not None else ""
+        return f"Looking at scene {scene}'s {name}{numbered}"
+    else:
+        return None
+    for_scene = f" for scene {scene}" if scene is not None else ""
+    return f"Looking at {target}{for_scene}"
 
 
 def _scene_of(job: Job, number: int | None, *, needed: bool) -> Scene | None:
