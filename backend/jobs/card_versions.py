@@ -132,9 +132,10 @@ def use(scene: Scene, number: int) -> work.GoneBack:
     clip again under another version's number. Refuses, saying why, a
     version the card doesn't show, the one in the ad, one that no longer fits the scene, and
     while the scene's picture or clip is being made."""
-    picked = next((each for each in shown(scene) if each.number == number), None)
+    clips = shown(scene)
+    picked = next((each for each in clips if each.number == number), None)
     if picked is None:
-        raise CantUse(f"Scene {scene.number} has no v{number} to use.")
+        raise CantUse(missing_clip(scene, number, clips))
     if picked.in_ad:
         raise CantUse(f"v{number} is already in the ad.")
     if not picked.free:
@@ -151,6 +152,14 @@ def use(scene: Scene, number: int) -> work.GoneBack:
     # A newer version moves the scene past any question its fixing agent asked about it.
     owner_answers.withdraw(scene)
     return gone
+
+
+def missing_clip(scene: Scene, number: int, clips: list[CardVersion]) -> str:
+    """Give the owner the clip numbers actually shown on the scene card."""
+    choices = ", ".join(str(clip.number) for clip in clips)
+    if not choices:
+        return f"Scene {scene.number} has no saved clips yet."
+    return f"Scene {scene.number} has no clip {number}. Choose from {choices}."
 
 
 def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, Any] | None]]:

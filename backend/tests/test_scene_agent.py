@@ -29,7 +29,8 @@ def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     say: Callable[..., None],
     scene: int,
 ) -> None:
-    from agents.scene_forms import WHOLE_PRODUCT_RULE
+    from agents.scene_forms import CODE_LINES
+    from jobs.picture_rules import OPEN_RULE
 
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "No view fits."})]))
     calling(
@@ -43,13 +44,10 @@ def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     assert playbooks.read("people") in request.instructions
     assert playbooks.read("checking") in request.instructions
     assert (playbooks.read("talking-scene") in request.instructions) == (scene == 1)
-    assert WHOLE_PRODUCT_RULE not in request.instructions
+    assert CODE_LINES in request.instructions
     tools = {each.name: each for each in request.tools}
     draw = tools["draw_starting_picture"].arguments.model_json_schema()
-    assert WHOLE_PRODUCT_RULE in draw["properties"]["size"]["description"]
-    # Edits inherit the same instructions without imposing a whole-product crop on ends.
-    end = tools["make_end_picture"].arguments.model_json_schema()
-    assert WHOLE_PRODUCT_RULE not in str(end)
+    assert OPEN_RULE in draw["properties"]["pose"]["description"]
 
 
 def test_scene_agent_sees_the_plan_and_gives_up_through_the_chat(

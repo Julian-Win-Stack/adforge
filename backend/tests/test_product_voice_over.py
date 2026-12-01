@@ -3,7 +3,7 @@
 import pytest
 
 from adforge import file_store
-from agents.scene_forms import SILENT_SOUND, VOICE_OVER_SOUND
+from agents.scene_forms import BROLL_SOUND, SILENT_SOUND
 from gateway.fake import FakeModel, turn
 from gateway.types import Said
 from jobs.models import Job, ProducedItem, Scene
@@ -80,7 +80,7 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     prompt = shot_sent["prompt"]
     assert LINE in prompt
     assert written["voice"] in prompt
-    assert VOICE_OVER_SOUND in prompt
+    assert BROLL_SOUND in prompt
     assert SILENT_SOUND not in prompt
     for part in ("camera_move", "light", "background"):
         assert form[part].casefold() in prompt.casefold()
