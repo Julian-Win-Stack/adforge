@@ -424,8 +424,8 @@ class ProductVideo(models.Model):
     transcript = models.TextField(
         blank=True,
         help_text=(
-            'The words said in the file, as the watcher heard them, or "music only" when '
-            "nothing is said; blank when it wasn't watched or was thrown out."
+            "Words transcribed by ElevenLabs. Blank when no words are available. Older "
+            'watches may have "music only" for a video with no speech.'
         ),
     )
     watched = models.JSONField(

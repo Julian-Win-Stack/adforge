@@ -37,7 +37,7 @@ from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message
 from gateway.gateway import MOST_REFUSED_PROBES, transcribe, transcription_from, watch_video
-from gateway.types import BlockedBySafetyFilter, Handoff, Transcription, UnusableReply
+from gateway.types import BlockedBySafetyFilter, Handoff, Transcription, UnusableReply, Word
 from jobs import colours, notices, page
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -354,14 +354,40 @@ def _transcript_in(heard: Transcription | None, spans: Sequence[Span]) -> Transc
     """Keep only the whole words in the given spans, using times in the original video."""
     if heard is None:
         return None
-    words = tuple(
-        word
+    keep = [
+        any(span.start <= word.start < span.end and word.end <= span.end for span in spans)
         for word in heard.words
-        if any(span.start <= word.start < span.end and word.end <= span.end for span in spans)
-    )
-    if words == heard.words:
+    ]
+    if all(keep):
         return heard
-    return Transcription(" ".join(word.text for word in words), words, heard.audio_seconds)
+    words = tuple(word for word, kept in zip(heard.words, keep, strict=True) if kept)
+    text = _transcript_text(heard.text, heard.words, keep) if words else ""
+    return Transcription(text, words, heard.audio_seconds)
+
+
+def _transcript_text(text: str, words: Sequence[Word], keep: Sequence[bool]) -> str:
+    """Keep the original separators within retained runs and the spacing between runs."""
+    pieces: list[str] = []
+    end = 0
+    previous_kept = False
+    for index, (word, kept) in enumerate(zip(words, keep, strict=True)):
+        start = text.find(word.text, end)
+        if start < 0:
+            # A provider might normalize the full text differently from its timed words.
+            return " ".join(word.text for word, kept in zip(words, keep, strict=True) if kept)
+        if kept:
+            separator = text[end:start]
+            pieces.append(
+                separator
+                if previous_kept or index == 0
+                else separator.removeprefix(separator.rstrip())
+            )
+            pieces.append(word.text)
+        end = start + len(word.text)
+        previous_kept = kept
+    if previous_kept:
+        pieces.append(text[end:])
+    return "".join(pieces).strip()
 
 
 def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:

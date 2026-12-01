@@ -1,8 +1,8 @@
 """The watcher: every page video with a file is watched by the video model, all at once, as
 the page is read. It writes the video's moments (one action each, at most the video API's
 longest piece), a look frame per product state, and the product's colour. The transcriber
-writes what is said before the watch. The
-moments are kept on the video, the look frames are pulled with ffmpeg into the library, and
+writes what is said before the watch. The moments are kept on the video, the look frames
+are pulled with ffmpeg into the library, and
 the planner keeps getting the transcript and the video pictures as before. Driven through the
 chat from the shop owner's link, with the picker's picked players set by the test and the
 watcher faked at the gateway; ffmpeg real on tiny files."""
@@ -32,6 +32,7 @@ from jobs.work import plan_handoff
 
 from .conftest import SHAMPOO_PHOTO_PATH, FakeFirecrawl, a_video, paid_for, recorded, results_of
 from .test_producer_page import notices
+from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
 
 
@@ -204,7 +205,8 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     # pictures, which are the look frames.
     handoff = plan_handoff(job, "", sheets_of(job))
     assert handoff.video_transcripts == ["Twist the lid."]
-    assert "Twist the lid." in results_of("read_page")[0]
+    (page_shown,) = given_tool("read_page")
+    assert "Twist the lid." in page_shown["result"]
     pictures = job.photos.exclude(from_video=None).order_by("position")
     assert [(p.from_video_id, p.at_second, p.note) for p in pictures] == [
         (demo.pk, 0.5, "The bottle, lid off, pump showing."),
