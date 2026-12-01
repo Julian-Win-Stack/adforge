@@ -1,8 +1,8 @@
 """Julian's per-ad "what the agent did" page (spec #247 point 17), built from the ad's
 tool_calls.json and ad.json that evals.round_export wrote: every tool call after the ad's first
 clip, in call order, each with its agent and tool, its `why`, the words said before it, the
-instruction it was given, its answer, its fold line, cost, started and finished, and the look's
-answer in words. The round grading page links each ad to it. From backend/:
+instruction it was given, its answer and pictures, its fold line, cost and times. The round
+grading page links each ad to it. From backend/:
 
     uv run python -m evals.agent_page <run folder> <ad folder>   # writes <ad folder>/agent.html
 
@@ -29,7 +29,8 @@ EXTRA_STYLE = """
 .words { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .fold { font-family: var(--mono); font-size: 0.85rem; background: var(--kept); padding: 6px 10px;
   border-radius: 6px; overflow-wrap: anywhere; }
-.look { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--bg);
+.model-answer { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent);
+  background: var(--bg);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .back { color: var(--accent); }
 """
@@ -84,11 +85,11 @@ def _call(number: int, call: dict[str, Any]) -> str:
                 ),
             )
         )
-    looks = "".join(
-        f'<p class="look"><strong>The look ({_esc(each["model"])}):</strong>\n'
+    saved_answers = "".join(
+        f'<p class="model-answer"><strong>Model answer ({_esc(each["model"])}):</strong>\n'
         f"{_esc(each['words'])}</p>"
         for each in call["model_calls"]
-        if each["words"]
+        if each.get("words")
     )
     fold = f'<p class="fold">Folded to: {_esc(call["fold_line"])}</p>' if call["fold_line"] else ""
     paid = ", ".join(
@@ -103,7 +104,7 @@ def _call(number: int, call: dict[str, Any]) -> str:
         {_chip(call["answer"], call["refused"])}</h3>
         <p class="status">${_esc(call["cost_usd"])} · started {_esc(_when(call["created_at"]))}
         · finished {_esc(_when(call["finished_at"]))}</p></header>
-      <dl class="kv">{table}</dl>{looks}{fold}
+      <dl class="kv">{table}</dl>{saved_answers}{fold}
       {f'<p class="muted">Model calls: {_esc(paid)}</p>' if paid else ""}
     </li>"""
 
