@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Model
 from django.db.models.signals import ModelSignal, post_save, pre_save
 from rest_framework.test import APIClient
@@ -47,15 +47,26 @@ class WorkerStopped(BaseException):
 
 @contextmanager
 def the_worker_stops(
-    signal: ModelSignal, sender: type[Model], *, when: Callable[[Any], bool]
+    signal: ModelSignal,
+    sender: type[Model],
+    *,
+    when: Callable[[Any], bool],
+    after_commit: bool = False,
 ) -> Iterator[None]:
     """Kill the worker the first time `signal` is sent for a `sender` row that `when` picks:
-    pre_save to stop it just before the row is written, post_save just after."""
+    pre_save to stop it just before the row is written, post_save just after. With
+    after_commit, stop once the surrounding transaction commits the row."""
+
+    def die() -> None:
+        raise WorkerStopped
 
     def stop(instance: Any, **_: Any) -> None:
         if when(instance):
             signal.disconnect(stop, sender=sender)
-            raise WorkerStopped
+            if after_commit:
+                transaction.on_commit(die)
+            else:
+                die()
 
     signal.connect(stop, sender=sender, weak=False)
     try:
@@ -226,7 +237,9 @@ def test_a_page_the_worker_stopped_keeping_the_photos_of_is_read_again_without_p
     )
     # A second check, were the page wrongly paid for again.
     fake_model.respond("check_page", READABLE, READABLE)
-    first_photo_kept = the_worker_stops(post_save, ProductPhoto, when=lambda photo: True)
+    first_photo_kept = the_worker_stops(
+        post_save, ProductPhoto, when=lambda photo: True, after_commit=True
+    )
     with first_photo_kept, pytest.raises(WorkerStopped):
         say(f"Make an ad for {product_page_url}")
     assert Job.objects.get().photos.count() == 1

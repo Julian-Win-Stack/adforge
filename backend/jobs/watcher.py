@@ -63,11 +63,11 @@ from jobs.library import (
     keep_watch,
     number_moments,
 )
-from jobs.models import Job, ProductVideo
+from jobs.models import Job, PageVideoWatch, ProductVideo
 from jobs.notices import post_notice
 from jobs.product_videos import frame_second, frames_of, save_videos, sound_of
 from jobs.threads import closing_its_connection
-from jobs.work import _paid_for_before, save_video_pictures
+from jobs.work import _paid_for_before, prepare_video_pictures, save_prepared_photo
 
 logger = logging.getLogger(__name__)
 
@@ -242,14 +242,20 @@ def _answer_for(seconds: float, named: Any = Colour) -> type[WatcherAnswer]:
 
 
 def watch_page_videos(
-    job: Job, page_text: str, players: Sequence[dict[str, Any]], *, page_url: str
+    job: Job,
+    page_text: str,
+    players: Sequence[dict[str, Any]],
+    *,
+    page_url: str,
+    watch: PageVideoWatch,
 ) -> list[str]:
     """Keep the page's picked videos and watch their files as one chat operation."""
-    if not players:
-        return watch_videos(job, page_text)
-    with step_lines.showing(job.session, step_lines.WATCHING_PAGE_VIDEOS):
+    with step_lines.showing(
+        watch.product.session, step_lines.WATCHING_PAGE_VIDEOS, page_video_watch=watch
+    ):
         save_videos(job, players, page_url=page_url)
-        return _watch_videos(job, page_text, _unwatched_videos(job))
+        gallery = list(job.videos.exclude(source_url=""))
+        return _watch_videos(job, page_text, _unwatched_videos(job, gallery))
 
 
 def watch_videos(
@@ -511,6 +517,7 @@ def _watch_from_frames(job: Job, video: ProductVideo, page_text: str, folder: Pa
             ),
             output=_answer_for(sent, answer_for_colour),
             images=part.images(),
+            pay_once=bool(video.source_url),
         )
 
     observations: list[tuple[Span, WatcherAnswer]] = []
@@ -887,29 +894,25 @@ def _keep(
     else:
         pulled_at = [frame.second for frame in answer.look_frames]
         pictures = watched.look_pictures
+    pulled = []
+    look_frames = []
+    for number, (frame, second, picture) in enumerate(
+        zip(answer.look_frames, pulled_at, pictures, strict=True), 1
+    ):
+        key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
+        label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
+        pixel_note = photo_quality.pixel_note(job, key, picture)
+        look_frames.append((key, label, LookFrame(video=video.position, second=second), pixel_note))
+        pulled.append(
+            {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
+        )
+    # Face notes may call a provider. Prepare them before locking photo and library positions.
+    photos = prepare_video_pictures(job, video, pulled, pulled)
     with transaction.atomic():
-        pulled = []
-        for number, (frame, second, picture) in enumerate(
-            zip(answer.look_frames, pulled_at, pictures, strict=True), 1
-        ):
-            key = file_store.save(
-                f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture
-            )
-            label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
-            pixel_note = photo_quality.pixel_note(job, key, picture)
-            add_to_library(
-                job,
-                key,
-                label,
-                LookFrame(video=video.position, second=second),
-                pixel_note=pixel_note,
-            )
-            pulled.append(
-                {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
-            )
-        # The same look frames as video pictures, the product photos the starting picture and
-        # the fact check are shown.
-        save_video_pictures(job, video, pulled, pulled)
+        for key, label, source, pixel_note in look_frames:
+            add_to_library(job, key, label, source, pixel_note=pixel_note)
+        for photo in photos:
+            save_prepared_photo(photo)
         video.transcript = transcript.text.strip() if transcript is not None else ""
         video.save(update_fields=["transcript"])
         # Last: a video is watched once all it gave is kept.

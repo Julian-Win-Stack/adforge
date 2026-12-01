@@ -230,6 +230,17 @@ class StepFinished(Handoff):
 
     kind: Literal["step_finished"] = "step_finished"
     text: str
+    pictures: list[Shown] = Field(default_factory=list)
+    passive: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_pictures(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = dump(self)
+        if not self.pictures:
+            dumped.pop("pictures", None)
+        if not self.passive:
+            dumped.pop("passive", None)
+        return dumped
 
 
 # One thing in an agent's conversation.

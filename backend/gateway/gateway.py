@@ -62,6 +62,7 @@ from .types import (
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
+    StepFinished,
     ToolRequest,
     ToolSpec,
     ToolUse,
@@ -286,7 +287,7 @@ def take_turn(
     shown = [
         Image(label=picture.label, key=picture.key)
         for each in handoff.conversation
-        if isinstance(each, ToolUse)
+        if isinstance(each, (ToolUse, StepFinished))
         for picture in each.pictures
     ]
     request = TurnRequest(

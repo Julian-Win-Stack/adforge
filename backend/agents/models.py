@@ -123,6 +123,7 @@ class SystemNote(models.Model):
 
     class Kind(models.TextChoices):
         PAGE_PASTED = "page_pasted"
+        PAGE_VIDEOS = "page_videos"
         PAUSED = "paused"
         NOTE_PHOTO = "note_photo"
         VERSION_USED = "version_used"
@@ -146,6 +147,7 @@ class SystemNote(models.Model):
     )
     kind = models.CharField(max_length=20, choices=Kind.choices)
     text = models.TextField()
+    pictures = models.JSONField(default=list, db_default=[], blank=True)
     read_at = models.DateTimeField(
         null=True, blank=True, help_text="When the producer was given it. Blank until then."
     )

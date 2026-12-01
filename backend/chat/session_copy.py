@@ -33,6 +33,7 @@ from jobs.models import (
     Job,
     LibraryItem,
     OwnerQuestion,
+    PageVideoWatch,
     PlanCard,
     ProducedItem,
     Product,
@@ -68,6 +69,7 @@ MODELS: tuple[Model, ...] = (
     Job,
     ProductPhoto,
     ProductVideo,
+    PageVideoWatch,
     LibraryItem,
     Scene,
     ReferencePhoto,
@@ -120,6 +122,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
     (ToolCall, "pictures"),
+    (SystemNote, "pictures"),
+    (PageVideoWatch, "players"),
     (ModelCall, "handoff"),
     (ModelCall, "images"),
     (ModelCall, "output"),
@@ -235,6 +239,16 @@ def still_working(session: Session) -> str | None:
         scene__job__session=session, status=SceneStep.Status.RUNNING
     ).exists():
         return "A scene is still being made. Make a copy once it has finished."
+    if (
+        PageVideoWatch.objects.filter(
+            product__session=session,
+            page_key=models.F("product__page_html_key"),
+            status__in=(PageVideoWatch.Status.QUEUED, PageVideoWatch.Status.RUNNING),
+        )
+        .exclude(page_key="")
+        .exists()
+    ):
+        return "The product page's videos are still being watched. Make a copy once they finish."
     return None
 
 

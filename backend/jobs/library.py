@@ -16,6 +16,7 @@ stored shape must take a fixed value it doesn't know as just another value."""
 import logging
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal, Self
+from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Max
@@ -510,13 +511,17 @@ def sent_list_of(item: ProducedItem) -> SentList | None:
     return None if item.sent is None else SentList.model_validate(item.sent, context=_STORED)
 
 
+def lock_picture_positions(product_id: UUID) -> Product:
+    """Serialize number allocation for a product's photos and library pictures."""
+    return Product.objects.select_for_update().get(pk=product_id)
+
+
 def add_to_library(
     job: Job, file: str, label: PictureLabel, source: Source, *, pixel_note: str = ""
 ) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
-        # One item at a time per product, including pictures made by different ads.
-        product = Product.objects.select_for_update().get(pk=job.product_id)
+        product = lock_picture_positions(job.product_id)
         last = product.library.aggregate(last=Max("number"))["last"] or 0
         item = LibraryEntry.model_validate(
             {
