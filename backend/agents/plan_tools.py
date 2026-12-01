@@ -120,4 +120,3 @@ def _ask_for_product_photo(call: ToolCall, job: Job) -> None:
             "I need a clear photo of your product. Attach one so I can make the ad.",
             Message.Level.PROBLEM,
         )
-
