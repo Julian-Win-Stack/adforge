@@ -459,9 +459,17 @@ to every scene as well as that scene's own words; respect corrections across mes
 """
 
 IN_FLIGHT_MESSAGE_RULES = """\
-Pass the note even while an agent works: it opens a fresh run in its same chat, remembers
-earlier work and reads the note before its next tool. Never take a later thanks as the
-note. Use pass_note for an idle scene too, and after the pause is released.
+
+## Interrupts
+Answer the owner's question right away while the work continues.
+If their change affects a clip already filming, let it finish. Remake the clip only
+if the finished clip still needs changing.
+When the owner names a clip to keep, use that clip in the ad. Let any filming for that
+scene finish before putting the named clip in the ad.
+Pass other scene notes even while a scene agent works. A note opens a fresh run in its
+same chat. It remembers earlier work and reads the note before its next tool. Never take
+a later thanks as the note. Use pass_note for an idle scene too and after a pause ends.
+
 """
 
 ASKED_CHANGE_RULES = """\

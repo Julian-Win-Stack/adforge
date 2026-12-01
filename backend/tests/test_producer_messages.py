@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 
 from agents import loop
 from agents.models import ToolCall
+from agents.producer import IN_FLIGHT_MESSAGE_RULES
 from agents.tasks import carry_on_after_the_worker_starts, restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
@@ -58,6 +59,10 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
 
     # One producer: its two turns, and no third from a second producer.
     assert producer_turns() == 2
+    last_turn = fake_model.turns_taken[-1]
+    interrupt_rules = IN_FLIGHT_MESSAGE_RULES.strip()
+    assert interrupt_rules.startswith("## ")
+    assert interrupt_rules in last_turn.instructions
     read_page = ToolCall.objects.get(tool="read_page")
     assert [
         (each["kind"], each.get("text") or each.get("call_id")) for each in given_to_the_producer(2)
