@@ -314,6 +314,9 @@ class ProductPhoto(models.Model):
         help_text="Where the page had it. Blank if the user uploaded it.",
     )
     file = models.CharField(max_length=500, help_text="Key in the file store.")
+    pixel_note = models.TextField(
+        blank=True, default="", help_text="Pixel dimensions and sharpness of the stored photo."
+    )
     shows_product_colour = models.BooleanField(
         default=False,
         help_text="Shows the product in the job's product colour, so the ad can use it.",
@@ -501,6 +504,9 @@ class LibraryItem(models.Model):
     )
     label = models.TextField(
         help_text="One free sentence for prompts and the planner. Code never parses it."
+    )
+    pixel_note = models.TextField(
+        blank=True, default="", help_text="Pixel dimensions and sharpness, when measured."
     )
     source = models.JSONField(
         help_text='Where it came from, as jobs.library.Source: {"came_from": ..., ...}.'
@@ -1633,6 +1639,12 @@ class SceneAgentRun(models.Model):
     instruction = models.TextField()
     quotes = models.JSONField(default=list, blank=True)
     scene_before = models.JSONField(default=dict)
+    scene_edits = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text="Before and after values of tentative scene edits.",
+    )
     starting_pictures = models.PositiveSmallIntegerField(default=0)
     end_pictures = models.PositiveSmallIntegerField(default=0)
     starting_picture_limit = models.PositiveSmallIntegerField(

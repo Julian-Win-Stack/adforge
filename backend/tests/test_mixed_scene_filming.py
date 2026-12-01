@@ -4,7 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents import playbooks
-from agents.scene_forms import LIP_SYNC_LINE, STEADY_PHONE_LINE
+from agents.scene_forms import LIP_SYNC_LINE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said, ToolUse
 from jobs import real_photo
@@ -105,7 +105,6 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert playbooks.read("product-shot") in product.instructions
     assert playbooks.read("talking-scene") not in product.instructions
     assert LIP_SYNC_LINE not in product.instructions
-    assert STEADY_PHONE_LINE not in product.instructions
     assert playbooks.read("people") in real_photo.instructions
     assert playbooks.read("product-shot") not in real_photo.instructions
     for scene, request in zip(MIXED_PLAN, (talking, product, real_photo), strict=True):

@@ -22,9 +22,16 @@ from chat.models import Attachment, Message, Session
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
 from jobs import notices, page, photos
 from jobs.library_items import add_kept_photos
-from jobs.models import Job, ProductPhoto
+from jobs.models import Job
 from jobs.notices import post_notice
-from jobs.work import PageCopy, check_page, copy_page_text, keep_page, note_face
+from jobs.work import (
+    PageCopy,
+    check_page,
+    copy_page_text,
+    keep_attached_photo,
+    keep_page,
+    note_face,
+)
 
 from .models import SystemNote
 from .producer import FEWEST_SURE_PHOTOS, listed_numbers
@@ -130,9 +137,7 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
     with transaction.atomic():
         position = job.photos.aggregate(last=Max("position"))["last"] or 0
         for offset, (attached, has_face) in enumerate(kept.photos, 1):
-            ProductPhoto.objects.create(
-                job=job, position=position + offset, file=attached.file, has_face=has_face
-            )
+            keep_attached_photo(job, position + offset, attached.file, has_face=has_face)
         keep_page(job, kept.download, kept.product_page, kept.text)
         count = len(kept.photos)
         job.photo_worry = (

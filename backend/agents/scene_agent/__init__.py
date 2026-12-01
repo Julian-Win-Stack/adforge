@@ -9,12 +9,11 @@ from django.utils import timezone
 from agents import asked_changes, loop
 from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
-from agents.scene_forms import PULL_BACK, PUSH_IN
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
 from gateway.types import Happened, Said, Shown, ToolUse
-from jobs import cut_and_send, notices, owner_checks, owner_parts, work
+from jobs import cut_and_send, notices, owner_checks, owner_parts, stale, work
 from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
@@ -40,6 +39,7 @@ from .silent import (
     scene_facts,
     starts_on,
 )
+from .still_shot import PULL_BACK, PUSH_IN, normalize_direction
 
 PENDING_NOTE_DELIVERED = SceneAgentRun.PENDING_DELIVERED
 AGENT = "scene_agent"
@@ -136,7 +136,9 @@ def finish(fixing: AgentFix, reason: str) -> None:
         if fixing.ended_by_cap:
             work.say_the_agent_gave_up(fixing.step)
             return
-        kept = fixing.kept_id is not None
+        kept = fixing.kept is not None and not work.stale_clip_reason(
+            fixing.step.scene, fixing.kept
+        )
         number = fixing.step.scene.number
         if run.asked_filing_id is not None:
             reported = f"Scene {number}'s remake ended."
@@ -146,7 +148,7 @@ def finish(fixing: AgentFix, reason: str) -> None:
             kept_words = (
                 "Its last clip stays in the ad. Any try can be picked on its card."
                 if kept
-                else "I'll try a different shot so the ad can finish."
+                else "The scene is still in the plan."
             )
             reported = f"Scene {number} couldn't be filmed as planned. {kept_words}"
         notices.post_notice(
@@ -459,9 +461,57 @@ def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
     )
     return (
         last is not None
-        and last.tool_call.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+        and normalize_direction(last.tool_call.arguments.get("still_shot")) in (PULL_BACK, PUSH_IN)
         and last.scene_row == lifecycle._row(fixing.step.scene)
     )
+
+
+NO_USABLE_CLIP = "The scene has no usable clip and stays in the plan."
+
+
+def failed(step: SceneStep) -> tuple[bool, str]:
+    """Close the failed run, undoing its unfilmed edits. Return clip availability and the result."""
+    run = SceneAgentRun.objects.filter(agent_fix__step=step).order_by("number").last()
+    scene = Scene.objects.get(pk=step.scene_id)
+    if run is not None:
+        fixing = run.agent_fix
+        if run.asked_filing_id is not None or stale.current_clip(scene) is None:
+            edits = list(
+                fixing.scene_runs.exclude(scene_edits={})
+                .order_by("-number")
+                .values_list("scene_edits", flat=True)
+            )
+            restored: dict[str, Any] = {}
+            for window_edits in edits:
+                for name, (original, last) in window_edits.items():
+                    if restored.get(name, getattr(scene, name)) == last:
+                        restored[name] = original
+            if restored:
+                Scene.objects.filter(pk=scene.pk).update(**restored)
+                scene.refresh_from_db()
+            elif (
+                not edits
+                and run.asked_filing_id is not None
+                and fixing.tool_calls.filter(
+                    tool=ChangeScene.name, result__startswith="The scene row changed:"
+                ).exists()
+            ):
+                # A pre-upgrade owner run can have changed the row before edits were logged.
+                lifecycle.keep_owner_clip(fixing, run)
+                scene.refresh_from_db()
+        run.step_failed = True
+        run.reason = step.reason
+        run.finished_at = run.finished_at or step.finished_at
+        run.save(update_fields=["step_failed", "reason", "finished_at"])
+        if fixing.finished_at is None:
+            fixing.finished_at = step.finished_at
+            fixing.save(update_fields=["finished_at"])
+    has_clip = stale.current_clip(scene) is not None
+    status = Scene.Status.FINISHED if has_clip else Scene.Status.PLANNED
+    if scene.status != status:
+        Scene.objects.filter(pk=scene.pk).update(status=status)
+    missing_clip = f" {NO_USABLE_CLIP}" if not has_clip else ""
+    return has_clip, missing_clip + (asked_changes.run_ended(step, run) if run is not None else "")
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
@@ -472,14 +522,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     if fixing.finished_at is not None and run.created_at > fixing.finished_at:
         run = fixing.scene_runs.filter(finished_at__isnull=False).order_by("number").last() or run
     end = "parked for the owner's pause" if fixing.paused_at else f"gave up: {fixing.gave_up}"
-    if fixing.gave_up and not fixing.paused_at and run.asked_filing_id is None:
-        end += (
-            " The last clip stays in the ad; the owner can pick any try."
-            if fixing.kept_id is not None
-            else " Give this scene one different idea through pass_note, owner_asked false; "
-            "after its one extra run, finish with the clip or the automatic talking recovery."
-        )
-    if run.reason.startswith(HANDED_BACK):
+    handed_back = run.reason.startswith(HANDED_BACK)
+    if handed_back:
         end = (
             run.reason + " If the owner asked for words shown on screen, set them as the overlay "
             "with edit_scene. Otherwise, including readable tiny print or label letters, tell "
@@ -497,9 +541,22 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     clip = made or fixing.passed or fixing.kept
     stale_reason = work.stale_clip_reason(step.scene, clip) if clip is not None else ""
     if stale_reason:
-        end = f"kept its clip as a version. {stale_reason}"
-    elif fixing.gave_up and not fixing.paused_at and run.asked_filing_id is not None:
-        end += " The scene keeps the clip it had."
+        end += f" The old clip stays as a version. {stale_reason}"
+    if not fixing.paused_at and (clip is None or stale_reason):
+        end += f" {NO_USABLE_CLIP}"
+        if not handed_back:
+            notices.post_notice(
+                step.scene.job,
+                notices.SCENE_WITHOUT_CLIP,
+                f"Scene {step.scene.number}'s agent {end}",
+                Message.Level.PROBLEM,
+                scene=step.scene.number,
+            )
+    elif fixing.gave_up and not fixing.paused_at:
+        if run.asked_filing_id is not None:
+            end += " The scene keeps the clip it had."
+        else:
+            end += " The last clip stays in the ad; the owner can pick any try."
     unchecked = (
         " The clip judge couldn't check this clip, so it is kept unchecked."
         if made is not None and (made.ruling or {}).get("verdict") == "not_checked"

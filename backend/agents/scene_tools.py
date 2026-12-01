@@ -67,15 +67,8 @@ class StartSceneAgent(Tool):
                 )
         with transaction.atomic():
             if call.tool != "pass_note":
-                from .scene_recovery import last_fix, same_owner_message
-
                 Job.objects.select_for_update().get(pk=scene.job_id)
                 asked_changes.require_producer_start(call, scene)
-                previous = last_fix(scene)
-                if previous is not None and previous.gave_up and same_owner_message(call, previous):
-                    raise Refused(
-                        "after a give-up, use pass_note for the producer's one extra idea."
-                    )
             producer._start_step(
                 call,
                 scene,
@@ -175,9 +168,6 @@ class PassNote(Tool):
                                 continue
                         else:
                             asked_changes.require_producer_start(call, scene)
-                        from .scene_recovery import retry_quotes
-
-                        quotes = retry_quotes(call, scene, quotes, owner_asked=note.owner_asked)
                         question = OwnerQuestion.objects.filter(
                             scene=scene, answered_at__isnull=True, answer__isnull=True
                         ).first()

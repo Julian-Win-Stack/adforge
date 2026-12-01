@@ -1,17 +1,17 @@
 """Film a scene picture and return the clip judge's answer."""
 
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
-from agents.scene_forms import VideoForm, has_quoted_text, video_prompt
+from agents.scene_forms import VideoForm, video_prompt
 from chat.models import Message
 from gateway.types import ClipFailed
 from jobs import (
@@ -38,7 +38,7 @@ from .reference import pieces_for
 
 class Film(Tool):
     """Film a starting picture from this scene.
-    Fill the video form after looking at the picture;
+    Describe the clip with the video form;
     read the clip's frames and judge's answer, then fix the picture or film again as needed.
     """
 
@@ -48,11 +48,10 @@ class Film(Tool):
         default=None,
         description="Starting picture ID from this scene; omit to use the current working picture.",
     )
-    still_shot: stills.StillShot = Field(
+    still_shot: Annotated[stills.StillShot, BeforeValidator(stills.normalize_direction)] = Field(
         default=stills.NOT_STILL,
-        description="Only for a planned still shot (a B-roll showcase with no hand, for a "
-        'line about where the product fits or how it looks): "where it fits: pull back" or '
-        '"how it looks: push in". Code then films it as a small camera move between the '
+        description="Only for a planned B-roll still shot. Choose the direction of the camera "
+        "move. Code films it as a small camera move between the "
         "starting picture and a crop cut from it, around crop_x and crop_y: the crop is the "
         "first frame of a pull back and the last frame of a push in. Any end picture is not "
         "used. Write the camera move in the camera box and beats; nothing else moves.",
@@ -62,8 +61,7 @@ class Film(Tool):
         ge=0,
         le=100,
         description="Still shot only: the crop's centre, percent of the starting picture's "
-        "width from its left edge: the product for a pull back, the detail the line names "
-        "for a push in.",
+        "width from its left edge.",
     )
     crop_y: int = Field(
         default=50,
@@ -99,17 +97,6 @@ class Film(Tool):
             ):
                 raise Refused("Choose one starting picture ID.")
             picture = starting_picture(call, self.picture)
-            # Code's fixed lines are exempt; only the agent's form boxes are checked.
-            boxes: list[str] = []
-            for value in self.form.model_dump().values():
-                boxes.extend(value if isinstance(value, list) else [value])
-            if any(has_quoted_text(box) for box in boxes):
-                raise Refused(
-                    "The video form has quoted text. "
-                    "On-screen words belong in the overlay: use hand_back; "
-                    "code supplies the spoken line. "
-                    "Rewrite the form before filming."
-                )
             seconds = None
             if speaks:
                 lifecycle._validate_line(scene.line, owner_exact=keeps_exact_line(scene))
@@ -124,7 +111,7 @@ class Film(Tool):
             end_picture = None if still else newest_for(picture)
             _note_a_judge_failed_pair(scene, picture, end_picture)
             execution_boundary.before_film(call, fixing, picture, end_picture)
-            pieces = pieces_for(call, self.form)
+            pieces = pieces_for(scene)
             voice_words = work.voice_words(scene.job) if speaks else ""
             prompt = video_prompt(
                 self.form,
@@ -134,7 +121,6 @@ class Film(Tool):
                 voice_words=voice_words,
                 kind=scene.kind,
                 gender=scene.job.person_gender,
-                hook=scene.number == 1,
                 still_shot=self.still_shot,
                 speech=speaks,
             )

@@ -3,25 +3,59 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import timedelta
+from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
+from adforge import monitoring
 from chat.models import Message, Session, StepLine
 
 from . import notices
-from .models import Job, SceneStep
+from .models import Job, Scene, SceneStep
 
 logger = logging.getLogger(__name__)
 
 MAKING_STARTING_PICTURE = "making the starting picture"
 CHECKING_PICTURE = "checking the picture"
+FETCHING_PAGE = "Fetching the page"
+COPYING_AND_PICKING = "Copying text and picking photos"
+NOTING_PHOTOS = "Noting the photos"
+WATCHING_PAGE_VIDEOS = "Watching the page's videos"
+MAKING_PERSON = "Making the person"
+MAKING_PLACE = "making the place"
+MAKING_MUSIC = "Making the music"
+JOINING_AD = "Joining the ad"
+
+
+_producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
 
 
 @contextmanager
-def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> Iterator[None]:
+def for_producer(copy: UUID) -> Iterator[None]:
+    """Give the Producer's Step lines the same lifetime as its claim on the session."""
+    token = _producer_copy.set(copy)
+    try:
+        yield
+    finally:
+        _producer_copy.reset(token)
+
+
+@contextmanager
+def showing(
+    scope: Job | Session | None,
+    action: str,
+    *,
+    scene_step: SceneStep | None = None,
+    scene: Scene | None = None,
+) -> Iterator[None]:
     """Give this operation its own line for as long as it runs."""
-    if job.session_id is None:
+    if scope is None or (isinstance(scope, Job) and scope.session_id is None):
         yield
         return
 
@@ -34,32 +68,49 @@ def showing(job: Job, action: str, *, scene_step: SceneStep | None = None) -> It
                     scene_step=scene_step, scene_taken_at=scene_step.taken_at, active=True
                 ).update(active=False)
         except Exception as error:
-            _failed(job, action, "replace", error)
+            _failed(scope, action, "replace", error)
 
     line = None
     try:
         # Keep a failed write from poisoning the caller's surrounding transaction.
         with transaction.atomic():
             line = StepLine.objects.create(
-                job=job,
+                job=scope if isinstance(scope, Job) else None,
+                session=scope if isinstance(scope, Session) else None,
                 action=action,
+                scene=scene,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
+                producer_copy=_producer_copy.get() if scene_step is None else None,
             )
     except Exception as error:
-        _failed(job, action, "record", error)
+        _failed(scope, action, "record", error)
 
     try:
         yield
     finally:
         if line is not None:
-            _clear(line)
+            _clear(scope, line)
 
 
 def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
+    alive_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
     latest = (
-        StepLine.objects.filter(job__session=session, active=True)
+        StepLine.objects.filter(Q(session=session) | Q(job__session=session), active=True)
+        .filter(
+            Q(producer_copy__isnull=True)
+            | Q(
+                producer_copy=F("session__producer_copy"),
+                session__producer_running=True,
+                session__producer_beat_at__gte=alive_since,
+            )
+            | Q(
+                producer_copy=F("job__session__producer_copy"),
+                job__session__producer_running=True,
+                job__session__producer_beat_at__gte=alive_since,
+            )
+        )
         .filter(
             Q(scene_step__isnull=True)
             | Q(
@@ -68,37 +119,54 @@ def current(session: Session) -> str | None:
             )
         )
         .order_by("-started_at", "-id")
-        .values_list("action", "scene_step__scene__number")
+        .values_list("action", Coalesce("scene_step__scene__number", "scene__number"))
         .first()
     )
     if latest is None:
         return None
     action, number = latest
-    return f"Scene {number}: {action}" if number is not None else action
+    return f"Scene {number}: {action}" if number is not None else action[:1].upper() + action[1:]
 
 
-def _clear(line: StepLine) -> None:
+def clear_abandoned_chat_lines() -> None:
+    """Remove chat work that stopped with the previous worker."""
+    try:
+        with transaction.atomic():
+            abandoned = list(
+                StepLine.objects.filter(session__isnull=False).select_related("session")
+            )
+    except Exception as error:
+        monitoring.failed(
+            notices.STEP_LINE_FAILED.name,
+            f"Could not find chat step lines left by the previous worker: {error}",
+        )
+        return
+    for line in abandoned:
+        if line.session is not None:
+            _clear(line.session, line)
+
+
+def _clear(scope: Job | Session, line: StepLine) -> None:
     # Hiding the line and reclaiming its row have separate commits. A failed
     # delete must not make a completed phase eligible for the bubble again.
     try:
         with transaction.atomic():
             StepLine.objects.filter(pk=line.pk).update(active=False)
     except Exception as error:
-        _failed(line.job, line.action, "hide", error)
+        _failed(scope, line.action, "hide", error)
     try:
         with transaction.atomic():
             line.delete()
     except Exception as error:
-        _failed(line.job, line.action, "clear", error)
+        _failed(scope, line.action, "clear", error)
 
 
-def _failed(job: Job, action: str, operation: str, error: Exception) -> None:
+def _failed(scope: Job | Session, action: str, operation: str, error: Exception) -> None:
+    text = f"Could not {operation} the step line for {action}: {error}"
     try:
-        notices.post_notice(
-            job,
-            notices.STEP_LINE_FAILED,
-            f"Could not {operation} the step line for {action}: {error}",
-            Message.Level.PROBLEM,
-        )
+        if isinstance(scope, Job):
+            notices.post_notice(scope, notices.STEP_LINE_FAILED, text, Message.Level.PROBLEM)
+        else:
+            notices.record(scope, notices.STEP_LINE_FAILED, text, Message.Level.PROBLEM)
     except Exception:
-        logger.exception("Could not record the step line failure for job %s", job.pk)
+        logger.exception("Could not record the step line failure for %s", scope)
