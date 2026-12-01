@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("chat", "0025_merge_0024_ad_style_choice_0024_plan_card"),
-        ("jobs", "0111_merge_selling_facts_and_checked_plans"),
+        ("jobs", "0112_merge_ideas_and_selling_facts"),
     ]
 
     operations = [

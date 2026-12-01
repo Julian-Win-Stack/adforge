@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> None:
-    before = [("jobs", "0111_merge_selling_facts_and_checked_plans")]
+    before = [("jobs", "0112_merge_ideas_and_selling_facts")]
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     try:
