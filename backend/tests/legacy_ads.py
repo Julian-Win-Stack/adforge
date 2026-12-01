@@ -10,7 +10,7 @@ from gateway.types import Turn
 from jobs import colours, library_sheets
 from jobs.models import Job, Product, Scene
 
-from .conftest import PLAN, broll, styled
+from .conftest import PLAN
 
 
 def save_legacy_ad(reply: dict[str, Any]) -> None:
@@ -86,30 +86,6 @@ def open_legacy_ad(saved: dict[str, Any], *, then: Turn | None = None) -> Callab
     return meanwhile(
         lambda: save_legacy_ad(saved), then or turn(calls=[("read_ad", {"scene": None})])
     )
-
-
-def filled_legacy_scene_fields(reply: dict[str, Any]) -> dict[str, Any]:
-    """Fill scene-kind details for plans testing another planner behavior."""
-    if reply.get("plan") is None:
-        return reply
-    scenes = []
-    given = reply["plan"]["scenes"]
-    for number, old in enumerate(given, 1):
-        scene = dict(old)
-        # A middle scene given no kind or action is B-roll, as the planner is told.
-        if scene.get("kind") is None and not scene.get("shows") and 1 < number < len(given):
-            scene = broll({**scene, "shows": f"A hand lifts the mug at angle {number}"})
-        if scene.get("kind") is None:
-            scene["kind"] = "broll" if scene.get("shows") else "talking"
-        if scene["kind"] == "talking":
-            scene["shows"] = (
-                scene.get("shows") or f"The presenter displays the mug from angle {number}"
-            )
-        else:
-            scene.setdefault("kind_why", "The detail requires a close view of the product.")
-            scene["person_shown"] = "no face"
-        scenes.append(scene)
-    return {**reply, "plan": {**reply["plan"], "scenes": styled(scenes)}}
 
 
 @pytest.fixture
