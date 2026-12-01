@@ -31,6 +31,7 @@ MAKING_PERSON = "Making the person"
 MAKING_PLACE = "making the place"
 MAKING_MUSIC = "Making the music"
 JOINING_AD = "Joining the ad"
+MAX_DISPLAY_LENGTH = 120
 
 
 _producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
@@ -53,6 +54,7 @@ def showing(
     *,
     scene_step: SceneStep | None = None,
     scene: Scene | None = None,
+    detail: str = "",
 ) -> Iterator[None]:
     """Give this operation its own line for as long as it runs."""
     if scope is None or (isinstance(scope, Job) and scope.session_id is None):
@@ -77,7 +79,7 @@ def showing(
             line = StepLine.objects.create(
                 job=scope if isinstance(scope, Job) else None,
                 session=scope if isinstance(scope, Session) else None,
-                action=action,
+                action=" ".join(detail.split()) or action,
                 scene=scene,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
@@ -125,7 +127,10 @@ def current(session: Session) -> str | None:
     if latest is None:
         return None
     action, number = latest
-    return f"Scene {number}: {action}" if number is not None else action[:1].upper() + action[1:]
+    text = f"Scene {number}: {action}" if number is not None else action[:1].upper() + action[1:]
+    if len(text) > MAX_DISPLAY_LENGTH:
+        return text[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
+    return text
 
 
 def clear_abandoned_chat_lines() -> None:

@@ -74,6 +74,7 @@ from .types import (
     UnusableReply,
     Word,
     rules_broken,
+    step_line_text,
 )
 
 if TYPE_CHECKING:
@@ -313,9 +314,12 @@ def take_turn(
         )
         # Kept with what the turn did, so its record and its trace show why it chose.
         reasoning = {"reasoning": reply.reasoning} if reply.reasoning else {}
+        turn = (
+            _without_unrecordable_step_lines(reply.turn) if purpose == "scene_agent" else reply.turn
+        )
         return _Made(
-            result=reply.turn,
-            output={**_turn_output(reply.turn), **reasoning},
+            result=turn,
+            output={**_turn_output(turn), **reasoning},
             bill=_Bill(
                 cost_usd=catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
                 input_tokens=reply.input_tokens,
@@ -354,6 +358,19 @@ def _turn_output(turn: Turn) -> dict[str, Any]:
             for call in turn.calls
         ],
     }
+
+
+def _without_unrecordable_step_lines(turn: Turn) -> Turn:
+    """A broken optional explanation must not lose the turn or its paid work."""
+    calls = []
+    for call in turn.calls:
+        line = call.arguments.get("step_line")
+        if line is not None and step_line_text(line) is None:
+            arguments = call.arguments.copy()
+            del arguments["step_line"]
+            call = dataclasses.replace(call, arguments=arguments)
+        calls.append(call)
+    return dataclasses.replace(turn, calls=tuple(calls))
 
 
 def _turn_from(output: dict[str, Any]) -> Turn:
