@@ -14,7 +14,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs.library import watch_of
 from jobs.models import Job
 
-from .conftest import chat, handoffs, results_of
+from .conftest import a_video, chat, handoffs, results_of
 from .test_product_videos import tiny_mp4  # noqa: F401
 from .test_video_watcher import moment, watched
 
@@ -206,10 +206,10 @@ def test_a_note_video_is_settled_when_its_scene_has_its_watched_moment(
     checked: None,
     api: APIClient,
     session_id: str,
-    tiny_mp4: bytes,  # noqa: F811
     scene: int,
 ) -> None:
     words = f"Scene {scene}: copy this twisting movement."
+    fake_model.respond("transcribe_product_video", {"text": "Turn it."})
     fake_model.respond(
         "watch_video",
         watched(
@@ -226,13 +226,15 @@ def test_a_note_video_is_settled_when_its_scene_has_its_watched_moment(
     )
     fake_model.answer_unscripted("produce", lambda _: turn(says="I passed on the movement."))
 
-    send_note_video(api, session_id, words, tiny_mp4, scene)
+    send_note_video(api, session_id, words, a_video(64, 96, sound=True, seconds=2), scene)
 
     assert "Refused:" not in results_of("set_references")[-1]
     assert handoffs("watch_video")[-1]["owner_note"] == words
     assert handoffs("watch_video")[-1]["owner_scene"] == scene
+    assert handoffs("watch_video")[-1]["transcript"] == "Turn it."
     (video,) = Job.objects.get().videos.all()
-    assert watch_of(video) is not None
+    watch = watch_of(video)
+    assert watch is not None and watch.transcript == video.transcript == "Turn it."
     assert not video.thrown_out
     assert reminders() == []
     (attachment,) = Attachment.objects.filter(message__role="user", kind="video")

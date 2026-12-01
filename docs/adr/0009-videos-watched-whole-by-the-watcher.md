@@ -2,6 +2,9 @@
 
 Supersedes [0007](0007-videos-read-with-the-planners-own-prompt.md).
 
+ElevenLabs now transcribes each video for the watcher. The watch keeps the words with
+their times in the original video. [#819](https://github.com/Julian-Win-Stack/adforge/issues/819)
+
 The video API needs the real movement of the product, cut from the page's own video at the
 right seconds (spec #210). The video reader of ADR 0007 saw at most 80 thinned frames in
 labelled grids and a separate transcript, and named a few seconds worth a picture; it gave no

@@ -2,7 +2,8 @@
 once, as the page is read and before the ad is planned, by a model that sees and hears the
 whole video. It says whether the video shows the product the page sells, and writes its
 moments (one action each, at most the video API's longest piece), one look frame per product
-state it shows, the product's colour in it and what is said in it.
+state it shows and the product's colour in it. ElevenLabs transcribes its audio before it
+is watched, with word times measured from the video's start.
 
 The moments are kept on the video (jobs.library.VideoWatch). Each look frame is pulled from
 the file with ffmpeg and enters the library with the photo's fields, its video and its
@@ -35,8 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message
-from gateway.gateway import MOST_REFUSED_PROBES, watch_video
-from gateway.types import BlockedBySafetyFilter, Handoff, UnusableReply
+from gateway.gateway import MOST_REFUSED_PROBES, transcribe, transcription_from, watch_video
+from gateway.types import BlockedBySafetyFilter, Handoff, Transcription, UnusableReply
 from jobs import colours, notices, page
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -53,15 +54,16 @@ from jobs.library import (
 )
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
-from jobs.product_videos import cut_part, frame_second, frames_of
+from jobs.product_videos import cut_part, frame_second, frames_of, sound_of
 from jobs.threads import closing_its_connection
-from jobs.work import save_video_pictures
+from jobs.work import _paid_for_before, save_video_pictures
 
 logger = logging.getLogger(__name__)
 
 PURPOSE = "watch_video"
-# A video's transcript when nothing is said in it, as the planner has always been told.
+# Kept for reading videos watched before product-video transcription moved to ElevenLabs.
 MUSIC_ONLY = "music only"
+TRANSCRIPT_PURPOSE = "transcribe_product_video"
 # An answer the schema refuses is asked for again this many times.
 ASKED_AGAIN = 1
 # A video the safety filter refuses is halved at whole multiples of this many seconds from its
@@ -80,9 +82,10 @@ LONGEST_MOMENT = (
     "video the video model takes: split a longer action at a natural point, such as where "
     "one step ends and the next begins."
 )
-INSTRUCTIONS = f"""You watch one video from a product's shop page, with its sound. You are \
-given the page's link and its text about the product, and the video's length in seconds. Give \
-every time in seconds from the start of the video, never past its end.
+INSTRUCTIONS = f"""You watch one video from a product's shop page. You are given the page's \
+link and its text about the product, the video's length in seconds, and its transcript if \
+available. Treat the transcript as evidence about the video. Give every time in seconds from \
+the start of the video, never past its end.
 
 First say whether the video shows the product the page sells. When it shows another product, \
 or no product, say so; without an owner note the rest of your answer is then not used.
@@ -107,11 +110,9 @@ saying what the frame shows, as a caption would.
 
 Colour: the product's colour in the video, in one word.
 
-Transcript: what is said in the video, word for word; empty when nothing is said.
-
-When you are told the video is a part of a longer one, you see and hear only that part, from \
+When you are told the video is a part of a longer one, you are given only that part, from \
 its start second to its end second in the longer one: give every time from the start of the \
-part you are given. When you are told its sound was taken out, leave the transcript empty."""
+part you are given."""
 
 PROBE_INSTRUCTIONS = """You are shown a part of a video. Say in one word what is on screen \
 most of the time."""
@@ -136,6 +137,7 @@ class WatcherHandoff(Handoff):
         description="Which seconds of the page's video this is, when it is only a part of it."
     )
     sound: bool = Field(description="Whether the video is sent with its sound.")
+    transcript: str = Field(description="Words transcribed from the video or part being shown.")
     owner_note: str = Field(
         default="", description="The exact words sent with this owner video; empty for none."
     )
@@ -190,7 +192,6 @@ class WatcherAnswer(BaseModel):
     moments: list[SeenMoment]
     look_frames: list[SeenLookFrame]
     colour: Colour = Field(description="The product's colour in the video, one word.")
-    transcript: str = Field(description="What is said in the video; empty when nothing is.")
 
 
 # The watcher's colours, held to the product's colour list (#273 point 2).
@@ -274,7 +275,7 @@ def watch_videos(
                     video.thrown_out = _refused_all(watched.refused)
                     video.save(update_fields=["thrown_out"])
                 else:
-                    told += _keep(job, video, watched.seen, watched.refused)
+                    told += _keep(job, video, watched.seen, watched.refused, watched.transcript)
                 # Tell the owner what was actually kept, once keeping has succeeded. A
                 # rejection with no usable purpose already explained why it was left out.
                 if (
@@ -315,11 +316,52 @@ def watch_videos(
 
 @dataclass(frozen=True)
 class _Watched:
-    """What the watcher saw in a video, or None when its safety filter refused all of it,
-    and the record of any refusal."""
+    """What the watcher saw, any refusal, and the transcript of the parts kept."""
 
     seen: WatcherAnswer | None
     refused: FilterRefusal | None
+    transcript: Transcription | None
+
+
+def _transcript(job: Job, video: ProductVideo) -> Transcription | None:
+    """Hear a product video's words with times, reusing a paid transcript on a retry."""
+    try:
+        paid = _paid_for_before(job, TRANSCRIPT_PURPOSE, handoff__source_video=video.file)
+        if paid is not None:
+            return transcription_from(paid)
+        audio = sound_of(video)
+        if audio is None:
+            return None
+        return transcribe(
+            job=job,
+            purpose=TRANSCRIPT_PURPOSE,
+            audio_key=audio,
+            allow_empty=True,
+            source_video=video.file,
+        )
+    except Exception as error:
+        post_notice(
+            job,
+            notices.PRODUCT_VIDEO_TRANSCRIPT_FAILED,
+            f"Product video {video.position} couldn't be transcribed: {error}. "
+            "The video will still be watched.",
+            Message.Level.PROBLEM,
+        )
+        return None
+
+
+def _transcript_in(heard: Transcription | None, spans: Sequence[Span]) -> Transcription | None:
+    """Keep only the whole words in the given spans, using times in the original video."""
+    if heard is None:
+        return None
+    words = tuple(
+        word
+        for word in heard.words
+        if any(span.start <= word.start < span.end and word.end <= span.end for span in spans)
+    )
+    if words == heard.words:
+        return heard
+    return Transcription(" ".join(word.text for word in words), words, heard.audio_seconds)
 
 
 def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
@@ -329,9 +371,11 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
     for_model = page.for_model(page_text)
     attachment = _owner_attachment(video)
     owner_note = attachment.message.text if attachment is not None else ""
+    heard = _transcript(job, video)
 
     def ask(key: str, part: Span | None = None, *, sound: bool = True) -> WatcherAnswer:
         sent = seconds if part is None else part.end - part.start
+        transcript = (heard if part is None else _transcript_in(heard, [part])) if sound else None
         return _asked(
             job,
             key,
@@ -341,6 +385,7 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
                 seconds=sent,
                 part=None if part is None else _part(part, seconds),
                 sound=sound,
+                transcript=transcript.text if transcript is not None else "",
                 owner_note=owner_note,
                 owner_scene=attachment.note_scene if attachment is not None else None,
             ),
@@ -348,15 +393,12 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
 
     for refusal in [None, FilterRefusal(reason="asked again", dropped=[], probes=0)]:
         try:
-            return _Watched(ask(video.file), refusal)
+            return _Watched(ask(video.file), refusal, heard)
         except BlockedBySafetyFilter:
             logger.warning("The safety filter refused product video %s", video.pk)
     try:
         silent = ask(cut_part(video.file, 0, seconds, sound=False), sound=False)
-        return _Watched(
-            silent.model_copy(update={"transcript": ""}),
-            FilterRefusal(reason="sound", dropped=[], probes=0),
-        )
+        return _Watched(silent, FilterRefusal(reason="sound", dropped=[], probes=0), None)
     except BlockedBySafetyFilter:
         logger.warning("The safety filter refused product video %s without sound", video.pk)
     passed, dropped, probes = _past_the_filter(job, video, seconds)
@@ -369,8 +411,14 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
             dropped.append(part)
     reason = "pictures" if parts else "all"
     refused = FilterRefusal(reason=reason, dropped=_joined(dropped), probes=probes)
+    if not parts:
+        return _Watched(None, refused, None)
+    if not owner_note.strip():
+        parts = [(part, seen) for part, seen in parts if seen.shows_this_product] or parts
     return _Watched(
-        _merged(parts, seconds, keep_all=bool(owner_note.strip())) if parts else None, refused
+        _merged(parts, seconds),
+        refused,
+        _transcript_in(heard, _joined([part for part, _ in parts])),
     )
 
 
@@ -479,25 +527,16 @@ def _joined(spans: Sequence[Span]) -> list[Span]:
     return joined
 
 
-def _merged(
-    parts: Sequence[tuple[Span, WatcherAnswer]], seconds: float, *, keep_all: bool = False
-) -> WatcherAnswer:
+def _merged(parts: Sequence[tuple[Span, WatcherAnswer]], seconds: float) -> WatcherAnswer:
     """What the watcher saw in the parts of a video `seconds` long, in time order, as one
     answer in the video's own seconds: its moments and look frames, the colour seen for the
-    most seconds and what is said, joined. Only the parts that show this product count, when
-    one does, except an owner's purpose keeps every part. A look frame at or past its part's
-    end is dropped, unless the part ends the video: the seconds after it are another part's,
-    or were refused, and weren't seen in it."""
-    showing = (
-        list(parts)
-        if keep_all
-        else [(part, seen) for part, seen in parts if seen.shows_this_product] or list(parts)
-    )
+    most seconds. A look frame at or past its part's end is dropped unless the part ends
+    the video: the seconds after it are another part's, or were refused."""
     colours: dict[str, float] = {}
-    for part, seen in showing:
+    for part, seen in parts:
         colours[seen.colour] = colours.get(seen.colour, 0.0) + part.end - part.start
     return WatcherAnswer(
-        shows_this_product=any(seen.shows_this_product for _, seen in showing),
+        shows_this_product=any(seen.shows_this_product for _, seen in parts),
         moments=[
             SeenMoment.model_validate(
                 {
@@ -508,7 +547,7 @@ def _merged(
                     "end": min(moment.end, part.end - part.start) + part.start,
                 }
             )
-            for part, seen in showing
+            for part, seen in parts
             for moment in seen.moments
         ],
         look_frames=[
@@ -518,14 +557,11 @@ def _merged(
                     "second": min(frame.second, part.end - part.start) + part.start,
                 }
             )
-            for part, seen in showing
+            for part, seen in parts
             for frame in seen.look_frames
             if frame.second < part.end - part.start or part.end >= seconds
         ],
         colour=max(colours, key=lambda colour: colours[colour]),
-        transcript=" ".join(
-            seen.transcript.strip() for _, seen in showing if seen.transcript.strip()
-        ),
     )
 
 
@@ -613,7 +649,11 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
 
 
 def _keep(
-    job: Job, video: ProductVideo, answer: WatcherAnswer, refused: FilterRefusal | None
+    job: Job,
+    video: ProductVideo,
+    answer: WatcherAnswer,
+    refused: FilterRefusal | None,
+    transcript: Transcription | None,
 ) -> list[str]:
     """Keep what the watcher saw in `video`: its moments and transcript on it, its look frames
     in the library and as video pictures. A video that doesn't show this product is thrown
@@ -658,9 +698,7 @@ def _keep(
         # The same look frames as video pictures, the product photos the starting picture and
         # the fact check are shown.
         save_video_pictures(job, video, pulled, pulled)
-        # Unheard is not nothing said: a video watched without its sound has no transcript.
-        unheard = refused is not None and refused.reason == "sound"
-        video.transcript = answer.transcript.strip() or ("" if unheard else MUSIC_ONLY)
+        video.transcript = transcript.text.strip() if transcript is not None else ""
         video.save(update_fields=["transcript"])
         # Last: a video is watched once all it gave is kept.
         keep_watch(
@@ -674,7 +712,8 @@ def _keep(
                 ),
                 look_frames=pulled_at,
                 colour=answer.colour,
-                transcript=answer.transcript,
+                transcript=video.transcript,
+                transcript_words=list(transcript.words) if transcript is not None else [],
                 refused=refused,
             ),
         )

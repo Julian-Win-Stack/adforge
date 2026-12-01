@@ -302,7 +302,7 @@ One action in a page video, with its start and end seconds, numbered per video f
 _Avoid_: Scene, shot, video picture
 
 **Watcher**:
-The model that watches a page video whole, with its sound, once per video. It says whether the video shows this product and writes its moments, look frames, the product's colour and its transcript.
+The model that watches a page or owner video. It says whether the video shows this product and writes its moments, look frames and the product's colour. ElevenLabs transcribes its audio before the watch and gives the Watcher the words. The video keeps the transcript with the time of each word.
 _Avoid_: Video reader (the old one)
 
 **Look frame**:

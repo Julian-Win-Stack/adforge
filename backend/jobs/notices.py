@@ -143,6 +143,7 @@ HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
 PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied")
 PASTE_NOT_CHECKED = _developer("paste_not_checked")
 PAGE_VIDEO = _developer("page_video")
+PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed")
 # A page's YouTube player, never downloaded on purpose (YouTube refuses cloud machines,
 # docs/limitations.md): recorded, never a failure.
 YOUTUBE_NOT_DOWNLOADED = Kind("youtube_not_downloaded", for_owner=False, failure=False)

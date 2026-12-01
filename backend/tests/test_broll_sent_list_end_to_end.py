@@ -78,7 +78,6 @@ def watched(colour: str, happens: str) -> dict[str, Any]:
             }
         ],
         "colour": colour,
-        "transcript": "",
     }
 
 

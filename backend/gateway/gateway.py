@@ -39,6 +39,7 @@ from .models import ModelCall, SystemPrompt
 from .types import (
     EDITING_FOR,
     FREE_EXAMPLE_PICTURES,
+    TRANSCRIBING_FOR,
     AgentProvider,
     AnswerBrokeItsRules,
     BlockedBySafetyFilter,
@@ -975,17 +976,28 @@ def _kept(purpose: str, model: str, picture: Picture) -> _Made[str]:
     )
 
 
-def transcribe(*, job: Job | None, purpose: str, audio_key: str) -> Transcription:
+def transcribe(
+    *,
+    job: Job | None,
+    purpose: str,
+    audio_key: str,
+    allow_empty: bool = False,
+    source_video: str | None = None,
+) -> Transcription:
     """Have the audio, given by its key in the file store, written down word by word,
     exactly as it was said."""
-    handoff = TranscriptionHandoff(audio=audio_key)
+    handoff = TranscriptionHandoff(audio=audio_key, source_video=source_video)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _transcribers()
 
     def hear() -> _Made[Transcription]:
         with service_limits.slot("elevenlabs", job=job):
-            heard = provider.transcribe(model=model, audio=file_store.read(handoff.audio))
-        if not heard.words:
+            transcription = TRANSCRIBING_FOR.set(purpose)
+            try:
+                heard = provider.transcribe(model=model, audio=file_store.read(handoff.audio))
+            finally:
+                TRANSCRIBING_FOR.reset(transcription)
+        if not heard.words and not allow_empty:
             raise ValueError(f"{provider.name} heard no words in the audio")
         return _Made(
             result=heard,

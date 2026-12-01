@@ -369,9 +369,14 @@ class PictureEditHandoff(Handoff):
 
 
 class TranscriptionHandoff(Handoff):
-    """Audio to transcribe, by its key in the file store."""
+    """Audio to transcribe, with a source video key when needed to find a paid result."""
 
     audio: str = Field(min_length=1)
+    source_video: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+# How a stand-in provider distinguishes transcriptions made with the same model.
+TRANSCRIBING_FOR: ContextVar[str] = ContextVar("transcribing_for", default="transcribe_line")
 
 
 @dataclass(frozen=True)

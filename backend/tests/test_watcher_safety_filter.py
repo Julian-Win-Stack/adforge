@@ -129,7 +129,6 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
                 look_frame(10.4, "The bottle, poured."),
             ],
             colour="black",
-            transcript="Twist it open.",
         ),
         (15.0, 30.0): watched(
             moments=[moment(6.0, 15.0, "It is rinsed off."), moment(0.0, 6.0, "It is rubbed in.")],
@@ -139,9 +138,23 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
                 look_frame(15.4, "The rinsed hair."),
             ],
             colour="green",
-            transcript="Rinse well.",
         ),
     }
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Twist it open. Drop this. Rinse well.",
+            "words": [
+                {"text": "Twist", "start": 1.0, "end": 1.4},
+                {"text": "it", "start": 1.4, "end": 1.5},
+                {"text": "open.", "start": 1.5, "end": 1.8},
+                {"text": "Drop", "start": 11.0, "end": 11.5},
+                {"text": "this.", "start": 11.5, "end": 12.0},
+                {"text": "Rinse", "start": 21.0, "end": 21.5},
+                {"text": "well.", "start": 21.5, "end": 22.0},
+            ],
+        },
+    )
     watch, probe = refusing(overlapping((10.0, 15.0)), lambda start, end: parts[(start, end)])
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
@@ -162,6 +175,10 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     # Each part is sent as its own video, with its sound, told which seconds it is.
     parts_watched = fake_model.videos_watched[-2:]
     assert [request.handoff.model_dump()["seconds"] for request in parts_watched] == [10.0, 15.0]
+    assert [request.handoff.model_dump()["transcript"] for request in parts_watched] == [
+        "Twist it open.",
+        "Rinse well.",
+    ]
     assert all(has_sound(request.video.data) for request in parts_watched)
     assert [length_of(request.video.data) for request in parts_watched] == [10.0, 15.0]
     # Each probe is sent its own part of the video too.
@@ -181,6 +198,7 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     # The colour of the most seconds; what is said, joined in time order.
     assert seen.colour == "green"
     assert seen.transcript == "Twist it open. Rinse well."
+    assert [word.start for word in seen.transcript_words] == [1.0, 1.4, 1.5, 21.0, 21.5]
     assert video.transcript == "Twist it open. Rinse well."
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
     assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 18.0), (1, 29.5)]
@@ -211,14 +229,13 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
 ) -> None:
     serve(httpserver, "/cdn/videos/routine.mp4", half_minute, "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
+    fake_model.respond("transcribe_product_video", {"text": "Words in the refused sound."})
 
     def watch(request: VideoRequest[Any]) -> dict[str, Any]:
         if request.handoff.model_dump()["sound"]:
             raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
-        return watched(
-            moments=[moment(0.0, 12.0, "The cap comes off.")],
-            transcript="Words it couldn't have heard.",
-        )
+        assert request.handoff.model_dump()["transcript"] == ""
+        return watched(moments=[moment(0.0, 12.0, "The cap comes off.")])
 
     fake_model.answer_unscripted("watch_video", watch)
 
@@ -236,8 +253,9 @@ def test_a_video_refused_only_for_its_sound_is_kept_without_its_words(
     seen = watch_of(video)
     assert seen is not None
     assert [(m.start, m.end) for m in seen.moments] == [(0.0, 12.0)]
-    # No transcript: neither the watch's nor "music only", and none for the planner.
+    # The words from the refused sound never reach the planner.
     assert seen.transcript == video.transcript == ""
+    assert seen.transcript_words == []
     assert plan_handoff(job, "", sheets_of(job)).video_transcripts == []
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.dropped, seen.refused.probes) == ("sound", [], 0)
@@ -413,8 +431,9 @@ def test_a_refusal_the_second_ask_gets_past_is_still_told_in_red(
     fake_model.respond(
         "watch_video",
         BlockedBySafetyFilter("The video was blocked: OTHER."),
-        watched(moments=[moment(0.0, 12.0, "The cap comes off.")], transcript="Open it."),
+        watched(moments=[moment(0.0, 12.0, "The cap comes off.")]),
     )
+    fake_model.respond("transcribe_product_video", {"text": "Open it."})
 
     read(fake_model, say, shampoo_page_url)
 
@@ -537,8 +556,19 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
             moments=[moment(0.0, 15.0, f"Step from {start:g} s.")],
             look_frames=[look_frame(1.0, f"A frame from {start:g} s.")],
             colour="black" if start == 0 else "green",
-            transcript=f"Said from {start:g} s.",
         ),
+    )
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Other product. This product.",
+            "words": [
+                {"text": "Other", "start": 1.0, "end": 1.5},
+                {"text": "product.", "start": 1.5, "end": 2.0},
+                {"text": "This", "start": 16.0, "end": 16.5},
+                {"text": "product.", "start": 16.5, "end": 17.0},
+            ],
+        },
     )
     fake_model.answer_unscripted("watch_video", watch)
     fake_model.answer_unscripted("probe_video", probe)
@@ -551,7 +581,7 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     assert not video.thrown_out
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [(15.0, 30.0, "Step from 15 s.")]
     assert seen.look_frames == [16.0]
-    assert (seen.colour, seen.transcript) == ("green", "Said from 15 s.")
+    assert (seen.colour, seen.transcript) == ("green", "This product.")
 
 
 def test_a_refused_part_over_5_s_with_no_whole_5_s_cut_in_it_is_halved_at_its_middle(

@@ -1473,8 +1473,7 @@ def _labelled(photo: ProductPhoto, picked_by: list[int]) -> Image:
 
 
 def _video_transcripts(job: Job) -> list[str]:
-    """What each of the job's product videos says, in their order: one per video whose
-    words were had, "music only" when it says nothing."""
+    """What the job's product videos say, in order, including old "music only" notes."""
     return list(job.videos.exclude(transcript="").values_list("transcript", flat=True))
 
 

@@ -410,6 +410,46 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
         return [_frame(file, frame_second(video, second)) for second in seconds]
 
 
+def sound_of(video: ProductVideo) -> str | None:
+    """Extract the first audio track as WAV for transcription, or None without a track."""
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / Path(video.file).name
+        file.write_bytes(file_store.read(video.file))
+        probed = subprocess.run(
+            [settings.FFPROBE, "-v", "error", *_READ_ONLY_THE_FILE]
+            + [
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=index",
+                "-of",
+                "csv=p=0",
+                str(file),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_SECONDS,
+            check=True,
+        )
+        if not probed.stdout.strip():
+            return None
+        # Pad a late-starting track so word times are measured from the video's start.
+        audio = Path(folder) / "transcript.wav"
+        subprocess.run(
+            [settings.FFMPEG, "-nostdin", "-loglevel", "error", *_READ_ONLY_THE_FILE]
+            + ["-i", str(file), "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0"]
+            + ["-c:a", "pcm_s16le", "-ac", "1", "-ar", "16000", str(audio)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_TIMEOUT_SECONDS,
+            check=True,
+        )
+        return file_store.save(
+            f"{Path(video.file).with_suffix('')}-transcript.wav", audio.read_bytes()
+        )
+
+
 def _frame(file: Path, at: float) -> bytes:
     """The frame `at` seconds into the video, as a JPEG."""
     ran = subprocess.run(
