@@ -2,7 +2,7 @@
 
 Julian approved a rebuild of the agent in place (Nov 30 2026). Rules start from zero: every rule the
 app told a model or enforced in code on main at `ed506b3` was written down and sorted into three
-groups. This folder is that list, for the tickets of the rebuild.
+groups. This folder holds that list and the other papers the rebuild's tickets point at.
 
 ## The three groups (`pick`)
 
@@ -30,5 +30,10 @@ Each rule:
 - `enforced`: whether code enforces it or a prompt only says it.
 - `about`: what part of the ad it is about.
 - `pick`, `pick_why`: the group and the reason.
+
+## Other files
+
+- `starting-guide.md`: the chat agent's starting guide, version 1, approved by Julian line by line.
+- `seams.md`: where each part of the rebuild lands in the code, as four readers found it.
 
 This folder is data for the rebuild. Nothing in the app reads it.
