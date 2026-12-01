@@ -90,10 +90,14 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
 
 
 def sheets_for_producer(
-    job: Job, *, from_library_number: int, most_sheets: int
+    job: Job, *, from_library_number: int, most_sheets: int, only: set[int] | None = None
 ) -> tuple[Sheets, int | None]:
     """A range of numbered sheets and the first number beyond that range, if any."""
-    library = [item for item in library_of(job) if item.number >= from_library_number]
+    library = [
+        item
+        for item in library_of(job)
+        if item.number >= from_library_number and (only is None or item.number in only)
+    ]
     sheets = _sheets_of(job, library, skip_unreadable=True, most_sheets=most_sheets)
     next_number = library[-sheets.not_shown].number if sheets.not_shown else None
     if next_number is not None:
@@ -321,12 +325,15 @@ def tell_not_shown(job: Job, sheets: Sheets) -> None:
         post_notice(job, notices.PLANNER_NOT_SHOWN, text, Message.Level.PROBLEM)
 
 
-def moments_text(job: Job) -> str:
+def moments_text(job: Job, *, positions: set[int] | None = None) -> str:
     """Every moment of `job`'s watched page videos, one a line, in the videos' order: its
     video, its number, its seconds, what happens and what is on screen. Empty when no video
     has any."""
     lines = []
-    for video in job.videos.filter(watched__isnull=False).order_by("position"):
+    videos = job.videos.filter(watched__isnull=False)
+    if positions is not None:
+        videos = videos.filter(position__in=positions)
+    for video in videos.order_by("position"):
         watched = watch_of(video)
         for moment in watched.moments if watched else []:
             lines.append(

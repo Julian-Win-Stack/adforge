@@ -107,6 +107,7 @@ class StepLine(models.Model):
     # The named scene of Producer work, which has no scene-worker claim.
     scene = models.ForeignKey("jobs.Scene", on_delete=models.CASCADE, null=True)
     scene_step = models.ForeignKey("jobs.SceneStep", on_delete=models.CASCADE, null=True)
+    page_video_watch = models.ForeignKey("jobs.PageVideoWatch", on_delete=models.CASCADE, null=True)
     # A worker restart can put the same scene step back in the queue. The old claim then
     # no longer owns a line, even if that worker never got to the cleanup.
     scene_taken_at = models.DateTimeField(null=True)

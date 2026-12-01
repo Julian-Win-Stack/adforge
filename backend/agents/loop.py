@@ -366,8 +366,8 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
             # Only pictures that survive the budget can stand in for an earlier answer.
             conversation = each_picture_once(conversation)
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
-            # Its last turn was given all of them, before a worker stopped past its reply.
-            _read(steps, notes)
+            # A passive page video note still belongs in its next Producer turn.
+            _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
             return WorkEnd(read_up_to)
         worked = True
         # The turn is traced with the tools it asked for inside it.
@@ -472,7 +472,7 @@ def take_a_turn(
         dict.fromkeys(
             Image(label=picture.label, key=picture.key)
             for each in conversation
-            if isinstance(each, ToolUse)
+            if isinstance(each, (ToolUse, StepFinished))
             for picture in each.pictures
         )
     )
@@ -572,13 +572,11 @@ def each_picture_once(conversation: Sequence[Happened]) -> list[Happened]:
     seen: set[str] = set()
     kept: list[Happened] = []
     for each in reversed(conversation):
-        if isinstance(each, ToolUse) and each.pictures:
+        if isinstance(each, (ToolUse, StepFinished)) and each.pictures:
             new = [picture for picture in each.pictures if picture.key not in seen]
             seen.update(picture.key for picture in each.pictures)
             if len(new) != len(each.pictures):
-                each = each.model_copy(
-                    update={"pictures": new, "result": f"{each.result}\n{SHOWN_AGAIN_LATER}"}
-                )
+                each = _pictures_left(each, new, SHOWN_AGAIN_LATER)
         kept.append(each)
     return kept[::-1]
 
@@ -589,24 +587,29 @@ def _leaving_out(conversation: Sequence[Happened], left_out: Sequence[Image]) ->
     gone = {(image.label, image.key) for image in left_out}
     kept: list[Happened] = []
     for each in conversation:
-        if isinstance(each, ToolUse) and any(
+        if isinstance(each, (ToolUse, StepFinished)) and any(
             (picture.label, picture.key) in gone for picture in each.pictures
         ):
             dropped = [
                 picture.label for picture in each.pictures if (picture.label, picture.key) in gone
             ]
-            each = each.model_copy(
-                update={
-                    "pictures": [
-                        picture
-                        for picture in each.pictures
-                        if (picture.label, picture.key) not in gone
-                    ],
-                    "result": f"{each.result}\n{not_shown(dropped)}",
-                }
+            each = _pictures_left(
+                each,
+                [picture for picture in each.pictures if (picture.label, picture.key) not in gone],
+                not_shown(dropped),
             )
         kept.append(each)
     return kept
+
+
+def _pictures_left(
+    each: ToolUse | StepFinished, pictures: list[Shown], explanation: str
+) -> ToolUse | StepFinished:
+    if isinstance(each, ToolUse):
+        return each.model_copy(
+            update={"pictures": pictures, "result": f"{each.result}\n{explanation}"}
+        )
+    return each.model_copy(update={"pictures": pictures, "text": f"{each.text}\n{explanation}"})
 
 
 def not_shown(labels: Sequence[str]) -> str:
@@ -974,6 +977,11 @@ def _nothing_to_answer_since_its_last_turn(
     given = last_turn_given(session, agent.purpose)
     if given is None:
         return False
+    # Passive evidence can join a later turn, but it never starts a turn of its own.
+    given = [each for each in given if not (isinstance(each, StepFinished) and each.passive)]
+    conversation = [
+        each for each in conversation if not (isinstance(each, StepFinished) and each.passive)
+    ]
     gained = conversation[len(given) :]
     the_same = len(conversation) >= len(given) and all(
         _the_same(now, then) for now, then in zip(conversation, given, strict=False)
@@ -1233,7 +1241,11 @@ def _as_given(
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
         return StepFinished(text=prefix + producer_history.step_answer(result))
     if isinstance(happened, SystemNote):
-        return StepFinished(text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}")
+        return StepFinished(
+            text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}",
+            passive=happened.kind == SystemNote.Kind.PAGE_VIDEOS,
+            pictures=[Shown(**picture) for picture in happened.pictures],
+        )
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)

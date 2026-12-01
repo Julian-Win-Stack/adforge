@@ -162,11 +162,17 @@ class PlanProductShots(AdTool):
     )
 
     def run(self, call: ToolCall) -> str:
+        from . import page_video_watch
+
         job = _with_its_page(call, "a product-shots ad is planned from the page", ad=self.ad)
         if not is_product_shots(job):
             raise Refused('choose the "Product shots" style with choose_ad_style first.')
         if not 1 <= len(self.scenes) <= MOST_SCENES:
             raise Refused(f"plan from 1 to {MOST_SCENES} scenes.")
+        if not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
+            job, call.created_at
+        ):
+            raise Refused(page_video_watch.READ_THE_WATCH)
         photos = sorted(
             item.number
             for item in originals(job)

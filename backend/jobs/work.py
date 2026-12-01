@@ -19,6 +19,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
+from uuid import uuid4
 
 import PIL.Image
 from django.conf import settings
@@ -115,7 +116,7 @@ from .checks import (
     target_length_fit,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
-from .library import Drawn, PictureLabel, SentList, watch_of
+from .library import Drawn, PictureLabel, SentList, lock_picture_positions, watch_of
 from .models import (
     BROLL_FIELDS,
     CLIP_ONLY_INPUTS,
@@ -1001,7 +1002,6 @@ def save_photos(
     copy group a kept photo was kept for, is left out. Photos already kept are never deleted
     or changed, so their numbers and what the plan marked on them stay."""
     page_photos = job.photos.exclude(source_url="").filter(from_video=None).order_by("position")
-    saved = job.photos.aggregate(last=Max("position"))["last"] or 0
     links = set(page_photos.values_list("source_url", flat=True))
     # The photo kept for each link of its copy group, by what its links share at every size.
     kept_for: dict[str, ProductPhoto] = {}
@@ -1065,13 +1065,12 @@ def save_photos(
             if copy in this_read:
                 _merge_face(copy, url, faces)
             continue
-        saved += 1
         count += 1
         links.add(url)
         has_face = url in faces if faces is not None and url not in unnoted else None
         kept = keep_photo(
             job,
-            saved,
+            None,
             content,
             content_type,
             source_url=url,
@@ -1126,17 +1125,24 @@ def save_video_pictures(
     kept: Sequence[Mapping[str, Any]],
     frames: Sequence[Mapping[str, Any]],
 ) -> list[ProductPhoto]:
-    """Keep each look frame the watcher `kept` from the video ({second, shows}) as a video
-    picture: the pulled frame at that second, of the video's pulled `frames` ({key, second}),
-    as a product photo after every photo the job has, noted with what it `shows`. A frame
-    with no pulled frame near its second, or that is a copy of a photo from the page or of a
-    picture already kept, is left out. Each is given its Face note by a call of its
-    own, as a page photo the picker never saw is."""
+    return [
+        save_prepared_photo(photo) for photo in prepare_video_pictures(job, video, kept, frames)
+    ]
+
+
+def prepare_video_pictures(
+    job: Job,
+    video: ProductVideo,
+    kept: Sequence[Mapping[str, Any]],
+    frames: Sequence[Mapping[str, Any]],
+) -> list[ProductPhoto]:
+    """Prepare the photo rows for kept moments ({second, shows}), using each nearby pulled
+    frame ({key, second}) and its Face note. Skip moments without a matching frame and frames
+    that repeat an existing page photo or another picture from the video."""
     seen = [
         photos.fingerprint_of(file_store.read(photo.file))
         for photo in job.photos.exclude(source_url="")
     ]
-    position = max(job.photos.values_list("position", flat=True), default=0)
     saved: list[ProductPhoto] = []
     for moment in kept:
         second = float(moment["second"])
@@ -1150,11 +1156,10 @@ def save_video_pictures(
         ):
             continue
         seen.append(fingerprint)
-        position += 1
         saved.append(
-            keep_photo(
+            _prepare_photo(
                 job,
-                position,
+                None,
                 content,
                 "image/jpeg",
                 source_url=video.source_url,
@@ -1191,7 +1196,7 @@ def _merge_face(kept: ProductPhoto, url: str, faces: frozenset[str] | None) -> N
 
 def keep_photo(
     job: Job,
-    position: int,
+    position: int | None,
     content: bytes,
     content_type: str,
     *,
@@ -1211,26 +1216,63 @@ def keep_photo(
     picker kept has the fields it was `picked_as` and the links of its copy group, and
     whether the picker saw it only small (`seen_small`), so it is labelled again from its
     file."""
-    extension = mimetypes.guess_extension(content_type) or ""
-    key = file_store.save(f"jobs/{job.pk}/photos/{position}{extension}", content)
+    kept = save_prepared_photo(
+        _prepare_photo(
+            job,
+            position,
+            content,
+            content_type,
+            source_url=source_url,
+            has_face=has_face,
+            from_video=from_video,
+            at_second=at_second,
+            note=note,
+            pixel_note=pixel_note,
+            picked_as=picked_as,
+            copy_links=copy_links,
+            seen_small=seen_small,
+        ),
+        position,
+    )
     size = photos.size_of(content)
     if source_url and from_video is None and size is not None and max(size) < photos.TINY_SIDE:
         notices.post_notice(
             job,
             notices.TINY_PAGE_PHOTO,
-            f"Page photo {position} is only {size[0]}x{size[1]} pixels after asking for its "
+            f"Page photo {kept.position} is only {size[0]}x{size[1]} pixels after asking for its "
             f"full size: {source_url}",
             Message.Level.INFO,
         )
+    return kept
+
+
+def _prepare_photo(
+    job: Job,
+    position: int | None,
+    content: bytes,
+    content_type: str,
+    *,
+    source_url: str,
+    has_face: bool | None,
+    from_video: ProductVideo | None = None,
+    at_second: float | None = None,
+    note: str = "",
+    pixel_note: str | None = None,
+    picked_as: PictureLabel | None = None,
+    copy_links: Sequence[str] = (),
+    seen_small: bool = False,
+) -> ProductPhoto:
+    extension = mimetypes.guess_extension(content_type) or ""
+    stem = position if position is not None else uuid4().hex
+    key = file_store.save(f"jobs/{job.pk}/photos/{stem}{extension}", content)
     if has_face is None:
         # A video's pictures share its link, so each is named by its second too.
         source = source_url if from_video is None else f"{source_url} at {at_second:g} s"
         has_face = note_face(job, source, key)
     if pixel_note is None:
         pixel_note = photo_quality.pixel_note(job, key, content)
-    return ProductPhoto.objects.create(
+    return ProductPhoto(
         product=job.product,
-        position=position,
         source_url=source_url,
         file=key,
         has_face=has_face,
@@ -1250,14 +1292,26 @@ def keep_photo(
     )
 
 
-def keep_attached_photo(job: Job, position: int, file: str, *, has_face: bool) -> ProductPhoto:
+def save_prepared_photo(photo: ProductPhoto, position: int | None = None) -> ProductPhoto:
+    """Assign a photo's position and save it after its file and notes are ready."""
+    with transaction.atomic():
+        product = lock_picture_positions(photo.product_id)
+        if position is None:
+            position = (product.photos.aggregate(last=Max("position"))["last"] or 0) + 1
+        photo.position = position
+        photo.save(force_insert=True)
+    return photo
+
+
+def keep_attached_photo(job: Job, file: str, *, has_face: bool) -> ProductPhoto:
     """Keep an already stored owner upload as a product photo at its existing file key."""
-    return ProductPhoto.objects.create(
-        product=job.product,
-        position=position,
-        file=file,
-        has_face=has_face,
-        pixel_note=photo_quality.pixel_note(job, file),
+    return save_prepared_photo(
+        ProductPhoto(
+            product=job.product,
+            file=file,
+            has_face=has_face,
+            pixel_note=photo_quality.pixel_note(job, file),
+        )
     )
 
 

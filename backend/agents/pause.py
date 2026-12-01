@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Message, Session
 from jobs.models import AgentFix, SceneStep
 
-from . import step_signals
+from . import page_video_watch, step_signals
 from .models import SystemNote
 from .producer import PRODUCER, STEP_NAMES
 
@@ -87,7 +87,8 @@ def pause(session: Session, *, wake: bool = True) -> None:
 
 def clear(session: Session, message: Message) -> None:
     """End the pause on the owner's next message; continue without repeating old asks."""
-    Session.objects.filter(pk=session.pk, paused_at__isnull=False).update(paused_at=None)
+    if Session.objects.filter(pk=session.pk, paused_at__isnull=False).update(paused_at=None):
+        page_video_watch.resume_for_session(session)
 
 
 def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:

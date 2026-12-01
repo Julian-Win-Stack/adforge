@@ -59,6 +59,7 @@ from . import (
 )
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
+from .page_video_watch import wait_for_watch
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -109,6 +110,7 @@ class PlanAd(AdTool):
                 Message.Level.INFO,
             )
             raise Refused("the ad has no product photos; the chat asked for one.")
+        wait_for_watch(job)
         decision = plan(job)
         if not decision.has_product_photo:
             post_notice(

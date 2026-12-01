@@ -498,6 +498,33 @@ class Job(models.Model):
         )
 
 
+class PageVideoWatch(models.Model):
+    """The background watch queued with the accepted product page."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued"
+        RUNNING = "running"
+        FINISHED = "finished"
+        FAILED = "failed"
+
+    product = models.OneToOneField(
+        Product, on_delete=models.CASCADE, related_name="page_video_watch"
+    )
+    # The ad that began the watch owns its model receipts even when another ad uses them.
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="page_video_watches")
+    page_url = models.TextField()
+    page_key = models.CharField(max_length=500)
+    players = models.JSONField(default=list)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    seen_at = models.DateTimeField(default=timezone.now)
+    evidence = models.OneToOneField(
+        "agents.SystemNote", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        return f"Page video watch for product {self.product_id}: {self.status}"
+
+
 class ProductPhoto(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="photos")
     position = models.PositiveSmallIntegerField()
