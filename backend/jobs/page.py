@@ -7,7 +7,7 @@ import json
 import socket
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult, urljoin, urlparse
@@ -75,6 +75,8 @@ class ProductPage:
     own_description: str = ""
     # The address the page names as its own (rel=canonical, else og:url), made whole, or "".
     canonical: str = ""
+    # Kept separately so ProductGroup and variant prices do not change how a price is picked.
+    product_groups: list[dict[str, Any]] = field(default_factory=list)
 
 
 def download(url: str, *, max_bytes: int, what: str) -> Download:
@@ -222,11 +224,14 @@ def parse(page: Download) -> ProductPage:
     """The page text is the words a visitor sees, then the product data the page declares
     for search engines, where the price, brand and stock are sometimes the only copy."""
     soup = BeautifulSoup(page.content, "html.parser", from_encoding=page.charset)
-    products = _declared_products(soup)
-    photo_urls = _photo_urls(soup, products, page.final_url)
+    declared_products = _declared_products(soup)
+    products = [item for item in declared_products if "Product" in schema_types(item)]
+    groups = [item for item in declared_products if "ProductGroup" in schema_types(item)]
+    described = products or groups
+    photo_urls = _photo_urls(soup, described, page.final_url)
     canonical = _canonical(soup, page.final_url)
-    name = _first_text(product.get("name") for product in products) or _title(soup)
-    declared_description = _first_text(product.get("description") for product in products)
+    name = _first_text(product.get("name") for product in described) or _title(soup)
+    declared_description = _first_text(product.get("description") for product in described)
     own_description = _first_text(
         meta.get("content") for meta in soup.find_all("meta", property="og:description")
     ) or _first_text(
@@ -249,6 +254,7 @@ def parse(page: Download) -> ProductPage:
         description=description,
         own_description=own_description,
         canonical=canonical,
+        product_groups=groups,
     )
 
 
@@ -284,7 +290,7 @@ def for_model(page_text: str) -> str:
 
 
 def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
-    """schema.org Product objects from the page's JSON-LD blocks."""
+    """Schema.org Product and ProductGroup objects from the page's JSON-LD blocks."""
     products: list[dict[str, Any]] = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
@@ -318,7 +324,7 @@ def _products(data: Any) -> list[dict[str, Any]]:
         return []
     if "@graph" in data:
         return _products(data["@graph"])
-    return [data] if "Product" in schema_types(data) else []
+    return [data] if any(kind in ("Product", "ProductGroup") for kind in schema_types(data)) else []
 
 
 def schema_types(data: dict[str, Any]) -> list[Any]:

@@ -13,7 +13,7 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from gateway.types import Handoff
 
@@ -30,12 +30,15 @@ CANDIDATES = 25
 LONGEST_SENTENCE = 300
 # Bits shorter than this, normalised, aren't sentences: "Size:", "$34", "Add to cart".
 SHORTEST_SENTENCE = 12
+# Bound the buyers' words sent to the Producer. Both limits are applied after matching.
+MAX_REVIEWS = 20
+MAX_REVIEW_CHARS = 800
 
 # Heading of the product's prices, which follow the copied text: Firecrawl's record's, else the
-# one price the page declares. They are the only prices the planner is given: the copy model
-# leaves prices out, as a page shows other products' prices too, and the declared data's
-# prices are taken out. With neither, the planner asks the shop owner the price.
+# one price the page declares. Prices in the shop's visible text are copied with their
+# context; prices in raw declared data are taken out.
 PRICES_HEADING = "\n\nPrices in the shop's own record of the product:\n"
+OFFERS_HEADING = "Offers (the shop's own words):"
 # How many options are named on a price's line; the rest are counted.
 OPTIONS_NAMED = 10
 
@@ -51,20 +54,28 @@ may reach the advert.
 
 Copy out, word for word as written on the page, every passage that describes this product: \
 its name, what it is, materials or ingredients, sizes, fit, dimensions, how to use, \
-benefits, claims, research and awards, specs, what's in the box, warranty, shipping and \
-returns for this item, and its FAQ. If the page lets the shopper choose a colour, flavour, \
-shade or size, those choices are part of this product. Text in tabs, accordions and "read \
-more" blocks counts: it is all in the text you get. Copy exactly: do not fix, shorten, join \
-or rephrase. One passage per paragraph or list item. Skip the price.
+benefits, claims, research and awards, specs, what's in the box, and its FAQ. If the page \
+lets the shopper choose a colour, flavour, shade or size, those choices are part of this \
+product. Text in tabs, accordions and "read more" blocks counts: it is all in the text you \
+get. Copy exactly: do not fix, shorten, join or rephrase. One passage per paragraph or \
+list item. Keep the price when it is in a sentence about this product.
+
+Copy this product's offers in their own list: bundles and multi-buy deals of this product, \
+sales and when they end, guarantees, warranty, shipping, returns, and pay-later. Include a \
+site-wide offer only if a buyer of this product gets it. Copy each offer exactly, including \
+its price and conditions where stated.
+
+Copy buyers' review text and shoppers' own questions and answers about this product in \
+their own list, one entry per review or question and answer. Copy only their words. Copy the \
+shop's own answers about this product with the shop's text.
 
 Do not copy text about other products, even single sentences inside a passage that is \
 otherwise about this product: "you may also like", "shop the look", "pairs well with", \
-"complete your purchase", "frequently bought together", bundles and kits, the rest of a \
-collection, other flavours, scents, models or versions sold on their own pages, accessories \
-sold separately, recipes or tips built around another product, and comparisons with the \
-brand's other products. Also leave out reviews, shoppers' own questions and answers (but do \
-copy the shop's or brand's answers about this product), navigation, cart, promotions, \
-newsletter, cookie and footer text.
+"complete your purchase", "frequently bought together", bundles and kits built from other \
+products, the rest of a collection, other flavours, scents, models or versions sold on \
+their own pages, accessories sold separately, recipes or tips built around another product, \
+and comparisons with the brand's other products. Also leave out navigation, cart, \
+unrelated promotions, newsletter, cookie and footer text.
 
 Both mistakes matter: leaving out real text about this product loses facts the advert \
 needs, and copying text about another product puts the wrong product in the advert. Copy \
@@ -75,8 +86,7 @@ Headings can mislead: a product FAQ or description can sit under a heading like 
 Collection" or "Got questions?". Judge each passage by what it says, not by its heading. \
 The shop's or brand's own text can also sit after or between customer reviews: a brand \
 story, a "why it's better" block, the shop's answers to questions. Judge each passage by \
-who wrote it: copy what the shop or brand wrote about this product, leave out what shoppers \
-wrote."""
+who wrote it: keep the shop's words and the shoppers' words in their respective lists."""
 
 
 class CopyHandoff(Handoff):
@@ -89,6 +99,9 @@ class CopyHandoff(Handoff):
 class CopiedText(BaseModel):
     product: str
     passages: list[str]
+    # Saved copy answers from before these lists were added can still be replayed.
+    offers: list[str] = Field(default_factory=list)
+    reviews: list[str] = Field(default_factory=list)
 
 
 def shorten_links(markdown: str) -> str:
@@ -172,6 +185,54 @@ def match_back(passages: list[str], page: str) -> list[str]:
             if found not in kept:
                 kept.append(found)
     return kept
+
+
+def verbatim_passages(passages: list[str], page: str) -> list[str]:
+    """Whole offers and reviews found in the page's plain text, ignoring line wrapping."""
+    unwrapped_page = " ".join(page.split())
+    kept: dict[str, None] = {}
+    for passage in passages:
+        # Raw HTML text can contain literal Markdown punctuation, as in L_Regular.
+        for candidate in (passage, markdown_to_text(passage)):
+            words = " ".join(candidate.split())
+            if words and words in unwrapped_page:
+                kept[words] = None
+                break
+    return list(kept)
+
+
+def without_buyers_words(passages: list[str], reviews: list[str]) -> list[str]:
+    """Exclude buyers' words even inside a combined, labelled or shortened passage."""
+    buyer_phrases = {
+        f" {words} "
+        for review in reviews
+        for piece in (review, *re.split(r"(?<=[.!?])\s+", review))
+        if (words := norm(piece))
+    }
+    kept: list[str] = []
+    for passage in passages:
+        words = f" {norm(passage)} "
+        if not any(phrase in words or words in phrase for phrase in buyer_phrases):
+            kept.append(passage)
+    return kept
+
+
+def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:
+    """Keep at most MAX_REVIEWS reviews and MAX_REVIEW_CHARS characters of each,
+    ending at a word boundary. Return the numbers left out and shortened."""
+    kept: list[str] = []
+    shortened = 0
+    for review in reviews:
+        if len(kept) == MAX_REVIEWS:
+            break
+        if len(review) > MAX_REVIEW_CHARS:
+            cut = review.rfind(" ", 0, MAX_REVIEW_CHARS + 1)
+            if cut == -1:
+                continue
+            review = review[:cut]
+            shortened += 1
+        kept.append(review)
+    return kept, len(reviews) - len(kept), shortened
 
 
 def prices(record: dict[str, Any] | None, declared: str) -> str:
@@ -275,22 +336,34 @@ def _written(number: float, currency: Any) -> str:
     return f"{written} {currency}" if isinstance(currency, str) and currency else written
 
 
-def without_prices(declared: str) -> str:
+def declared_claims(products: list[dict[str, Any]]) -> str:
     """The product data a page declares, DECLARED_DATA_HEADING and one JSON object a line,
-    with every field whose name has "price" in it taken out, such as price, lowPrice and
-    priceCurrency, so only the record's prices count; "" stays ""."""
-    if not declared:
-        return ""
-    listed = declared.removeprefix(DECLARED_DATA_HEADING)
-    products = [
-        json.dumps(_priceless(json.loads(line)), ensure_ascii=False) for line in listed.split("\n")
+    with its price fields and individual buyer reviews taken out; "" stays ""."""
+    lines = [
+        json.dumps(_claim_fields(product), ensure_ascii=False)
+        for product in products
+        if not _buyer_data(product)
     ]
-    return DECLARED_DATA_HEADING + "\n".join(products)
+    return DECLARED_DATA_HEADING + "\n".join(lines) if lines else ""
 
 
-def _priceless(data: Any) -> Any:
+def _buyer_data(value: Any) -> bool:
+    return isinstance(value, dict) and any(
+        isinstance(kind, str)
+        and kind.rsplit("/", 1)[-1] in {"Review", "UserReview", "CriticReview", "QAPage"}
+        for kind in schema_types(value)
+    )
+
+
+def _claim_fields(data: Any) -> Any:
     if isinstance(data, dict):
-        return {k: _priceless(v) for k, v in data.items() if "price" not in str(k).casefold()}
+        return {
+            key: _claim_fields(value)
+            for key, value in data.items()
+            if "price" not in key.casefold()
+            and key.casefold() not in {"review", "reviews", "reviewbody"}
+            and not _buyer_data(value)
+        }
     if isinstance(data, list):
-        return [_priceless(item) for item in data]
+        return [_claim_fields(item) for item in data if not _buyer_data(item)]
     return data

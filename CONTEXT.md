@@ -251,8 +251,14 @@ How the presenter is placed with the product in a scene's starting picture.
 _Avoid_: Framing, composition, blocking
 
 **Page text**:
-The words on the product page about the product this page sells, plus its structured product data, copied word for word by a model and kept only where found on the page. The source of product facts; models read this, never the HTML.
+The shop's words about the product this page sells, copied word for word and matched back to the page, plus its declared product data. The models read this as a source of product facts.
 _Avoid_: Page content, scraped text, HTML
+
+**Reviews**:
+Buyers' reviews and shoppers' questions and answers about the product. Their words are kept where found on the page, with limits on how many and how long. The Producer gets them as buyers' words.
+
+**Selling facts**:
+The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available.
 
 **Product photo**:
 A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.

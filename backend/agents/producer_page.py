@@ -154,6 +154,8 @@ class ReadPage(Tool):
             job.product_url = self.link
             job.target_seconds = self.target_seconds
             job.page_text = ""
+            job.page_reviews = []
+            job.selling_facts = {}
             job.page_text_full = ""
             job.page_html_key = ""
             job.status = Job.Status.READING_PAGE
@@ -162,6 +164,8 @@ class ReadPage(Tool):
                     "product_url",
                     "target_seconds",
                     "page_text",
+                    "page_reviews",
+                    "selling_facts",
                     "page_text_full",
                     "page_html_key",
                     "status",
@@ -194,7 +198,7 @@ class ReadPage(Tool):
         # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
         # The photos are picked while the text is copied.
         try:
-            text, picked = copy_and_pick(job, read, product_page)
+            copied, picked = copy_and_pick(job, read, product_page)
         except (UnusableReply, OutsideServiceDown) as error:
             raise Failed(
                 f"picking this product's own text out of the page failed ({error}), so the "
@@ -241,14 +245,14 @@ class ReadPage(Tool):
                 )
         # The job's library starts from the page's photos, labelled, before the videos' look
         # frames join it.
-        add_kept_photos(job, product_text=text)
+        add_kept_photos(job, product_text=copied.text)
         # The gallery videos the picker picked, each watched for its moments, look frames,
         # colour and words (jobs.watcher). One that can't be watched is told in red.
         save_videos(job, list(picked.videos), page_url=download.final_url)
-        unread_videos = watch_videos(job, text)
+        unread_videos = watch_videos(job, copied.text)
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
-        keep_page(job, download, product_page, text)
+        keep_page(job, download, product_page, copied)
         if messages.page_panel_wanted(call.session):
             post_notice(
                 job,

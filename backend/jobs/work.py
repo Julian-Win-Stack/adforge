@@ -81,6 +81,7 @@ from . import (
     picker_grids,
     product_options,
     reference_photos,
+    selling_facts,
     side_photos,
 )
 from .card_parts import PICTURES, CardParts, PartKind
@@ -426,17 +427,23 @@ def _as_marked(job: Job, answer: _Answer) -> firecrawl.Marked | firecrawl.Firecr
     )
 
 
+@dataclass(frozen=True)
+class PageCopy:
+    """What is kept from the product page's text and record."""
+
+    text: str
+    reviews: list[str]
+    selling_facts: selling_facts.SellingFacts
+
+
 def copy_page_text(
     job: Job,
     download: page.Download,
     product_page: page.ProductPage,
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
-) -> str:
-    """This product's own text: what a model copies out of the page about it, each sentence
-    matched back to the page, and each sentence of the page's own description that neither
-    the page's words nor its declared data hold, then its prices, from Firecrawl's `record`
-    of it or else the one price the page declares, then the product data the page declares
-    without its prices.
+) -> PageCopy:
+    """This product's text, offers and reviews, matched back to the page. Prices and
+    structured selling facts come from the shop record or the page's declared data.
     However little is kept is used. A failed copy call is raised: the page isn't read."""
     if download.markdown is not None:
         given = page_text.shorten_links(download.markdown)
@@ -457,18 +464,49 @@ def copy_page_text(
         # A page read again, as after a worker stopped, isn't copied and paid for twice.
         pay_once=True,
     )
-    prices = page_text.prices(record if isinstance(record, dict) else None, product_page.declared)
-    kept = page_text.match_back(copied.passages, on_the_page)
+    shop_record = record if isinstance(record, dict) else None
+    prices = page_text.prices(shop_record, product_page.declared)
+    declared = selling_facts.declared_for_page(product_page, download.final_url)
+    declared_claims = page_text.declared_claims(declared)
+    reviews = page_text.verbatim_passages(copied.reviews, on_the_page)
+    offers = page_text.without_buyers_words(
+        page_text.verbatim_passages(copied.offers, on_the_page), reviews
+    )
+    separate_offers = {
+        page_text.norm(sentence) for passage in offers for sentence in page_text.sentences(passage)
+    }
+    kept = [
+        sentence
+        for sentence in page_text.match_back(copied.passages, on_the_page)
+        if page_text.norm(sentence) not in separate_offers
+    ]
     # Each sentence of the page's own description is kept when it is in no other text the
     # planner gets: not on the page, where the copy kept only what it chose, nor in the
     # declared data.
-    elsewhere = [page_text.norm(text) for text in (on_the_page, product_page.declared)]
+    elsewhere = [page_text.norm(text) for text in (on_the_page, declared_claims)]
     kept += [
         sentence
         for sentence in page_text.sentences(product_page.own_description)
         if not any(page_text.norm(sentence) in text for text in elsewhere)
     ]
-    return "\n".join(kept) + prices + page_text.without_prices(product_page.declared)
+    kept = page_text.without_buyers_words(kept, reviews)
+    kept_reviews, omitted, shortened = page_text.cap_reviews(reviews)
+    if omitted or shortened:
+        post_notice(
+            job,
+            notices.PAGE_REVIEWS_CAPPED,
+            f"Of the matched review entries, the page limits omitted {omitted} and shortened "
+            f"{shortened}. The Producer sees the review text that fit.",
+            Message.Level.INFO,
+        )
+    text = "\n".join(kept) + prices
+    if offers:
+        text += "\n\n" + "\n".join([page_text.OFFERS_HEADING, *offers])
+    return PageCopy(
+        text=text + declared_claims,
+        reviews=kept_reviews,
+        selling_facts=selling_facts.read(shop_record, declared),
+    )
 
 
 @dataclass(frozen=True)
@@ -516,7 +554,9 @@ PAGE_BLOCKED = (
 )
 
 
-def copy_and_pick(job: Job, read: PageRead, product_page: page.ProductPage) -> tuple[str, Picked]:
+def copy_and_pick(
+    job: Job, read: PageRead, product_page: page.ProductPage
+) -> tuple[PageCopy, Picked]:
     """This product's own text and photos, copied and picked off the page at the same time.
     A failed copy call posts a notice and is raised: the page isn't read."""
     context = contextvars.copy_context()
@@ -862,11 +902,14 @@ def _picker_images(
     return images, shown.lines
 
 
-def keep_page(job: Job, download: page.Download, product_page: page.ProductPage, text: str) -> None:
-    """Store the product's own text, the page's whole text and its original HTML with the
-    job. Only for a page found to show its product, whose photos are kept: the job counts as
-    having its page from then."""
-    job.page_text = text
+def keep_page(
+    job: Job, download: page.Download, product_page: page.ProductPage, copied: PageCopy
+) -> None:
+    """Store the page's claims, reviews, selling facts, whole text and original HTML.
+    Only for a page found to show its product, whose photos are kept."""
+    job.page_text = copied.text
+    job.page_reviews = copied.reviews
+    job.selling_facts = copied.selling_facts
     job.page_text_full = product_page.text
     job.page_html_key = file_store.save(f"jobs/{job.pk}/page.html", download.content)
     # Where the page is, so another link to the same product is known as this ad's.
@@ -876,6 +919,8 @@ def keep_page(job: Job, download: page.Download, product_page: page.ProductPage,
     job.save(
         update_fields=[
             "page_text",
+            "page_reviews",
+            "selling_facts",
             "page_text_full",
             "page_html_key",
             "page_final_url",

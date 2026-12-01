@@ -1,7 +1,7 @@
 """What the Producer is given of the page and its library once it is read (#822)."""
 
 from gateway.types import Image
-from jobs import library_sheets, page
+from jobs import library_sheets, page, selling_facts
 from jobs.library_items import library_line
 from jobs.models import Job
 from jobs.watcher import MUSIC_ONLY
@@ -20,10 +20,19 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
+    facts = job.selling_facts
     parts = [
         PAGE_HEADING,
         page.for_model(job.page_text) or "(no text)",
+        "Stock:",
+        *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
+        "Rating:",
+        facts.get("rating") or selling_facts.NOT_ON_PAGE,
+        "Sale price ends:",
+        *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
     ]
+    if job.page_reviews:
+        parts += ["Reviews (buyers' words, separate from the shop's claims):", *job.page_reviews]
     moments = library_sheets.moments_text(job)
     if moments:
         parts += ["Moments in the product videos:", moments]

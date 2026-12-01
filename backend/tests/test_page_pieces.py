@@ -10,7 +10,7 @@ import pytest
 
 from jobs import picker_grids
 from jobs.page import DECLARED_DATA_HEADING
-from jobs.page_text import PRICES_HEADING, match_back, prices, record_prices, without_prices
+from jobs.page_text import PRICES_HEADING, declared_claims, match_back, prices, record_prices
 from jobs.photos import (
     Copies,
     ShownLines,
@@ -139,11 +139,13 @@ def test_a_record_without_a_variants_list_has_no_prices() -> None:
     assert record_prices({}) == ""
 
 
-def test_declared_data_keeps_everything_but_its_prices() -> None:
+def test_declared_data_keeps_everything_but_its_prices_and_buyer_reviews() -> None:
     mug = {
         "@type": "Product",
         "name": "Stoneware Mug",
         "brand": {"@type": "Brand", "name": "Kiln & Co"},
+        "review": [{"@type": "Review", "reviewBody": "I really like this mug."}],
+        "aggregateRating": {"ratingValue": 4.8, "reviewCount": 239},
         "offers": [
             {
                 "@type": "Offer",
@@ -157,9 +159,7 @@ def test_declared_data_keeps_everything_but_its_prices() -> None:
         ],
     }
     bowl = {"@type": "Product", "name": "Bowl", "offers": {"price": 30, "sku": "B1"}}
-    declared = DECLARED_DATA_HEADING + "\n".join(json.dumps(p) for p in (mug, bowl))
-
-    kept = without_prices(declared)
+    kept = declared_claims([mug, bowl])
 
     heading, listed = kept[: len(DECLARED_DATA_HEADING)], kept[len(DECLARED_DATA_HEADING) :]
     assert heading == DECLARED_DATA_HEADING
@@ -168,6 +168,7 @@ def test_declared_data_keeps_everything_but_its_prices() -> None:
             "@type": "Product",
             "name": "Stoneware Mug",
             "brand": {"@type": "Brand", "name": "Kiln & Co"},
+            "aggregateRating": {"ratingValue": 4.8, "reviewCount": 239},
             "offers": [
                 {"@type": "Offer", "availability": "https://schema.org/InStock"},
                 {"@type": "AggregateOffer", "offerCount": 2},
@@ -276,7 +277,7 @@ def test_a_records_prices_win_over_the_ones_the_page_declares() -> None:
 
 
 def test_no_declared_data_stays_none() -> None:
-    assert without_prices("") == ""
+    assert declared_claims([]) == ""
 
 
 CLOUDINARY = "https://res.cloudinary.com/shop/image/upload"
