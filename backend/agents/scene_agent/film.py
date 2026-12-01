@@ -5,7 +5,6 @@ from typing import Annotated, Any, ClassVar
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
-from django.utils import timezone
 from pydantic import BeforeValidator, Field, model_validator
 
 from agents import execution_boundary
