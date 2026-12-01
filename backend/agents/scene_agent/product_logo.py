@@ -87,7 +87,7 @@ class LogoSent(BaseModel):
     crop_file: str | None = None
 
     def add_to(self, prompt: str, pictures: list[str]) -> str:
-        """Put the logo's words just before the final product-design line and its crop last."""
+        """Add the logo's words and its crop, preserving a silent picture's fixed ending."""
         if not self.sentence:
             return prompt
         lines = [self.sentence]
@@ -95,8 +95,9 @@ class LogoSent(BaseModel):
             pictures.append(self.crop_file)
             lines.append(CROP_LINE.format(number=len(pictures)))
         before, ending, after = prompt.rpartition(PRODUCT_DESIGN_LINE)
-        assert ending
-        return before + " ".join([*lines, ending]) + after
+        if ending:
+            return before + " ".join([*lines, ending]) + after
+        return " ".join(filter(None, [prompt, *lines]))
 
 
 def describe(

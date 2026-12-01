@@ -44,10 +44,12 @@ def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     assert playbooks.read("checking") in request.instructions
     assert (playbooks.read("talking-scene") in request.instructions) == (scene == 1)
     assert WHOLE_PRODUCT_RULE not in request.instructions
+    assert "Never write against them" in request.instructions
+    assert "Her mouth moves in sync with every word." in request.instructions
+    assert "The clip starts exactly like Image 1." in request.instructions
     tools = {each.name: each for each in request.tools}
     draw = tools["draw_starting_picture"].arguments.model_json_schema()
-    assert WHOLE_PRODUCT_RULE in draw["properties"]["size"]["description"]
-    # Edits inherit the same instructions without imposing a whole-product crop on ends.
+    assert WHOLE_PRODUCT_RULE not in draw["properties"]["size"]["description"]
     end = tools["make_end_picture"].arguments.model_json_schema()
     assert WHOLE_PRODUCT_RULE not in str(end)
 

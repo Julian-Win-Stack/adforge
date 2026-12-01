@@ -222,7 +222,7 @@ A scene's moving picture with H3's own sound, speaking its checked line, filmed 
 _Avoid_: Video, render, shot
 
 **Video form**:
-The scene agent's descriptions that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code owns the speech, voice words and fixed lines.
+The scene agent's descriptions of framing, product, camera, action and sound that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code supplies the spoken line, voice and fixed reference and sound wording. The scene playbooks offer filming tips.
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:

@@ -1,25 +1,22 @@
-"""Approved scene picture and video forms, pinned to their wording and behavior."""
+"""Machine rules the scene forms must still present to the scene agent."""
+
+from agents.scene_forms import EditForm, PictureForm, VideoForm
 
 
-def test_only_small_products_must_show_whole_in_the_starting_picture() -> None:
-    """#716 (Nov 18): shrinking a sheet on a bed to fit the frame stretched the arms."""
-    from agents.scene_forms import WHOLE_PRODUCT_RULE
-
-    assert WHOLE_PRODUCT_RULE.startswith("A product small enough to show whole up close")
+def test_camera_and_pose_respect_the_photographed_product() -> None:
+    side_rule = "Never show a side or part no photo shows."
+    pose = PictureForm.model_fields["pose"].description or ""
+    camera = VideoForm.model_fields["camera"].description or ""
+    assert side_rule in pose
+    assert side_rule in camera
     assert (
-        "A big product spread out in the scene (a sheet on a bed, a rug on a floor): the frame "
-        "may cut it, and the clip never moves into the cut-off part." in WHOLE_PRODUCT_RULE
-    )
+        "The product is shown ready for its action (a pack torn, a cap off) only when a page "
+        "photo shows what it looks like open (the dropper, the pump, the powder)."
+    ) in pose
 
 
-def test_the_picture_form_hides_unclear_printed_words_by_turning_never_by_a_hand() -> None:
-    """#716 (Nov 18): a hand placed over printed words made unnatural grips."""
-    from agents.scene_forms import PictureForm
-
-    pose = " ".join((PictureForm.model_fields["pose"].description or "").split())
-    words = (
-        "words the photos don't show clearly by turning the plain side to the camera; never "
-        "place a hand over them. A natural grip that happens to cover part of a label is fine."
-    )
-    assert words in pose
-    assert "hand over" not in pose.replace(words, "")
+def test_a_form_can_leave_a_box_out_and_uses_its_extra_box_for_uncovered_details() -> None:
+    for form in (PictureForm, EditForm, VideoForm):
+        extra = form.model_fields["anything_else"].description or ""
+        assert "never to repeat a box" in extra
+        assert '"not needed here"' in extra

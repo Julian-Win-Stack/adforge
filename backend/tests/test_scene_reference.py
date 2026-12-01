@@ -111,14 +111,6 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *(
-            []
-            if remove_piece
-            else [
-                turn(calls=[("film", reference_film)]),
-                turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-            ]
-        ),
         turn(calls=[("film", FILM if remove_piece else reference_film)]),
         turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
@@ -144,7 +136,6 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
     else:
         assert shown["mode"] == "reference"
         assert [(piece["video"], piece["moment"]) for piece in shown["pieces"]] == [(1, 1)]
-        assert "Look at the planned page-video" in results_of("film")[0]
         assert sent["starting_picture"] is None
         assert len(sent["example_pictures"]) == 1
         assert len(sent["reference_videos"]) == 1
@@ -289,21 +280,19 @@ def test_a_piece_too_short_to_send_falls_back_to_start_frame_with_a_notice(
 
 
 @pytest.mark.without_end_card_rules
-def test_page_video_film_requires_a_look_and_the_video_purpose_before_paying(
+def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from .conftest import paid_for, results_of
+    from .conftest import paid_for
 
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "video_for": "Copy the movement"}})]),
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "Need another view."})]),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -311,9 +300,12 @@ def test_page_video_film_requires_a_look_and_the_video_purpose_before_paying(
         ("start_scene_agent", {"scene": 2, "instruction": "Show the use.", "quotes": ["Go on"]}),
     )
     run(fake_model, steps)
-    assert "Look at the planned page-video" in results_of("film")[0]
-    assert "Say what to take" in results_of("film")[1]
-    assert "make_broll_clip" not in paid_for()
+    assert paid_for().count("make_broll_clip") == 1
+    (sent,) = handoffs("make_broll_clip")
+    assert sent["starting_picture"] is None
+    assert len(sent["example_pictures"]) == 1
+    assert len(sent["reference_videos"]) == 1
+    assert "The clip starts exactly like Image 1." in sent["prompt"]
 
 
 @pytest.mark.parametrize("video_scene_ready", ["colours"], indirect=True)

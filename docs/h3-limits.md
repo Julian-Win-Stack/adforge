@@ -53,7 +53,7 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 - **How we get around it:**
   - The camera box, picture form, scene agent and planner all say "Never show a side or part no photo shows" (`jobs/picture_rules.py:SIDE_RULE`), and the picture check fails a starting picture that does.
   - The planner never plans a hand turning, flipping or spinning the product (`jobs/planning.py`).
-  - A talking scene's one product move is small, tied to a sentence, photographed side to camera (`VideoForm.product_move`).
+  - The talking-scene playbook suggests a small move tied to a sentence, with the photographed side facing the camera.
   - The clip judge's PRODUCT check catches a flip.
 - **Proof:** R3: 3 of 3 phone clips flipped. New phone-pocket wording: 3 of 3 passed.
 - **Status:** In code. Proven rule: "Never show a side or part no photo shows". Drops and tumbles still flip; we don't film them.
@@ -64,7 +64,7 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 - **How we get around it:**
   - One product action per clip (face, head, free-hand and camera moves don't count); the voice carries other steps. A two-state claim is two clips with a cut.
   - Show the action as the page shows it; a page-video piece goes as a movement reference (`agents/scene_agent/reference.py:pieces_for`). An owner video sent with words is watched for that purpose, keeping its moments and look frames even when no product is shown (`jobs/watcher.py:_watch`, `_keep`, #554). Each moment stays within H3's longest piece; owner uploads over the watch limit get a notice asking for a shorter video.
-  - The producer can give a talking or B-roll scene a watched video moment with `set_references`. The scene agent must look at that moment's frames before filming; the starting picture and piece then go in reference mode. Removing the moment returns filming to start-frame mode. A video sent with a scene's note must supply a watched moment to that scene, or the producer must explain why it cannot use it or ask about a vague note; unused videos get two reminders and then an owner notice (`agents/note_photos.py`).
+  - The producer can give a talking or B-roll scene a watched video moment with `set_references`. The starting picture and piece go in reference mode, with an end picture when there is one. The scene agent can look at the moment and describe how to use it. Removing the moment returns filming to start-frame mode. A video sent with a scene's note must supply a watched moment to that scene, or the producer must explain why it cannot use it or ask about a vague note; unused videos get two reminders and then an owner notice (`agents/note_photos.py`).
   - Don't film actions H3 can't do.
 - **Proof:** R4 #8 s2/s3, hand round 1 cocofloss-s4-v2, R7 n01 s3, R7 n08 s3, R9 clip 3936.
 - **Status:** Prompt rules plus proven rules. Some fails start in our planner or prompt.
@@ -77,9 +77,9 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
   - From the first try the scene agent can draw an end picture as the clip's last frame (`agents/scene_agent/make_end_picture.py:MakeEndPicture`). If H3 refuses it, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
   - Starting and end pictures each get six tries per run, stored on the run (`SceneAgentRun`). The picture check reports its findings to the scene agent. If it films a picture that failed its check, the clip is recorded in a developer notice (`FAILED_STARTING_PICTURE_FILMED` or `FAILED_END_PICTURE_FILMED`).
   - The scene agent can attempt two clips in one run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). An owner's remake starts a new run with its own picture and clip budgets.
-  - The result is described as a finished state backed by a short "no X" (`VideoForm.shows_up_later`).
+  - The scene playbooks suggest describing the result as a finished state backed by a short "no X".
   - Contents are shown coming out or already finished, never changing, in talking and B-roll scenes, even when a page photo or video shows the change (`jobs/planning.py:CONTENTS_RULE`, #653; Julian's OK, Nov 14 2026 20:58 UTC). Starting and end pictures show the same state; if both are needed, each gets a B-roll scene joined by a cut. For contents used on the body, the order is the finished spot as a page photo shows it, visibly different and clearly framed with no pointing or rubbing; then contents coming out onto a fingertip, palm or applicator; then talking, still never applying. Finished scenes move the product, glass or spoon, never the contents. Cleaners wiping or scrubbing marks and drink or sauce pours stay allowed. This replaces the old page-photo/video applying exception (round 13 root cause 4; applying never passed: Glow Recipe R6, Krave R8-R10, Bondi R12-R13; Julian passed the Nov 10 2026 result/fingertip test). The rule is told to the planner and every scene kind, never checked.
-  - For a scene without her face, the people playbook and `VideoForm.beats` advise describing the movement of hands and product.
+  - The people playbook suggests describing how a moving hand or product interacts with its surroundings to keep the action from freezing.
 - **Proof:** R3 N5 s2, R5 blueland s2, R5 olipop s3, R8 n02 s4, R9 clip 3839, R10 clip 4137; end-picture test mostly passed. The B-roll hold-still ban (after R12 p08 s2) is untested.
 - **Status:** In code. Rewording the same shot never fixed physics.
 
@@ -88,17 +88,17 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 - **What H3 does:** It packs steps into a few seconds, speeds up, shakes, and adds zooms when told timings or "slowly".
 - **How we get around it:**
   - One product movement per clip.
-  - Every prompt opens with only "Film this in real-time speed." (`agents/scene_forms.py:SPEED_LINE`).
-  - No seconds, no "slowly/gently", no forced end zoom.
+  - The scene playbooks suggest opening with "Film this in real-time speed." and "Movement starts from the very first frame, never a still opening."
+  - They recommend leaving clock times and "slowly" or "gently" out of the opening.
 - **Proof:** Steve Madden bag (too many actions in 6 s), R6 beautyblender s2, R4 #12 s2, R3/R4/R6 hair tools.
-- **Status:** In code. Proven rule: "Only real-time speed from the opener".
+- **Status:** Scene playbook advice. The existing silent product-shot prompt still adds those opening lines.
 
 ## 7. It follows orders, not bans
 
 - **What H3 does:** Ban-list prompts failed every time (round 5). Clashing orders ("upright" with "nozzle down") bent the product.
 - **How we get around it:** Describe what should happen, backed by a short "no X" at most. No contradictions. The start picture is checked before paying.
 - **Proof:** Round 5 root cause (`docs/lessons.md`).
-- **Status:** Advice in the scene playbooks and `VideoForm`.
+- **Status:** Advice in the scene playbooks.
 
 ## 8. Colours drift when pictures disagree
 
@@ -111,13 +111,13 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 
 - **What H3 does:** Letters drift and labels go soft, even on clips that otherwise pass.
 - **How we get around it:**
-  - The producer can add on-screen words with an overlay without refilming. The edit playbook explains when to use it for tiny print. The film tool refuses quoted text (`agents/scene_forms.py:has_quoted_text`, checked in `Film.run`).
-  - Picture prompts say "no text on props" (`PICTURE_ENDING`).
+  - The producer can put on-screen words in an overlay without refilming. The edit playbook explains when to use it for tiny print. Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_forms.py:video_prompt`).
+  - The scene playbooks advise keeping the product design and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
-  - Label rule: a show-only scene holds the product close for its look; this cannot promise readable letters (Hard limits above); a product in use has no size rule (`jobs/picture_rules.py:LABEL_RULE`). Prompt only.
+  - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).
   - Open-state rule: the product is shown opened only if a page photo shows it open; otherwise the action mustn't need opening (`jobs/picture_rules.py:PLAN_OPEN_RULE`). The picture check fails a product not ready for its action, or an open part no photo shows.
 - **Proof:** R8 n12 clip 3506, R11 p08 clips 4198 and 4250.
-- **Status:** In code: label rule (prompt), open-state rule (prompt plus picture check), no quoted text.
+- **Status:** Playbook and planner guidance on labels. The picture form and check still ask whether a photo shows the product open.
 
 ## 10. Clip length is fixed, it fills spare time, and it stretches her speech over it
 
@@ -186,7 +186,7 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 - **How we get around it:**
   - Lines use everyday words from her side, a setup then a payoff, facts and names unchanged; her own opinion needs no source (`jobs/planning.py:SPOKEN_LINE_RULE`, `NOT_A_CLAIM`, `jobs/work.py:_rewrite_scene`). The hook (about 20 words, at most 26) is her problem, then the product as her answer (`HOOK_RULE`, `HOOK_WORDS`). The last line recommends it casually, with price and brand as planned (`PLAN_INSTRUCTIONS`).
   - The closing scene may be talking or B-roll, in the first plan and later scene changes; a product-shot ending is allowed (`jobs/plan_rules.py`, #556).
-  - Talking-only boxes (`agents/scene_forms.py:VideoForm`): `delivery` like telling a friend, never ad or announcer words; one `feeling` as 2 to 4 face and head moves (the hook gets a calm face instead); one sentence-timed `product_move`; one or two quiet `sounds`. Talking prompts omit `small_life`. Instructions only.
+  - The talking-scene playbook suggests conversational delivery, a small relaxed cue in the hook, natural movement while speaking and a few concrete sounds. The video form lets the agent describe the delivery, expression, product movement and sounds for its clip.
   - `video_prompt` sets the order (delivery, line, lip sync, product move, feeling, after-last-word, references, lock line, sound) and ends the sound on "her clear close voice. No music."
 - **Proof:** Prototype grades only: 8 of 8 re-filmed talking scenes felt real; 5 of 5 calm hooks passed (round 13's acted hooks looked fake).
 - **Status:** In code. A full-ad run must still check whether dropping hold-still bends products; if so, try a smaller product move first, not hold still.
@@ -194,9 +194,9 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 ## 18. A selfie camera sways and shakes
 
 - **What H3 does:** A handheld selfie with sway makes the phone shake.
-- **How we get around it:** Talking prompts open "filmed on a steady phone" and add "no sway, no shake" (`agents/scene_forms.py:video_prompt`). `VideoForm.camera` allows only a slow push in. No camera check; B-roll is unchanged.
+- **How we get around it:** The talking-scene playbook suggests "filmed on a steady phone" and "no sway, no shake". The form lets the agent describe the camera for the scene it is filming.
 - **Proof:** Julian graded four steady-camera selfie retakes 4 of 4 (prototype).
-- **Status:** In code.
+- **Status:** Scene playbook advice.
 
 ## 19. Left with nothing to move, it moves something by itself
 
@@ -204,7 +204,6 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 - **How we get around it:**
   - A B-roll still shot pins the whole picture and a crop in either order. The scene agent picks `still_shot` and a crop centre. Code keeps 40% of each side for the close frame (`agents/scene_agent/still_shot.py:frames`, `agents/scene_agent/film.py:Film.run`). The B-roll prompt keeps its camera-only direction (`agents/scene_forms.py:STILL_SHOT_CAMERA`).
   - A silent product shot also pins the whole picture and a 40% crop in either order. When the shop photo has more pixels than the fitted frame, the close shot uses its original pixels wherever they cover the crop, with the fitted frame supplying the extended background. The prompt describes the camera's travel, light travelling over the product, natural movement in the background and the product's fixed position and shape. Slow light or background motion is allowed in this prompt. For a drawn scene with an action, the video model receives only its starting frame and the action from the plan (`agents/scene_agent/silent.py:FilmSilent`).
-  - No "handheld" in the B-roll opener (`agents/scene_forms.py:BROLL_OPENER`).
   - The scene agent is told code's exact fixed lines, so it never writes against them (`agents/scene_forms.py:CODE_LINES` in `agents/scene_agent/instructions.py:INSTRUCTIONS`).
 - **Proof:** Physics try (Nov 9): 5 of 5 still shots used the camera move; Julian passed R13 Dash s2 2 of 2.
 - **Status:** In code.
@@ -219,10 +218,10 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 ## 21. It invents any product part the starting picture doesn't show
 
 - **What H3 does:** In start-picture mode it gets the starting picture, not the product photos. It guesses parts cut off by the frame, hidden under a hand or turned away when they come into view. It also moves on its own despite prompt instructions to keep a part hidden.
-- **How we get around it:** The scene playbooks advise showing a small product whole from one side, keeping hidden parts out of view during movement, and using a crop for a close-up. A large product can extend past the frame when the clip stays within the visible area. Shrinking a large product to fit stretched the arms (#716). The picture form describes framing and a natural grip (`agents/scene_forms.py:PictureForm`). End pictures and picture checks still cover hidden parts (#707).
+- **How we get around it:** The scene playbooks suggest keeping a small product in frame and keeping hidden parts out of view during movement. A large item can extend past the frame when the clip stays within the visible area. Shrinking a large product to fit stretched the arms (#716). The form describes framing and grip and tells the agent to use a photographed side. The picture check also compares visible parts with the photos (#707).
   - For a draw or edit of the starting picture, a vision call describes the printed logo on the side the camera sees. The image model gets that description and, when there is room, a close-up cut from the exact product photo sent for the draw. The starting picture records the description, source photo and crop or the reason the step fell back (`agents/scene_agent/product_logo.py:describe`, #717).
 - **Proof:** Julian's graded hidden-part fails: 3 of 14 were parts cut off by the frame, 10 were covered or turned-away parts revealed later (#706). The before-filming move check above also shows that H3 invents motion despite both pictures keeping a part hidden. Hands (#716, Nov 18, picture-only tests on the same saved plans for 17 products): with the size split and no hand covers, Julian passed 63 of 65 starting pictures on hands, including the 5 scenes whose old pictures led to failed clips; hand covers in fix steps fell from 33 to 4. The 2 fails were bulky products balanced on a flat palm; with the wrapped-fingers grip added, he passed all ([side tests](test-rounds/side-tests.md#starting-picture-hands)).
-- **Status:** In code.
+- **Status:** Playbook advice plus the picture check for unseen product parts.
 
 ## How to fix a failed clip (Julian, R11)
 
