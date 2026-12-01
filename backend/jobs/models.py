@@ -1627,6 +1627,12 @@ class SceneAgentRun(models.Model):
     instruction = models.TextField()
     quotes = models.JSONField(default=list, blank=True)
     scene_before = models.JSONField(default=dict)
+    scene_edits = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text="Before and after values of tentative scene edits.",
+    )
     starting_pictures = models.PositiveSmallIntegerField(default=0)
     end_pictures = models.PositiveSmallIntegerField(default=0)
     starting_picture_limit = models.PositiveSmallIntegerField(

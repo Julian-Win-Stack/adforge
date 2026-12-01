@@ -434,7 +434,7 @@ def _part_drawn(scene: Scene, part: owner_parts.OwnerPart) -> str:
     except owner_parts.PartPictureFailed as failed:
         return (
             f"Scene {scene.number}'s picture of {part.what} could not be drawn: {failed}. "
-            "Start its scene agent; a missing part picture follows the normal give-up recovery."
+            "Start its scene agent to try drawing the part again."
         )
     return (
         f"Scene {scene.number}'s picture of {part.what} was drawn "

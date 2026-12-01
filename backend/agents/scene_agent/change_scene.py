@@ -163,11 +163,17 @@ class ChangeScene(Tool):
             Job.objects.select_for_update().get(pk=scene.job_id)
             # External checks run without the ad lock. Save only this call's changes,
             # preserving overlays and other fields the producer changed meanwhile.
-            scene.save(
-                update_fields=[
-                    name for name, value in before.items() if getattr(scene, name) != value
+            fields = [name for name, value in before.items() if getattr(scene, name) != value]
+            live = Scene.objects.get(pk=scene.pk)
+            for name in fields:
+                current = getattr(live, name)
+                original, last = run.scene_edits.get(name, (current, current))
+                run.scene_edits[name] = [
+                    original if current == last else current,
+                    getattr(scene, name),
                 ]
-            )
+            run.save(update_fields=["scene_edits"])
+            scene.save(update_fields=fields)
             also = plan_edits.keep_second_states(scene.job)
             scene.refresh_from_db(fields=["second_state"])
         tell_line_change(

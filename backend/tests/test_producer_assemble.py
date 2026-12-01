@@ -318,8 +318,8 @@ def test_the_ad_isnt_assembled_while_a_scene_is_unfinished(
     assemble(fake_model, say)
 
     assert results_of("assemble_ad") == [
-        "Refused: scenes 2 and 3 aren't finished: a scene is finished once its clip is made. "
-        "Finish them, then assemble the ad. Nothing was done."
+        "Refused: scenes 2 and 3 aren't finished. Film them again or remove them "
+        "with remove_scene, then assemble the ad. Nothing was done."
     ]
     assert ads() == []
     assert ads_shown(api, session_id) == []
