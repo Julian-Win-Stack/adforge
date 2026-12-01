@@ -76,7 +76,7 @@ def test_music_ffmpeg_cant_read_has_no_beats_and_says_why() -> None:
     from types import SimpleNamespace
 
     from adforge import file_store
-    from jobs.product_shots import music_beats
+    from jobs.beats import music_beats
 
     music = SimpleNamespace(file=file_store.save("music.mp3", b"not music"))
 

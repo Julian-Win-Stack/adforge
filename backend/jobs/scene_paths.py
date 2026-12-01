@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from .models import Scene
+from .models import Job, Scene
 from .plan_form import OnScreen, Sound, StartsFrom
 
 type SilentStart = Literal["real photo", "ai scene"]
@@ -71,4 +71,22 @@ def describe_planned_scene(scene: Scene) -> str:
         f"Shows: {scene.shows}"
         + (f' Line: "{scene.line}".' if scene.line else "")
         + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+    )
+
+
+def is_silent(scene: Scene) -> bool:
+    return scene.kind == Scene.Kind.SILENT
+
+
+def silent_scene_seconds(scene: Scene) -> float:
+    """How long the producer planned the silent scene to play."""
+    if scene.seconds is not None:
+        return scene.seconds
+    return float((scene.silent or {})["seconds"])
+
+
+def legacy_silent_plan(job: Job) -> bool:
+    """Whether the stored plan predates the checked scene form and has silent scenes."""
+    return job.scenes.filter(on_screen="", kind=Scene.Kind.SILENT).exists() and not (
+        job.scenes.exclude(on_screen="", kind=Scene.Kind.SILENT).exists()
     )

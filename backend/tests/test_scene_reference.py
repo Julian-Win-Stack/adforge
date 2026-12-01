@@ -11,6 +11,7 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Job
 
 from .conftest import NO_CHOICES, READABLE, HeldSteps, facts_ok, handoffs
+from .legacy_ads import save_legacy_ad
 from .test_broll_sent_list_end_to_end import (
     PICKED,
     PRESSED,
@@ -36,7 +37,6 @@ def video_scene_ready(
     steps: HeldSteps,
     say: Callable[..., None],
     request: pytest.FixtureRequest,
-    historical_planning_tools: None,
 ) -> None:
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", PICKED)
@@ -70,8 +70,7 @@ def video_scene_ready(
         turn(says="The page is read."),
     )
     say(page_with_a_video)
-    fake_model.respond("plan_ad", a_plan(item_of(Job.objects.get(), "I104"), 1))
-    calling(fake_model, say, ("plan_ad", {}))
+    save_legacy_ad(a_plan(item_of(Job.objects.get(), "I104"), 1))
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)

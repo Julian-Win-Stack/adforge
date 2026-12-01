@@ -23,7 +23,6 @@ from jobs import notices, plan_edits, stale
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.plan_rules import (
     BOX_NEEDS_PACKAGING,
-    DIFFERENT_STYLE_AND_STATE,
     LENS_FIRST_OR_LAST,
     MIDDLE_IS_BROLL,
     STYLE_AND_STATE,
@@ -32,7 +31,10 @@ from jobs.plan_rules import (
 from .conftest import NO_CHOICES, HeldSteps, facts_ok, paid_for
 from .legacy_ads import archived_broll_checked as checked  # noqa: F401 (a fixture)
 from .scene_script import script_scene_agents
-from .test_producer_broll import run
+from .test_producer_broll import (
+    assemble_through_the_chat,
+    run,
+)
 from .test_producer_fixes import shown  # noqa: F401 (a fixture)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -104,6 +106,16 @@ def test_the_opening_scene_cannot_be_changed_to_broll_and_nothing_changes(
     assert steps.held == []
 
 
+@pytest.fixture
+def archived_shown(
+    fake_model: FakeModel,
+    checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Say,
+) -> ProducedItem:
+    return assemble_through_the_chat(fake_model, steps, say)
+
+
 SHOWS_3 = "The mug beside its price tag on a shop shelf."
 # Both kinds need at least ten words at the fixed speaking speed.
 LINE_1 = "Meet the Stoneware Mug, hand-thrown by Kiln & Co at home every single day."
@@ -112,7 +124,7 @@ LINE_2 = "Hand-thrown and holds 350 ml, it looks great on any shop shelf too."
 
 def test_a_broll_scene_given_a_new_action_marks_only_its_clip_stale_and_makes_a_new_ad(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:
@@ -164,10 +176,10 @@ def test_a_broll_scene_given_a_new_action_marks_only_its_clip_stale_and_makes_a_
     assert "make_talking_clip" not in paid
     ad = ProducedItem.objects.filter(kind="finished_ad").order_by("version").last()
     assert ad is not None and ad.version == 2
-    assert [cut["clip"] for cut in ad.cuts][2] == shown.cuts[2]["clip"]
+    assert [cut["clip"] for cut in ad.cuts][2] == archived_shown.cuts[2]["clip"]
     # The refilm is recorded for accounting but its amount stays out of the chat handoff.
     spent = ModelCall.objects.filter(
-        created_at__gt=shown.created_at, created_at__lt=ad.created_at
+        created_at__gt=archived_shown.created_at, created_at__lt=ad.created_at
     ).aggregate(cost=Sum("cost_usd"))["cost"]
     # Drawing, filming, and explicitly keeping the new take each need a scene-agent turn.
     assert paid.count("scene_agent") == 3
@@ -183,7 +195,7 @@ SHORT_3 = "Get your Stoneware Mug from Kiln & Co for $24.00 today and enjoy."
 
 def test_a_shorter_line_makes_only_that_scenes_picture_and_clip_stale(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:
@@ -222,13 +234,13 @@ def test_a_shorter_line_makes_only_that_scenes_picture_and_clip_stale(
     clip = ProducedItem.objects.filter(kind="clip", scene__number=3).order_by("version").last()
     assert clip is not None and clip.picture is not None and clip.picture.version == 2
     ad = ProducedItem.objects.get(kind="finished_ad", version=2)
-    assert ad.cuts[0]["clip"] == shown.cuts[0]["clip"]
-    assert ad.cuts[1]["clip"] == shown.cuts[1]["clip"]
+    assert ad.cuts[0]["clip"] == archived_shown.cuts[0]["clip"]
+    assert ad.cuts[1]["clip"] == archived_shown.cuts[1]["clip"]
 
 
 def test_an_edit_of_a_scenes_style_keeps_its_other_fields_and_makes_nothing_stale(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
     before = Scene.objects.get(number=3)
@@ -347,30 +359,6 @@ def test_a_plan_edit_that_breaks_a_broll_or_talking_rule_is_refused_and_changes_
         )
         == before
     )
-
-
-def test_the_last_scene_filmed_in_the_first_ones_style_is_kept_and_shown_to_the_producer(
-    fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
-    say: Say,
-) -> None:
-    # Told, never refused (Julian, Nov 8 2026): the producer keeps to it by seeing each talking
-    # scene's style and state.
-    owner_says(
-        fake_model,
-        say,
-        "Film the end as a selfie.",
-        ("edit_scene", {"scene": 3, "talking_style": "selfie"}),
-    )
-
-    answer = " ".join(answer_of("edit_scene").split())
-    assert not answer.startswith("Refused: ")
-    assert DIFFERENT_STYLE_AND_STATE not in answer
-    assert Scene.objects.get(number=3).talking_style == "selfie"
-    first = Scene.objects.get(number=1)
-    assert f"1. [talking; style: selfie; product: {first.product_state}] {first.line}" in answer
-    assert "3. [talking; style: selfie; product:" in answer
-    assert f"2. [B-roll] {Scene.objects.get(number=2).line}" in answer
 
 
 def test_an_edit_of_one_scene_breaking_a_whole_plan_rule_goes_ahead_with_a_developer_notice(
@@ -522,7 +510,7 @@ def test_an_order_that_misses_a_scene_is_refused_and_changes_nothing(
 
 def test_an_added_scene_can_start_before_its_facts_are_checked(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:
@@ -574,7 +562,7 @@ def test_an_added_scene_can_start_before_its_facts_are_checked(
 
     ad = ProducedItem.objects.get(kind="finished_ad", version=2)
     assert [cut["scene"] for cut in ad.cuts] == [1, 2, 3, 4]
-    assert [ad.cuts[i]["clip"] for i in (0, 2, 3)] == [cut["clip"] for cut in shown.cuts]
+    assert [ad.cuts[i]["clip"] for i in (0, 2, 3)] == [cut["clip"] for cut in archived_shown.cuts]
 
 
 def test_a_scene_that_would_break_the_plan_is_refused_with_why_and_nothing_changes(
@@ -606,7 +594,7 @@ def test_a_scene_that_would_break_the_plan_is_refused_with_why_and_nothing_chang
 
 def test_an_edit_taken_back_hands_back_what_was_made_and_pays_for_nothing(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
     line = Scene.objects.get(number=3).line
@@ -674,7 +662,7 @@ def test_an_edit_while_the_scene_agent_films_is_refused_and_the_clip_finishes_cu
 
 def test_an_edit_while_the_fixing_agent_films_the_scene_again_is_refused_and_changes_nothing(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
     scene = Scene.objects.get(number=2)
@@ -753,7 +741,7 @@ def test_two_music_changes_make_new_ads_without_disclosing_the_work_amounts(
 @pytest.mark.parametrize("edited", [False, True], ids=["clip current", "clip stale"])
 def test_a_dead_step_offers_to_keep_the_scenes_clip_only_while_it_is_current(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    archived_shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Say,
     edited: bool,

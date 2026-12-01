@@ -20,7 +20,7 @@ from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card,
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
-from jobs.product_shots import is_silent
+from jobs.scene_paths import is_silent
 
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
@@ -317,15 +317,13 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
 
 
 def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened]:
-    """A silent scene's conversation: the page, the product-shots plan, then every run so far."""
+    """A silent scene's conversation: the page, saved scenes and every run so far."""
     scene = fixing.step.scene
     job = scene.job
-    story = job.shots_plan
     intro = "\n\n".join(
         [
             f"The ad is for this product page: {job.product_url}",
             f"You own scene {scene.number}.",
-            f"The ad's story: {story['story']} Built on: {story['built_on']}",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             "The whole plan:\n" + "\n".join(scene_facts(each) for each in scenes),

@@ -378,7 +378,10 @@ def test_a_talking_scene_gets_its_plan_facts_and_the_draw_adds_the_box_reference
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
     # Ticket #403: the opening shows the mug beside its box, from the packaging photo.
-    Scene.objects.filter(number=1).update(product_state="beside its box", packaging_photo=2)
+    Scene.objects.filter(number=1).update(
+        talking_style="selfie", product_state="beside its box", packaging_photo=2
+    )
+    Scene.objects.filter(number=3).update(talking_style="propped")
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
         "scene_agent",
@@ -496,7 +499,10 @@ def test_a_last_line_can_drop_the_brand_after_a_fact_check(
     say: Callable[..., None],
 ) -> None:
     last = Scene.objects.get(number=3)
-    assert last.job.brand and last.job.brand in last.line
+    product = last.job.product
+    product.brand = "Kiln & Co"
+    product.save(update_fields=["brand"])
+    assert product.brand in last.line
     line = "If you like the glaze, get the mug for twenty four dollars."
     fake_model.respond("fact_check", facts_ok(3))
     fake_model.respond(
@@ -724,6 +730,7 @@ def test_a_talking_scene_changed_to_the_previous_ones_style_or_state_is_kept(
     say: Callable[..., None],
     changed: dict[str, Any],
 ) -> None:
+    Scene.objects.filter(number=1).update(talking_style="selfie", product_state="out of the box")
     # Told, never refused (Julian, Nov 8 2026): scene 1 is a selfie, out of the box.
     last = Scene.objects.get(number=3)
     fake_model.respond(

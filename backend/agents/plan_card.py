@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from chat import messages
 from chat.models import Message, Session
 from jobs import notices, product_options
-from jobs.models import AdStyle, Job, PlanCard, ProducedItem, Scene
+from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from .loop import Refused, Tool
 from .models import ToolCall
@@ -193,7 +193,7 @@ def shown(card: PlanCard) -> dict[str, object]:
                 **question,
                 "choices": [
                     {
-                        "style": AdStyle(plan["style"]).label,
+                        "style": _legacy_plan_label(plan["style"]),
                         "seconds": plan["seconds"],
                         "title": plan["title"],
                         "built_on": plan["built_on"],
@@ -453,13 +453,6 @@ def _keep_choice(job: Job, selection: dict[str, Any]) -> str:
     elif idea := selection.get("idea"):
         job.target_seconds = idea["seconds"]
         fields.append("target_seconds")
-        if "style" in idea:
-            # A historical Plan card already promised an existing production style.
-            if job.ad_style != idea["style"]:
-                job.shots_plan = {}
-                fields.append("shots_plan")
-            job.ad_style = idea["style"]
-            fields.append("ad_style")
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
     job.chosen_plan = selection
@@ -477,8 +470,13 @@ def _tell_no_photo(job: Job, option: str) -> Message | None:
     )
 
 
+def _legacy_plan_label(value: str) -> str:
+    """The labels persisted Ideas cards used before the checked scene form."""
+    return {"person_talking": "Person talking", "product_shots": "Product shots"}.get(value, value)
+
+
 def _idea_kind(idea: dict[str, Any]) -> str:
-    return str(idea["kind"]) if "kind" in idea else str(AdStyle(idea["style"]).label)
+    return str(idea["kind"]) if "kind" in idea else _legacy_plan_label(idea["style"])
 
 
 def _idea_detail(idea: dict[str, Any]) -> str:

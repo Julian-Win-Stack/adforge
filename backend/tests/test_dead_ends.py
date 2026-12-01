@@ -6,7 +6,6 @@ import dataclasses
 import io
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
 
 import PIL.Image
 import PIL.ImageDraw
@@ -17,33 +16,26 @@ from rest_framework.test import APIClient
 
 from agents import tasks
 from agents.models import ToolCall
-from chat.models import Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import UnusableReply
-from jobs import notices, plan_edits, work
+from jobs import plan_edits, work
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import (
     AgentFix,
     Job,
     ProducedItem,
-    Product,
     ProductPhoto,
     ProductVideo,
     Scene,
     SceneStep,
 )
-from jobs.notices import post_notice
-from jobs.planning import producer_decision_for
 from jobs.product_videos import save_videos
 
 from .conftest import (
     MUG_FRONT,
-    PLAN,
     REFERENCES_ENOUGH,
     HeldSteps,
     ScriptedProducer,
-    a_plan_with,
     recorded,
     scripted_turns,
 )
@@ -541,13 +533,6 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
 # --- The ad's colour is advice, never a gate ------------------------------------------------
 
 
-def test_a_plan_may_name_no_photo_in_the_ads_colour() -> None:
-    plan = producer_decision_for(library=(1, 2), moments={}).model_validate(
-        a_plan_with(colour_photos=[])
-    )
-    assert plan.plan is not None and plan.plan.colour_photos == []
-
-
 def test_a_video_with_no_link_is_kept_once_when_the_page_is_read_again(
     checked: None,  # noqa: F811
 ) -> None:
@@ -831,168 +816,6 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
 NO_PICTURE_9 = "There's no picture 9 in the library."
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_dead_end_a_paid_answer_the_validator_rejects_goes_back_to_its_model_once_with_why(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-) -> None:
-    names_no_photo = {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [9]}}
-    fake_model.respond("plan_ad", names_no_photo, PLAN)
-
-    producer.told("Plan it", ("plan_ad", {}), "Here's the plan.")
-
-    # The planner was asked again, told the rule its paid answer broke; its second answer is
-    # the plan, and the producer's one call made it.
-    asks = [asked for asked in fake_model.asked if asked.purpose == "plan_ad"]
-    assert len(asks) == 2
-    first, again = asks
-    assert NO_PICTURE_9 not in first.instructions
-    assert NO_PICTURE_9 in again.instructions
-    # A rule of the whole plan is told as it is, not as pydantic's "Value error".
-    assert "Value error" not in again.instructions
-    # The record keeps what each ask was told.
-    told = [
-        call.system_prompt.instructions
-        for call in ModelCall.objects.filter(purpose="plan_ad").order_by("id")
-        if call.system_prompt is not None
-    ]
-    assert [NO_PICTURE_9 in instructions for instructions in told] == [False, True]
-    planned = ToolCall.objects.get(tool="plan_ad")
-    assert planned.answer == "made", planned.result
-    assert Job.objects.get().scenes.count() == 3
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_dead_end_a_paid_plan_the_validator_rejects_three_times_is_a_failed_answer_said_in_red(
-    api: APIClient,
-    session_id: str,
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    names_no_photo = {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [9]}}
-    fake_model.respond("plan_ad", names_no_photo, names_no_photo, names_no_photo, PLAN)
-    red_before = len(red_in_the_chat(api, session_id))
-    recorded_before = len(recorded(api, session_id))
-
-    producer.told("Plan it", ("plan_ad", {}), ("plan_ad", {}), "Here's the plan.")
-
-    # Asked again twice with why, the planner broke the rule each time: the tool answers the
-    # can't with the rule, it is recorded in red for the developer (spec #272), and the
-    # producer's next call runs.
-    failed, planned = ToolCall.objects.filter(tool="plan_ad").order_by("id")
-    assert failed.answer == "cant"
-    assert failed.result.startswith("Failed: a model's answer couldn't be used")
-    assert NO_PICTURE_9 in failed.result
-    # Said in plain words, never as the answer's validation error, with its warning line.
-    assert red_in_the_chat(api, session_id)[red_before:] == []
-    reds = [
-        text for level, text in recorded(api, session_id)[recorded_before:] if level == "problem"
-    ]
-    # The warning names the rule the answer broke, so a developer reading it knows why.
-    assert reds == [
-        "An AI model's answer couldn't be used, even after it was told why and asked again, "
-        "so part of making your ad didn't work this time. The producer was told and carries on. "
-        f"The plan_ad answer broke: {NO_PICTURE_9.rstrip('.')}."
-    ]
-    assert reds[0] in [warning["text"] for warning in Job.objects.get().warnings]
-    # The server log has the rule it broke.
-    assert any(
-        reds[0] in record.message and NO_PICTURE_9 in record.message
-        for record in caplog.records
-        if record.levelname == "WARNING"
-    )
-    assert planned.answer == "made", planned.result
-    assert Job.objects.get().scenes.count() == 3
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_dead_end_the_planner_has_three_tries_each_told_the_rule_its_last_plan_broke(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-) -> None:
-    def names_no_photo(number: int) -> dict[str, Any]:
-        return {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [number]}}
-
-    fake_model.respond("plan_ad", names_no_photo(9), names_no_photo(10), PLAN)
-
-    producer.told("Plan it", ("plan_ad", {}), "Here's the plan.")
-
-    # Its third plan is used, and the producer's one call made it.
-    asks = [asked.instructions for asked in fake_model.asked if asked.purpose == "plan_ad"]
-    no_picture_10 = "There's no picture 10 in the library."
-    assert [(NO_PICTURE_9 in told, no_picture_10 in told) for told in asks] == [
-        (False, False),
-        (True, False),
-        (False, True),
-    ]
-    planned = ToolCall.objects.get(tool="plan_ad")
-    assert planned.answer == "made", planned.result
-    assert Job.objects.get().scenes.count() == 3
-
-
-@pytest.mark.parametrize(
-    ("second", "warned"),
-    [
-        pytest.param(9, [9], id="the same rule broken again is warned once"),
-        pytest.param(10, [9, 10], id="a different rule broken is warned too"),
-    ],
-)
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_dead_end_each_rule_a_paid_answer_breaks_twice_is_warned_once_naming_it(
-    api: APIClient,
-    session_id: str,
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-    second: int,
-    warned: list[int],
-) -> None:
-    def names_no_photo(number: int) -> dict[str, Any]:
-        return {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [number]}}
-
-    first, again = names_no_photo(9), names_no_photo(second)
-    fake_model.respond("plan_ad", first, first, first, again, again, again, PLAN)
-    recorded_before = len(recorded(api, session_id))
-
-    producer.told("Plan it", ("plan_ad", {}), ("plan_ad", {}), ("plan_ad", {}), "Here's the plan.")
-
-    reds = [
-        text for level, text in recorded(api, session_id)[recorded_before:] if level == "problem"
-    ]
-    assert reds == [
-        "An AI model's answer couldn't be used, even after it was told why and asked again, "
-        "so part of making your ad didn't work this time. The producer was told and carries on. "
-        f"The plan_ad answer broke: There's no picture {number} in the library."
-        for number in warned
-    ]
-    assert Job.objects.get().scenes.count() == 3
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_a_paid_answer_the_model_refused_is_not_asked_again_nor_said_in_red(
-    api: APIClient,
-    session_id: str,
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-) -> None:
-    # A refusal broke no rule of the answer: telling the model a rule wouldn't help.
-    refused = UnusableReply("the model refused", input_tokens=1_000, output_tokens=100)
-    fake_model.respond("plan_ad", refused, PLAN)
-    red_before = len(red_in_the_chat(api, session_id))
-
-    producer.told("Plan it", ("plan_ad", {}), ("plan_ad", {}), "Here's the plan.")
-
-    failed, planned = ToolCall.objects.filter(tool="plan_ad").order_by("id")
-    assert failed.result == "Failed: a model's answer couldn't be used (the model refused)."
-    assert red_in_the_chat(api, session_id)[red_before:] == []
-    assert planned.answer == "made", planned.result
-
-
 def test_a_scene_step_a_producer_tool_runs_at_once_never_asks_its_models_again(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
@@ -1027,35 +850,3 @@ def test_a_scene_step_a_producer_tool_runs_at_once_never_asks_its_models_again(
     assert len(judged) == 2
     first, again = judged
     assert again.instructions == first.instructions
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_a_paid_answer_rejected_twice_again_is_recorded_once_until_something_else_is(
-    api: APIClient,
-    session_id: str,
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    page_read: str,
-) -> None:
-    names_no_photo = {**PLAN, "plan": {**PLAN["plan"], "colour_photos": [9]}}
-    fake_model.respond("plan_ad", *[names_no_photo] * 6)
-    # Nothing has fallen back for this ad yet, as when the page was read with Firecrawl.
-    Job.objects.update(ad_warnings=[])
-    Product.objects.update(warnings=[])
-
-    def reds() -> list[str]:
-        return [text for level, text in recorded(api, session_id) if level == "problem"]
-
-    producer.told("Plan it", ("plan_ad", {}), ("plan_ad", {}), "The planner keeps failing.")
-
-    # The same line twice in a row is recorded once, and never shown in the chat (spec #272).
-    first = reds()
-    assert len(first) == 1
-    assert first[0] not in red_in_the_chat(api, session_id)
-    # Once something else was recorded in red, it is recorded again.
-    post_notice(
-        Job.objects.get(), notices.STEP_NOT_MADE, "Something else failed.", Message.Level.PROBLEM
-    )
-    fake_model.respond("plan_ad", names_no_photo, names_no_photo, names_no_photo)
-    producer.told("Try again", ("plan_ad", {}), "It failed again.")
-    assert reds() == [first[0], "Something else failed.", first[0]]

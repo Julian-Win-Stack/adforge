@@ -304,13 +304,14 @@ class RenderBoundary(PlansBoundary):
     def prepare(self, step_ids: Sequence[int], session_id: str) -> None:
         """Keep real shared setup before any scene agent starts changing its scene."""
         from gateway.gateway import charged_to
-        from jobs import product_shots, work
+        from jobs import work
         from jobs.models import Job, SceneStep
+        from jobs.scene_paths import is_silent
 
         if self.plan_saved:
             return
         for step in SceneStep.objects.filter(pk__in=step_ids, kind=SceneStep.Kind.SCENE_AGENT):
-            if product_shots.is_silent(step.scene):
+            if is_silent(step.scene):
                 continue
             with charged_to(step.tool_call):
                 work.person_and_room(step, work.person_shown_in(step.scene))

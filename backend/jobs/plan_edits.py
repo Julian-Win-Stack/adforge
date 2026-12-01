@@ -7,21 +7,22 @@ stale (jobs.stale). Nothing is made here: the producer makes what it decides to 
 scene tools. Scenes are numbered 1, 2, 3... in the order they play, one scene per number,
 and the chat's scene cards follow their scene to its new number."""
 
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, Self
 
 from django.db import transaction
 from django.db.models import Case, PositiveSmallIntegerField, Q, Value, When
 from django.db.models.functions import Cast
 from django.utils import timezone
-from pydantic import ValidationError
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from agents.owner_quotes import checked_owner_lines
 from chat.models import Attachment, Message
 
 from . import notices, product_card, stale
-from .library import library_of
+from .library import ScenePicture, library_of
 from .models import (
     BROLL_FIELDS,
     PLANNED_FOR_THE_ACTION,
@@ -42,13 +43,16 @@ from .owner_direction import (
 from .plan_checks import CheckedPlan, check_plan, new_scene, scene_fields, speech_problem
 from .plan_form import PlanForm, SavedPerson, ScenePlan
 from .plan_rules import WOULD_BREAK, PlanScene, a_scene_change_breaks, newly_broken
-from .planning import (
-    SAME_ACTION,
-    H3PlannedScene,
-    brand_dropped,
-    check_opening_kind,
-    repeated_action,
+from .scene_details import (
+    MOST_OVERLAY_CHARACTERS,
+    OwnerPart,
+    Part,
+    ScenePiece,
+    ScriptScene,
+    overlay_of_a_few_words,
 )
+from .scene_rules import ACTION_IN_NO_OTHER_SCENE
+from .script_words import brand_dropped
 from .work import face_kept
 
 
@@ -583,7 +587,7 @@ def _check(scene: Scene, *, owner_asked: bool = False, previous_kind: str | None
     try:
         if scene.kind != previous_kind and not owner_asked:
             check_opening_kind(scene.number, scene.kind)
-        H3PlannedScene.model_validate(
+        _LegacySceneEdit.model_validate(
             {
                 "kind": scene.kind,
                 "kind_why": scene.kind_why,
@@ -772,3 +776,137 @@ def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:
     chat.filter(suggested_note_scene__in=numbers).update(
         suggested_note_scene=moved("suggested_note_scene")
     )
+
+
+# What edit_scene can change on a silent scene; these ads predate the checked scene form.
+SILENT_EDITABLE = ("overlay", "shows")
+
+
+def edit_silent_scene(scene: Scene, changes: dict[str, str]) -> list[str]:
+    """Change a silent scene's overlay or what it shows; the fields that changed. A changed
+    overlay is fact-checked again; a changed picture is out of date, so the scene is filmed
+    again. CantEdit while the scene's agent works and what it shows would change."""
+    with transaction.atomic():
+        Job.objects.select_for_update().get(pk=scene.job_id)
+        scene = Scene.objects.select_for_update().get(pk=scene.pk)
+        new = {field: " ".join(changes[field].split()) for field in changes}
+        changed = [
+            field
+            for field in SILENT_EDITABLE
+            if field in new and new[field] != getattr(scene, field)
+        ]
+        if "shows" in changed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
+            raise CantEdit(
+                f"scene {scene.number}'s agent is working; pass_note sends it the owner's change."
+            )
+        if not changed:
+            return []
+        for field in changed:
+            setattr(scene, field, new[field])
+        scene.fact_checked = False
+        scene.fact_check_input = ""
+        scene.fact_problems = []
+        scene.save(update_fields=[*changed, "fact_checked", "fact_check_input", "fact_problems"])
+    return changed
+
+
+class _LegacyScriptScene(ScriptScene):
+    part: Part | None = Field(
+        default=None,
+        description='The part of the script this scene plays: "hook" for the first scene, '
+        '"call to action" for the last, and one of the parts of the script\'s format between.',
+    )
+    second_state: bool = Field(
+        default=False,
+        description="True for a B-roll scene showing the second of two end states one claim "
+        "needs, the first being the B-roll scene just before it; otherwise false.",
+    )
+    overlay: str | None = Field(
+        default=None,
+        description="A few words drawn along the top of the picture while this scene plays, "
+        f"such as the price, {MOST_OVERLAY_CHARACTERS} characters at most, or null for none.",
+    )
+    owner_part: OwnerPart | None = Field(
+        default=None,
+        description="For a B-roll scene that shows something of the product no photo shows, "
+        "from the owner's description or your ordinary invention: what it is, where its "
+        "looks come from and how it looks. Null otherwise, and when a photo shows it.",
+    )
+
+    scene_pictures: list[ScenePicture] = Field(
+        default_factory=list,
+        description="For a B-roll scene, its scene pictures in the order they matter, each by "
+        "library number with what it is for. Empty for a scene where the person talks to "
+        "camera.",
+    )
+    piece: ScenePiece | None = Field(
+        default=None,
+        description="For a B-roll scene whose action a video moment shows, that moment by its "
+        "video and moment number. Null otherwise.",
+    )
+
+    @field_validator("overlay")
+    @classmethod
+    def _a_few_words(cls, overlay: str | None) -> str | None:
+        return overlay_of_a_few_words(overlay)
+
+    @model_validator(mode="after")
+    def _owner_part_is_filmed(self) -> Self:
+        if self.owner_part is not None and self.shows is None:
+            raise ValueError("A scene where the person talks to camera has no owner part.")
+        return self
+
+    @model_validator(mode="after")
+    def _only_broll_is_sent_pictures(self) -> Self:
+        if self.shows is None and (self.scene_pictures or self.piece is not None):
+            raise ValueError(
+                "A scene where the person talks to camera has no scene pictures or video piece."
+            )
+        return self
+
+
+class _LegacySceneEdit(_LegacyScriptScene):
+    kind: Literal["talking", "broll"] = Field(
+        description="Talking: face in frame, speaking while showing, using or showing a "
+        "result. B-roll: any part of her body with the product, never her face, voice off "
+        "camera."
+    )
+    shows: str | None = Field(description="The one action the scene films, for either kind.")
+
+    @model_validator(mode="after")
+    def _kind_matches_the_shot(self) -> Self:
+        if not self.shows:
+            raise ValueError("Every scene needs its action with the product.")
+        if self.kind == "broll":
+            if not self.kind_why.strip():
+                raise ValueError("A B-roll scene needs why it cannot be shown at arm's length.")
+        return self
+
+
+def same_action(shows: str) -> str:
+    """What a B-roll scene films, as code compares two scenes: its words, whatever their
+    case, punctuation or articles."""
+    words = re.findall(r"[\w']+", shows.casefold())
+    return " ".join(word for word in words if word not in {"a", "an", "the"})
+
+
+SAME_ACTION = "have the same action: " + ACTION_IN_NO_OTHER_SCENE
+
+
+def repeated_action(scenes: Iterable[tuple[int, bool, str]]) -> tuple[int, int] | None:
+    """The first two of `scenes`, each its number, whether it is B-roll and its action, that
+    have the same action when one of them is B-roll, or None."""
+    seen: list[tuple[int, bool, str]] = []
+    for number, broll, shows in scenes:
+        action = same_action(shows)
+        for first, first_broll, first_action in seen:
+            if first_action == action and (broll or first_broll):
+                return first, number
+        seen.append((number, broll, action))
+    return None
+
+
+def check_opening_kind(number: int, kind: str) -> None:
+    """The hook stays on camera when a scene is edited or moved."""
+    if number == 1 and kind == "broll":
+        raise ValueError("The first scene must stay talking to camera.")

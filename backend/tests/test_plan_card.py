@@ -15,7 +15,6 @@ from jobs.models import Job, PlanCard
 
 from .conftest import (
     LABELLED,
-    PLAN,
     READABLE,
     FakeFirecrawl,
     ScriptedProducer,
@@ -669,25 +668,6 @@ def test_an_answer_with_neither_a_plan_nor_an_idea_is_refused(
     assert Job.objects.get().chosen_plan is None
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_the_legacy_planner_reports_when_it_couldnt_keep_the_chosen_plan(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _card_shown(producer, product_page_url)
-    card_id = _the_card(api, session_id)["id"]
-    why = "The page shows no cup holder, so the ad opens on the mug in a hand instead."
-    producer.fake_model.respond("plan_ad", {**PLAN, "plan_not_kept": why})
-    producer.fake_model.respond(
-        "produce", turn(calls=[("plan_ad", {"why": "Answered."})]), turn(says="Planned.")
-    )
-
-    _answer(api, session_id, card_id, choices={"plan": 1})
-
-    assert _kinds("plan_not_kept") == ["plan_not_kept"]
-    assert f"Tell the shop owner in one short sentence: {why}" in results_of("plan_ad")[0]
-
-
 # A page selling two stones (#780): the picker names the options and labels each photo with
 # the one it shows. I8 shows jade, I101 rose quartz, I102 both stones together.
 def _with_options(options: list[str]) -> dict[str, Any]:
@@ -1150,4 +1130,4 @@ def test_a_historical_plan_card_can_still_be_read_and_answered(
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
     assert _chosen()["idea"]["title"] == "Mug details"
-    assert Job.objects.get().ad_style == "product_shots"
+    assert _chosen()["idea"]["style"] == "product_shots"

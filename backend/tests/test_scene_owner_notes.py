@@ -9,6 +9,7 @@ from gateway.types import Turn
 from jobs.models import Scene
 
 from .conftest import HeldSteps, handoffs, results_of
+from .legacy_ads import save_legacy_ad
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
@@ -96,7 +97,6 @@ def test_an_idle_note_preserves_the_earlier_scene_chat(
     assert "Try a closer view." in given
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_one_note_reaches_two_scenes_with_only_their_own_quotes(
     fake_model: FakeModel,
     page_read: str,
@@ -115,8 +115,7 @@ def test_one_note_reaches_two_scenes_with_only_their_own_quotes(
             "shows": "The mug stands on a shelf beside folded towels.",
         }
     )
-    fake_model.respond("plan_ad", plan)
-    calling(fake_model, say, ("plan_ad", {}))
+    save_legacy_ad(plan)
     fake_model.respond("fact_check", FACTS_OK)
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     calling(fake_model, say, ("make_line_audio", {"scene": 2}), ("make_line_audio", {"scene": 3}))

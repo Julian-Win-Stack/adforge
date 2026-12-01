@@ -15,6 +15,7 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Scene, SceneAgentRun, SceneStep
 
 from .conftest import HeldSteps, handoffs, recorded
+from .legacy_ads import save_legacy_ad
 from .test_pause import pause
 from .test_producer_broll import calling, checked  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -172,7 +173,6 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
     )
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_missing_part_picture_does_not_hold_other_notes_and_is_drawn_once(
     fake_model: FakeModel,
     page_read: str,
@@ -197,8 +197,7 @@ def test_a_missing_part_picture_does_not_hold_other_notes_and_is_drawn_once(
     # recovers, every note starts; its scene agent draws the missing part once.
     fake_model.edit = unavailable  # type: ignore[method-assign]
     plan = deepcopy(PART_PLAN)
-    fake_model.respond("plan_ad", plan)
-    calling(fake_model, say, ("plan_ad", {}))
+    save_legacy_ad(plan)
     fake_model.edit = drawing  # type: ignore[method-assign]
     fake_model.respond("fact_check", FACTS_OK)
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))

@@ -105,12 +105,12 @@ def one(key,prefix):
            current=cur.pk if cur else None,clips=clips,pictures=pics,lines=lines,transcripts=tr,fixes=fx,agent=ag,questions=qs,scene_pictures=dump(sc.scene_pictures),piece=dump(sc.piece),place=dump(sc.place),fact_problems=dump(sc.fact_problems)))
     # the things shared across the ad
     shared=[dict(kind=p.kind,version=p.version,file=f(p.file) if p.kind!='voice' else str(p.file),seconds=p.seconds) for p in ProducedItem.objects.filter(job=j).filter(scene__isnull=True).order_by('created_at')]
-    lib=[dict(number=l.number,file=f(l.file),kind=l.kind,side=l.side,alone=l.alone,colour=l.colour,target=l.target,label=l.label,source=dump(l.source),cut_out=dump(l.cut_out)) for l in LibraryItem.objects.filter(job=j).order_by('number')]
-    vids=[dict(position=v.position,url=v.source_url,kind=v.kind,file=f(v.file),duration=v.duration,transcript=v.transcript,watched=dump(v.watched),thrown_out=dump(v.thrown_out)) for v in ProductVideo.objects.filter(job=j).order_by('position')]
+    lib=[dict(number=l.number,file=f(l.file),kind=l.kind,side=l.side,alone=l.alone,colour=l.colour,target=l.target,label=l.label,source=dump(l.source),cut_out=dump(l.cut_out)) for l in j.product.library.order_by('number')]
+    vids=[dict(position=v.position,url=v.source_url,kind=v.kind,file=f(v.file),duration=v.duration,transcript=v.transcript,watched=dump(v.watched),thrown_out=dump(v.thrown_out)) for v in j.product.videos.order_by('position')]
     msgs=[dict(seq=m.seq,role=m.role,level=m.level,text=m.text,q=dump(m.owner_question) if m.owner_question_id else None,at=m.created_at.isoformat()) for m in Message.objects.filter(session=s).select_related('owner_question').order_by('seq') if m.text] if False else [dict(seq=m.seq,role=m.role,level=m.level,text=m.text,at=m.created_at.isoformat()) for m in Message.objects.filter(session=s).order_by('seq') if m.text]
     costs={r['purpose']:float(r['c'] or 0) for r in ModelCall.objects.filter(session=s).values('purpose').annotate(c=Sum('cost_usd'))}
-    return dict(key=key,session=str(s.pk),name=s.name,created=s.created_at.isoformat(),url=j.product_url,job=j.pk,product=j.product_name,status=j.status,colours=dump(j.colours),product_colour=j.product_colour,product_size=j.product_size,
-       behaviour=dump(j.product_behaviour),script_format=str(j.script_format),target_seconds=j.target_seconds,person=dict(gender=j.person_gender,looks=j.person_looks,voice=str(j.person_voice)),page_text=(j.page_text or '')[:6000],warnings=dump(j.warnings),
+    return dict(key=key,session=str(s.pk),name=s.name,created=s.created_at.isoformat(),url=j.product_url,job=j.pk,product=j.product_name,status=j.status,colours=dump(j.colours),product_colour=j.product_colour,real_size=j.product.real_size,
+       behaviour=dump(j.product_behaviour),target_seconds=j.target_seconds,person=dict(gender=j.person_gender,looks=j.person_looks,voice=str(j.person_voice)),page_text=(j.page_text or '')[:6000],warnings=dump(j.warnings),
        cost=sum(costs.values()),costs=costs,trace=None,messages=msgs,scenes=scenes,shared=shared,library=lib,videos=vids,producer=[call_rec(t,said) for t in calls if t.agent!='scene_agent' ])
 
 ads=json.load(open('/tmp/r8-ads.json'))

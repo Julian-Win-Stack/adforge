@@ -267,8 +267,6 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
-    # Retired tools may settle unfinished calls from turns that originally offered them.
-    resume_tools: Sequence[type[Tool]] = ()
 
     @property
     def turn_enders(self) -> set[str]:
@@ -662,7 +660,9 @@ def settle(
     # A restart settles that same answer without running the tool or applying a newer pause.
     committed = restarted and call.answer == "made" and bool(call.result)
     boundary_refusal = None if committed else execution_boundary.before_tool(agent, call)
-    tool = None if committed else _checkpoint_tool(agent, call, restarted=restarted and not new)
+    tool = (
+        None if committed else next((tool for tool in agent.tools if tool.name == call.tool), None)
+    )
     blocked = None
     with tracing.tool(call.tool, call.arguments, why=call.why) as traced:
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
@@ -773,26 +773,8 @@ def _level(result: str) -> dict[str, str]:
     return {}
 
 
-def _checkpoint_tool(agent: Agent, call: ToolCall, *, restarted: bool) -> type[Tool] | None:
-    tool = next((tool for tool in agent.tools if tool.name == call.tool), None)
-    if tool is not None or not restarted or call.finished or call.agent != agent.name:
-        return tool
-    retired = next((tool for tool in agent.resume_tools if tool.name == call.tool), None)
-    # A model can request an unoffered tool before a worker stops. The paid turn must
-    # say that the tool was offered as well as that it requested this checkpoint.
-    if (
-        retired is not None
-        and ModelCall.objects.filter(
-            session_id=call.session_id,
-            purpose=agent.purpose,
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            created_at__lte=call.created_at,
-            handoff__tools__contains=[call.tool],
-            output__calls__contains=[{"call_id": call.call_id, "tool": call.tool}],
-        ).exists()
-    ):
-        return retired
-    return None
+# Unfinished checkpoints from older deployments can still name these tools.
+_RETIRED_PRODUCER_TOOLS = {"plan_ad", "choose_ad_style", "plan_product_shots", "make_up_a_person"}
 
 
 def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
@@ -804,6 +786,8 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
         if tool is None:
             if agent.name == "producer" and call.tool == "look":
                 raise Refused("call see to show the pictures in your conversation.")
+            if agent.purpose == "produce" and call.tool in _RETIRED_PRODUCER_TOOLS:
+                raise Refused("That planning tool has been retired. Use write_plan for a new plan.")
             raise KeyError(call.tool)
         try:
             given = tool.model_validate(call.arguments)

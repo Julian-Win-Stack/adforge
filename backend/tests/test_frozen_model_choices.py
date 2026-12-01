@@ -28,7 +28,6 @@ MOVED_TO_6_2_SOL = (
     "note_face",
     "label_photo",
     "pick_side_photos",
-    "plan_ad",
     "check_scene_cohesion",
     "shorten_line",
     "check_cut_out",

@@ -14,7 +14,6 @@ from gateway.fake import FakeModel
 from jobs import work
 from jobs.library import PagePhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job
-from jobs.planning import HAIR_TOOL_RULE
 
 from .conftest import LABELLED, HeldSteps, facts_ok, photo, results_of
 from .test_h3_planning import h3_plan, script_plan
@@ -34,19 +33,6 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 Say = Callable[..., None]
 
 BRUSHING = "her hand runs the brush down a lock of her hair, bristles in, its back to the lens"
-
-
-def test_the_hair_rule_is_told_to_the_legacy_planner_and_scene_agents() -> None:
-    from jobs.planning import PLAN_INSTRUCTIONS
-    from jobs.scene_rules import Place, rules_for
-
-    assert PLAN_INSTRUCTIONS.count(HAIR_TOOL_RULE) == 1
-    # The scene agent and the fact-check rewrite read the same rules for each kind of scene.
-    for told in (
-        rules_for([Place(1, broll=False)], 3),
-        rules_for([Place(2, broll=True)], 3),
-    ):
-        assert told.count(HAIR_TOOL_RULE) == 1
 
 
 def test_a_broll_hair_scene_can_keep_the_presenters_face(

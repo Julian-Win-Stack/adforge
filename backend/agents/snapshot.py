@@ -16,8 +16,7 @@ from chat.models import Attachment, Message, Session
 from jobs import ad_words, product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
-from jobs.product_shots import is_silent
-from jobs.scene_paths import describe_planned_scene
+from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import playbooks
 from .page_for_producer import PAGE_HEADING, page_words
@@ -78,10 +77,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         if not scenes:
             lines.append("The plan has not been written yet.")
             continue
-        name = "The plan"
-        if not any(scene.on_screen for scene in scenes):
-            name += f" ({job.get_ad_style_display().lower()})"
-        lines.append(f"{name}: {len(scenes)} scenes.")
+        lines.append(f"The plan: {len(scenes)} scenes.")
         lines += [_planned(scene) for scene in scenes]
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:

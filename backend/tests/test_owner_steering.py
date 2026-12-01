@@ -341,7 +341,6 @@ def test_an_owner_reorder_records_waived_defaults_for_the_developer(
     assert not any(detail in text for _, text in chat(api, session_id))
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     fake_model: FakeModel,
     product_page_url: str,

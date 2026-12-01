@@ -41,7 +41,6 @@ from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 

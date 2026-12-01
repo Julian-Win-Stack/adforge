@@ -195,7 +195,7 @@ for k,a in D['r8'].items():
     if ad and Z.get(ad['file'],0)>15.7e6: adn='This ad was 17.8 MB, over the page\'s 15 MB file limit, so this is a re-encoded copy. The original is in the app.'
     if ad: useA(ad['file'])
     ADS[k]=dict(cost=a['cost'],url=a['url'],trace=LANG+a['session'],session=a['session'],app=None,final=final,ad=ad['file'] if ad else None,adNote=adn,reds=[dict(kind=w.get('kind','?'),text=w.get('text','')) for w in reds],gaveup=gav,watch=watch,answers=ans,scenes=scs,stats=st,r7=r7,shared=shared,library=lib,videos=vids,costs=cost_sorted(a['costs']),warnings=[w for w in wall if not w['text'].startswith(('Making ','Remaking '))],chat=[dict(role=m['role'],text=m['text']) for m in msgs],
-      producer=[dict(tool=t['tool'],head=t['fold'][:120] if t['fold'] else '',cost=t['cost'],said=t['said'],why=t['why'],args=t['args'],result=(t['result'] or '')[:8000],bad=t['answer']=='cant',pics=[]) for t in a['producer']],product=a['product'],colour=a['product_colour'],size=a['product_size'],behaviour=a['behaviour'],pageText=a['page_text'])
+      producer=[dict(tool=t['tool'],head=t['fold'][:120] if t['fold'] else '',cost=t['cost'],said=t['said'],why=t['why'],args=t['args'],result=(t['result'] or '')[:8000],bad=t['answer']=='cant',pics=[]) for t in a['producer']],product=a['product'],colour=a['product_colour'],size=a.get('real_size') or a.get('product_size', ''),behaviour=a['behaviour'],pageText=a['page_text'])
 FIRST.sort(key=lambda x:x['o'])
 for f in FIRST: f.pop('o')
 media={}

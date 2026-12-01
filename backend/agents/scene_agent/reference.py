@@ -3,7 +3,7 @@
 from jobs import cut_and_send
 from jobs.library import SentPiece
 from jobs.models import Scene
-from jobs.planning import ScenePiece
+from jobs.scene_details import ScenePiece
 
 
 def pieces_for(scene: Scene) -> list[SentPiece]:

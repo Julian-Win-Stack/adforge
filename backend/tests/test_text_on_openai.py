@@ -16,7 +16,6 @@ from jobs.models import Job
 
 from .conftest import (
     FACTS_OK,
-    PLAN,
     READABLE,
     HeldSteps,
     OpenAIText,
@@ -92,41 +91,6 @@ def test_azure_refused_fact_check_is_answered_on_openai(
         for event in sentry_events
         if event["tags"]["kind"] == "text_on_openai"
     ] == notices
-
-
-@pytest.mark.usefixtures("historical_planning_tools")
-def test_both_services_refusing_photos_keeps_sheet_splitting_on_openai(
-    fake_model: FakeModel,
-    five_photos_page: str,  # noqa: F811
-    say: Callable[..., None],
-    settings: Settings,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    settings.OPENAI_TEXT_ON_AZURE = True
-    fake_model.respond(
-        "produce",
-        turn(calls=[("read_page", {"link": five_photos_page, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
-        turn("Here's the plan."),
-    )
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", BlockedBySafetyFilter("image blocked"), provider="azure")
-    fake_model.answer_unscripted("plan_ad", refused_over_picture(3, PLAN), provider="openai")
-
-    say(five_photos_page)
-
-    assert results_of("plan_ad")[0].startswith("Planned")
-    calls = list(ModelCall.objects.filter(purpose="plan_ad"))
-    assert calls[0].provider == "azure-openai" and calls[0].outcome == "failed"
-    assert all(call.provider == "openai" for call in calls[1:])
-    assert sum(call.outcome == "failed" for call in calls[1:]) > 1
-    assert sum(call.outcome == "succeeded" for call in calls[1:]) > 1
-    assert calls[1].images == calls[0].images
-    fallback = [text for _, text in recorded(api, session_id) if "Azure's safety filter" in text]
-    assert len(fallback) == 1
-    assert any("library picture 3" in text for _, text in recorded(api, session_id))
-    assert not any(fallback[0] == text for _, text in chat(api, session_id))
 
 
 def test_a_fact_check_refused_by_both_services_never_counts_as_checked(

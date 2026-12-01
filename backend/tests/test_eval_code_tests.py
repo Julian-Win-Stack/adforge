@@ -14,7 +14,7 @@ from evals.code_tests import Scene, Shipped, demo_floor, end_card, name_said
 from gateway.fake import FakeModel
 from jobs import work
 from jobs.models import Job, ProducedItem
-from jobs.planning import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS
 
 from .conftest import HeldSteps
 from .test_producer_assemble import assemble, finish

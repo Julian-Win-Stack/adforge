@@ -42,7 +42,6 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "label_photo": "gpt-6.2-sol",
     # The side picker (#524) sees the same photos as the labelling call, so the same model.
     "pick_side_photos": "gpt-6.2-sol",
-    "plan_ad": "gpt-6.2-sol",
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
     # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,

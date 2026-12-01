@@ -12,7 +12,6 @@ from pytest_httpserver import HTTPServer
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.library import LookFrame, Moment, PictureLabel, VideoWatch, add_to_library, library_of
-from jobs.library_sheets import tile_text
 from jobs.models import Job, ProductPhoto, ProductVideo
 from jobs.work import keep_photo
 
@@ -23,17 +22,16 @@ from .conftest import (
     a_plan_with,
     broll,
     facts_ok,
-    handoffs,
     picture,
     results_of,
     styled,
 )
+from .legacy_ads import save_legacy_ad
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401 (fixtures)
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 SAYS = "Rinse it under warm water and the glaze comes up shining."
@@ -122,34 +120,7 @@ def mug_with_videos(page_read: str) -> Job:
 
 
 def plan_it(fake_model: FakeModel, say: Callable[..., None], plan: dict[str, Any]) -> None:
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", plan)
-    say("Plan it")
-
-
-def test_the_planner_is_told_what_each_video_says_and_shown_its_pictures_marked_on_the_sheet(
-    fake_model: FakeModel, mug_with_videos: Job, say: Callable[..., None]
-) -> None:
-    plan_it(fake_model, say, PLAN)
-
-    (call,) = ModelCall.objects.filter(purpose="plan_ad")
-    # One per video with a file, in the videos' order; a video with no file says nothing.
-    assert call.handoff["video_transcripts"] == [SAYS, "music only"]
-    assert call.handoff["library_pictures"] == 3
-    assert [image["label"] for image in call.images] == [
-        "Library pictures 1 to 3 (each numbered and labelled under it)"
-    ]
-    # The picture cut from the video is written under on the sheet as from the video.
-    *_, frame = library_of(mug_with_videos)
-    assert tile_text(frame) == f"3. {PICTURE_NOTE} (from the product's video 1 at 1.8 s)"
-
-
-def test_a_job_without_videos_tells_the_planner_its_videos_say_nothing(
-    fake_model: FakeModel, page_read: str, say: Callable[..., None]
-) -> None:
-    plan_it(fake_model, say, PLAN)
-
-    assert handoffs("plan_ad")[0]["video_transcripts"] == []
+    save_legacy_ad(plan)
 
 
 def test_the_fact_check_is_told_what_the_videos_say_and_show_and_sees_the_frame_a_scene_picked(
@@ -187,11 +158,10 @@ def test_the_fact_check_is_told_what_the_videos_say_and_show_and_sees_the_frame_
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     say("Make the person and check the script")
 
-    (planning,) = ModelCall.objects.filter(purpose="plan_ad")
     (call,) = ModelCall.objects.filter(purpose="fact_check")
     assert call.handoff["video_transcripts"] == [SAYS, "music only"]
     # Every moment of the page videos, word for word as the planner was told them.
-    assert call.handoff["video_moments"] == planning.handoff["moments"] == MOMENTS
+    assert call.handoff["video_moments"] == MOMENTS
     # The colour photo and scene 2's scene picture: the picture as a frame of video 1, at
     # the second it was cut, and the scene that picked it (spec #210 point 11).
     assert [image["label"] for image in call.images] == [
@@ -339,9 +309,6 @@ def test_a_moment_only_the_gallery_video_shows_is_planned_as_a_scene_and_passes_
         f"Photo {kept.position} (a frame of the product's video 1 at 0.6 s, picked by scene 2: "
         "the pump pressed and the lather in a palm)"
     )
-    planning = ModelCall.objects.get(purpose="plan_ad", decision="plan")
-    assert planning.handoff["library_pictures"] == frame
-    assert planning.handoff["video_transcripts"] == [gallery.transcript]
     # The plan names the look frame by its library number; its need is kept as the photo.
     scene = job.scenes.get(number=2)
     assert scene.needs == [{"what": "the lather", "photos": [kept.position]}]

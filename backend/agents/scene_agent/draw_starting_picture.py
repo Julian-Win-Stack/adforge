@@ -36,9 +36,9 @@ from jobs import (
 from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.presenter_words import presenter_words
-from jobs.product_shots import is_silent
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
+from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views, product_logo
 from .photos import MOST_EDIT_PHOTOS, SelectedPhoto, edit_photos, evidence_photos

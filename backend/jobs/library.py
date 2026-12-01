@@ -15,7 +15,7 @@ stored shape must take a fixed value it doesn't know as just another value."""
 
 import logging
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 from uuid import UUID
 
 from django.db import transaction
@@ -25,6 +25,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
     ValidationError,
     ValidationInfo,
@@ -75,6 +76,26 @@ VIDEO_API_MOST_PIECE_SECONDS = MOST_PIECE_SECONDS
 # The sent list's fixed values (#210 points 11, 13, 14, 8). Not approved yet: the planner's
 # `for` values (audit item 11).
 For = Annotated[Literal["content", "result", "in-use", "place", "person", "state"], Fixed]
+
+
+def _quoted(values: tuple[str, ...]) -> str:
+    """`values` quoted and listed: "a", "b" or "c"."""
+    quoted = [f'"{value}"' for value in values]
+    return f"{', '.join(quoted[:-1])} or {quoted[-1]}"
+
+
+class ScenePicture(BaseModel):
+    """A picture a B-roll scene needs, by its library number, with what it is for."""
+
+    model_config = ConfigDict(validate_by_name=True, serialize_by_alias=True)
+
+    number: StrictInt = Field(description="The picture's library number.")
+    for_: For = Field(
+        alias="for",
+        description=f"What it is for: {_quoted(get_args(get_args(For)[0]))}.",
+    )
+
+
 Tier = Annotated[Literal[1, 2, 3, 4], Fixed]
 # A scene picture's drawing photo that code added, another side photo: a view of the product
 # off its page (agents.scene_agent.page_views), not the scene agent's pick (tier 2).

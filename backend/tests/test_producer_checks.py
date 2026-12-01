@@ -28,12 +28,11 @@ from .conftest import (
     recorded,
     results_of,
 )
-from .test_producer_plan import current_plan
+from .legacy_ads import filled_legacy_scene_fields, open_legacy_ad
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 
@@ -47,19 +46,18 @@ def checking(
     checks: bool = True,
     after_checks: Sequence[Turn] = (),
 ) -> None:
-    """Script the producer to read `link`, plan the ad with the planner answering `plan`,
+    """Script the Producer to read `link` and open the stored `plan`,
     make the person and run the planning checks, then reply."""
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": target_seconds})]),
-        turn(calls=[("plan_ad", {})]),
+        open_legacy_ad(filled_legacy_scene_fields(plan)),
         turn(calls=[("create_person", {})]),
         *([turn(calls=[("run_planning_checks", NO_CHOICES)])] if checks else []),
         *after_checks,
         turn(says=reply),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", current_plan(plan))
 
 
 def checking_again(fake_model: FakeModel) -> None:

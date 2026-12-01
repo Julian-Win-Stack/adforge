@@ -31,6 +31,7 @@ from .conftest import (
     handoffs,
     paid_for,
 )
+from .legacy_ads import save_legacy_ad
 from .scene_script import script_scene_agents
 from .test_end_to_end import clip_calls
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
@@ -40,7 +41,6 @@ from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("historical_planning_tools"),
 ]
 
 # The shampoo's page photos as the picker labels them: its front, back and left side, its cap
@@ -178,11 +178,10 @@ def make_the_ad(
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
         turn(says="I've read your page."),
     )
-    fake_model.respond("plan_ad", plan(Job.objects.get()))
+    save_legacy_ad(plan(Job.objects.get()))
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     chatting(
         "Plan it",
-        turn(calls=[("plan_ad", {})]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="Here's your script. Shall I make it?"),
@@ -364,12 +363,6 @@ def test_two_videos_in_different_players_are_both_watched_and_the_plan_can_cut_f
     assert paid_for().count("watch_video") == 2
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
     assert sorted(frame.video for frame in frames) == [1, 2]
-    # The planner was told both videos' moments.
-    (planned,) = handoffs("plan_ad")
-    assert [line.split(",")[0] for line in planned["moments"].splitlines() if line] == [
-        "Video 1",
-        "Video 2",
-    ]
     # The clip is sent the second video's piece, in its own colour: the photos are amber
     # already, so nothing is recoloured.
     (clip,) = job.produced.filter(kind="clip", scene__number=2)

@@ -18,6 +18,7 @@ from .conftest import (
     plan_for_scenes,
     results_of,
 )
+from .legacy_ads import open_legacy_ad
 from .test_h3_planning import h3_plan
 from .test_h3_scene_words import word_records
 from .test_scene_film import FILM
@@ -463,7 +464,6 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     assert api.get(f"/api/sessions/{session_id}/messages/").status_code == 200
 
 
-@pytest.mark.usefixtures("historical_planning_tools")
 def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_quote(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -480,12 +480,11 @@ def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_qu
     line = line.removesuffix(" home")
     scenes = [{**BROLL_PLAN["plan"]["scenes"][0], "line": line}, *BROLL_PLAN["plan"]["scenes"][1:]]
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", {**BROLL_PLAN, "plan": {**BROLL_PLAN["plan"], "scenes": scenes}})
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("plan_ad", {}),
+        open_legacy_ad({**BROLL_PLAN, "plan": {**BROLL_PLAN["plan"], "scenes": scenes}}),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         "The script is checked.",

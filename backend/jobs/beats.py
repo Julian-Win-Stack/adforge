@@ -1,4 +1,4 @@
-"""The beats of a product-shots ad's music, found by code with no model, and the scene lengths
+"""The beats of an ad's music, found by code with no model, and the scene lengths
 that put every cut on one (#773).
 
 The beats come from the rise in loudness from one short slice of the track to the next (the
@@ -12,9 +12,15 @@ import math
 import subprocess
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from django.conf import settings
+
+from adforge import file_store
+
+from . import assembly
+from .models import ProducedItem
 
 SAMPLE_RATE = 11025
 # Samples in one slice of the onset envelope: about 23 ms.
@@ -156,3 +162,41 @@ def _samples(music: bytes) -> array.array[int]:
     samples = array.array("h")
     samples.frombytes(decoded[: len(decoded) // 2 * 2])
     return samples
+
+
+@dataclass(frozen=True)
+class Beats:
+    """The beats found in the ad's music, or None and why not."""
+
+    times: list[float] | None
+    missing: str = ""
+    seconds: float | None = None
+
+
+def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
+    """The beat positions in the ad's music, including repeats through `through` if given."""
+    track = file_store.read(music.file)
+    try:
+        times = find_beats(track)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
+        said = failed.stderr.decode(errors="replace").strip() if failed.stderr else ""
+        return Beats(None, f"ffmpeg couldn't read the music ({said or failed})")
+    seconds = None
+    if through is not None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "music"
+            path.write_bytes(track)
+            seconds = assembly.seconds_of(path)
+        if times is not None and 0 < seconds < through:
+            # The join loops the same file at its measured duration, which can differ
+            # from the length that was requested when the track was made.
+            times = sorted(
+                {
+                    round(beat + cycle * seconds, 3)
+                    for cycle in range(math.ceil(through / seconds))
+                    for beat in times
+                }
+            )
+    return Beats(
+        times, "" if times is not None else "no clear beat was found in the music", seconds
+    )

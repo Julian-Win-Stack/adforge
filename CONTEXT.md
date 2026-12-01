@@ -129,16 +129,8 @@ The person whose look is kept for a job. A talking scene always shows them. Othe
 One of the versions a page sells under one listing (two stones, four colours, three sizes), in the page's own names. A page with two or more gets a question on the plan card asking which the ad is for, and the ad is then offered only that option's photos and those that show no single one. Not a **Variant**, which is a job.
 _Avoid_: Variant, version, SKU
 
-**Ad style**:
-How a job's ad is made: **person talking** (the default: a presenter speaks one line per scene) or **product shots** (silent scenes of the product, overlays and music, no presenter). The shop owner reads only those two labels.
-_Avoid_: Hero, format, template, mode
-
-**Buyer's doubt**:
-What a first-time buyer wonders before buying this product, such as "is it beautiful, do I want it?" or "can I trust it, is it worth it?". The producer names 2 or 3 after reading the page and takes the **ad style** that answers the one that matters most, unless the shop owner asked for a style.
-_Avoid_: Objection, pain point
-
 **Scene**:
-One part of a job's ad and everything produced for it. A person-talking ad's scene is one spoken line, of kind talking or B-roll; a product-shots ad's scene is a **silent scene**.
+One part of an ad and everything produced for it. A scene has its own choices for who appears, what starts the picture, what is heard and how long it plays.
 _Avoid_: Shot, beat, clip, segment
 
 **Cut window**:
@@ -148,7 +140,7 @@ The part of a scene's saved clip that plays in the ad, measured by its start and
 A cut that plays over music at its planned length. The join provides a plain backdrop for the words and graphics on the ad's words page. The cut has no saved clip or scene agent.
 
 **Silent scene**:
-A product-shots ad's scene: what it shows, the product photo it starts from, whether it starts on the **real photo** or an **AI scene**, a slow camera move, an optional overlay and its length in seconds. No presenter, no spoken line, no voice. A scene agent makes it like any scene.
+A scene whose sound choice is music. A scene agent can film it starting from a **real photo** or an **AI scene**. Its planned length and picture belong to that scene.
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
@@ -156,27 +148,27 @@ The shop's own product photo used as the scene's starting picture, its pixels ke
 _Avoid_: Hero photo, original
 
 **Talking scene**:
-A scene in which the presenter speaks to camera, face in frame, while showing, using or showing the result of the product. The first scene is always talking. Each names a **Talking style** and a **Product state**.
+A scene in which the saved person speaks to camera, face in frame, while showing or using the product or showing its result.
 _Avoid_: A-roll, presenter scene
 
 **B-roll scene**:
-A scene showing the product with any part of the presenter's body but never her face, her voice speaking off camera. A worn product copies a page photo's outfit and how it is worn.
+A scene that shows the product or someone using it, with off-camera speech or music.
 _Avoid_: Cutaway, product shot, insert
 
 **Scene kind**:
-Talking or B-roll in a person-talking ad, chosen explicitly for each scene; every scene of a product-shots ad is silent. Middle scenes are B-roll by default, and every ad of two or more scenes has at least one B-roll scene.
+A stored scene label such as talking, B-roll or silent. Code derives it from the scene's picture, sound and starting reference choices on the plan form.
 _Avoid_: Type, has face, reading the kind from the action
 
 **Talking style**:
-How a talking scene films the presenter: selfie (she holds the phone at arm's length), propped (phone set down, both hands free), or talking while doing it (using the product on herself, filmed propped). A B-roll scene has none.
+A camera setup stored on older talking scenes: selfie (she holds the phone at arm's length), propped (phone set down, both hands free), or talking while doing it (using the product on herself, filmed propped). A B-roll scene has none.
 _Avoid_: Pose, shot type
 
 **Product state**:
-Where the product is in a talking scene: in its box, out of the box, in use, or beside its box. Never the same as the previous talking scene's. A B-roll scene has none.
+A label stored on older talking scenes for where the product is: in its box, out of the box, in use, or beside its box.
 _Avoid_: Product position, prop state
 
 **Kind's why**:
-The planner's explanation of its scene-kind choice, required for B-roll: what the presenter's hands cannot show at arm's length. Shown where Julian grades, never to the shop owner. Separate from a tool call's **Why**.
+An explanation stored on older B-roll scenes of what the person's hands could not show at arm's length. It is used in historical grading records.
 _Avoid_: Owner explanation, tool reason
 
 **Voice words**:
@@ -322,11 +314,11 @@ The call that gives a photo the picker never saw (an owner photo, or one the pag
 _Avoid_: Tagger, classifier
 
 **Library number**:
-An item's number in the library, fixed for the ad, counting from 1 in the order items enter. The planner names every picture by it.
+An item's number in the library, fixed for the ad, counting from 1 in the order items enter. The Producer and scene agents name pictures by that number.
 _Avoid_: Index, photo number (a product photo's position is another number)
 
 **Library sheet**:
-One picture the planner is shown holding several library pictures, each with its number and label under it.
+A picture the Producer sees with several library pictures, each with its number and label.
 _Avoid_: Grid (the picker's), contact sheet
 
 **Look picture**:
@@ -464,7 +456,7 @@ The video model's mode for a B-roll scene with a planned page-video moment: the 
 _Avoid_: Reference picture mode, way 3
 
 **Owner part**:
-A part of the product no photo shows, from the owner's words or invented by the planner. Its own library picture is drawn, checked and shown in chat, then used to film without waiting for approval. An owner note can correct its looks with words or a photo; the app redraws it and carries on.
+A part of the product no photo shows, from the owner's words or historically drawn from a description of its ordinary appearance. Its own library picture is drawn, checked and shown in chat, then used to film without waiting for approval. An owner note can correct its looks with words or a photo; the app redraws it and carries on.
 _Avoid_: Invented part, described part, part approval
 
 ### Evals
