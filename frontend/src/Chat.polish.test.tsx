@@ -331,6 +331,24 @@ test(
   },
 );
 
+test("the waiting bubble names each ad as work moves between two ads", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let line: string | null = "Ad 2 · scene 2: filming clip 1";
+  await session([said("user", "Make two ads."), said("agent", "I'll start both ads.")], () => line);
+
+  const working = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(working).getByText("Ad 2 · scene 2: filming clip 1")).toBeTruthy();
+
+  line = "Joining ad 1";
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(within(working).getByText("Joining ad 1")).toBeTruthy();
+  expect(within(working).queryByText("Ad 2 · scene 2: filming clip 1")).toBeNull();
+
+  line = null;
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
+});
+
 test("joining the ad keeps the waiting bubble visible after the agent replies", async () => {
   await session(
     [said("user", "Join it"), said("agent", "I'll join the clips.")],

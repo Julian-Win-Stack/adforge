@@ -2,7 +2,7 @@
 every turn and holds everything in full, until its last turn's input tokens, as the model
 reported them and the turn's record keeps them, pass the fold point, a share of its model's
 window. Then the oldest share of the tool calls still given in full fold: each is given as one
-line (tool, scene, outcome, cost), kept on its row, and the newest stay whole. Nothing is
+line (tool, scene, outcome), kept on its row, and the newest stay whole. Nothing is
 deleted: every row keeps its whole answer.
 
 A fold is decided from the stored rows, when the turn that passed the point is kept, and
@@ -12,17 +12,15 @@ import json
 import logging
 import math
 import re
-from decimal import Decimal
 
 from django.conf import settings
-from django.db.models import Q
 
 from chat.models import Session
 from gateway import catalog
 from gateway.models import ModelCall
 
+from . import producer_history
 from .models import ToolCall
-from .money import cost_of, dollars
 
 logger = logging.getLogger(__name__)
 
@@ -91,18 +89,18 @@ def fold_if_past(session: Session, agent: str, purpose: str) -> list[ToolCall]:
 
 
 def fold_line(call: ToolCall) -> str:
-    """The one line a call stands as once folded: its tool, its scene, its outcome, and what
-    its work has cost."""
+    """The one line a call stands as once folded: its tool, scene and outcome."""
     scenes = sorted(set(call.scene_steps.values_list("scene__number", flat=True)))
     if not scenes and isinstance(call.arguments.get("scene"), int):
         scenes = [call.arguments["scene"]]
     where = f", scene {', '.join(str(number) for number in scenes)}" if scenes else ""
     kind = _KINDS.get(call.answer, "made")
     # Its first sentence.
-    said = re.split(r"(?<=[.!?])\s", " ".join(call.result.split()), maxsplit=1)[0]
+    result = producer_history.tool_answer(call.tool, call.result)
+    said = re.split(r"(?<=[.!?])\s", " ".join(result.split()), maxsplit=1)[0]
     if len(said) > _OUTCOME_CHARACTERS:
         said = said[: _OUTCOME_CHARACTERS - 3].rstrip() + "..."
-    return f"{call.tool}{where}: {kind} ({said}); cost {dollars(_cost(call))}."
+    return f"{call.tool}{where}: {kind} ({said})."
 
 
 def _folding_shrinks(call: ToolCall, line: str) -> bool:
@@ -117,13 +115,8 @@ def _folding_shrinks(call: ToolCall, line: str) -> bool:
 def as_folded(call: ToolCall, line: str = "") -> str:
     """What the agent is given of a folded call in place of its whole answer: its line (its
     fold line unless `line` is given), and how to read the answer again."""
+    kept = producer_history.fold_line(call.tool, line or call.fold_line)
     return (
-        f"{line or call.fold_line} Folded to one line; read_earlier_call with call id "
-        f"{call.call_id} gives its whole answer."
+        f"{kept} Folded to one line; read_earlier_call with call id {call.call_id} "
+        "gives its whole answer."
     )
-
-
-def _cost(call: ToolCall) -> Decimal:
-    """What a call's work cost: its own model calls, and the fixing agent's on any step it
-    started, each once."""
-    return cost_of(Q(tool_call=call) | Q(tool_call__agent_fix__step__tool_call=call))

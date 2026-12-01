@@ -42,7 +42,6 @@ from .loop import (
     why_it_failed_plainly,
 )
 from .models import REPLAN_GO, SystemNote
-from .money import dollars
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 
@@ -567,12 +566,6 @@ def another_session_is_busy(session: Session) -> bool:
         .exclude(tool_call__session=session)
         .exists()
     )
-
-
-def _cost(step: SceneStep) -> str:
-    """What the step's work cost, the fixing agent's work on it included, as a sentence to
-    follow another."""
-    return f" It cost {dollars(step.cost_usd())}."
 
 
 def _made_for_the_scene_before(number: int) -> str:

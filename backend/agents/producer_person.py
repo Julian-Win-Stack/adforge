@@ -3,7 +3,7 @@
 from typing import Any, Literal
 
 from django.db import transaction
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -37,7 +37,6 @@ from . import (
 )
 from .loop import Refused
 from .models import ToolCall
-from .money import dollars
 from .producer_common import AdTool, _a_planned_scene, _owner_photos, _scenes, _the_ad
 from .scene_agent.lifecycle import PLACE_NAMES
 
@@ -95,13 +94,12 @@ class CreatePerson(AdTool):
 class RemakePerson(AdTool):
     """Make the presenter again: their look, voice words, or both. New descriptions replace
     the plan's description. For a drawn portrait the instruction goes on top of its standard
-    prompt. A voice change first quotes what it costs to refilm the scenes that use the voice.
-    Check whether the owner's later reply clearly agrees to the quoted cost. A no, question or
-    unclear reply is not consent. After agreement in their own words, give
-    cost_quote and their exact full reply as confirmation. No advance voice sample is made.
-    To use an owner chat photo as the portrait, give its photo number with look or both.
-    Tell the owner the cost of refilming the scenes showing the presenter before calling
-    their scene agents. Nothing is filmed until you call them. Look at a newly drawn portrait."""
+    prompt. A voice change first asks to refilm the scenes that use the voice. Judge whether the
+    owner's later reply clearly agrees. A no, question or unclear reply is not consent. After
+    agreement, give the approval request number and their exact full reply as confirmation.
+    No advance voice sample is made. To use an owner chat photo as the portrait, give its photo
+    number with look or both. Ask whether to refilm the scenes showing the presenter before
+    calling their scene agents. Look at a newly drawn portrait."""
 
     name = "remake_person"
 
@@ -136,9 +134,10 @@ class RemakePerson(AdTool):
         'with "look" or "both". Null draws from words alone.',
     )
 
-    cost_quote: int | None = Field(
+    approval: int | None = Field(
         default=None,
-        description="The earlier remake_person cost quote to approve; null requests a quote.",
+        validation_alias=AliasChoices("approval", "cost_quote"),
+        description="The earlier remake_person approval request. Null asks for approval.",
     )
     confirmation: str | None = Field(
         default=None,
@@ -192,13 +191,13 @@ class RemakePerson(AdTool):
                 raise Refused(
                     "describe the new voice in full, or give the instruction that changes it."
                 )
-            proposal = self.model_dump(exclude={"ad", "cost_quote", "confirmation"})
+            proposal = self.model_dump(exclude={"ad", "approval", "confirmation"})
             quote = voice_changes.consent(
                 job,
                 call,
                 proposal,
                 refilm,
-                quote_id=self.cost_quote,
+                request_id=self.approval,
                 confirmation=self.confirmation,
             )
             if quote is not None:
@@ -358,8 +357,8 @@ class SetPlace(AdTool):
             [
                 f"Made scene {scene.number}'s own {PLACE_NAMES[drawn]} (version "
                 f"{picture.version}), for this scene only: the other scenes keep theirs, and "
-                "it was shown to the shop owner in the chat. Its next clip is sent it. It cost "
-                f"{dollars(call.cost_usd())}. Use see with scene {scene.number} and what "
+                "it was shown to the shop owner in the chat. Its next clip is sent it. "
+                f"Use see with scene {scene.number} and what "
                 '"place" before its clip is made.',
                 stale_line or "Nothing made for the scene is stale.",
                 forwarded,
