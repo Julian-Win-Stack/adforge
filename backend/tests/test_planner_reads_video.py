@@ -61,7 +61,7 @@ MOMENTS = (
 def video(job: Job, position: int, *, transcript: str, file: str = "") -> ProductVideo:
     """A gallery video of the job, as the page read keeps it, with its transcript."""
     return ProductVideo.objects.create(
-        job=job,
+        product=job.product,
         position=position,
         source_url=f"https://shop.example/videos/{position}.mp4",
         kind=ProductVideo.Kind.VIDEO,
@@ -278,7 +278,7 @@ def test_a_moment_only_the_gallery_video_shows_is_planned_as_a_scene_and_passes_
     gallery.save(update_fields=["transcript"])
     page_photos = job.photos.count()
     kept = ProductPhoto.objects.create(
-        job=job,
+        product=job.product,
         position=page_photos + 1,
         source_url=gallery.source_url,
         file=gallery.frames[1],

@@ -149,9 +149,7 @@ def test_another_sessions_pictures_stay_on_openai(
 ) -> None:
     fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
     make_scene_1(fake_model, steps, say)
-    other = Job.objects.create(
-        session=Session.objects.create(), product_url="https://shop.example/products/mug"
-    )
+    other = Job.start(Session.objects.create(), product_url="https://shop.example/products/mug")
     drawn_before = len(fake_model.pictures_drawn_on)
 
     with gateway.use_model(fake_model):
@@ -239,9 +237,7 @@ def test_when_azure_refuses_for_money_too_the_step_fails_saying_so(
 
 def switched_to_azure(fake_model: FakeModel) -> Job:
     """A job whose session's pictures are drawn on Azure: OpenAI refused one for money."""
-    job = Job.objects.create(
-        session=Session.objects.create(), product_url="https://shop.example/products/mug"
-    )
+    job = Job.start(Session.objects.create(), product_url="https://shop.example/products/mug")
     fake_model.respond("draw_person", OUT_OF_MONEY)
     with gateway.use_model(fake_model):
         gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")

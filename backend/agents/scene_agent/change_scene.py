@@ -14,7 +14,6 @@ from jobs.models import QUALITY_FIELDS, Job, Scene
 from jobs.owner_direction import (
     is_owner_line,
     keeps_exact_line,
-    owner_steering,
     remember_line,
     tell_line_change,
     words_to_keep,
@@ -95,15 +94,23 @@ class ChangeScene(Tool):
         kept = {field for field in QUALITY_FIELDS if getattr(self, field) is None}
         wanted = self.model_dump(exclude={"kind", "kind_why", "line_change_reason", *kept})
         kind = self.kind or scene.kind
+        if scene.on_screen and kind != scene.kind:
+            raise Refused("The Producer can change this scene's filming path in the plan.")
         if scene.kind == Scene.Kind.BROLL and kind == Scene.Kind.TALKING:
             raise Refused("The producer can change this scene to talking in the plan.")
         why = (self.kind_why if self.kind_why is not None else scene.kind_why).strip()
         wanted.update(
             kind=kind,
             kind_why=why if kind == Scene.Kind.BROLL else "",
-            person_shown=work.person_shown_for(kind, self.person_shown),
+            person_shown=(
+                scene.person_shown
+                if scene.on_screen
+                else work.person_shown_for(kind, self.person_shown)
+            ),
         )
-        lifecycle._refuse_a_missing_own_place(scene, wanted["person_shown"])
+        lifecycle._refuse_a_missing_own_place(
+            scene, work.person_shown_in(scene) if scene.on_screen else wanted["person_shown"]
+        )
         wanted["line"] = " ".join(self.line.split())
         if scene.sound == "music":
             if wanted["line"]:
@@ -124,8 +131,7 @@ class ChangeScene(Tool):
         if not changed:
             return "Nothing changed: the scene row is already this."
         if (
-            owner_steering(scene.job, True)
-            and wanted["line"] != scene.line
+            wanted["line"] != scene.line
             and (scene.owner_words or is_owner_line(scene, scene.line))
             and not is_owner_line(scene, wanted["line"])
             and not self.line_change_reason.strip()

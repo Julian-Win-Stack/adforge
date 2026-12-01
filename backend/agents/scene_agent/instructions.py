@@ -1,7 +1,7 @@
 """The scene agent's machine rules and its scene's playbooks."""
 
 from agents import playbooks
-from agents.scene_forms import CODE_LINES, NO_CLIP_SPEECH
+from agents.scene_forms import BROLL_CODE_LINES, CODE_LINES, NO_CLIP_SPEECH
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
@@ -21,7 +21,7 @@ def _opening(filming: str) -> str:
         "Stay within your own scene.\n"
         "The producer's instruction is labelled separately from the owner's checked, exact words. "
         "The producer's instruction is a starting point. Only the owner's checked, exact words "
-        "are locked. The plan's presentation rules are defaults after the first ad. "
+        "are locked. "
         "When the planned action can't be made, change the action yourself with change_scene and "
         "say why in your reply. Keep an action you can't make only when the owner's own words "
         "require that action.\n"
@@ -98,20 +98,37 @@ MUSIC_ONLY_INSTRUCTIONS = (
 def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
+    fixed = INSTRUCTIONS
     if scene.kind == Scene.Kind.SILENT:
-        from .silent import SILENT_INSTRUCTIONS
+        from .silent import instructions_for_start
 
-        return "\n\n".join(
-            (SILENT_INSTRUCTIONS, STEP_LINE, playbooks.read("product-shot"), checking)
+        fixed = instructions_for_start(scene)
+    elif scene.sound == "music":
+        fixed = MUSIC_ONLY_INSTRUCTIONS
+    elif scene.on_screen and scene.kind == Scene.Kind.BROLL:
+        fixed = (
+            _opening("H3 makes its picture and voice together.")
+            + "\n"
+            + _FORM_INSTRUCTIONS
+            + _SPOKEN_LINE
+            + BROLL_CODE_LINES
+            + _CLOSING_INSTRUCTIONS
         )
-    if scene.sound == "music":
-        return "\n\n".join((MUSIC_ONLY_INSTRUCTIONS, STEP_LINE, playbooks.read("people"), checking))
     advice: tuple[str, ...]
-    if scene.kind == Scene.Kind.TALKING:
+    if scene.on_screen == "talking" or (not scene.on_screen and scene.kind == Scene.Kind.TALKING):
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif still_shot:
+    elif scene.on_screen == "product" or (
+        not scene.on_screen and (still_shot or scene.kind == Scene.Kind.SILENT)
+    ):
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)
-    words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((INSTRUCTIONS, STEP_LINE, *advice, checking)))
+    if scene.on_screen:
+        fixed += (
+            "\n\nFollow your scene's description for who appears and what happens. "
+            "Use the ad's saved person only when your scene says they appear."
+        )
+    instructions = "\n\n".join((fixed, STEP_LINE, *advice, checking))
+    if scene.kind == Scene.Kind.SILENT:
+        return instructions
+    return presenter_words(scene.job.person_gender).render(instructions)

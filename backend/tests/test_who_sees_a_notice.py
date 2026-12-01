@@ -64,7 +64,7 @@ def test_each_kind_lands_in_the_chat_or_the_developer_record_never_both_never_ne
     kind: notices.Kind, sentry_events: list[dict[str, Any]]
 ) -> None:
     session = Session.objects.create(name="R8 a mug")
-    job = Job.objects.create(session=session, product_url="https://shop.example/mug")
+    job = Job.start(session, product_url="https://shop.example/mug")
 
     post_notice(job, kind, "What happened.", Message.Level.PROBLEM)
 
@@ -109,7 +109,7 @@ def test_the_same_kind_in_other_words_is_one_group(
     sentry_events: list[dict[str, Any]],
 ) -> None:
     session = Session.objects.create(name="R8 a mug")
-    job = Job.objects.create(session=session, product_url="https://shop.example/mug")
+    job = Job.start(session, product_url="https://shop.example/mug")
 
     for scene in (1, 2, 3):
         post_notice(

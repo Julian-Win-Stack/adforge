@@ -30,7 +30,7 @@ from gateway.types import (
 
 from . import notices
 from .checked_pictures import made_and_checked, tried_before
-from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time, one_job_at_a_time
+from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
     LibraryEntry,
@@ -121,29 +121,38 @@ _WHY_UNCHECKED: dict[type[Exception], str] = {
 }
 
 
+class SavedPersonUnavailable(Exception):
+    """A real-photo scene would not show the person the plan calls for."""
+
+
 def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
-    """Use the saved person only in scenes that call for them or use the legacy casting rules."""
+    """Use the current presenter for any stranger in a whole photo, before a scene draws.
+    A planned real-photo scene requiring that person cannot fall back to a stranger.
+    Other callers keep the original on failure, with a warning once per portrait."""
+    job = scene.job
     if scene.saved_person_in_shot is False:
         return item
-    return for_clip(scene.job, item, scene=scene.number)
-
-
-def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
-    """Use the current presenter for any stranger in a whole photo, before a scene draws.
-    When swapping fails, return the original with a red owner warning, once per portrait."""
-    what = _photo_with_a_face(job, item)
-    if what is None:
-        return item
-    if is_product_shots(job) and not job.made_up_person:
+    if scene.saved_person_in_shot is None and is_product_shots(job) and not job.made_up_person:
         # A product-shots ad shows the shop's own model as photographed; a made-up person
         # is swapped in only once the owner asks for one (make_up_a_person, #775), never a
         # presenter left from a person-talking plan.
         return item
+    needs_swap = scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
+    what = _photo_with_a_face(job, item)
+    if not needs_swap and what is None:
+        return item
     portrait = _portrait(job)
-    # Only the same photo waits: the ad's other swaps go on.
-    with one_at_a_time(FACE_SWAP_LOCK, f"{job.pk}:{item.number}"):
+    if needs_swap:
         if portrait is None:
-            _say_no_presenter(job, item, scene)
+            raise SavedPersonUnavailable("the ad has no saved portrait")
+        if item.file == portrait.file:
+            return item
+    if what is None:
+        raise SavedPersonUnavailable("this photo has no visible face to replace")
+    # Only the same photo waits: the ad's other swaps go on.
+    with one_at_a_time(FACE_SWAP_LOCK, f"{job.product_id}:{item.number}"):
+        if portrait is None:
+            _say_no_presenter(job, item, scene.number)
             return item
         source = FaceSwapped(of=item.number, portrait=portrait.file)
         if (made := _made_before(job, source)) is not None:
@@ -175,17 +184,19 @@ def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:
             _say_once(
                 job,
                 notices.FACE_SWAP_INTERRUPTED,
-                scene,
+                scene.number,
                 opening,
                 f"{opening}. No starting picture was drawn from it; paid tries are kept "
                 "for another attempt.",
             )
             raise
         if checked.file is None:
-            _say_it_failed(job, item, portrait, scene, checked.problems)
+            if needs_swap:
+                raise SavedPersonUnavailable("the face swap did not succeed")
+            _say_it_failed(job, item, portrait, scene.number, checked.problems)
             return item
         label = PictureLabel.model_validate(item.model_dump(include=set(PictureLabel.model_fields)))
-        with one_job_at_a_time(LIBRARY_LOCK, job):
+        with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
             return add_to_library(job, checked.file, label, source)
 
 
@@ -353,7 +364,7 @@ def _say_once(job: Job, kind: notices.Kind, scene: int, opening: str, text: str)
     """Say `text` as a "needs you" notice of `kind` for scene `scene`, with its warning line, unless
     the job was told something starting with `opening`: a later scene asking for the same
     photo isn't told again."""
-    job.refresh_from_db(fields=["warnings"])
+    job.refresh_from_db(fields=["ad_warnings", "product"])
     if any(warning["text"].startswith(opening) for warning in job.warnings):
         return
     logger.warning("Job %s: %s", job.pk, text)

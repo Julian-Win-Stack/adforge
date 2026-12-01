@@ -95,7 +95,10 @@ def test_what_the_shop_says_in_its_videos_is_part_of_the_page(
 ) -> None:
     job = Job.objects.get()
     watched = ProductVideo.objects.create(
-        job=job, position=1, kind="file", transcript="Every mug is thrown by hand in Leeds."
+        product=job.product,
+        position=1,
+        kind="file",
+        transcript="Every mug is thrown by hand in Leeds.",
     )
     keep_watch(
         watched,
@@ -114,7 +117,9 @@ def test_what_the_shop_says_in_its_videos_is_part_of_the_page(
             transcript=watched.transcript,
         ),
     )
-    ProductVideo.objects.create(job=job, position=2, kind="file", transcript="music only")
+    ProductVideo.objects.create(
+        product=job.product, position=2, kind="file", transcript="music only"
+    )
 
     producer.told("Show me", ("see_page", {}), "Here it is.")
 
@@ -231,7 +236,7 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
     file = file_store.save(f"jobs/{job.pk}/drawn.png", photo(21, 16, 20))
     LibraryItem.objects.bulk_create(
         LibraryItem(
-            job=job,
+            product=job.product,
             number=number,
             file=file,
             kind="side",

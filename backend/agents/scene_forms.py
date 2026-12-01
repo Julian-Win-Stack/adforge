@@ -48,6 +48,10 @@ CODE_LINES = (
     'nothing opens, slides, turns or lifts."'
 )
 
+BROLL_CODE_LINES = (
+    "Code supplies the line as an off-camera voice and adds room tone without music. "
+    "In a planned still shot, only the camera moves."
+)
 NO_CLIP_SPEECH = "Sound: none. No speech."
 
 NOT_NEEDED = re.compile(r"^\s*not needed( here)?\s*\.?\s*$", re.IGNORECASE)
