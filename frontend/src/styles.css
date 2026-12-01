@@ -2259,6 +2259,30 @@ button:disabled {
   align-self: flex-start;
 }
 
+.scene-ad-picker {
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 6px;
+  overflow-x: auto;
+}
+
+.scene-ad-picker button {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scene-ad-picker button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .scene-panel-drag-handle {
   position: absolute;
   inset: 0 auto 0 0;
