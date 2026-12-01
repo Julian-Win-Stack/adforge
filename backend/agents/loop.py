@@ -657,7 +657,9 @@ def settle(
         call.save(update_fields=["trace_id", "observation_id"])
         number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
-            answer = ToolAnswer.handed_back(call.result)
+            answer = ToolAnswer.handed_back(
+                ToolResult(call.result, [Image(**picture) for picture in call.pictures])
+            )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
         elif counted and number > _limit():

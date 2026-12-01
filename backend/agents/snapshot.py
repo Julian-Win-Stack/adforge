@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import work
+from jobs import ad_words, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
@@ -55,7 +55,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         page_words(product) if product is not None and product.page_text and len(jobs) != 1 else []
     )
     if not multi and not any(scenes for _, scenes in plans):
-        sections = (today, "\n".join(shared), *planning, pictures)
+        words = _words_page_status(jobs[0]) if jobs else ""
+        sections = (today, "\n".join(shared), *planning, words, pictures)
         return "\n\n".join(section for section in sections if section)
     lines = [AD_AS_IT_STANDS, today, *shared]
     edit_pending = False
@@ -65,6 +66,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"\nAd {job.number}" + (f" ({title})" if title else ""))
         elif title:
             lines.append(f"Idea: {title}.")
+        lines.append(_words_page_status(job))
         if not scenes:
             lines.append("The plan has not been written yet.")
             continue
@@ -82,6 +84,17 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     edit = (playbooks.read("edit"),) if edit_pending else ()
     sections = ("\n".join(lines), *planning, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
+
+
+def _words_page_status(ad: Job) -> str:
+    page = ad.words_page
+    detail = "none"
+    if page:
+        detail = f"saved, {page['end_card_seconds']:g}-second end card"
+        joined = work.latest(ad, ProducedItem.Kind.FINISHED_AD)
+        if joined is None or (joined.end_card or {}).get("words_page") != page["layer"]:
+            detail += ", needs a new join"
+    return f"Ad {ad.number}'s words page: {detail}. {ad_words.assets_for(ad).describe()}"
 
 
 def _chat_picture_list(session: Session, read_up_to: int, *, multi: bool) -> str:
@@ -123,7 +136,13 @@ def _edit_pending(
         if clip is None:
             return False
         window = work.clip_window(scene, clip.pk)
-        cuts.append((clip.pk, scene.overlay, list(window) if window is not None else None))
+        cuts.append(
+            (
+                clip.pk,
+                "" if job.words_page else scene.overlay,
+                list(window) if window is not None else None,
+            )
+        )
 
     ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
     if (
@@ -138,6 +157,8 @@ def _edit_pending(
     music = work.latest(job, ProducedItem.Kind.MUSIC)
     if music is not None and ad.made_from_id != music.pk:
         return True
+    if job.words_page:
+        return (ad.end_card or {}).get("words_page") != ad_words.layer_of(job.words_page)
     return bool(job.end_card and (ad.end_card or {}).get("card") != job.end_card)
 
 

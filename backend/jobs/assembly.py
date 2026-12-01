@@ -68,6 +68,8 @@ FRAME_RATE = 25
 # below the other, and the end card fits between them.
 SAFE_TOP = 220
 SAFE_BOTTOM = FRAME_HEIGHT - 380
+# Google Ads gives Shorts a right-hand safety margin of 10% (docs/what-makes-a-good-ad.md).
+SAFE_RIGHT = FRAME_WIDTH // 10
 
 # Assembly re-encodes the whole ad, which takes a while for a long one at full size.
 TIMEOUT_SECONDS = 600
@@ -1136,6 +1138,12 @@ def music_filters(
     return ",".join(fitted)
 
 
+@dataclass(frozen=True)
+class WordsLayer:
+    path: Path
+    end: float
+
+
 def join(
     parts: Sequence[tuple[Path, Cut]],
     into: Path,
@@ -1146,6 +1154,7 @@ def join(
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
     windowed: Sequence[bool] = (),
+    words_layer: WordsLayer | None = None,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -1154,7 +1163,9 @@ def join(
     each part's overlay along the top, into the finished ad at `into`, ending on the
     `end_card`, if given, its words drawn over its `card_picture` (end_card_picture), over
     the music alone. The ad lasts as long as its picture. If a music-only timeline runs
-    longer than its track, repeat the track and return its original duration."""
+    longer than its track, repeat the track and return its original duration. A words
+    layer goes above the clips and a plain end-card stretch, below the captions; the
+    music is repeated if needed even when some clips have speech."""
     inputs: list[str] = []
     filters: list[str] = []
     pictures: list[str] = []
@@ -1204,7 +1215,19 @@ def join(
                 f"atrim=end={voice_seconds}[a{number}]"
             )
         voices.append(f"[a{number}]")
-    if end_card is not None:
+    ad_seconds = parts[-1][1].end
+    if words_layer is not None:
+        ad_seconds = words_layer.end
+        frames = round(ad_seconds * FRAME_RATE) - round(parts[-1][1].end * FRAME_RATE)
+        if frames > 0:
+            filters.append(
+                f"color=c=black:s={FRAME_WIDTH}x{FRAME_HEIGHT}:r={FRAME_RATE},"
+                f"trim=end_frame={frames}[card]"
+            )
+            pictures.append("[card]")
+        inputs += ["-i", str(words_layer.path)]
+    elif end_card is not None:
+        ad_seconds = end_card.end
         assert card_picture is not None, "an end card is drawn over its picture"
         pictures.append("[card]")
         filters.append(_end_card_picture(end_card, len(parts)))
@@ -1214,14 +1237,20 @@ def join(
     # ffmpeg reads the text to draw from a file beside the ad, whose path has nothing to
     # escape.
     text = into.parent / "text.ass"
-    write_text_to_draw(drawn, [cut for _, cut in parts], text, end_card)
+    cuts = [cut for _, cut in parts]
+    video = "joined"
+    if words_layer is not None:
+        cuts = [replace(cut, overlay="") for cut in cuts]
+        filters.append(f"[joined][{len(parts)}:v]overlay=eof_action=pass:alpha=straight[words]")
+        video = "words"
+    write_text_to_draw(drawn, cuts, text, end_card if words_layer is None else None)
     # The end card's fonts are read from the repo's folder of them, not the machine's.
-    filters.append(f"[joined]subtitles=filename={text}:fontsdir={FONTS}[v]")
-    music_input = len(parts) + (1 if end_card is not None else 0)
-    ad_seconds = end_card.end if end_card is not None else parts[-1][1].end
+    filters.append(f"[{video}]subtitles=filename={text}:fontsdir={FONTS}[v]")
+    music_input = len(parts) + (1 if end_card is not None or words_layer is not None else 0)
     music_seconds = seconds_of(music)
     repeats = 0
-    if 0 < music_seconds < ad_seconds and not any(cut.sounded for _, cut in parts):
+    repeat_music = words_layer is not None or not any(cut.sounded for cut in cuts)
+    if 0 < music_seconds < ad_seconds and repeat_music:
         repeats = math.ceil(ad_seconds / music_seconds) - 1
         inputs += ["-stream_loop", str(repeats)]
     inputs += ["-i", str(music)]

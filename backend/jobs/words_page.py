@@ -2,8 +2,9 @@
 
 Write HTML and inline CSS. A timed element has data-start and/or data-end. Values are
 seconds (such as "1.5") or refer to a cut, numbered from 1 ("cut:2:start",
-"cut:2:end", "cut:2:start+0.25"). The element shows from its start up to its end,
-excluding the end. Omitted bounds default to the ad's start and end.
+"cut:2:end", "cut:2:start+0.25") or the end card ("end-card:start", "end-card:end").
+The element shows from its start up to its end, excluding the end. Omitted bounds default
+to the ad's start and end.
 
 CSS animations play from the start of the element they animate, or its closest timed
 ancestor. For an entry transition, write the starting style on the element and the
@@ -14,6 +15,7 @@ changes within an element's time. The canvas defaults to transparent.
 Refer to named files by their file name, for example <img src="shop-logo.png">.
 Use Inter, Cormorant Garamond and Archivo Black by font-family name. Use static
 pictures. Scripts, event handlers, embedded pages and outside resources are refused.
+Use literal strings or an element's attribute for text in CSS content and list markers.
 """
 
 import asyncio
@@ -30,7 +32,7 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -38,9 +40,13 @@ from django.conf import settings
 from PIL import Image
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import Route, async_playwright
-from tinycss2 import parse_component_value_list  # type: ignore[import-untyped]
+from tinycss2 import (  # type: ignore[import-untyped]
+    parse_blocks_contents,
+    parse_component_value_list,
+)
 
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH
+from jobs.assembly import Cut as AssemblyCut
 
 from . import page_browser
 
@@ -57,6 +63,7 @@ _MOV_SAMPLE_BYTES = 128
 _ORIGIN = "https://words-page.invalid"
 _PAGE_URL = f"{_ORIGIN}/"
 _TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
+_END_CARD_TIMING = re.compile(r"end-card:(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
 _DOM_ID = "data-words-page-item"
 _CSP = (
     "default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; "
@@ -95,6 +102,93 @@ _FONT_FILES = (
     (FONTS.parent / "cormorant" / "CormorantGaramond.ttf", "Cormorant Garamond", "300 700"),
     (FONTS.parent / "archivo" / "ArchivoBlack-Regular.ttf", "Archivo Black", 400),
 )
+FONT_NAMES = tuple(dict.fromkeys(family for _, family, _ in _FONT_FILES))
+type Picture = bytes | Callable[[], bytes]
+
+_GENERIC_FONTS = {
+    "serif",
+    "sans-serif",
+    "monospace",
+    "cursive",
+    "fantasy",
+    "system-ui",
+    "ui-serif",
+    "ui-sans-serif",
+    "ui-monospace",
+    "ui-rounded",
+    "math",
+    "emoji",
+    "fangsong",
+}
+_CSS_DEFAULTS = {"inherit", "initial", "unset", "revert", "revert-layer"}
+_SYSTEM_FONTS = {"caption", "icon", "menu", "message-box", "small-caption", "status-bar"}
+_FONT_SIZES = {
+    "xx-small",
+    "x-small",
+    "small",
+    "medium",
+    "large",
+    "x-large",
+    "xx-large",
+    "xxx-large",
+    "smaller",
+    "larger",
+    "math",
+}
+
+_READABLE_TEXT = r"""
+() => {
+    const visible = element => {
+        for (let current = element; current; current = current.parentElement) {
+            const style = getComputedStyle(current);
+            if (style.display === "none" || style.contentVisibility === "hidden" ||
+                Number(style.opacity) === 0) return false;
+        }
+        return getComputedStyle(element).visibility === "visible";
+    };
+    const onScreen = rect => rect.width > 0 && rect.height > 0 && rect.right > 0 &&
+        rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+    const clean = value => value.trim().replace(/\s+/g, " ");
+    const generated = source => {
+        if (!source.startsWith('"')) return "";
+        return clean([...source.matchAll(/"((?:[^"\\]|\\.)*)"/gs)].map(([, literal]) =>
+            literal.replace(/\\([0-9a-f]{1,6})(?:\s)?|\\(.)/gis, (_, hex, escaped) =>
+                hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10FFFF)) : escaped)
+        ).join(""));
+    };
+    const texts = [];
+    const range = document.createRange();
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+        const node = walk.currentNode;
+        const text = clean(node.textContent || "");
+        if (!text || !visible(node.parentElement)) continue;
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(onScreen)) texts.push(text);
+    }
+    for (const element of document.body.querySelectorAll("*")) {
+        if (!onScreen(element.getBoundingClientRect()) || !visible(element)) continue;
+        for (const pseudo of ["::before", "::after", "::marker"]) {
+            const style = getComputedStyle(element, pseudo);
+            if (style.display === "none" || style.visibility === "hidden"
+                || Number(style.opacity) === 0) continue;
+            const parent = getComputedStyle(element);
+            if (pseudo === "::marker" && !parent.display.split(" ").includes("list-item"))
+                continue;
+            const content = pseudo === "::marker" && style.content === "normal"
+                ? parent.listStyleType : style.content;
+            const text = generated(content);
+            if (text) texts.push(text);
+        }
+        if (element.matches("input:not([type=password]), textarea, select")) {
+            const shown = element instanceof HTMLSelectElement
+                ? element.selectedOptions[0]?.text : element.value || element.placeholder;
+            if (shown && clean(shown)) texts.push(clean(shown));
+        }
+    }
+    return texts;
+}
+"""
 
 _BOOTSTRAP = """
 document.addEventListener("securitypolicyviolation", event => {
@@ -178,10 +272,21 @@ class Cut:
     end: float
 
 
+type TimelineCut = Cut | AssemblyCut
+
+
 @dataclass(frozen=True)
 class Drawing[Value]:
     value: Value | None
     problems: tuple[str, ...] = ()
+    technical_failure: bool = False
+
+
+@dataclass(frozen=True)
+class Draft:
+    path: Path
+    frames: dict[float, bytes]
+    text: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -189,7 +294,7 @@ class _WordsPage:
     html: str
     intervals: tuple[tuple[float, float], ...]
     problems: tuple[str, ...]
-    assets: Mapping[str, tuple[Path | bytes, str]]
+    assets: Mapping[str, tuple[Path | Picture, str]]
     font_css: str
 
 
@@ -200,7 +305,7 @@ def frame_count(seconds: float, frame_rate: int) -> int:
     return int((Decimal(str(seconds)) * frame_rate).to_integral_value(rounding=ROUND_CEILING))
 
 
-def _second(value: str, cuts: Sequence[Cut]) -> float:
+def _second(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:
     if matched := _TIMING.fullmatch(value):
         number, point, offset = matched.groups()
         index = int(number) - 1
@@ -209,10 +314,18 @@ def _second(value: str, cuts: Sequence[Cut]) -> float:
         cut = cuts[index]
         base = cut.start if point == "start" else cut.end
         return float(Decimal(str(base)) + Decimal(offset or "0"))
+    if matched := _END_CARD_TIMING.fullmatch(value):
+        if not cuts or cuts[-1].end >= seconds:
+            raise ValueError("There is no end card on the ad's timeline.")
+        point, offset = matched.groups()
+        base = cuts[-1].end if point == "start" else seconds
+        return float(Decimal(str(base)) + Decimal(offset or "0"))
     try:
         return float(value)
     except ValueError:
-        raise ValueError(f'The time "{value}" must be seconds or refer to a cut.') from None
+        raise ValueError(
+            f'The time "{value}" must be seconds or refer to a cut or the end card.'
+        ) from None
 
 
 def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[str]:
@@ -232,6 +345,92 @@ def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Itera
                 and token.lower_name in {"url", "image-set", "-webkit-image-set"},
             )
         after_import = token.type == "at-keyword" and token.lower_value == "import"
+
+
+def _significant(tokens: Iterable[Any]) -> list[Any]:
+    return [token for token in tokens if token.type not in {"whitespace", "comment"}]
+
+
+def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
+    """Extract font names from both font-family and font, including CSS fallback lists."""
+    if not tokens:
+        return
+    if len(tokens) == 1 and tokens[0].type == "ident":
+        defaults = _CSS_DEFAULTS | (_SYSTEM_FONTS if shorthand else set())
+        if tokens[0].lower_value in defaults:
+            return
+    if shorthand:
+        for index, token in enumerate(tokens):
+            if (
+                token.type in {"dimension", "percentage"}
+                or token.type == "number"
+                and token.value == 0
+                or token.type == "ident"
+                and token.lower_value in _FONT_SIZES
+                or token.type == "function"
+                and token.lower_name in {"min", "max", "calc", "clamp"}
+            ):
+                tokens = tokens[index + 1 :]
+                if tokens and tokens[0].type == "literal" and tokens[0].value == "/":
+                    tokens = tokens[2:]
+                break
+        else:
+            for index, token in enumerate(tokens):
+                if token.type == "function" and token.lower_name == "var":
+                    tokens = tokens[index + 1 :]
+                    if not tokens:
+                        yield ""
+                    break
+            else:
+                return
+    family: list[str] = []
+    for token in tokens:
+        if token.type == "literal" and token.value == ",":
+            if family:
+                yield " ".join(family)
+                family.clear()
+        elif token.type in {"ident", "string"}:
+            family.append(token.value)
+        else:
+            yield ""
+            return
+    if family:
+        yield " ".join(family)
+
+
+def _unlisted_fonts(tokens: list[Any], *, shorthand: bool = False) -> Iterator[str]:
+    named = _GENERIC_FONTS | {name.casefold() for name in FONT_NAMES}
+    for font in _font_families(_significant(tokens), shorthand=shorthand):
+        if not font:
+            yield "Name the font directly in CSS so the words page can check it."
+        elif font.casefold() not in named:
+            yield f'The words page names a font that was not given ("{font}").'
+
+
+def _supported_content(value: list[Any]) -> bool:
+    if len(value) == 1:
+        token = value[0]
+        if token.type == "url" or token.type == "function" and token.lower_name == "url":
+            return True
+        if token.type == "ident" and token.lower_value in _CSS_DEFAULTS | {"none", "normal"}:
+            return True
+    return all(
+        token.type == "string" or token.type == "function" and token.lower_name == "attr"
+        for token in value
+    )
+
+
+def _css_writing_problems(css: str | list[Any]) -> Iterator[str]:
+    for item in parse_blocks_contents(css, skip_comments=True, skip_whitespace=True):
+        if item.type == "at-rule" and item.lower_at_keyword in {"font-face", "counter-style"}:
+            yield f"The words page cannot define its own @{item.lower_at_keyword} rule."
+        elif item.type in {"qualified-rule", "at-rule"} and item.content is not None:
+            yield from _css_writing_problems(item.content)
+        elif item.type == "declaration" and item.lower_name in {"font", "font-family"}:
+            yield from _unlisted_fonts(item.value, shorthand=item.lower_name == "font")
+        elif item.type == "declaration" and item.lower_name == "content":
+            if not _supported_content(_significant(item.value)):
+                yield 'Use literal strings for words in CSS content, such as content: "$24".'
 
 
 def _srcset_addresses(value: str) -> Iterator[str]:
@@ -264,7 +463,11 @@ def _unlisted(address: str, allowed: Collection[str]) -> str | None:
 
 
 def _prepare(
-    html: str, seconds: float, cuts: Sequence[Cut], files: Mapping[str, bytes]
+    html: str,
+    seconds: float,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    brand_colours: Sequence[str] = (),
 ) -> _WordsPage:
     soup = BeautifulSoup(html, "html.parser")
     problems: list[str] = []
@@ -303,13 +506,19 @@ def _prepare(
                 addresses = (str(value),)
             elif name in {"srcset", "imagesrcset"}:
                 addresses = _srcset_addresses(str(value))
+            elif name == "font-family" or name == "face" and tag.name == "font":
+                problems.extend(_unlisted_fonts(parse_component_value_list(str(value))))
             elif name == "style":
-                addresses = _css_addresses(parse_component_value_list(str(value)))
+                css = str(value)
+                problems.extend(_css_writing_problems(css))
+                addresses = _css_addresses(parse_component_value_list(css))
             for resource in addresses:
                 if issue := _unlisted(resource, assets):
                     problems.append(issue)
         if tag.name == "style":
-            for resource in _css_addresses(parse_component_value_list(tag.get_text())):
+            css = tag.get_text()
+            problems.extend(_css_writing_problems(css))
+            for resource in _css_addresses(parse_component_value_list(css)):
                 if issue := _unlisted(resource, assets):
                     problems.append(issue)
         if tag.name == "img":
@@ -317,23 +526,33 @@ def _prepare(
         tag.attrs.pop(_DOM_ID, None)
         tag.attrs.pop("data-active", None)
         if tag.has_attr("data-start") or tag.has_attr("data-end"):
-            start, end = 0.0, seconds
-            try:
-                start = (
-                    _second(str(tag["data-start"]), cuts) if tag.has_attr("data-start") else start
-                )
-                end = _second(str(tag["data-end"]), cuts) if tag.has_attr("data-end") else end
-                if not 0 <= start < end <= seconds:
-                    raise ValueError("An element's start and end must be in order within the ad.")
-            except ValueError as problem:
-                problems.append(str(problem))
+            bounds: list[float] = []
+            for attribute, fallback in (("data-start", 0.0), ("data-end", seconds)):
+                try:
+                    bounds.append(
+                        _second(str(tag[attribute]), cuts, seconds)
+                        if tag.has_attr(attribute)
+                        else fallback
+                    )
+                except ValueError as problem:
+                    problems.append(str(problem))
+            if len(bounds) != 2:
+                continue
+            start, end = bounds
+            if not 0 <= start < end <= seconds:
+                problems.append("An element's start and end must be in order within the ad.")
             tag[_DOM_ID] = str(len(intervals))
             intervals.append((start, end))
 
     # Pause CSS animations before the first paint, including ones that would finish
     # before the browser reports that resources have finished loading.
     style = soup.new_tag("style")
-    style.string = _CLOCK_CSS
+    palette = "".join(
+        f"--brand-{number}:{value};"
+        for number, value in enumerate(brand_colours, 1)
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+    )
+    style.string = _CLOCK_CSS + (f"\n:root{{{palette}}}" if palette else "")
     if soup.html is not None:
         head = soup.html.head or soup.new_tag("head")
         if head.parent is None:
@@ -362,9 +581,9 @@ def _resource_problem(address: str) -> str:
 
 
 def _files(
-    files: Mapping[str, bytes], problems: list[str]
-) -> tuple[dict[str, tuple[Path | bytes, str]], str]:
-    assets: dict[str, tuple[Path | bytes, str]] = {}
+    files: Mapping[str, Picture], problems: list[str]
+) -> tuple[dict[str, tuple[Path | Picture, str]], str]:
+    assets: dict[str, tuple[Path | Picture, str]] = {}
     font_rules = []
     for number, (file, family, weight) in enumerate(_FONT_FILES):
         url = f"{_ORIGIN}/.font/{number}.ttf"
@@ -392,6 +611,10 @@ def _checked_image(name: str, data: bytes) -> str | None:
     return None
 
 
+class _PageLoadFailed(Exception):
+    pass
+
+
 def _remaining(deadline: float) -> float:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -406,6 +629,7 @@ async def _draw(
     deadline: float,
     byte_limit: int,
     problems: list[str],
+    readable: dict[str, None] | None,
 ) -> bytes | None:
     loaded: dict[str, bytes] = {}
 
@@ -426,7 +650,10 @@ async def _draw(
             file, content_type = asset
             if url not in loaded:
                 try:
-                    data = file.read_bytes() if isinstance(file, Path) else file
+                    if isinstance(file, Path):
+                        data = file.read_bytes()
+                    else:
+                        data = file() if callable(file) else file
                 except OSError:
                     problems.append(
                         f'The words page file "{urlsplit(url).path[1:]}" could not be opened.'
@@ -463,10 +690,8 @@ async def _draw(
             page = await context.new_page()
             try:
                 await page.goto(_PAGE_URL, wait_until="networkidle")
-            except BrowserError:
-                logger.warning("Could not load the words page", exc_info=True)
-                problems.append("The words page could not load.")
-                return None
+            except BrowserError as error:
+                raise _PageLoadFailed("The words page could not load.") from error
             await page.add_style_tag(content=source.font_css)
             moving = await page.evaluate(_SETUP_CLOCK, source.intervals)
             await page.evaluate("() => document.fonts.ready.then(() => true)")
@@ -490,11 +715,14 @@ async def _draw(
                     )
                     last_visibility = visibility
                 if frame is None or changed:
+                    if readable is not None:
+                        for text in cast(list[str], await page.evaluate(_READABLE_TEXT)):
+                            readable.setdefault(text, None)
                     picture = await compositor.send(
                         "Page.captureScreenshot",
                         {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
                     )
-                    frame = b64decode(picture["data"])
+                    frame = _rgba_png(b64decode(picture["data"]))
                 if folder is None:
                     return frame
                 input_bytes += len(frame)
@@ -509,6 +737,20 @@ async def _draw(
     return None
 
 
+def _rgba_png(frame: bytes) -> bytes:
+    """Keep the same PNG pixel format when the page becomes fully opaque.
+
+    Chromium can switch to RGB for those frames. In a PNG movie that would cause
+    ffmpeg to rebuild its whole filter graph mid-ad, losing the cut and audio clocks.
+    """
+    with Image.open(io.BytesIO(frame)) as picture:
+        if picture.mode == "RGBA":
+            return frame
+        with io.BytesIO() as converted:
+            picture.convert("RGBA").save(converted, format="PNG", compress_level=1)
+            return converted.getvalue()
+
+
 def _render[Value](
     source: _WordsPage,
     seconds: Iterable[float],
@@ -516,23 +758,35 @@ def _render[Value](
     deadline: float,
     byte_limit: int,
     finish: Callable[[bytes | None], Value | None],
+    *,
+    readable: dict[str, None] | None = None,
 ) -> Drawing[Value]:
     if source.problems:
         return Drawing(None, source.problems)
     problems: list[str] = []
     value = None
+    technical_failure = False
     try:
-        frame = asyncio.run(_draw(source, seconds, folder, deadline, byte_limit, problems))
+        frame = asyncio.run(
+            _draw(source, seconds, folder, deadline, byte_limit, problems, readable)
+        )
         if not problems:
             value = finish(frame)
     except TimeoutError, subprocess.TimeoutExpired:
+        technical_failure = True
         problems.append("Drawing the words page took too long.")
     except BrowserError, OSError, subprocess.CalledProcessError:
+        technical_failure = True
         logger.warning("Could not draw the words page", exc_info=True)
         problems.append("The words page could not be drawn for the whole length.")
-    except ValueError as problem:
+    except _PageLoadFailed as problem:
+        technical_failure = True
+        logger.warning("Could not load the words page", exc_info=True)
         problems.append(str(problem))
-    return Drawing(value, tuple(dict.fromkeys(problems)))
+    except ValueError as problem:
+        technical_failure = str(problem) == _DRAW_OUTPUT_PROBLEM
+        problems.append(str(problem))
+    return Drawing(value, tuple(dict.fromkeys(problems)), technical_failure)
 
 
 def draw_words_frame(
@@ -540,7 +794,7 @@ def draw_words_frame(
     *,
     seconds: float,
     at: float,
-    cuts: Sequence[Cut] = (),
+    cuts: Sequence[TimelineCut] = (),
     files: Mapping[str, bytes] | None = None,
     time_limit: float = DRAW_LIMIT_SECONDS,
 ) -> Drawing[bytes]:
@@ -564,32 +818,97 @@ def draw_words_page(
     seconds: float,
     output: Path,
     frame_rate: int = FRAME_RATE,
-    cuts: Sequence[Cut] = (),
-    files: Mapping[str, bytes] | None = None,
+    cuts: Sequence[TimelineCut] = (),
+    files: Mapping[str, Picture] | None = None,
     time_limit: float = DRAW_LIMIT_SECONDS,
     byte_limit: int = DRAW_LIMIT_BYTES,
+    brand_colours: Sequence[str] = (),
 ) -> Drawing[Path]:
     """Draw a lossless RGBA PNG stream in a MOV file at output."""
+    drawn = _draw_movie(
+        html, seconds, output, frame_rate, cuts, files or {}, brand_colours, time_limit, byte_limit
+    )
+    return Drawing(
+        drawn.value.path if drawn.value is not None else None,
+        drawn.problems,
+        drawn.technical_failure,
+    )
+
+
+def draw_words_draft(
+    html: str,
+    *,
+    seconds: float,
+    output: Path,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    brand_colours: Sequence[str] = (),
+    sample_frames: bool = True,
+) -> Drawing[Draft]:
+    """Draw the page and collect the readable words and optional sample PNGs."""
+    return _draw_movie(
+        html,
+        seconds,
+        output,
+        FRAME_RATE,
+        cuts,
+        files,
+        brand_colours,
+        DRAW_LIMIT_SECONDS,
+        DRAW_LIMIT_BYTES,
+        inspect=True,
+        sample_frames=sample_frames,
+    )
+
+
+def _draw_movie(
+    html: str,
+    seconds: float,
+    output: Path,
+    frame_rate: int,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    brand_colours: Sequence[str],
+    time_limit: float,
+    byte_limit: int,
+    *,
+    inspect: bool = False,
+    sample_frames: bool = False,
+) -> Drawing[Draft]:
     deadline = time.monotonic() + time_limit
     try:
         count = frame_count(seconds, frame_rate)
     except ValueError as problem:
         return Drawing(None, (str(problem),))
-    source = _prepare(html, seconds, cuts, files or {})
+    source = _prepare(html, seconds, cuts, files, brand_colours)
+    readable: dict[str, None] | None = {} if inspect else None
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             folder = Path(directory)
+
+            def finish(_: bytes | None) -> Draft:
+                frames = {}
+                if sample_frames:
+                    indices = {0, count // 3, 2 * count // 3, count - 1}
+                    frames = {
+                        index / frame_rate: (folder / f"frame-{index:06d}.png").read_bytes()
+                        for index in sorted(indices)
+                    }
+                path = _encode(folder, output, frame_rate, deadline, byte_limit)
+                return Draft(path, frames, tuple(readable or {}))
+
             return _render(
                 source,
                 (index / frame_rate for index in range(count)),
                 folder,
                 deadline,
                 byte_limit,
-                lambda _: _encode(folder, output, frame_rate, deadline, byte_limit),
+                finish,
+                readable=readable,
             )
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)
-        return Drawing(None, (*source.problems, _DRAW_OUTPUT_PROBLEM))
+        return Drawing(None, (*source.problems, _DRAW_OUTPUT_PROBLEM), technical_failure=True)
 
 
 def _encode(folder: Path, output: Path, frame_rate: int, deadline: float, byte_limit: int) -> Path:

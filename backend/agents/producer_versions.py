@@ -7,6 +7,7 @@ from pydantic import AliasChoices, Field
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import (
+    ad_words,
     assembly,
     card_versions,
     notices,
@@ -121,8 +122,9 @@ def _clip_with_the_photos_in_use(
 
 class AssembleAd(AdTool):
     """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
-    the music and the end card, and show it to the shop owner in the chat. Speaking and
-    voice-over clips keep their sound and have captions timed from the words. Music-only
+    the music and the end card, or the saved words page over the clips and its end card.
+    Show it to the shop owner in the chat. Speaking and voice-over clips keep their sound
+    and have captions timed from the words. Music-only
     clips play at their planned length with the music alone. If every cut is music-only,
     the cuts follow the music's beats. Only once every scene is finished and the music is
     made."""
@@ -135,10 +137,15 @@ class AssembleAd(AdTool):
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
         ad, again = assemble_the_ad(call.session, job)
+        words = (ad.end_card or {}).get("words_page")
         if again:
+            parts = (
+                "clips, music and words page"
+                if words
+                else "clips, overlays, this music and end card"
+            )
             return (
-                f"The ad was already assembled from these clips, overlays, this music and "
-                "end card "
+                f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and shown to the shop "
                 "owner, so nothing was made again."
             )
@@ -160,9 +167,10 @@ class AssembleAd(AdTool):
             how = "speech and captions on the spoken cuts, the music alone on the other cuts, "
         else:
             how = "clips timed to the music's beats where possible, with the music alone, "
+        page_or_parts = "the words page" if words else "each scene's overlay and the end card"
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
-            f"{how}each scene's overlay and the end card, and showed "
+            f"{how}{page_or_parts}, and showed "
             f"it to the shop owner in the chat. {_listed(plays)}. Tell the shop owner."
         )
 
@@ -370,20 +378,33 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
     scene is finished and the music is made. A fix
     plan's ad is shown labelled with what it was `made_for`, as "scene 2 v2 black toilet"."""
     try:
-        with step_lines.showing(job, step_lines.JOINING_AD), transaction.atomic():
+        with step_lines.showing(job, step_lines.JOINING_AD):
+            return ad_words.with_current_drawing(lambda: _assemble_current(session, job, made_for))
+    except ad_words.DrawingFailed as failed:
+        post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
+        raise Failed(
+            f"the words page could not be drawn for the ad's current timeline. {failed}"
+        ) from failed
+
+
+def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[ProducedItem, bool]:
+    try:
+        with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
             # cut-window edits and card swaps.
             job = Job.objects.select_for_update().get(pk=job.pk)
             scene_clips, music = assembly_inputs(job)
             assert music is not None
-            timeline = work.ad_timeline(scene_clips, music)
+            timeline = work.ad_timeline(scene_clips, music, job=job)
+            layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
-            card = end_card_parts(job, say=False).record()
+            card_key = "words_page" if layer is not None else "card"
+            card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
             for ad in job.produced.filter(
                 kind=ProducedItem.Kind.FINISHED_AD, made_from=music
             ).order_by("-version"):
-                if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
+                if timeline.matches(ad.cuts) and (ad.end_card or {}).get(card_key) == card:
                     if current is not None and ad != current:
                         ad = job.produced.create(
                             kind=ProducedItem.Kind.FINISHED_AD,

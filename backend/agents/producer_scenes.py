@@ -9,7 +9,10 @@ from pydantic import Field, StrictInt, field_validator
 from chat import waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    ad_words,
+    assembly,
     notices,
     owner_answers,
     owner_parts,
@@ -180,15 +183,23 @@ class RunPlanningChecks(AdTool):
     split or remove scenes with the scene tools and run these checks again. Never ask the
     shop owner to referee a failed check or supply a shorter line, except for their own exact
     line too long for one clip, which they choose to split or shorten. If the ad still exceeds
-    its target after shortening, it continues longer and code tells the owner its length."""
+    its target after shortening, it continues longer and code tells the owner its length.
+    Set words_page to true to report findings in a saved words page's visible text.
+    """
 
     name = "run_planning_checks"
     stops_ad_when_filter_blocks = True
+
+    words_page: bool = Field(
+        default=False, description="Check the saved words page and report its facts as written."
+    )
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
+        if self.words_page:
+            return _check_words_page(job)
         if product_shots.is_product_shots(job) and not job.scenes.exclude(on_screen="").exists():
             return _overlays_checked(job)
         try:
@@ -230,6 +241,34 @@ class RunPlanningChecks(AdTool):
             scene=problem.scene.number if problem.scene else None,
         )
         return "\n".join([text, _script(job)])
+
+
+def _check_words_page(job: Job) -> str:
+    try:
+        current, words = ad_words.with_current_drawing(lambda: _current_words_page(job))
+        return work.check_words_page(current, words)
+    except assembly.InvalidCutWindow as invalid:
+        raise Refused(str(invalid)) from invalid
+    except ad_words.DrawingFailed as failed:
+        detail = f"The words page could not be drawn for the ad's current timeline. {failed}"
+        post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from failed
+    except BlockedBySafetyFilter as blocked:
+        detail = "The safety filter blocked the words page fact check."
+        post_notice(job, notices.WORDS_PAGE_CHECK_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from blocked
+
+
+def _current_words_page(job: Job) -> tuple[Job, list[str]]:
+    from .producer_versions import assembly_inputs
+
+    with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job.pk)
+        if job.words_page is None:
+            raise Refused("this ad has no words page yet. Call write_words_page first.")
+        clips, music = assembly_inputs(job)
+        timeline = work.ad_timeline(clips, music, job=job)
+        return job, ad_words.text_for(job, timeline)
 
 
 def _overlays_checked(job: Job) -> str:
@@ -860,7 +899,10 @@ class ReadAd(AdTool):
         planned = job.model_calls.filter(
             purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
         ).last()
-        return snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        text = snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        if job.words_page is not None:
+            text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
+        return text
 
 
 # What the producer calls each kind of step, in what it is told.

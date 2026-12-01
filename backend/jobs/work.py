@@ -62,6 +62,7 @@ from gateway.types import (
 from jobs.presenter_words import presenter_words
 
 from . import (
+    ad_words,
     assembly,
     auto_fix,
     clip_judge,
@@ -1796,6 +1797,22 @@ def _checked(job: Job, scenes: list[Scene], conversation: list[ChatMessage]) -> 
         )
         scene.save(update_fields=["fact_problems"])
     return None
+
+
+def check_words_page(job: Job, words: list[str]) -> str:
+    """Report claims in the retained, rendered page without changing the page or script."""
+    if not words:
+        return "The words page has no readable text to check."
+    checked = _ask_fact_check(
+        job,
+        [LineToCheck(scene=0, line="", overlay="\n".join(words))],
+        _conversation(job, skip_attachment_only_agent_messages=True),
+        pay_once=True,
+    )
+    verdict = checked.lines[0]
+    if verdict.verdict == "ok":
+        return "The fact check reported no problems in the words page."
+    return f"Words page fact check: {verdict.problem} What the shop page says: {verdict.page_says}"
 
 
 def _ask_fact_check(
@@ -5203,6 +5220,7 @@ class AdTimeline:
     windows: list[tuple[float, float] | None]
     adjustments: list[str]
     music_seconds: float | None = None
+    end_card_seconds: float = END_CARD_SECONDS
 
     @property
     def end_card_start(self) -> float:
@@ -5210,7 +5228,25 @@ class AdTimeline:
 
     @property
     def seconds(self) -> float:
-        return round(self.end_card_start + END_CARD_SECONDS, 3)
+        return round(self.end_card_start + self.end_card_seconds, 3)
+
+    def describe(self) -> list[str]:
+        result = [*self.adjustments, *(text for _, text in self.notices)]
+        length = self.music_seconds
+        if length is not None and 0 < length < self.seconds:
+            result.append(
+                f"The saved music lasts {length:g} seconds. It will be repeated to cover "
+                f"all {self.seconds:g} seconds through the end card."
+            )
+        result.extend(
+            f"Scene {cut.scene} uses clip seconds {cut.clip_start:g} to {cut.clip_end:g}. "
+            f"In the ad it plays from {cut.start:g} to {cut.end:g}."
+            for cut in self.cuts
+        )
+        result.append(
+            f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
+        )
+        return result
 
     def records(self) -> list[dict[str, Any]]:
         """Keep the requested windows as well as the effective cuts for later joins."""
@@ -5272,7 +5308,10 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
 
 
 def ad_timeline(
-    scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem | None
+    scenes: list[tuple[ProducedItem, ProducedItem | None]],
+    music: ProducedItem | None,
+    *,
+    job: Job | None = None,
 ) -> AdTimeline:
     """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
 
@@ -5282,6 +5321,9 @@ def ad_timeline(
     need not record them twice.
     """
     from . import product_shots
+
+    job = job or scenes[0][0].job
+    page = job.words_page
 
     measured: list[tuple[Scene, int, float]] = []
     sounded = []
@@ -5388,7 +5430,7 @@ def ad_timeline(
     # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
     placed = assembly.planned_cuts(
         [
-            (scene.number, clip, length, scene.overlay)
+            (scene.number, clip, length, "" if page else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
         opening_cut=assembly.opening_silence(first_word, lengths[0]),
@@ -5416,7 +5458,8 @@ def ad_timeline(
         warnings,
         windows,
         adjustments,
-        music_length,
+        music_seconds=music_length,
+        end_card_seconds=page["end_card_seconds"] if page else END_CARD_SECONDS,
     )
 
 
@@ -5427,11 +5470,17 @@ def assemble_ad(
     timeline: AdTimeline,
 ) -> ProducedItem:
     """Render the ad's cuts, captions, overlays, music and end card as its next version."""
-    for kind, text in timeline.notices:
-        post_notice(job, kind, text, Message.Level.PROBLEM)
-    card = end_card_parts(job)
+    page = job.words_page
     # ffmpeg reads and writes files on this machine, and the clips are in the file store.
     with tempfile.TemporaryDirectory() as folder:
+        layer = None
+        if page:
+            layer = assembly.WordsLayer(
+                ad_words.layer_for(job, timeline, Path(folder) / "words.mov"),
+                timeline.seconds,
+            )
+        for kind, text in timeline.notices:
+            post_notice(job, kind, text, Message.Level.PROBLEM)
         parts = []
         for (clip, _), cut in zip(scenes, timeline.cuts, strict=True):
             path = Path(folder) / f"scene-{cut.scene}.mp4"
@@ -5439,11 +5488,22 @@ def assemble_ad(
             parts.append((path, cut))
         under = Path(folder) / "music"
         under.write_bytes(file_store.read(music.file))
-        drawable, pictures = _end_card_pictures(job, card)
-        end_card = assembly.EndCard(drawable, timeline.end_card_start, timeline.seconds)
-        on_the_card = Path(folder) / "end-card.png"
-        on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
         ad = Path(folder) / "ad.mp4"
+        end_card = None
+        on_the_card = None
+        if page:
+            card_record = {
+                "start": timeline.end_card_start,
+                "end": timeline.seconds,
+                "words_page": page["layer"],
+            }
+        else:
+            card = end_card_parts(job)
+            drawable, pictures = _end_card_pictures(job, card)
+            end_card = assembly.EndCard(drawable, timeline.end_card_start, timeline.seconds)
+            on_the_card = Path(folder) / "end-card.png"
+            on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
+            card_record = end_card_record(end_card, card)
         repeated_from = assembly.join(
             parts,
             ad,
@@ -5453,6 +5513,7 @@ def assemble_ad(
             end_card=end_card,
             card_picture=on_the_card,
             windowed=[window is not None for window in timeline.windows],
+            words_layer=layer,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
@@ -5462,17 +5523,25 @@ def assemble_ad(
         version=(last["last"] or 0) + 1,
         file=file,
         made_from=music,
-        seconds=end_card.end,
+        seconds=timeline.seconds,
         cuts=timeline.records(),
         captions=[asdict(caption) for caption in timeline.captions],
-        end_card=end_card_record(end_card, card),
+        end_card=card_record,
     )
+    if page is None and job.scenes.exclude(on_screen="").exists():
+        post_notice(
+            job,
+            notices.WORDS_PAGE_MISSING,
+            "Joined an on-screen scene plan without a words page. The ad used the scene "
+            "overlays and end card from parts.",
+            Message.Level.PROBLEM,
+        )
     if repeated_from is not None:
         post_notice(
             job,
             notices.MUSIC_REPEATED_FOR_AD,
             f"The saved music lasts {repeated_from:g} seconds. It was repeated to cover "
-            f"all {end_card.end:g} seconds through the end card.",
+            f"all {timeline.seconds:g} seconds through the end card.",
             Message.Level.PROBLEM,
         )
     return made
@@ -5650,7 +5719,12 @@ def latest(job: Job, kind: ProducedItem.Kind) -> ProducedItem | None:
     return job.produced.filter(kind=kind).order_by("version").last()
 
 
-def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessage]:
+def _conversation(
+    job: Job,
+    *,
+    until: datetime | None = None,
+    skip_attachment_only_agent_messages: bool = False,
+) -> list[ChatMessage]:
     """What the user and the producer have said, for the models that plan and check the ad
     and plan its scenes: all of it, or what was said by `until`. Facts may come from the
     user's words; the producer's show what the user was answering. Notices are code's
@@ -5660,6 +5734,9 @@ def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessag
         # A job started before sessions existed has no conversation.
         return []
     said = waiting_messages.read_for_check(job.session, until=until)
+    if skip_attachment_only_agent_messages:
+        # Showing the joined ad supplies no evidence for checking its words.
+        said = [message for message in said if message.role != Message.Role.AGENT or message.text]
     return [
         ChatMessage(
             by="user" if message.role == Message.Role.USER else "producer",

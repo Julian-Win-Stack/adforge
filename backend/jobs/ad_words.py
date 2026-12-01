@@ -1,0 +1,199 @@
+"""The saved words page and the named files it may draw from."""
+
+import re
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, NotRequired, TypedDict
+
+from adforge import file_store
+from chat.models import Message
+
+from . import library, notices, step_lines, words_page
+from .models import Job
+
+if TYPE_CHECKING:
+    from .work import AdTimeline
+
+
+class RenderedPage(TypedDict):
+    timings: list[list[float]]
+    layer: str
+    text: list[str]
+
+
+class Page(RenderedPage):
+    html: str
+    end_card_seconds: float
+    pictures: dict[str, str]
+    brand_colours: list[str]
+    redrawn: NotRequired[RenderedPage]
+
+
+class DrawingFailed(Exception):
+    """The page could not be drawn for the current cut times."""
+
+
+@dataclass(frozen=True)
+class Assets:
+    pictures: dict[str, str]
+    colours: list[str]
+
+    def describe(self) -> str:
+        fonts = ", ".join(words_page.FONT_NAMES)
+        pictures = ", ".join(self.pictures) or "none"
+        colours = (
+            ", ".join(
+                f"--brand-{number}: {colour}" for number, colour in enumerate(self.colours, 1)
+            )
+            or "none"
+        )
+        return f"Fonts: {fonts}. Named pictures: {pictures}. Brand colours: {colours}."
+
+
+_PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"}
+_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def assets_for(job: Job) -> Assets:
+    """The pictures in this ad's library and the branding kept from its shop."""
+    pictures = {}
+    for entry in library.library_of(job):
+        name = _picture_name(f"picture-{entry.number}", entry.file)
+        if name:
+            pictures[name] = entry.file
+    product = job.product
+    logo = getattr(product, "shop_logo", None) or product.selling_facts.get("shop_logo")
+    if isinstance(logo, str) and (name := _picture_name("shop-logo", logo)):
+        pictures[name] = logo
+    colours = getattr(product, "brand_colours", None) or product.selling_facts.get("brand_colours")
+    return Assets(
+        pictures,
+        [colour for colour in colours if isinstance(colour, str) and _COLOUR.fullmatch(colour)]
+        if isinstance(colours, list)
+        else [],
+    )
+
+
+def _picture_name(named: str, key: str) -> str | None:
+    suffix = Path(key).suffix.lower()
+    return f"{named}{suffix}" if suffix in _PICTURE_SUFFIXES else None
+
+
+def loads(pictures: dict[str, str]) -> dict[str, words_page.Picture]:
+    return {name: partial(file_store.read, key) for name, key in pictures.items()}
+
+
+def layer_of(page: Page | None) -> str | None:
+    return page["layer"] if page else None
+
+
+def timings_of(timeline: AdTimeline) -> list[list[float]]:
+    """Only the ad's clock affects where page elements tied to a cut appear."""
+    return [[cut.scene, cut.start, cut.end] for cut in timeline.cuts]
+
+
+TIMELINE_MOVED = (
+    "The words page's timeline moved. Elements tied to a cut follow it automatically. "
+    "Check the other times on the page."
+)
+
+
+def _rendered_for(page: Page, timeline: AdTimeline) -> RenderedPage | None:
+    timings = timings_of(timeline)
+    redrawn = page.get("redrawn")
+    if redrawn is not None and redrawn["timings"] == timings:
+        return redrawn
+    return page if page["timings"] == timings else None
+
+
+class _RedrawNeeded(Exception):
+    def __init__(self, job: Job, timeline: AdTimeline, *, unreadable: bool = False) -> None:
+        self.job = job
+        self.timeline = timeline
+        self.unreadable = unreadable
+
+
+def drawing(job: Job) -> AbstractContextManager[None]:
+    return step_lines.showing(job, "Drawing the words")
+
+
+def with_current_drawing[Result](operation: Callable[[], Result]) -> Result:
+    """Draw outside the job lock so the waiting bubble can show it, then recheck the edit."""
+    try:
+        return operation()
+    except _RedrawNeeded as needed:
+        _redraw(needed)
+    try:
+        return operation()
+    except _RedrawNeeded as needed:
+        raise DrawingFailed(
+            "The ad changed while drawing the words, or the saved drawing could not be read. "
+            "Try again with the current ad."
+        ) from needed
+
+
+def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
+    page = job.words_page
+    assert page is not None
+    saved = _rendered_for(page, timeline)
+    if saved is None:
+        raise _RedrawNeeded(job, timeline)
+    try:
+        file_store.copy_to(saved["layer"], path)
+    except OSError as error:
+        raise _RedrawNeeded(job, timeline, unreadable=True) from error
+    return path
+
+
+def text_for(job: Job, timeline: AdTimeline) -> list[str]:
+    page = job.words_page
+    assert page is not None
+    saved = _rendered_for(page, timeline)
+    if saved is None:
+        raise _RedrawNeeded(job, timeline)
+    return saved["text"]
+
+
+def _redraw(needed: _RedrawNeeded) -> None:
+    job, timeline = needed.job, needed.timeline
+    page = job.words_page
+    assert page is not None
+    if needed.unreadable:
+        notices.post_notice(
+            job,
+            notices.WORDS_PAGE_LAYER_MISSING,
+            "The saved words page drawing could not be read. Redrawing it from its HTML.",
+            Message.Level.PROBLEM,
+        )
+    try:
+        with TemporaryDirectory(prefix="ad-words-") as folder:
+            with drawing(job):
+                drawn = words_page.draw_words_draft(
+                    page["html"],
+                    seconds=timeline.seconds,
+                    cuts=timeline.cuts,
+                    output=Path(folder) / "words.mov",
+                    files=loads(page["pictures"]),
+                    brand_colours=page["brand_colours"],
+                    sample_frames=False,
+                )
+            if drawn.value is None:
+                raise DrawingFailed("\n".join(drawn.problems))
+            layer = file_store.save_file("words-page.mov", drawn.value.path)
+    except OSError as error:
+        raise DrawingFailed("The words page drawing could not be saved.") from error
+    redrawn: RenderedPage = {
+        "timings": timings_of(timeline),
+        "text": list(drawn.value.text),
+        "layer": layer,
+    }
+    updated = page.copy()
+    updated["redrawn"] = redrawn
+    # A new source saved while the old one was drawing owns the page from then on.
+    # The render and readable text describe the same cut times even if the edit moves again.
+    if Job.objects.filter(pk=job.pk, words_page=page).update(words_page=updated):
+        job.words_page = updated
