@@ -13,6 +13,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
 from jobs.plan_form import PlanForm, ScenePlan
 
+from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .owner_quotes import QuoteNotFound, check_quotes
@@ -63,6 +64,10 @@ class WritePlan(AdTool, PlanForm):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
+        if not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
+            job, call.created_at
+        ):
+            raise Refused(page_video_watch.READ_THE_WATCH)
         with transaction.atomic():
             job = Job.objects.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}

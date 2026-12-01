@@ -31,6 +31,7 @@ from chat.models import Message
 from gateway.gateway import IMAGE_TYPES
 from gateway.types import LEAST_PIECE_SECONDS, MOST_PIECE_SECONDS, PieceTrim, ReferenceVideo
 from jobs import notices, page, page_source
+from jobs.job_locks import VIDEO_SAVE_LOCK, one_at_a_time
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
 from jobs.threads import closing_its_connection
@@ -72,6 +73,13 @@ def save_videos(
     only adds the videos the job doesn't have yet, after those it has: one at a link already
     kept is left out, and so is one with no link while the job keeps one with none, which
     can't be told apart. Every video is fetched at the same time. Gives back the videos added."""
+    with one_at_a_time(VIDEO_SAVE_LOCK, str(job.product_id)):
+        return _save_videos(job, players, page_url=page_url)
+
+
+def _save_videos(
+    job: Job, players: Sequence[dict[str, Any]], *, page_url: str
+) -> list[ProductVideo]:
     had = list(job.videos.values_list("source_url", flat=True))
     seen: set[str] = {src for src in had if src}
     position = max(job.videos.values_list("position", flat=True), default=0)
@@ -152,6 +160,11 @@ def keep_owner_video(job: Job, file: str) -> ProductVideo | None:
     videos at the next position, its length, first frame and frames read from it, so the
     watcher watches it as it watches the page's. The one kept already for the same file, if
     any. None when ffmpeg can't read it as a video."""
+    with one_at_a_time(VIDEO_SAVE_LOCK, str(job.product_id)):
+        return _keep_owner_video(job, file)
+
+
+def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
     kept = job.videos.filter(file=file).first()
     if kept is not None:
         return kept

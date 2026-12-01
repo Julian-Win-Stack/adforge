@@ -2,6 +2,7 @@
 
 from gateway.types import Image
 from jobs import library_sheets, page, selling_facts
+from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
 from jobs.models import Job, Product
 from jobs.watcher import MUSIC_ONLY
@@ -51,6 +52,8 @@ def page_words(product: Product) -> list[str]:
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:
     """The page and videos in words, with the current library in words and pictures."""
+    from .page_video_watch import WATCHING, in_progress
+
     product = Product.objects.only(
         "page_text",
         "selling_facts",
@@ -60,20 +63,65 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         "page_reviews",
     ).get(pk=job.product_id)
     parts = page_words(product)
-    moments = library_sheets.moments_text(job)
-    if moments:
-        parts += ["Moments in the product videos:", moments]
-    said = [
-        f"Video {position}: {transcript}"
-        for position, transcript in job.videos.exclude(transcript__in=("", MUSIC_ONLY))
-        .order_by("position")
-        .values_list("position", "transcript")
-    ]
-    if said:
-        parts += ["What the shop says in its product videos:", *said]
+    if in_progress(job):
+        parts.append(WATCHING)
+    parts += _video_words(job)
     sheets, next_number = library_sheets.sheets_for_producer(
         job, from_library_number=from_library_number, most_sheets=picture_budget.MOST_LIBRARY_SHEETS
     )
+    parts += _library_words(sheets, from_library_number, next_number)
+    logo = [Image("Shop logo", product.shop_logo)] if product.shop_logo else []
+    return "\n".join(parts), [*logo, *sheets.images]
+
+
+def page_video_view(job: Job) -> tuple[list[str], list[Image]]:
+    """The new evidence from the page's videos for the Producer's next conversation."""
+    positions = set(
+        job.videos.exclude(source_url="")
+        .filter(watched__isnull=False)
+        .values_list("position", flat=True)
+    )
+    words = _video_words(job, positions=positions)
+    numbers = {
+        item.number
+        for item in library_of(job)
+        if isinstance(item.source, LookFrame) and item.source.video in positions
+    }
+    if not numbers:
+        return words, []
+    first = min(numbers)
+    sheets, next_number = library_sheets.sheets_for_producer(
+        job,
+        from_library_number=first,
+        most_sheets=picture_budget.MOST_LIBRARY_SHEETS,
+        only=numbers,
+    )
+    return [*words, *_library_words(sheets, first, next_number)], sheets.images
+
+
+def _video_words(job: Job, *, positions: set[int] | None = None) -> list[str]:
+    parts: list[str] = []
+    moments = library_sheets.moments_text(job, positions=positions)
+    if moments:
+        parts += ["Moments in the product videos:", moments]
+    videos = job.videos.exclude(transcript__in=("", MUSIC_ONLY))
+    if positions is not None:
+        videos = videos.filter(position__in=positions)
+    said = [
+        f"Video {position}: {transcript}"
+        for position, transcript in videos.order_by("position").values_list(
+            "position", "transcript"
+        )
+    ]
+    if said:
+        parts += ["What the shop says in its product videos:", *said]
+    return parts
+
+
+def _library_words(
+    sheets: library_sheets.Sheets, from_library_number: int, next_number: int | None
+) -> list[str]:
+    parts: list[str] = []
     if sheets.entries:
         parts += [
             "The product library is shown on sheets. Name an item by its library number:",
@@ -89,5 +137,4 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
             f"There are {sheets.not_shown} more library pictures. Call see_page with "
             f"from_library_number {next_number} to see them."
         )
-    logo = [Image("Shop logo", product.shop_logo)] if product.shop_logo else []
-    return "\n".join(parts), [*logo, *sheets.images]
+    return parts

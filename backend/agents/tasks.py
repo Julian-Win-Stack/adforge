@@ -24,7 +24,7 @@ from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
 from jobs import notices, owner_answers, product_card, stale, step_lines
-from jobs.models import AgentFix, Job, ProducedItem, Product, Scene, SceneStep
+from jobs.models import AgentFix, Job, PageVideoWatch, ProducedItem, Product, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.reference_photos import ReferencePhotoUnusable
 from jobs.work import (
@@ -35,7 +35,7 @@ from jobs.work import (
     version_label,
 )
 
-from . import card_picks, loop, page_panel, plan_card, scene_agent, step_signals
+from . import card_picks, loop, page_panel, page_video_watch, plan_card, scene_agent, step_signals
 from .loop import (
     EXPECTED_FAILURES,
     why_it_failed,
@@ -561,9 +561,17 @@ def another_session_is_busy(session: Session) -> bool:
     others = Session.objects.exclude(pk=session.pk)
     if others.filter(producer_running=True).exists():
         return True
+    since = _step_dead_since()
     return (
-        SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=_step_dead_since())
+        SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=since)
         .exclude(tool_call__session=session)
+        .exists()
+    ) or (
+        page_video_watch.accepted_watches()
+        .filter(
+            status=PageVideoWatch.Status.RUNNING, seen_at__gt=since, product__session__isnull=False
+        )
+        .exclude(product__session=session)
         .exists()
     )
 
@@ -1038,6 +1046,11 @@ def _end_stopped(
 
 
 @shared_task
+def run_page_video_watch(watch_id: int) -> None:
+    page_video_watch.run(watch_id)
+
+
+@shared_task
 def fail_dead_steps() -> None:
     """Fail every scene step whose worker was killed: one taken, whose heartbeat hasn't been
     seen for STEP_FAILED_AFTER_SECONDS. Nothing else ever ends it, and while it runs its
@@ -1054,6 +1067,7 @@ def fail_dead_steps() -> None:
     _end_stopped(
         dead, "Its work stopped partway, and it was never heard from again.", _told_it_ended
     )
+    page_video_watch.recover()
 
 
 def carry_on_after_the_worker_starts() -> None:
@@ -1063,6 +1077,7 @@ def carry_on_after_the_worker_starts() -> None:
     Celery may hand it out again too. Each producer that should be working is started again
     straight away rather than once its heartbeat has been missed, unless another session
     started while the worker was down."""
+    page_video_watch.recover(worker_started=True)
     with transaction.atomic():
         hold_one_at_a_time_lock()
         step_lines.clear_abandoned_chat_lines()

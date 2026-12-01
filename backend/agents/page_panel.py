@@ -13,7 +13,7 @@ said in the chat: it is the page now."""
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import Max, QuerySet
+from django.db.models import QuerySet
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
@@ -33,6 +33,7 @@ from jobs.work import (
     note_face,
 )
 
+from . import page_video_watch
 from .models import SystemNote
 from .producer import FEWEST_SURE_PHOTOS, listed_numbers
 
@@ -141,10 +142,9 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
     """Keep the pasted page as the job's page and its photos as product photos, say so in the
     chat, and tell the producer: all together, so a worker that stops part-way keeps none of
     it, and the page is taken again."""
-    with transaction.atomic():
-        position = job.photos.aggregate(last=Max("position"))["last"] or 0
-        for offset, (attached, has_face) in enumerate(kept.photos, 1):
-            keep_attached_photo(job, position + offset, attached.file, has_face=has_face)
+    with page_video_watch.resetting_page(job, replace_gallery=True):
+        for attached, has_face in kept.photos:
+            keep_attached_photo(job, attached.file, has_face=has_face)
         keep_page(job, kept.download, kept.product_page, kept.text, pasted=True)
         count = len(kept.photos)
         job.product.photo_worry = (
