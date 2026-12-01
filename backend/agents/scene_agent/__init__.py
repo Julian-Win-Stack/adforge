@@ -178,7 +178,10 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     else:
         clip_length = h3_clip_seconds(len(scene.line.split()))
     plan = "\n".join(
-        media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
+        scene_facts(each)
+        if each.on_screen and is_silent(each)
+        else media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1)
+        for each in scenes
     )
     intro = "\n\n".join(
         [

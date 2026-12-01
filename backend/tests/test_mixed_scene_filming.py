@@ -84,8 +84,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("use_real_photo", {})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
@@ -99,7 +99,7 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert len(attempts) == 9
     talking, product, real_photo = attempts[::3]
     assert {"draw_starting_picture", "film"} <= {tool.name for tool in talking.tools}
-    assert {"draw_starting_picture", "film"} <= {tool.name for tool in product.tools}
+    assert {"draw_silent_picture", "film_silent"} <= {tool.name for tool in product.tools}
     assert {"use_real_photo", "film_silent"} <= {tool.name for tool in real_photo.tools}
     assert "film_silent" not in {tool.name for tool in talking.tools}
     assert "film" not in {tool.name for tool in real_photo.tools}

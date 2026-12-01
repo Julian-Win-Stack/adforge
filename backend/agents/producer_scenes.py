@@ -502,12 +502,17 @@ class EditScene(_SceneFields):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene)
+        fields = self._fields()
         if product_shots.is_silent(scene):
-            return _edit_silent_scene(scene, self._fields())
+            if scene.sound != "voice_over" or self.line is None:
+                return _edit_silent_scene(scene, fields)
+            editable = {*product_shots.SILENT_EDITABLE, "line"}
+            if any(value is not None and field not in editable for field, value in fields.items()):
+                raise Refused("a product voice-over edit can change its line, overlay or action.")
         try:
             edited = plan_edits.edit_scene(
                 scene,
-                self._fields(),
+                fields,
                 owner_asked=self.owner_asked,
                 line_change_reason=self.line_change_reason,
             )
