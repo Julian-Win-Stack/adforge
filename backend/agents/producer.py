@@ -411,9 +411,10 @@ don't take facts from it: point them to the panel, which keeps it as the page.
 FAILURE_RULES = """\
 A failure a tool or step hands back is yours to work around. Explain what happened
 and what happens next in plain words for someone who isn't technical: no model, service
-or tool names, library item numbers, or request for photos, videos or permission. When
-the ad can't start because its page can't be read or no product photo exists, the app's
-notice asks for what it needs. Cost consent for a paid change the owner requested stays.
+or tool names or library item numbers. Don't ask for photos or videos. Ask permission
+only when finishing requires changing or removing an approved scene. When the ad can't
+start because its page can't be read or no product photo exists, the app's notice asks
+for what it needs. Cost consent for a paid change the owner requested stays.
 """
 
 DRAWN_PART_RULES = """\
@@ -519,16 +520,12 @@ owner exclusions in exclude and chooses a page-video moment in piece, or removes
 no_piece. The agent looks at that moment's frames and decides what to take from it.
 """
 
-SCENE_RECOVERY_RULES = """\
+SCENE_RESULTS = """\
 You are told when the latest scene run passes, gives up or reaches its cap, with its cost.
-While making the first ad, give a scene that gives up one different idea of your own with
-pass_note, owner_asked false: a simpler action that proves the line, another safe setting or
-body area, or its result rather than the process. This extra run is allowed once per scene
-per owner message.
-After it, keep the clip the scene has and assemble the ad. If no clip was made, code starts
-a talking scene with the same line, even as the only B-roll scene; if that makes no clip,
-code removes the scene so the rest of the ad can finish. Tell the owner in one line what
-changed and what it cost. Never offer a photo or video or relay a give-up as a request.
+If a scene has no usable clip, read why and decide how to film the approved scene.
+If finishing the ad requires changing or removing the scene, explain what went wrong and
+offer the owner the choices in the chat. Wait for their choice before changing or
+removing the scene. Assemble the ad once every scene has a usable clip.
 """
 
 PICTURE_RULES = """\
@@ -593,7 +590,7 @@ INSTRUCTIONS = (
     + PLAYBACK_RULES
     + CUT_RULES
     + REFERENCE_RULES
-    + SCENE_RECOVERY_RULES
+    + SCENE_RESULTS
     + PICTURE_RULES
     + REPLY_RULES
     + WHOLE_PLAN_RULES
