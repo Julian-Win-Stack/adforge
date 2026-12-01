@@ -167,7 +167,7 @@ def _scene_problems(
     if scene.sound != "music" and not scene.line:
         problems.append("Give the scene its spoken line.")
     if scene.sound != "music" and scene.line:
-        if problem := _speech_problem(scene.line, scene.seconds, owner_exact=owner_exact):
+        if problem := speech_problem(scene.line, scene.seconds, owner_exact=owner_exact):
             problems.append(problem)
     if scene.starts_from == "real_photo" and scene.start_photo is None:
         problems.append("Give the library number of the shop photo this shot starts from.")
@@ -202,7 +202,8 @@ def _target_problem(plan: PlanForm, target_seconds: int) -> str:
     )
 
 
-def _speech_problem(line: str, seconds: float | None, *, owner_exact: bool) -> str:
+def speech_problem(line: str, seconds: float | None, *, owner_exact: bool) -> str:
+    """Check a spoken line against the model's clip limit and the scene's planned length."""
     words = len(line.split())
     if problem := h3_line_problem(words, owner_exact=owner_exact):
         return problem
