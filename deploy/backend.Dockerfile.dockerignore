@@ -4,6 +4,7 @@
 !deploy/cloud_settings.py
 !docs/h3-limits.md
 !docs/limitations.md
+!docs/playbooks/
 backend/.venv/
 backend/media/
 backend/**/__pycache__/
