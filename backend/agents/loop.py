@@ -61,7 +61,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold
+from . import execution_boundary, fold, picture_budget
 from .models import RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -247,6 +247,8 @@ class Agent:
     # Whether a picture given in more than one tool's answer is shown only with the newest:
     # the producer's are, as the page's photos come with every answer that shows the page.
     shows_each_picture_once: bool = False
+    # The most images its provider accepts in one turn, when it keeps a picture budget.
+    most_pictures: int | None = None
     # What it is given last on every turn, rebuilt from the database each time: the
     # producer's is the ad as it stands (agents/snapshot.py). None for no snapshot.
     snapshot: Callable[[Session], str] | None = None
@@ -337,6 +339,8 @@ def _work(agent: Agent, session: Session) -> int:
         conversation = without_refused_pictures(session, agent.purpose, conversation)
         if agent.shows_each_picture_once:
             conversation = each_picture_once(conversation)
+        if agent.most_pictures is not None:
+            conversation = picture_budget.fit(conversation, most_pictures=agent.most_pictures)
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # Its last turn was given all of them, before a worker stopped past its reply.
             _read(steps, notes)
@@ -1004,7 +1008,18 @@ def _conversation(
         *unread,
         *(note for note in notes if note.read_at is None),
     ]
-    conversation = [_as_given(each) for each in in_order]
+    newest = (
+        picture_budget.newest_picture_answers(
+            each for each in in_order if isinstance(each, ToolCall)
+        )
+        if agent.most_pictures is not None
+        else {}
+    )
+    still_shown = {call.pk for call in newest.values()}
+    conversation = [
+        _as_given(each, still_shown=isinstance(each, ToolCall) and each.pk in still_shown)
+        for each in in_order
+    ]
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
 
 
@@ -1097,12 +1112,14 @@ def with_the_total(says: str, session: Session) -> str:
 SYSTEM_NOTE = "From the app, not the shop owner:"
 
 
-def _as_given(happened: Message | ToolCall | SceneStep | SystemNote) -> Happened:
+def _as_given(
+    happened: Message | ToolCall | SceneStep | SystemNote, *, still_shown: bool = False
+) -> Happened:
     if isinstance(happened, SceneStep):
         return StepFinished(text=happened.result)
     if isinstance(happened, SystemNote):
         return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
-    if isinstance(happened, ToolCall) and happened.fold_line:
+    if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and cost, and the call's why, as it was made.
         return ToolUse(
             call_id=happened.call_id,

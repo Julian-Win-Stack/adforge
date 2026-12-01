@@ -4,6 +4,7 @@ faked: a turn that ends with the ad unfinished and nothing waiting is nudged (2a
 the safety filter stopped is taken again (2b). Neither shows in the owner's chat; each is
 recorded and sent to Sentry."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,7 +13,7 @@ from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from agents import page_for_producer
+from agents import tasks
 from agents.loop import SYSTEM_NOTE
 from agents.models import SystemNote, ToolCall
 from agents.tasks import FILTER_KEPT_STOPPING, FILTER_RETRY_NOTE
@@ -49,7 +50,7 @@ def no_photos_shown(monkeypatch: pytest.MonkeyPatch) -> None:
     """The producer is shown no product photo with the page, so these tests see the filter's
     retries of its turn: with photos in its conversation, a refused turn is first taken again
     without them (tests/test_producer_sees_the_page.py)."""
-    monkeypatch.setattr(page_for_producer, "MOST_PHOTOS", 0)
+    monkeypatch.setattr(tasks, "PRODUCER", replace(tasks.PRODUCER, most_pictures=0))
 
 
 def _planned(producer: ScriptedProducer, product_page_url: str, *after: Any) -> None:

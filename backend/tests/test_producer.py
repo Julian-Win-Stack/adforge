@@ -100,10 +100,9 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
         # As the producer made the call, its why too.
         "arguments": {"link": product_page_url, "target_seconds": 15, "why": DEFAULT_WHY},
         "result": checkpoint.result,
-        # The product photos, labelled by library number (ADR 0016).
+        # One sheet of product photos, labelled by library number (ADR 0018).
         "pictures": [
-            {"label": f"Library item {item.number}", "key": item.file}
-            for item in job.library.order_by("number")
+            {"label": "Library pictures 1 to 2 (each numbered and labelled under it)", "key": ANY}
         ],
     }
 
@@ -350,10 +349,10 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
             "content": "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide"))),
         },
     ]
-    # The tool's words, then the product photos as pictures (ADR 0016).
+    # The tool's words, then its sheet of two product photos (ADR 0018).
     output = second["input"][3]["output"]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}
-    assert [part["type"] for part in output[1:]].count("input_image") == 2
+    assert [part["type"] for part in output[1:]].count("input_image") == 1
     turns = ModelCall.objects.filter(purpose="produce")
     assert [(turn.provider, turn.outcome, turn.tool_call) for turn in turns] == [
         ("openai", "succeeded", None),

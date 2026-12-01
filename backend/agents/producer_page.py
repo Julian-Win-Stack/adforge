@@ -124,7 +124,7 @@ class ReadPage(Tool):
         job = _the_job(call)
         if job is None or not _page_read(job):
             return told
-        # The producer reads the page and sees its photos itself (ADR 0016).
+        # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
     def _read(self, call: ToolCall) -> str:
@@ -385,8 +385,9 @@ class UsePhotos(Tool):
 
 
 class SeePage(Tool):
-    """Read the product page's text and see its product photos again, as they stand now:
-    after the shop owner pasted the page in the page panel, or whenever you need them back."""
+    """Read the product page and see the current library on numbered sheets, including
+    pictures added or made since the page was read. Call after a pasted page or when you
+    need the library back."""
 
     name = "see_page"
     runs_while_paused = True
