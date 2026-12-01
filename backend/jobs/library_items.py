@@ -43,7 +43,7 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, photos, product_options
+from . import notices, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
@@ -121,7 +121,9 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
                 if on_the_page and label is not None:
                     labelled_for_the_page += 1
             if label is not None:
-                added.append(add_to_library(job, photo.file, label, source))
+                added.append(
+                    add_to_library(job, photo.file, label, source, pixel_note=photo.pixel_note)
+                )
     if relabelled:
         post_notice(
             job,
@@ -155,7 +157,11 @@ def add_owner_photo(job: Job, original: str, file: str, shows: str) -> LibraryEn
             named="a photo the shop owner sent",
             owners=True,
         )
-        return None if label is None else add_to_library(job, file, label, source)
+        if label is None:
+            return None
+        return add_to_library(
+            job, file, label, source, pixel_note=photo_quality.pixel_note(job, file)
+        )
 
 
 def label_photo(
@@ -317,7 +323,7 @@ def library_line(item: LibraryEntry) -> str:
     """One library item as a line of the text list."""
     target = f" ({item.target})" if item.target else ""
     return (
-        f"{item.number}. {item.label} Kind {item.kind}{target}, side {item.side}, alone "
+        f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
         f"{item.alone}. Colour {item.colour}. From {came_from(item.source)}."
     )
 
@@ -341,10 +347,13 @@ def came_from(source: Source) -> str:
             return f"item {of}, recoloured {colour}"
         case FaceSwapped(of=of):
             return f"item {of}, with the presenter's face"
-        case Made(references=[]):
-            return "made by the producer from its own words"
-        case Made(references=references):
-            return f"made by the producer from items {', '.join(map(str, references))}"
+        case Made(references=references, chat_pictures=chat_pictures):
+            sources = []
+            if references:
+                sources.append(f"items {', '.join(map(str, references))}")
+            if chat_pictures:
+                sources.append(f"chat pictures {', '.join(map(str, chat_pictures))}")
+            return f"made by the producer from {' and '.join(sources) or 'its own words'}"
         case _:
             assert_never(source)
 

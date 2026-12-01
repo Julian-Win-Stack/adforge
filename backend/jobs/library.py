@@ -197,11 +197,13 @@ class FaceSwapped(_Shape):
 
 class Made(_Shape):
     """A picture the producer made with the picture model (spec #247 point 5): from its own
-    prompt, with these library items, by number, as references (none when drawn from the
-    prompt alone)."""
+    prompt, with these numbered library and chat pictures as references."""
 
     came_from: Literal["made"] = "made"
     references: list[Annotated[int, Field(ge=1)]]
+    chat_pictures: list[Annotated[int, Field(ge=1)]] = Field(
+        default_factory=list, exclude_if=lambda pictures: not pictures
+    )
 
 
 Source = Annotated[
@@ -227,6 +229,11 @@ class LibraryEntry(PictureLabel):
     number: int = Field(ge=1)
     file: Key
     source: Source
+    pixel_note: str = ""
+
+    @property
+    def display_label(self) -> str:
+        return f"{self.label} ({self.pixel_note})" if self.pixel_note else self.label
 
     @model_validator(mode="after")
     def _a_version_of_an_earlier_item(self) -> Self:
@@ -502,14 +509,22 @@ def sent_list_of(item: ProducedItem) -> SentList | None:
     return None if item.sent is None else SentList.model_validate(item.sent, context=_STORED)
 
 
-def add_to_library(job: Job, file: str, label: PictureLabel, source: Source) -> LibraryEntry:
+def add_to_library(
+    job: Job, file: str, label: PictureLabel, source: Source, *, pixel_note: str = ""
+) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
         # One item at a time per product, including pictures made by different ads.
         product = Product.objects.select_for_update().get(pk=job.product_id)
         last = product.library.aggregate(last=Max("number"))["last"] or 0
         item = LibraryEntry.model_validate(
-            {"number": last + 1, "file": file, **label.model_dump(), "source": source.model_dump()}
+            {
+                "number": last + 1,
+                "file": file,
+                **label.model_dump(),
+                "source": source.model_dump(),
+                "pixel_note": pixel_note,
+            }
         )
         product.library.create(**item.model_dump())
     return item
@@ -523,6 +538,7 @@ def entry(row: LibraryItem) -> LibraryEntry:
             "file": row.file,
             **{field: getattr(row, field) for field in PictureLabel.model_fields},
             "source": row.source,
+            "pixel_note": row.pixel_note,
         },
         context=_STORED,
     )

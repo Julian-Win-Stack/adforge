@@ -44,7 +44,7 @@ from .library import (
     entry,
     library_of,
 )
-from .models import Job, ProducedItem
+from .models import Job, ProducedItem, Scene
 from .notices import post_notice
 from .product_shots import is_product_shots
 
@@ -119,6 +119,13 @@ _WHY_UNCHECKED: dict[type[Exception], str] = {
     UnreadableImage: "a picture couldn't be read for the check",
     BlockedBySafetyFilter: "the check's safety filter refused the pictures",
 }
+
+
+def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
+    """Use the saved person only in scenes that call for them or use the legacy casting rules."""
+    if scene.saved_person_in_shot is False:
+        return item
+    return for_clip(scene.job, item, scene=scene.number)
 
 
 def for_clip(job: Job, item: LibraryEntry, *, scene: int) -> LibraryEntry:

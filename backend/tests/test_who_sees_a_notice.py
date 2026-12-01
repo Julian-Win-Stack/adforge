@@ -39,6 +39,7 @@ FOR_THE_OWNER = {
     "scene_recovery",
     "check_it_yourself",
     "owner_file_unusable",
+    "owner_picture_failed",
     "owner_line_changed",
     "owner_video_failure",
     "presenter_photo_refused",
