@@ -94,6 +94,7 @@ from .checks import (
     MOST_BROLL_SHORTENINGS,
     MOST_LENGTHENINGS,
     MOST_REWRITES,
+    PLAN_FORM_FACT_RULES,
     SHORTEN_INSTRUCTIONS,
     SHORTEN_LINE_INSTRUCTIONS,
     FactCheck,
@@ -1813,13 +1814,26 @@ def _ask_fact_check(
         video_transcripts=_video_transcripts(job),
         video_moments=library_sheets.moments_text(job),
     )
-    output = fact_check_for([line.scene for line in lines], showing=showing)
+    numbers = [line.scene for line in lines]
+    output = fact_check_for(numbers, showing=showing)
+    planned_scenes = list(
+        job.scenes.filter(number__in=numbers)
+        .exclude(on_screen="")
+        .order_by("number")
+        .values_list("number", flat=True)
+    )
+    instructions = FACT_CHECK_INSTRUCTIONS
+    if planned_scenes:
+        named = ", ".join(map(str, planned_scenes))
+        instructions += f"\nFor scenes {named} from the plan form, also apply these rules.\n"
+        instructions += PLAN_FORM_FACT_RULES
+    instructions = presenter_words(job.person_gender).render(instructions)
 
     def ask(images: list[Image]) -> FactCheck:
         return call_model(
             job=job,
             purpose="fact_check",
-            instructions=presenter_words(job.person_gender).render(FACT_CHECK_INSTRUCTIONS),
+            instructions=instructions,
             handoff=handoff,
             output=output,
             images=images,
