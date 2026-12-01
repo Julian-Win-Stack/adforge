@@ -210,6 +210,11 @@ def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     say: Callable[..., None],
 ) -> None:
     fake_model.respond("fact_check", facts_ok(1))
+
+    def after_change() -> Turn:
+        assert Scene.objects.get(number=1).kind == Scene.Kind.BROLL
+        return turn(calls=[("give_up", {"reason": "The scene needs another product view."})])
+
     fake_model.respond(
         "scene_agent",
         turn(
@@ -229,7 +234,7 @@ def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
                 )
             ]
         ),
-        turn(calls=[("give_up", {"reason": "The scene needs another product view."})]),
+        after_change,
     )
     calling(
         fake_model,
@@ -245,7 +250,6 @@ def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     )
     run(fake_model, steps)
     assert results_of("change_scene")[-1].startswith("The scene row changed:")
-    assert Scene.objects.get(number=1).kind == Scene.Kind.BROLL
     # The scene agent knows which scene is the hook, to tell a problem hook from a result one.
     plan = str(handoffs("scene_agent")[-1])
     assert "part: hook (the ad" in plan
