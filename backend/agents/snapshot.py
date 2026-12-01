@@ -18,7 +18,7 @@ from jobs import product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
-from jobs.scene_paths import describe_choices
+from jobs.scene_paths import describe_planned_scene
 
 from . import playbooks
 from .loop import TOTAL_COST
@@ -174,15 +174,7 @@ def scene_in_full(scene: Scene) -> str:
 
 def _planned(scene: Scene) -> str:
     if scene.on_screen:
-        length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
-        start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
-        person = "yes" if scene.saved_person_in_shot else "no"
-        return (
-            f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
-            f"Shows: {scene.shows}"
-            + (f' Line: "{scene.line}".' if scene.line else "")
-            + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
-        )
+        return describe_planned_scene(scene)
     if is_silent(scene):
         plan = scene.silent or {}
         return (

@@ -4902,6 +4902,7 @@ def version_scene_row(version: Version) -> dict[str, Any]:
     filmed = AgentFixTry.objects.filter(clip__file=made.file, clip__scene=made.scene).first()
     if filmed is not None:
         row.update(filmed.scene_row)
+    row.update(step.plan_choices)
     # Before whole-version restores, a try kept the talking style but not the explicit
     # kind. Older talking steps instead left their action or B-roll labels blank.
     if "kind" not in row:

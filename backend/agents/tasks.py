@@ -773,6 +773,7 @@ def _finish(
         # The job, then the chat, as every writer of a plan locks them: a notice said
         # here locks the job after the chat's message, so the job is locked first.
         Job.objects.select_for_update().get(pk=step.scene.job_id)
+        step.scene.refresh_from_db(fields=["number"])
         # Failed as dead while it worked, as when its heartbeat stopped for a while: the
         # producer was told then, and its scene may be made again, so it is left failed.
         if not _still_running(step):

@@ -250,7 +250,7 @@ def open_note(
         kind=SceneStep.Kind.SCENE_AGENT, status=SceneStep.Status.RUNNING
     ).first()
     if step is None:
-        return _start_idle_note(call, note, quotes, asked_filing=asked_filing)
+        return _start_idle_note(call, note, scene, quotes, asked_filing=asked_filing)
     fixing = scene_agent.started(step)
     window = scene_agent.current_run(fixing)
     if window.finished_at is None:
@@ -274,6 +274,7 @@ def open_note(
 def _start_idle_note(
     call: ToolCall,
     note: SceneNote,
+    scene: Scene,
     quotes: list[dict[str, Any]],
     *,
     asked_filing: AskedChangeFiling | None = None,
@@ -282,12 +283,12 @@ def _start_idle_note(
 
     try:
         answer = StartSceneAgent(
-            scene=note.scene, instruction=note.instruction, quotes=note.quotes
+            scene=scene.number, instruction=note.instruction, quotes=note.quotes
         ).run(call)
     except Refused as error:
-        return f"Scene {note.scene}'s note couldn't start: {error}"
+        return f"Scene {scene.number}'s note couldn't start: {error}"
     step = call.scene_steps.filter(
-        scene__number=note.scene,
+        scene=scene,
         kind=SceneStep.Kind.SCENE_AGENT,
         status=SceneStep.Status.RUNNING,
     ).first()
@@ -309,6 +310,9 @@ def start_pending_note(step: SceneStep) -> bool:
         return False
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=step.scene.job_id)
+        # An edit can move this scene after the worker loaded its step, even between
+        # committing the clip and starting the pending note.
+        step.scene = Scene.with_removed.get(pk=step.scene_id)
         fixing = step.agent_fix
         pending = scene_agent.current_run(fixing)
         if (
@@ -317,19 +321,26 @@ def start_pending_note(step: SceneStep) -> bool:
             or pending.created_at <= fixing.finished_at
         ):
             return False
+        opened: SceneAgentRun | str
         try:
             with transaction.atomic():
                 call = ToolCall.objects.get(pk=pending.quotes[0]["handed_by"])
-                opened = _start_idle_note(
-                    call,
-                    SceneNote(
-                        scene=step.scene.number,
-                        instruction=pending.instruction,
-                        quotes=[quote["text"] for quote in pending.quotes],
-                    ),
-                    pending.quotes,
-                    asked_filing=pending.asked_filing,
-                )
+                if step.scene.removed_at is not None:
+                    opened = (
+                        f"Scene {step.scene.number}'s note couldn't start: the scene was removed."
+                    )
+                else:
+                    opened = _start_idle_note(
+                        call,
+                        SceneNote(
+                            scene=step.scene.number,
+                            instruction=pending.instruction,
+                            quotes=[quote["text"] for quote in pending.quotes],
+                        ),
+                        step.scene,
+                        pending.quotes,
+                        asked_filing=pending.asked_filing,
+                    )
         except Exception as error:
             logger.exception("Pending note for scene %s couldn't start", step.scene.number)
             opened = f"Scene {step.scene.number}'s note couldn't start: {error}"
