@@ -1417,13 +1417,21 @@ def plan_handoff(job: Job, page_text: str, sheets: library_sheets.Sheets) -> Pla
 
 
 def _chosen_plan(job: Job) -> str:
-    """The plan the shop owner picked on the plan card, as the planner is handed it, or ""."""
-    plan = (job.chosen_plan or {}).get("plan")
+    """The approved Idea or historical Plan as the planner is handed it."""
+    selection = job.chosen_plan or {}
+    idea = selection.get("idea")
+    plan = idea if isinstance(idea, dict) else selection.get("plan")
+    words = selection.get("owner_idea", idea)
+    owner = f" The owner's own words: {words}" if isinstance(words, str) and words else ""
+    answers = (
+        f" Other answers: {' '.join(selection['answers'])}" if selection.get("answers") else ""
+    )
     if not plan:
-        return ""
+        return (owner + answers).strip()
+    reason = f" Kind: {plan['kind']}. Why it fits: {plan['why']}" if "kind" in plan else ""
     return (
         f"Title: {plan['title']}. Built on: {plan['built_on']} Opens: {plan['opens']} "
-        f"Length: {plan['seconds']} seconds."
+        f"Length: {plan['seconds']} seconds.{reason}{owner}{answers}"
     )
 
 

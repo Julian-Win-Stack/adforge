@@ -115,7 +115,7 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert job.session is not None
     assert not job.session.producer_running
     # Pinned to person talking, so it compares like with like with the baseline (#774).
-    assert job.session.pinned_ad_style == "person_talking"
+    assert job.session.pinned_ad_style == ""
     assert len(firecrawl.requests) == calls_before
     assert store.dump_path("first", scenario.key).stat().st_size > 0
     assert any(store.media_dir("first", scenario.key).rglob("*.jpg"))
@@ -374,23 +374,29 @@ def test_running_the_same_name_again_resumes_an_unfinished_scenario_where_it_sto
     assert "fact_check" in purposes
 
 
-PLANS = [
+IDEAS = [
     {
-        "style": "person_talking",
+        "kind": kind,
         "seconds": seconds,
         "title": title,
         "built_on": f"{title} is what sets it apart.",
         "opens": f"Opens on {title}.",
-        "doubt": "Does it work?",
+        "why": "The buyer can see how it fits their routine.",
     }
-    for title, seconds in (("Softer hair", 33), ("One wash", 35), ("No sulphates", 34))
+    for title, seconds, kind in (
+        ("Softer hair", 33, "Before and after"),
+        ("One wash", 35, "Routine"),
+        ("No sulphates", 34, "Ingredients"),
+    )
 ]
 CARD = {
-    "opening": "Here are 3 plans.",
-    "product_option": None,
+    "opening": "Here are three ideas.",
+    "buy": "A considered buy for someone's usual routine.",
     "option_named": "",
-    "plans": PLANS,
-    "plans_pick": 1,
+    "ideas": IDEAS,
+    "ideas_pick": 1,
+    "pick_why": "Show the benefit they will use every day.",
+    "questions": [],
 }
 
 
@@ -402,7 +408,7 @@ def script_card_then_plan(fake_model: FakeModel, scenario: Scenario) -> None:
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
-        turn(calls=[("show_plan_card", {**CARD, "other": None})]),
+        turn(calls=[("show_plan_card", CARD)]),
         turn(calls=[("plan_ad", {}), ("create_person", {})]),
     )
 
@@ -420,7 +426,6 @@ def _run(store: Store, scenario: Scenario, **more: object) -> object:
     )
 
 
-@pytest.mark.plan_card
 @pytest.mark.parametrize(("pick", "seconds"), [(None, 33), (2, 35)], ids=["picks", "second"])
 def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
     pick: int | None,
@@ -439,14 +444,12 @@ def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
     assert job.target_seconds == seconds
     assert job.scenes.count() == 3
     said = capsys.readouterr().out
-    assert "plan card: 1. Softer hair, 2. One wash, 3. No sulphates" in said
-    assert ("answered: the agent's picks" if pick is None else "answered: plan 2") in said
-    # Regression runs pin the person-talking style in the first message.
+    assert "ideas card: 1. Softer hair, 2. One wash, 3. No sulphates" in said
+    assert ("answered: the agent's picks" if pick is None else "answered: idea 2") in said
     first = job.session.messages.order_by("seq").first()  # type: ignore[union-attr]
-    assert first is not None and first.text.endswith("Make it a person talking ad.")
+    assert first is not None and first.text == scenario.first_message
 
 
-@pytest.mark.plan_card
 def test_a_run_whose_producer_never_shows_a_plan_card_stops_with_a_notice(
     saved_scenario: tuple[Store, Scenario], fake_model: FakeModel
 ) -> None:
@@ -461,7 +464,7 @@ def test_a_run_whose_producer_never_shows_a_plan_card_stops_with_a_notice(
     result = _run(store, scenario)
 
     assert result.status == "stopped"  # type: ignore[attr-defined]
-    assert "no plan card" in result.reason  # type: ignore[attr-defined]
+    assert "no Ideas card" in result.reason  # type: ignore[attr-defined]
     kinds = [warning["kind"] for warning in Job.objects.get().warnings]
     assert "no_plan_card" in kinds
-    assert "no plan card" in (store.run_dir("first") / "spend.json").read_text()
+    assert "no Ideas card" in (store.run_dir("first") / "spend.json").read_text()

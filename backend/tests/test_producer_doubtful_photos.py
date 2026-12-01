@@ -80,7 +80,8 @@ def test_a_blocked_reader_plans_with_the_pages_declared_photos(
     assert ("problem", BLOCKED_NOTICE) not in notices(api, session_id)
     assert shown_photos(api, session_id) == []
     read, planning = results_of("read_page")[0], results_of("plan_ad")[0]
-    assert "blocked" in read and "Call plan_ad now" in read
+    assert "blocked" in read and job.photo_worry in read
+    assert "Call plan_ad now" not in read
     assert planning.startswith("Planned 3 scenes.")
     assert job.scenes.count() == 3
     assert ModelCall.objects.filter(purpose="plan_ad").count() == 1

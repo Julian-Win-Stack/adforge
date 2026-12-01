@@ -336,9 +336,7 @@ def _nudge(session: Session) -> bool:
             f"{left.for_producer[:1].upper()}{left.for_producer[1:]} "
             f"{'aren' if left.many else 'isn'}'t made yet, and nothing is running or waiting on "
             "the shop owner. Carry on, or tell the shop owner in one short message why you "
-            "can't. Only the unreadable-page and missing-product-photo stops, an open plan "
-            "card, a pause, or cost consent for a paid change the owner requested can wait on "
-            "them."
+            "can't."
         ),
     )
     notices.record(

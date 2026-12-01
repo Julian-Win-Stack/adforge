@@ -1784,7 +1784,7 @@ def test_a_photo_of_something_else_than_the_product_isnt_added_before_the_plan(
         "Added 1 of the shop owner's photos. The job now has 1 product photo. Owner photo 2 "
         "shows something else than the product, so it wasn't added: tell the shop owner it "
         "can't be used yet, and to send it with a note on a scene once the first version is "
-        "made. Plan the ad without it."
+        "made."
     ]
     (kept,) = Job.objects.get().photos.all()
     assert kept.file == Attachment.objects.order_by("position").first().file  # type: ignore[union-attr]

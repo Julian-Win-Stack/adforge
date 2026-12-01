@@ -1,17 +1,17 @@
-"""The plan card (spec #768, ticket #777): after the page is read the producer shows a card
-with 3 plans, nothing is made until the shop owner answers it, and the ad is made of the
-chosen plan's style and length. Through the chat, the producer's model faked and scripted."""
+"""Ideas and go through the chat, with a scripted Producer and model services faked."""
 
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents import plan_card
 from agents.models import SystemNote
-from gateway.fake import turn
+from chat import messages
+from chat.models import Message, Session
+from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, PlanCard
 
 from .conftest import (
     LABELLED,
@@ -22,36 +22,113 @@ from .conftest import (
     chat,
     given_to_the_producer,
     handoffs,
+    paid_for,
     results_of,
     shampoo_picked,
 )
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_page_media import mark, marks_of
 
-pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.plan_card]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def a_plan(title: str, *, seconds: int = 20, style: str = "person_talking") -> dict[str, Any]:
+def an_idea(title: str, *, seconds: int = 20, kind: str = "Product in use") -> dict[str, Any]:
     return {
-        "style": style,
+        "kind": kind,
         "seconds": seconds,
         "title": title,
         "built_on": f"What makes {title} different.",
         "opens": f"Opens on {title}.",
-        "doubt": "Can I trust it?",
+        "why": "It answers whether the mug fits their routine.",
     }
 
 
-PLANS = [a_plan("Hot all morning"), a_plan("Fits the cup holder"), a_plan("Ten-year guarantee")]
+IDEAS = [
+    an_idea("Hot all morning"),
+    an_idea("Fits the cup holder", kind="Daily routine"),
+    an_idea("Ten-year guarantee", kind="Comparison"),
+]
 
 CARD: dict[str, Any] = {
-    "opening": "I read the page and looked at its photos. Here are 3 plans.",
-    "product_option": None,
+    "opening": "I read the page and looked at its photos. Here are three ideas.",
+    "buy": "A considered buy for someone with a long commute.",
+    "ideas": IDEAS,
+    "ideas_pick": 1,
+    "pick_why": "That is the advantage they can see.",
+    "questions": [],
     "option_named": "",
-    "plans": PLANS,
-    "plans_pick": 1,
-    "other": None,
 }
+
+
+def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    ideas = [
+        {
+            "kind": kind,
+            "seconds": seconds,
+            "title": title,
+            "built_on": "An insulated mug with a fitted lid.",
+            "opens": opening,
+            "why": reason,
+        }
+        for kind, seconds, title, opening, reason in [
+            ("Product demo", 42, "Hot all morning", "Steam rises.", "Shows the insulation."),
+            (
+                "Day in the life",
+                15,
+                "Fits the cup holder",
+                "The mug drops into a holder.",
+                "Shows the fit.",
+            ),
+            (
+                "Gifting",
+                20,
+                "For a coffee lover",
+                "A ribbon comes off.",
+                "Makes it feel like a gift.",
+            ),
+        ]
+    ]
+    questions = [
+        {"asks": question, "choices": ["Yes", "No"], "pick": 2, "product_options": None}
+        for question in ["Mention the guarantee?", "Show a hand?", "Use voice-over?", "Add a logo?"]
+    ]
+    producer.fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(
+            calls=[
+                (
+                    "show_plan_card",
+                    {
+                        "opening": "Here are three directions for your mug.",
+                        "buy": "A considered buy because it needs to fit their routine.",
+                        "ideas": ideas,
+                        "ideas_pick": 2,
+                        "pick_why": "Fit is the main buying question.",
+                        "questions": questions,
+                        "option_named": "",
+                    },
+                )
+            ]
+        ),
+    )
+
+    card = _the_card(api, session_id)
+    assert all(
+        str(timezone.localdate()) in received["snapshot"] for received in handoffs("produce")
+    )
+    assert card["buy"] == "A considered buy because it needs to fit their routine."
+    assert card["pick_why"] == "Fit is the main buying question."
+    [shown_ideas, *shown_questions] = card["questions"]
+    assert shown_ideas == {"key": "plan", "asks": "Which idea?", "pick": 1, "choices": ideas}
+    assert [question["asks"] for question in shown_questions] == [q["asks"] for q in questions]
+    assert all(question["pick"] == 1 for question in shown_questions)
+    assert not {"plan_ad", "plan_product_shots", "create_person", "create_music"}.intersection(
+        paid_for()
+    )
 
 
 def _card_shown(producer: ScriptedProducer, link: str, *after: Any, card: Any = None) -> None:
@@ -76,71 +153,43 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     return shown
 
 
-def test_a_link_gets_a_plan_card_with_3_plans_and_nothing_is_made_while_it_is_open(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _card_shown(producer, product_page_url)
-
-    card = _the_card(api, session_id)
-    assert card["opening"] == CARD["opening"]
-    [plans] = [q for q in card["questions"] if q["key"] == "plan"]
-    assert [choice["title"] for choice in plans["choices"]] == [
-        "Hot all morning",
-        "Fits the cup holder",
-        "Ten-year guarantee",
-    ]
-    assert plans["choices"][0]["style"] == "Person talking"
-    assert plans["choices"][0]["seconds"] == 20
-    # The doubt is kept with the job, never shown to the shop owner.
-    assert "doubt" not in plans["choices"][0]
-    assert plans["pick"] == 0
-    assert card["state"] == "open"
-    job = Job.objects.get()
-    assert not job.scenes.exists()
-    assert not job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
-
-
 def _kinds(*names: str) -> list[str]:
     return [w["kind"] for w in Job.objects.get().warnings if w.get("kind") in names]
 
 
-def test_a_producer_that_plans_before_the_card_is_refused_and_then_shows_the_card(
+def test_planning_tools_are_not_locked_by_an_unanswered_card(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
-    producer.fake_model.respond("check_page", READABLE)
-    producer.told(
-        f"Make an ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None, "why": "To start."}),
-        ("plan_ad", {"why": "The page is read."}),
-        ("create_person", {"why": "Then the person."}),
-        turn(calls=[("show_plan_card", {**CARD, "why": "The tool said to."})]),
-    )
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("plan_ad", PLAN)
+    producer.told("What is happening?", ("plan_ad", {}), "The plan is ready.")
 
-    [refused] = results_of("plan_ad")
-    assert plan_card.LOCKED in refused
-    assert plan_card.LOCKED in results_of("create_person")[0]
-    assert _kinds("plan_card_locked") == ["plan_card_locked", "plan_card_locked"]
+    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
     assert _the_card(api, session_id)["state"] == "open"
-    assert not Job.objects.get().scenes.exists()
 
 
 @pytest.mark.parametrize(
     ("change", "fix"),
     [
-        ({"plans": PLANS[:2]}, "it has 2 plans, and a card has exactly 3"),
-        ({"plans_pick": 4}, "the plans' pick is 4"),
+        ({"ideas": IDEAS[:2]}, "it has 2 ideas, and a card has exactly 3"),
+        ({"ideas_pick": 4}, "the ideas' pick is 4"),
         (
-            {"plans": [a_plan("Shine", seconds=40), *PLANS[1:]]},
-            "plan 1 is 40 seconds, and a plan is 1 to 35.",
-        ),
-        (
-            {"other": {"asks": "Which colour?", "choices": ["Red"], "pick": 1}},
-            "the other question has 1 choices",
+            {
+                "questions": [
+                    {
+                        "asks": "Which colour?",
+                        "choices": ["Red"],
+                        "pick": 1,
+                        "product_options": None,
+                    }
+                ]
+            },
+            "question 1 needs its wording and at least two choices",
         ),
     ],
-    ids=["two plans", "pick out of range", "too long", "one choice"],
+    ids=["two ideas", "pick out of range", "one choice"],
 )
-def test_a_card_that_cant_be_shown_is_refused_with_what_to_fix(
+def test_an_invalid_card_is_refused_with_what_to_fix(
     change: dict[str, Any],
     fix: str,
     producer: ScriptedProducer,
@@ -175,18 +224,18 @@ def _answer(api: APIClient, session_id: str, card: int, **sent: Any) -> Any:
             {"use_picks": True},
             "Hot all morning",
             20,
-            "Use the agent's picks.\nWhich plan? “Hot all morning” (Person talking, 20 s)",
+            "Use the agent's picks.\nWhich idea? “Hot all morning” (Product in use, 20 s)",
         ),
         (
             {"choices": {"plan": 2}},
             "Ten-year guarantee",
             25,
-            "Which plan? “Ten-year guarantee” (Person talking, 25 s)",
+            "Which idea? “Ten-year guarantee” (Comparison, 25 s)",
         ),
     ],
     ids=["the agent's picks", "make this ad"],
 )
-def test_an_answer_unlocks_and_the_ad_is_planned_at_the_chosen_plans_length(
+def test_a_card_answer_plans_at_the_chosen_ideas_length(
     sent: dict[str, Any],
     title: str,
     seconds: int,
@@ -196,7 +245,10 @@ def test_an_answer_unlocks_and_the_ad_is_planned_at_the_chosen_plans_length(
     api: APIClient,
     session_id: str,
 ) -> None:
-    card = {**CARD, "plans": [*PLANS[:2], a_plan("Ten-year guarantee", seconds=25)]}
+    card = {
+        **CARD,
+        "ideas": [*IDEAS[:2], an_idea("Ten-year guarantee", seconds=25, kind="Comparison")],
+    }
     _card_shown(producer, product_page_url, card=card)
     card_id = _the_card(api, session_id)["id"]
     producer.fake_model.respond("plan_ad", PLAN)
@@ -209,8 +261,8 @@ def test_an_answer_unlocks_and_the_ad_is_planned_at_the_chosen_plans_length(
     assert answered.status_code == 201, answered.json()
     assert chat(api, session_id)[-2] == ("user", says)
     job = Job.objects.get()
-    assert _chosen()["plan"]["title"] == title
-    assert _chosen()["plan"]["doubt"] == "Can I trust it?"
+    assert _chosen()["idea"]["title"] == title
+    assert _chosen()["idea"]["why"]
     assert job.target_seconds == seconds
     assert job.scenes.count() == 3
     shown = _the_card(api, session_id)
@@ -219,10 +271,8 @@ def test_an_answer_unlocks_and_the_ad_is_planned_at_the_chosen_plans_length(
     assert f"built on: What makes {title} different." in str(given_to_the_producer(3))
     # And the planner is handed it as fixed input (#778).
     [handoff] = handoffs("plan_ad")
-    assert handoff["chosen_plan"] == (
-        f"Title: {title}. Built on: What makes {title} different. Opens: Opens on {title}. "
-        f"Length: {seconds} seconds."
-    )
+    assert f"Title: {title}. Built on: What makes {title} different." in handoff["chosen_plan"]
+    assert f"Length: {seconds} seconds." in handoff["chosen_plan"]
 
 
 def test_a_card_takes_one_answer(
@@ -236,19 +286,104 @@ def test_a_card_takes_one_answer(
     again = _answer(api, session_id, card_id, choices={"plan": 1})
 
     assert again.status_code == 409
-    assert _chosen()["plan"]["title"] == "Hot all morning"
+    assert _chosen()["idea"]["title"] == "Hot all morning"
 
 
-def test_a_message_in_the_chat_never_unlocks_and_no_nudge_is_sent_while_the_card_is_open(
-    producer: ScriptedProducer, product_page_url: str, session_id: str, settings: Any
+@pytest.mark.parametrize(
+    ("words", "answers", "picked"),
+    [("go", [], 1), ("Go, and add our logo", [{"question": 1, "choice": 1}], 0)],
+)
+def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    words: str,
+    answers: list[dict[str, int]],
+    picked: int,
 ) -> None:
-    settings.PRODUCER_MOST_NUDGES = 2
-    _card_shown(producer, product_page_url)
-    producer.told("ok go", ("plan_ad", {"why": "They said go."}), "Pick a plan on the card.")
+    question = {
+        "asks": "Add a logo?",
+        "choices": ["Yes", "No"],
+        "pick": 2,
+        "product_options": None,
+    }
+    _card_shown(producer, product_page_url, card={**CARD, "questions": [question]})
+    producer.fake_model.respond("plan_ad", PLAN)
+    producer.told(
+        words,
+        (
+            "take_owners_idea",
+            {"idea": None, "idea_number": None, "option_named": "", "question_answers": answers},
+        ),
+        ("plan_ad", {}),
+        "Planned.",
+    )
 
-    assert plan_card.LOCKED in results_of("plan_ad")[0]
-    assert Job.objects.get().chosen_plan is None
+    card = _the_card(api, session_id)
+    assert card["state"] == "answered"
+    assert card["answer"] == {"plan": 0, "question_1": picked}
+    answer_text = ("Yes", "No")[picked]
+    assert _chosen()["question_1"] == answer_text
+    chat_rows = _messages(api, session_id)
+    [ack] = [row for row in chat_rows if row["answers_plan_card"] == card["id"]]
+    assert ack["role"] == "agent"
+    polled = api.get(f"/api/sessions/{session_id}/messages/", {"after": ack["seq"] - 1}).json()[0]
+    assert polled["plan_card_answer"] == card["answer"]
+    assert [(role, words) for role, words in chat(api, session_id) if role == "user"] == [
+        ("user", f"Make an ad for {product_page_url}"),
+        ("user", words),
+    ]
+    assert Job.objects.get().scenes.count() == 3
+    assert f"Add a logo? {answer_text}" in handoffs("plan_ad")[0]["chosen_plan"]
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+
+
+def test_replacing_a_card_waits_for_an_answer_that_arrived_during_the_model_turn(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    card_id = _the_card(api, session_id)["id"]
+
+    def answered_while_thinking() -> None:
+        assert _answer(api, session_id, card_id, use_picks=True).status_code == 201
+
+    producer.told(
+        "Could you change the third idea?",
+        meanwhile(answered_while_thinking, turn(calls=[("show_plan_card", CARD)])),
+        "I saw your answer.",
+    )
+
+    assert "answered" in results_of("show_plan_card")[-1]
+    assert _the_card(api, session_id)["state"] == "answered"
+
+
+def test_the_accepted_idea_comes_from_the_owner_message_the_producer_saw(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    direction = an_idea("Commute", kind="Daily routine")
+
+    def later_message() -> None:
+        messages.add(Session.objects.get(pk=session_id), role=Message.Role.USER, text="Thanks")
+
+    producer.told(
+        "Go with a scene on a train platform.",
+        meanwhile(
+            later_message,
+            turn(
+                calls=[
+                    (
+                        "take_owners_idea",
+                        {"idea": direction, "idea_number": None, "option_named": ""},
+                    )
+                ]
+            ),
+        ),
+        "Got it.",
+    )
+
+    assert _the_card(api, session_id)["answer"]["idea"] == "Go with a scene on a train platform."
 
 
 def test_a_question_while_the_card_is_open_gets_an_answer_and_the_card_stays(
@@ -276,7 +411,7 @@ def test_a_changed_plan_replaces_the_card_and_only_the_newest_takes_an_answer(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    longer = {**CARD, "plans": [{**plan, "seconds": 30} for plan in PLANS]}
+    longer = {**CARD, "ideas": [{**idea, "seconds": 30} for idea in IDEAS]}
     producer.told(
         "Make them 30 seconds",
         turn(calls=[("show_plan_card", {**longer, "why": "They want 30 seconds."})]),
@@ -302,17 +437,10 @@ def test_a_changed_plan_replaces_the_card_and_only_the_newest_takes_an_answer(
     assert Job.objects.get().target_seconds == 30
 
 
-IDEA_PLAN = {
-    "style": "person_talking",
-    "seconds": 25,
-    "title": "Morning commute",
-    "built_on": "It keeps coffee hot for the whole commute.",
-    "opens": "Opens on a train platform at dawn.",
-    "doubt": "Will it really stay hot?",
-}
+OWNER_IDEA = an_idea("Morning commute", seconds=25, kind="Slice of life")
 
 
-def test_an_idea_typed_on_the_card_becomes_the_plan_and_unlocks_once_the_producer_takes_it(
+def test_an_idea_typed_on_the_card_is_used_for_the_ad(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
@@ -320,10 +448,12 @@ def test_an_idea_typed_on_the_card_becomes_the_plan_and_unlocks_once_the_produce
     producer.fake_model.respond("plan_ad", PLAN)
     producer.fake_model.respond(
         "produce",
-        # Before it takes the idea, nothing can be planned.
-        turn(calls=[("plan_ad", {"why": "Too soon."})]),
-        turn(calls=[("take_owners_idea", {**IDEA_PLAN, "why": "Their idea."})]),
-        turn(calls=[("plan_ad", {"why": "The plan is theirs."})]),
+        turn(
+            calls=[
+                ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""})
+            ]
+        ),
+        turn(calls=[("plan_ad", {})]),
         turn(says="Here's the plan."),
     )
 
@@ -334,16 +464,13 @@ def test_an_idea_typed_on_the_card_becomes_the_plan_and_unlocks_once_the_produce
     assert answered.status_code == 201, answered.json()
     assert chat(api, session_id)[-2] == (
         "user",
-        "Which plan? My own idea: Someone drinking it on the morning train",
+        "Which idea? My own idea: Someone drinking it on the morning train",
     )
-    first, second = results_of("plan_ad")
-    # The refusal points at their idea, not at a new card that would drop it.
-    assert plan_card.LOCKED_FOR_THE_IDEA in first
-    assert _chosen()["idea"] == "Someone drinking it on the morning train"
-    assert _chosen()["plan"]["title"] == "Morning commute"
+    assert _chosen()["owner_idea"] == "Someone drinking it on the morning train"
+    assert _chosen()["idea"] == OWNER_IDEA
     assert Job.objects.get().target_seconds == 25
     assert Job.objects.get().scenes.count() == 3
-    assert "their own idea" in str(given_to_the_producer(3))
+    assert "Someone drinking it on the morning train" in str(given_to_the_producer(3))
 
 
 def test_an_idea_that_cant_be_made_gets_a_reason_and_a_new_card(
@@ -364,7 +491,7 @@ def test_an_idea_that_cant_be_made_gets_a_reason_and_a_new_card(
     old, new = _cards(api, session_id)
     assert old["state"] == "answered"
     assert new["state"] == "open"
-    assert Job.objects.get().chosen_plan is None
+    assert _chosen()["owner_idea"] == "Show someone using it step by step"
     assert not Job.objects.get().model_calls.filter(purpose="plan_ad").exists()
 
 
@@ -415,13 +542,13 @@ def _with_options(options: list[str]) -> dict[str, Any]:
 
 
 def _option_card(option: dict[str, Any] | None, named: str = "") -> dict[str, Any]:
-    return {**CARD, "product_option": option, "option_named": named}
+    return {**CARD, "questions": [option] if option else [], "option_named": named}
 
 
 WHICH_STONE = {
     "asks": "Which stone?",
-    "options": ["Jade", "Rose quartz"],
-    "all_of_them": "Both stones",
+    "choices": ["Jade", "Rose quartz", "Both stones"],
+    "product_options": ["Jade", "Rose quartz", "all"],
     "pick": 1,
 }
 
@@ -499,7 +626,12 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
         }
 
     producer.fake_model.answer_unscripted("label_photo", labelled)
-    which = {"asks": "Which option?", "options": options, "all_of_them": "All versions", "pick": 1}
+    which = {
+        "asks": "Which option?",
+        "choices": [*options, "All versions"],
+        "product_options": [*options, "all"],
+        "pick": 1,
+    }
     producer.told(
         f"Make an ad for {labelled_page}",
         ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
@@ -532,7 +664,7 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
             for photo, option in zip(thumbnails, options, strict=True)
         ),
     ]
-    assert _the_card(api, session_id)["questions"][0]["choices"] == [*options, "All versions"]
+    assert _the_card(api, session_id)["questions"][1]["choices"] == [*options, "All versions"]
 
 
 def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_options_photos(
@@ -561,18 +693,18 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
         ("The rose quartz pendant from the back.", "Rose quartz"),
     ]
     card = _the_card(api, session_id)
-    asked = card["questions"][0]
-    assert asked["key"] == "product_option"
+    asked = card["questions"][1]
+    assert asked["key"] == "question_1"
     assert asked["choices"] == ["Jade", "Rose quartz", "Both stones"]
     assert asked["pick"] == 0
     producer.fake_model.respond("produce", turn(says="On it."))
 
-    answered = _answer(api, session_id, card["id"], choices={"product_option": 0, "plan": 0})
+    answered = _answer(api, session_id, card["id"], choices={"question_1": 0, "plan": 0})
 
     assert answered.status_code == 201, answered.json()
     assert chat(api, session_id)[-2] == (
         "user",
-        "Which stone? Jade\nWhich plan? “Hot all morning” (Person talking, 20 s)",
+        "Which idea? “Hot all morning” (Product in use, 20 s)\nWhich stone? Jade",
     )
     job.refresh_from_db()
     assert _chosen()["product_option"] == "Jade"
@@ -603,14 +735,39 @@ def test_all_of_the_options_narrows_nothing(
     card = _the_card(api, session_id)
     producer.fake_model.respond("produce", turn(says="On it."))
 
-    _answer(api, session_id, card["id"], choices={"product_option": 2, "plan": 0})
+    _answer(api, session_id, card["id"], choices={"question_1": 2, "plan": 0})
 
     job = Job.objects.get()
     assert _chosen()["product_option"] == "all"
     assert len(library_items.originals(job)) == 3
 
 
-def test_a_card_must_ask_the_option_on_a_page_with_two_and_never_on_a_page_with_one(
+@pytest.mark.parametrize("named", ["", "Rose quartz"])
+def test_a_page_with_multiple_options_needs_no_fixed_option_question(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811
+    named: str,
+) -> None:
+    from jobs import library_items
+
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(calls=[("show_plan_card", _option_card(None, named))]),
+    )
+    card = _the_card(api, session_id)
+    assert [q["key"] for q in card["questions"]] == ["plan"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
+    photos = _numbers(library_items.originals(Job.objects.get()))
+    assert "The rose quartz pendant from the back." in photos
+    assert ("The jade pendant from the front." in photos) == (not named)
+
+
+def test_adapting_the_owners_idea_preserves_the_option_they_answered_on_the_card(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
@@ -622,37 +779,36 @@ def test_a_card_must_ask_the_option_on_a_page_with_two_and_never_on_a_page_with_
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
-        ("show_plan_card", {**CARD, "why": "Read."}),
-        # They named the stone in their first message, so the card doesn't ask it.
-        turn(calls=[("show_plan_card", {**_option_card(None, "rose quartz"), "why": "Named."})]),
+        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
     )
-
-    [refused] = results_of("show_plan_card")[:1]
-    assert "the page sells 2 product options (Jade; Rose quartz)" in refused
     card = _the_card(api, session_id)
-    assert [q["key"] for q in card["questions"]] == ["plan"]
-    producer.fake_model.respond("produce", turn(says="On it."))
-    _answer(api, session_id, card["id"], use_picks=True)
-    job = Job.objects.get()
-    assert _chosen()["product_option"] == "rose quartz"
-    assert _numbers(library_items.originals(job)) == [
-        "The rose quartz pendant from the back.",
-        "Both pendants side by side.",
-    ]
-
-
-def test_a_page_with_one_option_gets_no_option_question(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _card_shown(
-        producer,
-        product_page_url,
-        turn(calls=[("show_plan_card", {**CARD, "why": "Fixed."})]),
-        card=_option_card(WHICH_STONE),
+    producer.fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "take_owners_idea",
+                    {"idea": OWNER_IDEA, "idea_number": None, "option_named": "Rose quartz"},
+                )
+            ]
+        ),
+        turn(says="On it."),
     )
 
-    assert "the page sells one product option" in results_of("show_plan_card")[0]
-    assert [q["key"] for q in _the_card(api, session_id)["questions"]] == ["plan"]
+    assert (
+        _answer(
+            api,
+            session_id,
+            card["id"],
+            choices={"question_1": 0},
+            idea="A gift for the morning commute",
+        ).status_code
+        == 201
+    )
+    assert _chosen()["product_option"] == "Jade"
+    assert "The rose quartz pendant from the back." not in _numbers(
+        library_items.originals(Job.objects.get())
+    )
 
 
 def test_an_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made(
@@ -661,7 +817,11 @@ def test_an_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made
     api: APIClient,
     session_id: str,  # noqa: F811
 ) -> None:
-    three = {**WHICH_STONE, "options": ["Jade", "Rose quartz", "Onyx"], "all_of_them": ""}
+    three = {
+        **WHICH_STONE,
+        "choices": ["Jade", "Rose quartz", "Onyx"],
+        "product_options": ["Jade", "Rose quartz", "Onyx"],
+    }
     _read_with_options(
         producer,
         labelled_page,
@@ -671,18 +831,16 @@ def test_an_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made
     card = _the_card(api, session_id)
     producer.fake_model.respond(
         "produce",
-        turn(calls=[("plan_ad", {"why": "Answered."})]),
         turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "No onyx photo."})]),
     )
 
-    answered = _answer(api, session_id, card["id"], choices={"product_option": 2, "plan": 0})
+    answered = _answer(api, session_id, card["id"], choices={"question_1": 2, "plan": 0})
 
     assert answered.status_code == 201, answered.json()
     assert "none of the product's photos shows it" in str(given_to_the_producer(3))
-    assert plan_card.LOCKED in results_of("plan_ad")[0]
     # The shop owner is told, after their answer.
     assert chat(api, session_id)[2:4] == [
-        ("user", "Which stone? Onyx\nWhich plan? “Hot all morning” (Person talking, 20 s)"),
+        ("user", "Which idea? “Hot all morning” (Product in use, 20 s)\nWhich stone? Onyx"),
         (
             "notice",
             "None of the page's photos shows Onyx, so I can't make the ad of it yet. Pick "
@@ -709,7 +867,12 @@ def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     sizes["pictures"] = [{**picture, "option": "all"} for picture in sizes["pictures"]]
     producer.fake_model.respond("check_page", READABLE)
     producer.fake_model.respond("pick_photos", sizes)
-    which = {"asks": "Which size?", "options": ["Small", "Large"], "all_of_them": "", "pick": 1}
+    which = {
+        "asks": "Which size?",
+        "choices": ["Small", "Large"],
+        "product_options": ["Small", "Large"],
+        "pick": 1,
+    }
     producer.told(
         f"Make an ad for {labelled_page}",
         ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
@@ -718,106 +881,47 @@ def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     card = _the_card(api, session_id)
     producer.fake_model.respond("produce", turn(says="On it."))
 
-    _answer(api, session_id, card["id"], choices={"product_option": 0, "plan": 0})
+    _answer(api, session_id, card["id"], choices={"question_1": 0, "plan": 0})
 
-    assert _chosen()["plan"]["title"] == "Hot all morning"
+    assert _chosen()["idea"]["title"] == "Hot all morning"
     assert "option_without_photos" not in _chosen()
     assert len(library_items.originals(Job.objects.get())) == 3
 
 
-def test_an_idea_for_an_option_no_photo_shows_cant_be_taken(
-    producer: ScriptedProducer,
-    labelled_page: str,  # noqa: F811 (the fixture)
-    api: APIClient,
-    session_id: str,
-) -> None:
-    three = {**WHICH_STONE, "options": ["Jade", "Rose quartz", "Onyx"], "all_of_them": ""}
-    _read_with_options(
-        producer,
-        labelled_page,
-        ["Jade", "Rose quartz", "Onyx"],
-        turn(calls=[("show_plan_card", {**_option_card(three), "why": "Read."})]),
-    )
-    card = _the_card(api, session_id)
-    producer.fake_model.respond(
-        "produce",
-        turn(calls=[("take_owners_idea", {**IDEA_PLAN, "why": "Their idea."})]),
-        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "No onyx."})]),
-    )
-
-    _answer(
-        api, session_id, card["id"], choices={"product_option": 2}, idea="On a black velvet tray"
-    )
-
-    assert "none of the photos shows Onyx" in results_of("take_owners_idea")[0]
-    # The new card waits for a new answer.
-    assert Job.objects.get().chosen_plan is None
-    assert not Job.objects.get().scenes.exists()
-
-
-SHOTS_PLAN: dict[str, Any] = {
-    "story": "The mug from every side.",
-    "built_on": "It is hand-thrown.",
-    "scenes": [
-        {
-            "shows": "The mug.",
-            "photo": 1,
-            "start": "real photo",
-            "move": "push in",
-            "overlay": "",
-            "seconds": 4,
-        }
-    ],
-    "music_mood": "calm piano",
-    "product_name": "Stoneware Mug",
-    "product_colour": "green",
-    "end_card_line": "Hand-thrown.",
-    "end_card_price": "",
-}
-
-
-def test_a_product_shots_plan_is_locked_till_answered_and_then_planned_with_its_own_tool(
+def test_a_historical_plan_card_can_still_be_read_and_answered(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
-    shots = {**CARD, "plans": [a_plan("Shine", style="product_shots", seconds=15), *PLANS[1:]]}
-    producer.fake_model.respond("check_page", READABLE)
-    producer.told(
-        f"Make an ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": None, "why": "To start."}),
-        ("plan_product_shots", {**SHOTS_PLAN, "why": "Too soon."}),
-        turn(calls=[("show_plan_card", {**shots, "why": "The page is read."})]),
-    )
-    [refused] = results_of("plan_product_shots")
-    assert plan_card.LOCKED in refused
+    _card_shown(producer, product_page_url)
+    row = PlanCard.objects.get(session_id=session_id)
+    row.card = {
+        "opening": "Original plan card",
+        "questions": [
+            {
+                "key": "plan",
+                "asks": "Which plan?",
+                "choices": [
+                    {
+                        "style": "product_shots",
+                        "seconds": 15,
+                        "title": "Mug details",
+                        "built_on": "The glazing.",
+                        "opens": "Starts on the handle.",
+                        "doubt": "What does it look like close up?",
+                    }
+                ],
+                "pick": 0,
+            }
+        ],
+    }
+    row.save(update_fields=["card"])
+    assert row.tool_call is not None
+    row.tool_call.delete()
+
     card = _the_card(api, session_id)
+    assert card["opening"] == "Original plan card"
     assert card["questions"][0]["choices"][0]["style"] == "Product shots"
+    assert "doubt" not in card["questions"][0]["choices"][0]
     producer.fake_model.respond("produce", turn(says="On it."))
-
-    _answer(api, session_id, card["id"], use_picks=True)
-
-    assert _chosen()["plan"]["style"] == "product_shots"
-    job = Job.objects.get()
-    assert job.target_seconds == 15
-    # The chosen plan's style is the ad's style, its doubt the one chosen (#774).
-    assert job.ad_style == "product_shots"
-    assert job.style_choice["chosen"] == "Can I trust it?"
-    assert job.style_choice["from"] == "plan card"
-    assert "Plan the ad from it now with plan_product_shots." in str(given_to_the_producer(4))
-
-
-def test_a_pinned_chat_takes_only_plans_of_its_style(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    from chat.models import Session
-
-    Session.objects.filter(pk=session_id).update(pinned_ad_style="person_talking")
-    shots = {**CARD, "plans": [a_plan("Shine", style="product_shots", seconds=15), *PLANS[1:]]}
-    _card_shown(
-        producer,
-        product_page_url,
-        turn(calls=[("show_plan_card", {**CARD, "why": "Pinned."})]),
-        card=shots,
-    )
-
-    assert 'this chat makes "person_talking" ads only' in results_of("show_plan_card")[0]
-    assert _the_card(api, session_id)["questions"][0]["choices"][0]["style"] == "Person talking"
+    assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
+    assert _chosen()["idea"]["title"] == "Mug details"
+    assert Job.objects.get().ad_style == "product_shots"

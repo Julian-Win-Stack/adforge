@@ -97,8 +97,11 @@ _Avoid_: Version, copy, alternative
 One window of a scene agent's work, opened by the producer's instruction and the owner's checked quotes, with its own caps on starting-picture tries, end-picture tries and clips. It ends when a clip passes, the agent gives up or its clips run out. A later note opens another run in the same chat.
 _Avoid_: Session, fix, try
 
-**Plan card**:
-The card the producer shows in the chat once the page is read, holding 1 to 3 questions, one of them always which of 3 plans. Nothing is planned or made until the shop owner answers the newest one (ADR 0017). "Card" alone means the end card or a scene card.
+**Idea**:
+One proposed ad, including its kind, title, length, what it is built on, how it opens and why it fits.
+
+**Ideas card**:
+The session's card with three Ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
 _Avoid_: Brief, form, questionnaire
 
 **Plan** (on a plan card):

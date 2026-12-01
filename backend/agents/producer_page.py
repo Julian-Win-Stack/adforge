@@ -276,10 +276,7 @@ class ReadPage(Tool):
             told.append(f"The link led to {download.final_url}, so that is the page read.")
         told.append(f"Kept {_photos(kept)}.")
         if product_options.offered(job):
-            told.append(
-                "The page sells these product options: "
-                f"{'; '.join(job.product_options)}. Ask which one the ad is for on the plan card."
-            )
+            told.append(f"The page sells these product options: {'; '.join(job.product_options)}.")
         told += unread_videos
         if skipped:
             told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
@@ -292,10 +289,7 @@ class ReadPage(Tool):
         job.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
         job.save(update_fields=["photo_worry"])
         if job.photo_worry:
-            told.append(
-                f"The photos are in doubt: {job.photo_worry} Call plan_ad now: the planner "
-                "will plan with the photos that clearly show the product."
-            )
+            told.append(f"The photos are in doubt: {job.photo_worry}")
         return "\n".join(told)
 
 
@@ -383,7 +377,7 @@ class UsePhotos(Tool):
                 f"show{'' if len(others) > 1 else 's'} something else than the product, so "
                 f"{'they weren' if len(others) > 1 else 'it wasn'}'t added: tell the shop owner "
                 "it can't be used yet, and to send it with a note on a scene once the first "
-                "version is made. Plan the ad without it."
+                "version is made."
             )
         return page_for_producer.with_the_page(job, told) if _page_read(job) else told
 

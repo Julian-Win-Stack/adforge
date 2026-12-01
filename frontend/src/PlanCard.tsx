@@ -1,12 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, type CardQuestion, type PlanCard, type PlanCardAnswer } from "./api";
 
-/** The plan card the agent shows once the page is read (backend agents/plan_card.py): 1 to 3
- * questions, each a set of radio choices with the agent's pick chosen to start with, then
- * "Use the agent's picks" and "Make this ad". Under the plans a box takes the shop owner's own
- * idea instead of a plan: typing in it unpicks the plan, and picking a plan again is the
- * answer whatever it holds. Nothing is made until it is answered. Once answered or replaced
- * it shows how it ended and takes no input. */
+/** The Ideas card, including historical Plan cards. A typed idea takes the place of the
+ * current pick. Once answered or replaced the card shows how it ended and takes no input. */
 export function PlanCardView({
   card,
   state,
@@ -60,10 +56,12 @@ export function PlanCardView({
   return (
     <form
       className={`plan-card${state === "replaced" ? " replaced" : ""}`}
-      aria-label="Plan card"
+      aria-label={card.buy ? "Ideas card" : "Plan card"}
       onSubmit={submit}
     >
       <p className="plan-card-opening">{card.opening}</p>
+      {card.buy && <p className="plan-card-context">{card.buy}</p>}
+      {card.pick_why && <p className="plan-card-context">{card.pick_why}</p>}
       {card.questions.map((question) => (
         <Question
           key={question.key}
@@ -86,7 +84,7 @@ export function PlanCardView({
           }
         />
       ))}
-      <p className="plan-card-longer">{card.longer}</p>
+      {card.longer && <p className="plan-card-longer">{card.longer}</p>}
       {problem && (
         <p role="alert" className="plan-card-problem">
           {problem}
@@ -127,7 +125,7 @@ function Question({
   /** What follows its choices, such as the box for the shop owner's own idea. */
   after?: ReactNode;
 }) {
-  const name = `plan-card-${question.key}`;
+  const name = useId();
   return (
     <fieldset className="plan-card-question" disabled={disabled}>
       <legend id={`${name}-asks`}>{question.asks}</legend>
@@ -163,13 +161,14 @@ function Question({
               {input}
               <span className="plan-card-plan-head">
                 <span className="plan-card-style">
-                  {choice.style} · {choice.seconds} s
+                  {"kind" in choice ? choice.kind : choice.style} · {choice.seconds} s
                 </span>
                 {pick}
               </span>
               <b>“{choice.title}”</b>
               <span className="plan-card-line">Built on: {choice.built_on}</span>
               <span className="plan-card-line">{choice.opens}</span>
+              {"why" in choice && <span className="plan-card-line">{choice.why}</span>}
             </label>
           );
         })}

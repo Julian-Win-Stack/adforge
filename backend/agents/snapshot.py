@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from django.db.models import Q
+from django.utils import timezone
 
 from chat.models import Attachment, Message, Session
 from jobs import work
@@ -31,10 +32,11 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session) -> str:
-    """The ad's state and the advice for its current stage."""
+    """Today's date, the ad's state and the advice for its current stage."""
+    today = f"Today's date: {timezone.localdate().isoformat()}."
     job = session.jobs.first()
     if job is None:
-        return ""
+        return today
     scenes = list(job.scenes.order_by("number"))
     # The first tool answer that shows the page starts planning. Its full result stays
     # on the row after folding, so advice travels with later planning turns too.
@@ -49,9 +51,9 @@ def ad_as_it_stands(session: Session) -> str:
         else ()
     )
     if not scenes:
-        return "\n\n".join(planning)
+        return "\n\n".join((today, *planning))
     style = job.get_ad_style_display().lower()
-    lines = [AD_AS_IT_STANDS, f"The plan ({style}): {len(scenes)} scenes."]
+    lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes."]
     lines += [_planned(scene) for scene in scenes]
     versions = [(scene, work.versions(scene)) for scene in scenes]
     for scene, found in versions:

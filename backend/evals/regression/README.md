@@ -72,12 +72,10 @@ pages and sources) and start nothing on any problem. A case that stops for a set
 reason mid-run prints `STOP: <case>: <reason>`, appends it to `runs/<run>/STOP`, and
 no new case starts.
 
-The plan card (spec #768): each run's first message is the scenario's link plus
-"Make it a person talking ad.", so all 3 plans are person talking and the baseline
-compares like with like. The run answers the card itself, as a shop owner pressing
-"Use the agent's picks" would, through the chat's own answer, and prints
-`plan card: <the 3 plans>; answered: ...`. `run --plan 2` picks the second plan
-instead. A producer that stops after the page with no card stops the case with a
+The run begins with the scenario's first message. It answers the Ideas card the same
+way a shop owner pressing "Use the agent's picks" would, through the chat API, and
+prints `ideas card: <the 3 ideas>; answered: ...`. `run --plan 2` picks the second Idea.
+If the Producer stops after reading the page and has shown no card, the run records a
 `no_plan_card` developer notice and a `STOP:` line.
 
 Importing grades also updates shared photo labels. The second, free `answer`

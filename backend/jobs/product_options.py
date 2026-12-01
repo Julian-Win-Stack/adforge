@@ -2,7 +2,7 @@
 colours, three sizes), in the page's own names, as the photo picker names them
 (`Job.product_options`). Each library item and product photo records the option it shows, or
 none ("") when it shows no single one (packaging, a size chart, every option together), which
-is usable for every option. Once the shop owner picks an option on the plan card
+is usable for every option. Once the shop owner picks an option for the ad
 (`Job.chosen_plan["product_option"]`), everything that picks product photos is offered only
 that option's photos and those usable for every option (`usable`, `usable_photos`). "All", or
 no option chosen, narrows nothing.
@@ -58,7 +58,7 @@ def listing(job: Job) -> str:
 
 
 def offered(job: Job) -> bool:
-    """Whether the page sells more than one option, so the plan card asks which."""
+    """Whether the page sells more than one option."""
     return len(job.product_options) > 1
 
 
