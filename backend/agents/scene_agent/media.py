@@ -214,6 +214,13 @@ def talking_facts(scene: Scene) -> list[str]:
 def _scene_facts(scene: Scene, *, last: bool = False) -> str:
     """The scene as the scene agent reads it in the whole plan; `last` for the last scene of
     an ad of two or more."""
+    if scene.on_screen == "using" and scene.starts_from == "drawn" and scene.sound == "music":
+        return (
+            f"Scene {scene.number}\n"
+            f"  shows: {scene.shows}\n"
+            "  sound: music only\n"
+            f"  the saved person appears: {'yes' if scene.saved_person_in_shot else 'no'}"
+        )
     facts = [f"Scene {scene.number}", f'  line: "{scene.line}"']
     facts.append(f"  scene kind: {scene.kind}")
     if scene.owner_words:

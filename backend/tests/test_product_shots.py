@@ -19,7 +19,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed
-from jobs import assembly, product_shots, work
+from jobs import assembly, product_shots, real_photo, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.planning import END_CARD_SECONDS
 
@@ -1099,8 +1099,10 @@ def test_a_made_up_person_asked_for_is_swapped_into_the_scenes_that_show_the_mod
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The fake face swap answers with a 72-pixel-wide picture.
+    monkeypatch.setattr(real_photo, "SMALLEST_WIDTH", 50)
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     job = model_and_mood_filmed(producer, fake_model, product_page_url)
     assert "swap_face" not in paid_for()
