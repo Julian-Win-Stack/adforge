@@ -346,7 +346,7 @@ class RenderBoundary(PlansBoundary):
                 if selected is not None:
                     kept.append(selected)
         else:
-            for cut in ad.cuts:
+            for cut in ad.filmed_cuts:
                 clip = ProducedItem.objects.get(pk=cut["clip"])
                 filmed = AgentFixTry.objects.filter(clip=clip).first()
                 selected = next(

@@ -19,7 +19,10 @@ class ScenePlan(BaseModel):
         description='"talking": a person talking. "using": a person using or wearing the '
         'product. "product": the product alone. "text": only text.'
     )
-    starts_from: StartsFrom = Field(description='A shop photo ("real_photo") or a drawn picture.')
+    starts_from: StartsFrom = Field(
+        description='A shop photo ("real_photo") or a drawn picture. For only text, use "drawn" '
+        "and leave the starting photo empty. The words page draws the scene."
+    )
     sound: Sound = Field(
         description='A person speaking on screen ("speaking"), a "voice_over", or only "music".'
     )

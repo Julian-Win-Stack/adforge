@@ -141,12 +141,21 @@ def normalised_note(note: str | None) -> str:
 
 def _a_checked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
     """The scene a scene tool was asked to work on. The planning check does not gate it."""
-    return _a_planned_scene(
+    scene = _a_planned_scene(
         call,
         number,
         ad=ad,
         unplanned="the ad hasn't been planned yet, and its scenes come from the plan.",
     )
+    _require_footage(scene)
+    return scene
+
+
+def _require_footage(scene: Scene) -> None:
+    if scene.kind == Scene.Kind.TEXT:
+        raise Refused(
+            f"scene {scene.number} is text only. Use write_words_page for its words and background."
+        )
 
 
 def _the_ad(call: ToolCall, number: int | None) -> Job | None:

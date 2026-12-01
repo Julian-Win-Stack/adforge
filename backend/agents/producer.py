@@ -267,8 +267,9 @@ about to do. When there is nothing left to do, reply to them. Briefly say what y
 WORK_ORDER_RULES = """\
 The usual order is: read the page, talk through the Ideas card and wait for the go, plan the \
 ad, run the planning checks, and tell the owner the planned length with the end card. Then \
-create the person, create the music, and call start_scene_agent for every scene once its presenter
-and line exist. Start all ready scenes together in one turn, without waiting for
+create the person if the plan uses a presenter, create the music, and call start_scene_agent
+for every scene that needs filming once any required portrait and spoken line are ready.
+Start all ready scenes together in one turn, without waiting for
 one to finish before starting another. Give each scene your own instruction and exact
 chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
 their words exactly. The scene agent draws its starting picture and films, checks and

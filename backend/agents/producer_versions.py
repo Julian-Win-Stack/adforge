@@ -117,13 +117,13 @@ def _clip_with_the_photos_in_use(
 
 
 class AssembleAd(AdTool):
-    """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
-    the music and the end card, or the saved words page over the clips and its end card.
+    """Assemble the ad's clips and text-only cuts in order, with music and the end card.
+    The words page draws over the clips and on the plain text-only and end-card stretches.
     Show it to the shop owner in the chat. Speaking and voice-over clips keep their sound
     and have captions timed from the words. Music-only
-    clips play at their planned length with the music alone. If every cut is music-only,
-    the cuts follow the music's beats. Only once every scene is finished and the music is
-    made."""
+    clips play with the music alone. In an all-music ad the clips follow the closest beats
+    they can reach, and text-only cuts keep their planned lengths. Call once the footage
+    and music are ready."""
 
     name = "assemble_ad"
     runs_while_paused = True
@@ -146,10 +146,14 @@ class AssembleAd(AdTool):
                 "owner, so nothing was made again."
             )
         first, *rest = ad.cuts
+        first_kind = " (no clip)" if first["clip"] is None else ""
         plays = [
-            f"Scene {first['scene']} plays from {first['start']:g} to {first['end']:g} seconds"
+            f"Scene {first['scene']}{first_kind} plays from {first['start']:g} to "
+            f"{first['end']:g} seconds"
         ]
-        plays += [f"scene {cut['scene']} from {cut['start']:g} to {cut['end']:g}" for cut in rest]
+        for cut in rest:
+            kind = " (no clip)" if cut["clip"] is None else ""
+            plays.append(f"scene {cut['scene']}{kind} from {cut['start']:g} to {cut['end']:g}")
         if ad.end_card is not None:
             plays.append(f"the end card from {ad.end_card['start']:g} to {ad.end_card['end']:g}")
         sounded = [cut["sounded"] for cut in ad.cuts]
@@ -161,8 +165,10 @@ class AssembleAd(AdTool):
             )
         elif any(sounded):
             how = "speech and captions on the spoken cuts, the music alone on the other cuts, "
-        else:
+        elif any(cut["clip"] is not None for cut in ad.cuts):
             how = "clips timed to the music's beats where possible, with the music alone, "
+        else:
+            how = "the planned text-only cuts with music, "
         page_or_parts = "the words page" if words else "each scene's overlay and the end card"
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
@@ -368,7 +374,7 @@ def assembled_again(session: Session, job: Job | None) -> str:
 
 
 def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[ProducedItem, bool]:
-    """Assemble the finished ad from every scene's clip and the music, and show it in the
+    """Assemble the finished ad from its cuts and music, and show it in the
     chat. An earlier matching render can be kept as the ad again without rendering it again.
     Gives the ad, and whether it was already assembled. Refuses, saying why, until every
     scene is finished and the music is made. A fix
@@ -389,9 +395,9 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
             # Keep the choices, current version and message on the same job lock as
             # cut-window edits and card swaps.
             job = Job.objects.select_for_update().get(pk=job.pk)
-            scene_clips, music = assembly_inputs(job)
+            scenes, music = assembly_inputs(job)
             assert music is not None
-            timeline = work.ad_timeline(scene_clips, music, job=job)
+            timeline = work.ad_timeline(scenes, music, job=job)
             layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
             card_key = "words_page" if layer is not None else "card"
@@ -414,16 +420,15 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
                         )
                     _show(session, ad, made_for)
                     return ad, True
-            ad = assemble_ad(job, scene_clips, music, timeline)
+            ad = assemble_ad(job, scenes, music, timeline)
             _show(session, ad, made_for)
             return ad, False
     except AssemblyFailed as failed:
         post_notice(
             job,
             notices.ASSEMBLY_FAILED,
-            f"ffmpeg couldn't put the ad together from scenes "
-            f"{', '.join(str(clip.scene.number) for clip, _ in scene_clips if clip.scene)}' "
-            "clips and the music, so no "
+            f"ffmpeg couldn't put the ad together from the cuts for scenes "
+            f"{', '.join(str(part.scene.number) for part in scenes)} and the music, so no "
             f"new ad was made and the producer was told it failed. ffmpeg said: {failed}",
             Message.Level.PROBLEM,
         )
@@ -440,8 +445,8 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
 
 def assembly_inputs(
     job: Job, *, music_required: bool = True
-) -> tuple[list[tuple[ProducedItem, ProducedItem | None]], ProducedItem | None]:
-    """The kept clips and music, after the checks shared by previewing cuts and joining."""
+) -> tuple[list[work.SceneCut], ProducedItem | None]:
+    """The scenes, any kept footage and music, shared by previewing cuts and joining."""
     scenes = list(job.scenes.all())
     being_made = [
         scene.number
@@ -477,7 +482,12 @@ def assembly_inputs(
             "the music hasn't been made yet, and it plays through the ad. Create the "
             "music, then assemble the ad."
         )
-    return [_clip_and_transcript(scene) for scene in scenes], music
+    return [
+        work.SceneCut(scene)
+        if scene.kind == Scene.Kind.TEXT
+        else work.SceneCut(scene, *_clip_and_transcript(scene))
+        for scene in scenes
+    ], music
 
 
 def _last_line(said: str) -> str:

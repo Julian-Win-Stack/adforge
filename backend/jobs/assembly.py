@@ -9,6 +9,7 @@ import math
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -102,10 +103,11 @@ class Cut:
     blank for none. A picture that plays longer than the part kept holds its last frame; one
     that plays not at all (start and end the same) is said entirely over the scene before,
     its overlay drawn while it is said. A cut with `sounded` false keeps only the picture.
+    Without a clip, the cut is a plain stretch for the words page.
     """
 
     scene: int
-    clip: int
+    clip: int | None
     clip_start: float
     clip_end: float
     start: float
@@ -679,7 +681,7 @@ def whole_word_window(
 
 
 def planned_cuts(
-    scenes: Sequence[tuple[int, int, float, str]],
+    scenes: Sequence[tuple[int, int | None, float, str]],
     *,
     opening_cut: float = 0.0,
     last_words: Sequence[float | None] = (),
@@ -696,7 +698,7 @@ def planned_cuts(
     planned = []
     start = 0.0
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
-        sound = sounded[number] if sounded else True
+        sound = clip is not None and (not sounded or sounded[number])
         begin = clip_starts[number] if clip_starts else 0.0
         cut_from = begin + opening_cut if sound and number == 0 else begin
         last_word = last_words[number] if number < len(last_words) else None
@@ -708,8 +710,8 @@ def planned_cuts(
             Cut(
                 scene=scene,
                 clip=clip,
-                clip_start=cut_from,
-                clip_end=cut_to,
+                clip_start=cut_from if clip is not None else 0.0,
+                clip_end=cut_to if clip is not None else 0.0,
                 start=start,
                 end=end,
                 overlay=overlay,
@@ -1020,8 +1022,12 @@ def first_frame_at_or_after(media: Path, start: float) -> float | None:
     return None
 
 
-def output_frames(start: float, end: float) -> int:
+def output_frames(start: float, end: float, *, text_on_timeline: bool = False) -> int:
     """The number of frames from start to end on the ad's frame grid."""
+    if text_on_timeline:
+        # The backdrop and overlay both change at the first frame at or after a cut.
+        # Nearest-frame rounding can drop a one-frame text cut at a half-frame tie.
+        return frames_before(end) - frames_before(start)
     return round(end * FRAME_RATE) - round(start * FRAME_RATE)
 
 
@@ -1145,7 +1151,7 @@ class WordsLayer:
 
 
 def join(
-    parts: Sequence[tuple[Path, Cut]],
+    parts: Sequence[tuple[Path | None, Cut]],
     into: Path,
     *,
     music: Path,
@@ -1164,48 +1170,55 @@ def join(
     `end_card`, if given, its words drawn over its `card_picture` (end_card_picture), over
     the music alone. The ad lasts as long as its picture. If a music-only timeline runs
     longer than its track, repeat the track and return its original duration. A words
-    layer goes above the clips and a plain end-card stretch, below the captions; the
-    music is repeated if needed even when some clips have speech."""
+    layer goes above the clips, plain text-only stretches and the plain end-card stretch,
+    below the captions. With a words layer, the music repeats even when some clips speak."""
+    has_text = any(clip is None for clip, _ in parts)
+
     inputs: list[str] = []
     filters: list[str] = []
     pictures: list[str] = []
     voices: list[str] = []
     sounded: list[bool] = []
+    input_number = 0
     for number, (clip, cut) in enumerate(parts):
-        inputs += ["-i", str(clip)]
+        if clip is not None:
+            inputs += ["-i", str(clip)]
         # Each part's clock starts again from 0, so the parts play one after another, at the
         # one size and rate the ad is made at. Each is cut to the frames between where it
         # starts and ends in the ad, counted from the ad's start, so the pictures never drift
         # from the voices, which are joined apart: its last frame is held for any it lacks.
-        frames = output_frames(cut.start, cut.end)
+        frames = output_frames(cut.start, cut.end, text_on_timeline=has_text)
         if frames > 0:
-            held = max(0.0, cut.end - cut.start - (cut.clip_end - cut.clip_start))
-            # A window can contain just one frame of a slow source. Hold its last frame
-            # until the exact output count is reached, even when frames arrive far apart.
-            pad = (
-                "stop=-1"
-                if windowed and windowed[number]
-                else f"stop_duration={round(held + 2 / FRAME_RATE, 3)}"
-            )
-            filters.append(
-                f"[{number}:v]trim=start={cut.clip_start}:end={cut.clip_end},"
-                f"setpts=PTS-STARTPTS,"
-                f"tpad=stop_mode=clone:{pad},"
-                # Pixels are made square after the scale: clips a few pixels apart in size
-                # would each be left a different hair off square, and concat refuses to join
-                # pictures whose pixel shapes differ (fix triage AC2).
-                f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE},"
-                f"trim=end_frame={frames}[v{number}]"
-            )
+            if clip is None:
+                filters.append(_plain_frames(frames, f"v{number}"))
+            else:
+                held = max(0.0, cut.end - cut.start - (cut.clip_end - cut.clip_start))
+                # A window can contain just one frame of a slow source. Hold its last frame
+                # until the exact output count is reached, even when frames arrive far apart.
+                pad = (
+                    "stop=-1"
+                    if windowed and windowed[number]
+                    else f"stop_duration={round(held + 2 / FRAME_RATE, 3)}"
+                )
+                filters.append(
+                    f"[{input_number}:v]trim=start={cut.clip_start}:end={cut.clip_end},"
+                    f"setpts=PTS-STARTPTS,"
+                    f"tpad=stop_mode=clone:{pad},"
+                    # Pixels are made square after the scale: clips a few pixels apart in size
+                    # would each be left a different hair off square, and concat refuses to join
+                    # pictures whose pixel shapes differ (fix triage AC2).
+                    f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE},"
+                    f"trim=end_frame={frames}[v{number}]"
+                )
             pictures.append(f"[v{number}]")
         # A voice whose clip's sound runs out early is made up with silence, so the voices
         # after it still start on time; a clip with no sound at all plays silence for its
         # voice's time.
         voice_seconds = round(cut.voice_end - cut.voice_start, 3)
-        sounded.append(cut.sounded and has_sound(clip))
+        sounded.append(clip is not None and cut.sounded and has_sound(clip))
         if sounded[-1]:
             filters.append(
-                f"[{number}:a]atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end},"
+                f"[{input_number}:a]atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end},"
                 f"asetpts=PTS-STARTPTS,"
                 f"apad=whole_dur={voice_seconds}[a{number}]"
             )
@@ -1215,24 +1228,32 @@ def join(
                 f"atrim=end={voice_seconds}[a{number}]"
             )
         voices.append(f"[a{number}]")
+        if clip is not None:
+            input_number += 1
     ad_seconds = parts[-1][1].end
     if words_layer is not None:
         ad_seconds = words_layer.end
-        frames = round(ad_seconds * FRAME_RATE) - round(parts[-1][1].end * FRAME_RATE)
+        frames = output_frames(parts[-1][1].end, ad_seconds, text_on_timeline=has_text)
         if frames > 0:
-            filters.append(
-                f"color=c=black:s={FRAME_WIDTH}x{FRAME_HEIGHT}:r={FRAME_RATE},"
-                f"trim=end_frame={frames}[card]"
-            )
+            filters.append(_plain_frames(frames, "card"))
             pictures.append("[card]")
         inputs += ["-i", str(words_layer.path)]
     elif end_card is not None:
         ad_seconds = end_card.end
         assert card_picture is not None, "an end card is drawn over its picture"
         pictures.append("[card]")
-        filters.append(_end_card_picture(end_card, len(parts)))
+        filters.append(
+            _end_card_picture(
+                input_number, output_frames(end_card.start, end_card.end, text_on_timeline=has_text)
+            )
+        )
         inputs += ["-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(card_picture)]
-    filters.append(f"{''.join(pictures)}concat=n={len(pictures)}:v=1:a=0[joined]")
+    picture_join = f"{''.join(pictures)}concat=n={len(pictures)}:v=1:a=0"
+    if has_text:
+        # A one-frame concat input has no second timestamp to indicate its duration.
+        # Every input already has the ad's frame rate, so number the joined frames in order.
+        picture_join += f",setpts=N/({FRAME_RATE}*TB)"
+    filters.append(f"{picture_join}[joined]")
     filters.append(f"{''.join(voices)}concat=n={len(voices)}:v=0:a=1[said]")
     # ffmpeg reads the text to draw from a file beside the ad, whose path has nothing to
     # escape.
@@ -1241,12 +1262,12 @@ def join(
     video = "joined"
     if words_layer is not None:
         cuts = [replace(cut, overlay="") for cut in cuts]
-        filters.append(f"[joined][{len(parts)}:v]overlay=eof_action=pass:alpha=straight[words]")
+        filters.append(f"[joined][{input_number}:v]overlay=eof_action=pass:alpha=straight[words]")
         video = "words"
     write_text_to_draw(drawn, cuts, text, end_card if words_layer is None else None)
     # The end card's fonts are read from the repo's folder of them, not the machine's.
     filters.append(f"[{video}]subtitles=filename={text}:fontsdir={FONTS}[v]")
-    music_input = len(parts) + (1 if end_card is not None or words_layer is not None else 0)
+    music_input = input_number + (1 if end_card is not None or words_layer is not None else 0)
     music_seconds = seconds_of(music)
     repeats = 0
     repeat_music = words_layer is not None or not any(cut.sounded for cut in cuts)
@@ -1282,11 +1303,22 @@ def join(
     return music_seconds if repeats else None
 
 
-def _end_card_picture(card: EndCard, input_number: int) -> str:
+def frames_before(seconds: float, frame_rate: int = FRAME_RATE) -> int:
+    """Count the frame starts strictly before a time on the ad's clock."""
+    return int((Decimal(str(seconds)) * frame_rate).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _plain_frames(frames: int, label: str) -> str:
+    return (
+        f"color=c=black:s={FRAME_WIDTH}x{FRAME_HEIGHT}:r={FRAME_RATE},"
+        f"setsar=1,trim=end_frame={frames}[{label}]"
+    )
+
+
+def _end_card_picture(input_number: int, frames: int) -> str:
     """The filter that plays the end card's picture, ffmpeg's input `input_number`, for as
     long as the card shows, as [card]. Its words are drawn over it with the rest of the
     ad's text."""
-    frames = output_frames(card.start, card.end)
     return (
         f"[{input_number}:v]scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE},"
         f"format=yuv420p,trim=end_frame={frames}[card]"

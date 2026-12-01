@@ -28,6 +28,7 @@ _PATHS: dict[tuple[OnScreen, StartsFrom, Sound], ScenePath] = {
     ("using", "real_photo", "music"): _SILENT_REAL,
     ("product", "real_photo", "music"): _SILENT_REAL,
     ("product", "drawn", "music"): _SILENT_DRAWN,
+    ("text", "drawn", "music"): ScenePath(Scene.Kind.TEXT),
 }
 
 
@@ -44,7 +45,7 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
     if on_screen == "text":
         if sound == "voice_over":
             return "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
-        return "Only-text scenes with music cannot be made yet."
+        return "Choose drawn for the automatic plain backdrop of an only-text scene."
     if sound == "voice_over":
         return "Voice-over on a shop photo of someone using the product cannot be filmed yet."
     return "This combination of shot, starting picture and sound cannot be filmed yet."
@@ -59,6 +60,9 @@ def describe_choices(scene: Scene) -> str:
 
 def describe_planned_scene(scene: Scene) -> str:
     """The current plan-form row as it reads in a tool answer or state snapshot."""
+    if scene.kind == Scene.Kind.TEXT:
+        assert scene.seconds is not None
+        return f"{scene.number}. [text only, {scene.seconds:g} s, no clip] {scene.shows}"
     length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
     start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
     person = "yes" if scene.saved_person_in_shot else "no"

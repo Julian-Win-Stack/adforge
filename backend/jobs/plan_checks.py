@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import colours, product_options
+from .assembly import FRAME_RATE
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
+from .models import Job, Scene
 from .pace import (
     LONGEST_CLIP_SECONDS,
     ad_seconds,
@@ -39,6 +41,21 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
             else None
         ),
     }
+
+
+def new_scene(
+    job: Job, number: int, scene: ScenePlan, path: ScenePath, *, overlay: str = ""
+) -> Scene:
+    """Create the planned row. A text-only cut already has everything it needs to join."""
+    text_only = path.kind == Scene.Kind.TEXT
+    return Scene(
+        job=job,
+        number=number,
+        overlay=overlay,
+        status=Scene.Status.FINISHED if text_only else Scene.Status.PLANNED,
+        fact_checked=text_only,
+        **scene_fields(scene, path),
+    )
 
 
 def check_plan(
@@ -170,6 +187,10 @@ def _scene_problems(
         problems.append(
             f"The length must be more than zero and at most {LONGEST_CLIP_SECONDS} seconds."
         )
+    elif scene.on_screen == "text" and scene.seconds < 1 / FRAME_RATE:
+        problems.append(
+            f"An only-text scene needs at least one video frame ({1 / FRAME_RATE:g} seconds)."
+        )
     if not scene.shows:
         problems.append("Say who is in the shot and what happens.")
     if scene.saved_person_in_shot and plan.person is None:
@@ -182,6 +203,10 @@ def _scene_problems(
         problems.append("A scene with only music cannot have a spoken line.")
     if scene.sound != "music" and not scene.line:
         problems.append("Give the scene its spoken line.")
+    if scene.on_screen == "text":
+        if scene.start_photo is not None:
+            problems.append("An only-text scene has no starting photo.")
+        return problems
     if scene.sound != "music" and scene.line:
         if problem := speech_problem(scene.line, scene.seconds, owner_exact=owner_exact):
             problems.append(problem)

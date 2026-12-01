@@ -29,6 +29,7 @@ pictures by library number, and the shop logo and CSS brand colours when listed.
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page,
 {END_CARD_SECONDS} seconds by default. Its times can be named end-card:start and end-card:end.
+Use the page for the words and background of a text-only cut. It plays at its planned length.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
 """

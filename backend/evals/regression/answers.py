@@ -101,11 +101,10 @@ def _cuts(job: Job) -> list[_Cut]:
     finished = _finished(job)
     if finished is None:
         return []
-    clips = ProducedItem.objects.select_related("scene").in_bulk(
-        cut["clip"] for cut in finished.cuts
-    )
+    filmed = finished.filmed_cuts
+    clips = ProducedItem.objects.select_related("scene").in_bulk(cut["clip"] for cut in filmed)
     cuts = []
-    for cut in finished.cuts:
+    for cut in filmed:
         clip = clips[cut["clip"]]
         if clip.scene is None:
             raise ValueError(f"Clip {clip.pk} has no scene.")
@@ -233,8 +232,9 @@ def _clip_files(ad: ProducedItem) -> dict[str, str]:
     """s<scene id> to clip file: scene ids survive edits and renumbering within one chat."""
     from jobs.models import ProducedItem
 
-    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in ad.cuts)
-    return {f"s{clips[cut['clip']].scene_id}": clips[cut["clip"]].file for cut in ad.cuts}
+    filmed = ad.filmed_cuts
+    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in filmed)
+    return {f"s{clips[cut['clip']].scene_id}": clips[cut["clip"]].file for cut in filmed}
 
 
 def _owner_fixed(job: Job, sent_at: datetime, until: datetime) -> set[int]:
@@ -290,8 +290,9 @@ def note_right_scenes(
     """Every expected scene (numbered as in the before ad) was remade for the owner."""
     from jobs.models import ProducedItem
 
-    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in before.cuts)
-    scene_ids = {cut["scene"]: clips[cut["clip"]].scene_id for cut in before.cuts}
+    filmed = before.filmed_cuts
+    clips = ProducedItem.objects.in_bulk(cut["clip"] for cut in filmed)
+    scene_ids = {cut["scene"]: clips[cut["clip"]].scene_id for cut in filmed}
     old = _clip_files(before)
     new = _clip_files(after) if after is not None else {}
     fixed = _owner_fixed(before.job, sent_at, after.created_at) if after is not None else set()
