@@ -11,6 +11,7 @@ from gateway.types import Turn
 from .conftest import HeldSteps
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
+from .test_scene_end_pictures import END_PICTURE
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
@@ -26,16 +27,32 @@ def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
     api: APIClient,
     session_id: str,
 ) -> None:
-    def before_film() -> Turn:
+    def after_start() -> Turn:
         response = api.get(f"/api/sessions/{session_id}/scenes/")
         card = next(each for each in response.json() if each["scene"] == 2)
-        assert card["picture"]
+        [start] = card["pictures"]
+        assert start == {"number": 1, "url": card["picture"], "clips": [], "ends": []}
         assert card["versions"] == []
         assert card["picture"] in str(api.get(f"/api/sessions/{session_id}/messages/").json())
+        return turn(calls=[("make_end_picture", END_PICTURE)])
+
+    def before_film() -> Turn:
+        card = next(
+            each
+            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
+            if each["scene"] == 2
+        )
+        [start] = card["pictures"]
+        [end] = start["ends"]
+        assert end["number"] == 1
+        assert end["clips"] == []
         return turn(calls=[("film", FILM)])
 
     fake_model.respond(
-        "scene_agent", turn(calls=[("draw_starting_picture", PICTURE_FORM)]), before_film
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        after_start,
+        before_film,
     )
     calling(
         fake_model,
@@ -47,6 +64,11 @@ def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
     card = next(each for each in response.json() if each["scene"] == 2)
     assert len(card["versions"]) == 1
     assert card["versions"][0]["picture"] == card["picture"]
+    [start] = card["pictures"]
+    assert start["clips"] == [1]
+    [end] = start["ends"]
+    assert end["clips"] == [1]
+    assert card["versions"][0]["sent"]["end_picture"]["file"] in end["url"]
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     signals = [message["step"] for message in messages if message["step"] is not None]
     assert signals[-1] == {"scene": 2, "kind": "clip", "state": "made"}
@@ -225,6 +247,8 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     api: APIClient,
     session_id: str,
 ) -> None:
+    from adforge import file_store
+
     from .conftest import handoffs, results_of
 
     fake_model.respond(
@@ -241,6 +265,38 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     before = next(
         each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
     )
+    [original] = before["pictures"]
+    assert original == {"number": 1, "url": before["picture"], "clips": [1], "ends": []}
+
+    def during_remake() -> Turn:
+        live = next(
+            each
+            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
+            if each["scene"] == 2
+        )
+        assert live["versions"][-1]["picture"] == before["picture"]
+        redraw, first = live["pictures"]
+        assert first == original
+        assert redraw["number"] == 2
+        assert redraw["url"] != original["url"]
+        assert redraw["clips"] == []
+        assert redraw["ends"] == []
+        return turn(calls=[("make_end_picture", END_PICTURE)])
+
+    def with_end_picture() -> Turn:
+        live = next(
+            each
+            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
+            if each["scene"] == 2
+        )
+        redraw, first = live["pictures"]
+        assert first == original
+        [end] = redraw["ends"]
+        assert end["number"] == 1
+        assert end["url"] != redraw["url"]
+        assert end["clips"] == []
+        return turn(calls=[("give_up", {"reason": "The new angle cannot be filmed."})])
+
     calling(
         fake_model,
         say,
@@ -252,11 +308,12 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "camera": "Phone at eye height"})]),
-        turn(calls=[("give_up", {"reason": "The new angle cannot be filmed."})]),
+        during_remake,
+        with_end_picture,
     )
     run(fake_model, steps)
     draws = handoffs("check_scene_picture")
-    assert len(draws) == 2
+    assert len(draws) == 3
     checked_pictures = [
         request.images[0].key
         for request in fake_model.asked
@@ -268,10 +325,60 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     )
     assert after["picture"] == before["picture"]
     assert after["versions"][-1]["url"] == before["versions"][-1]["url"]
+    assert after["versions"][-1]["picture"] == original["url"]
     calling(fake_model, say, ("edit_scene", {"scene": 2, "overlay": "A different caption"}))
     answer = results_of("edit_scene")[-1]
     assert "Scene 2's clip is stale" not in answer
     assert "starting picture and clip are stale" not in answer
+
+    new_start, _ = after["pictures"]
+    [new_end] = new_start["ends"]
+    fake_model.respond(
+        "look",
+        {
+            "sees": "The owner can see the new angle.",
+            "wrong": "Nothing",
+            "root_cause": "",
+            "direction": "",
+        },
+        {
+            "sees": "The owner can see the final frame.",
+            "wrong": "Nothing",
+            "root_cause": "",
+            "direction": "",
+        },
+    )
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "look",
+                    {
+                        "scene": 2,
+                        "what": kind,
+                        "number": number,
+                        "question": "Which angle of the mug does this picture show?",
+                    },
+                )
+                for kind, number in [
+                    ("starting_picture", 2),
+                    ("end_picture", 1),
+                    ("end_picture", 99),
+                ]
+            ]
+        ),
+        turn(says="I found the two pictures."),
+    )
+    say("See scene 2's Starting picture 2 and End picture 1.")
+    [start_call, end_call] = [asked for asked in fake_model.asked if asked.purpose == "look"]
+    [seen_start] = start_call.images
+    [seen_end] = end_call.images
+    assert seen_start.label == "Scene 2, starting picture 2"
+    assert seen_end.label == "Scene 2, end picture 1"
+    assert file_store.url(seen_start.key) == new_start["url"]
+    assert file_store.url(seen_end.key) == new_end["url"]
+    assert "Scene 2 has no end picture 99." in results_of("look")[-1]
 
 
 @pytest.mark.parametrize("picks", [[], [{"item": 2, "take": "Copy the handle."}]])

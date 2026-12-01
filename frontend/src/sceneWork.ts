@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getSceneVersions, putVersionInAd } from "./api";
-import type { CardVersion, Message } from "./api";
+import type { CardStartingPicture, CardVersion, Message } from "./api";
 import {
   nonBlankNotes,
   notesMessage,
@@ -14,7 +14,7 @@ import {
 /** The photos the owner may send with one scene's note (Julian, Oct 15). */
 export const MOST_NOTE_PHOTOS = 3;
 
-const CLIP_POLL_MS = 2000;
+const SCENE_POLL_MS = 2000;
 
 /** A photo or video sent with a scene's note, and that scene. */
 export type NoteAttachment = { file: File; scene: number };
@@ -29,6 +29,8 @@ export type SceneWork = {
   cards: SceneCard[];
   /** Each scene's saved clips, including the ones whose checks are still running. */
   versions: ReadonlyMap<number, CardVersion[]>;
+  /** Each scene's saved starting pictures and their end pictures, newest first. */
+  pictures: ReadonlyMap<number, CardStartingPicture[]>;
   /** Put a scene's version in the ad; rejects with the server's reason when it can't. */
   putInAd: (scene: number, version: number) => Promise<void>;
   /** What each scene's note box holds: what the owner typed, else the suggestion. */
@@ -73,6 +75,7 @@ export function useSceneWork({
 }): SceneWork {
   const cards = useMemo(() => sceneCards(messages), [messages]);
   const [versions, setVersions] = useState<ReadonlyMap<number, CardVersion[]>>(new Map());
+  const [pictures, setPictures] = useState<ReadonlyMap<number, CardStartingPicture[]>>(new Map());
   const lastSeq = messages.at(-1)?.seq ?? 0;
   const anyCard = cards.length > 0;
   const working = cards.some((card) => card.busy);
@@ -90,6 +93,7 @@ export function useSceneWork({
         const found = await getSceneVersions(id);
         if (current && question === asked.current) {
           setVersions(new Map(found.map(({ scene, versions }) => [scene, versions])));
+          setPictures(new Map(found.map(({ scene, pictures }) => [scene, pictures ?? []])));
           looking =
             watch !== null &&
             !found
@@ -99,8 +103,8 @@ export function useSceneWork({
       } catch {
         // The chat's poll reports a lost connection. Active scenes and requests retry.
       }
-      // Saving a clip and finishing its check can both happen between chat messages.
-      if (current && (working || looking)) next = setTimeout(() => load(id), CLIP_POLL_MS);
+      // Pictures, clips and check results can land between chat messages.
+      if (current && (working || looking)) next = setTimeout(() => load(id), SCENE_POLL_MS);
     }
     load(sessionId);
     return () => {
@@ -133,6 +137,7 @@ export function useSceneWork({
   return {
     cards,
     versions,
+    pictures,
     async putInAd(scene, version) {
       ++asked.current;
       const after = await putVersionInAd(sessionId as string, scene, version);

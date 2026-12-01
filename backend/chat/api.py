@@ -1,5 +1,6 @@
 import mimetypes
 import uuid
+from collections import defaultdict
 from dataclasses import asdict
 from typing import Any
 
@@ -16,7 +17,7 @@ from agents import card_picks, page_panel, pause, plan_card
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, work
-from jobs.models import PlanCard, ProducedItem, Scene
+from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
@@ -618,30 +619,78 @@ def copy_session(request: Request, session_id: str) -> Response:
 
 @api_view(["GET"])
 def scenes(request: Request, session_id: str) -> Response:
-    """Each scene's clips as its card shows them, to watch and swap one into the ad: every
-    clip it was shown, tries included, in one numbering, with the clip judge's verdict, the
-    one in the ad, and whether each can go in the ad for nothing (jobs/card_versions.py).
-    While a scene runs, its latest saved clips and checks can change between messages."""
+    """Each scene card's saved pictures and clips, including work that has yet to land in
+    chat. The clip versions still carry the starting pictures they were filmed from."""
     found = get_object_or_404(Session, pk=session_id)
     job = found.jobs.first()
     shown = job.scenes.order_by("number") if job is not None else []
     return Response(
-        [
-            {
-                "scene": scene.number,
-                "versions": [
-                    _card_version(each) for each in card_versions.shown(scene, made=versions)
-                ],
-                **(
-                    {"picture": file_store.url(versions[-1].picture.file)}
-                    if (versions[-1].picture is not None)
-                    else {}
-                ),
-            }
-            for scene in shown
-            if (versions := work.versions(scene))
-        ]
+        [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
     )
+
+
+def _scene_card(scene: Scene, versions: list[work.Version]) -> dict[str, object]:
+    clips = card_versions.shown(scene, made=versions)
+    current = versions[-1].picture
+    pictures = _kept_pictures(scene, clips)
+    return {
+        "scene": scene.number,
+        "versions": [_card_version(each) for each in clips],
+        **({"pictures": pictures} if pictures else {}),
+        **({"picture": file_store.url(current.file)} if current is not None else {}),
+    }
+
+
+def _kept_pictures(scene: Scene, clips: list[card_versions.CardVersion]) -> list[dict[str, object]]:
+    """Put each end picture beside its own starting picture, with the clips that used each.
+
+    Open runs keep pictures before filming. Those pictures are visible on the card without
+    becoming restorable clip versions or changing an existing clip's poster.
+    """
+    made = list(
+        scene.produced.filter(
+            kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
+            step__kind=SceneStep.Kind.SCENE_AGENT,
+        )
+        .exclude(file="")
+        .select_related("made_from")
+        .order_by("-created_at", "-pk")
+    )
+    groups: dict[int, tuple[ProducedItem, list[ProducedItem]]] = {}
+    for picture in made:
+        if picture.kind == ProducedItem.Kind.STARTING_PICTURE:
+            if picture.back_to is None:
+                groups.setdefault(picture.pk, (picture, []))
+            continue
+        start = picture.made_from
+        if start is not None and start.scene_id == scene.pk:
+            groups.setdefault(start.pk, (start, []))[1].append(picture)
+
+    filmed_from: dict[int, list[int]] = defaultdict(list)
+    filmed_to: dict[tuple[int, str], list[int]] = defaultdict(list)
+    for version in clips:
+        clip = version.clip
+        if clip.picture_id is not None:
+            filmed_from[clip.picture_id].append(version.number)
+            if end_file := ((clip.sent or {}).get("end_picture") or {}).get("file"):
+                filmed_to[clip.picture_id, end_file].append(version.number)
+
+    return [
+        {
+            "number": start.version,
+            "url": file_store.url(start.file),
+            "clips": filmed_from[start.pk],
+            "ends": [
+                {
+                    "number": end.version,
+                    "url": file_store.url(end.file),
+                    "clips": filmed_to[start.pk, end.file],
+                }
+                for end in ends
+            ],
+        }
+        for start, ends in groups.values()
+    ]
 
 
 def _card_version(version: card_versions.CardVersion) -> dict[str, object]:

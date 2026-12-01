@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from adforge import file_store
 from gateway.gateway import call_model
 from gateway.types import Handoff, Image
-from jobs import clip_judge, library, library_items, owner_parts, work
+from jobs import clip_judge, library, library_items, owner_parts, scene_pictures, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
 from .loop import Refused, Tool
@@ -231,7 +231,9 @@ When what you are shown can't answer the question, say so in sees, and say what 
 
 
 # What the look can be asked to look at.
-type What = Literal["clip", "version", "library_item", "try", "person", "place"]
+type What = Literal[
+    "clip", "version", "library_item", "try", "person", "place", "starting_picture", "end_picture"
+]
 # What the look is at with no number: the one there is.
 _UNNUMBERED = ("clip", "person", "place")
 
@@ -263,8 +265,9 @@ class Look(Tool):
     scene's current version, what its clip was sent and its frames; "version" for an earlier
     version of the scene by its number; "library_item" for a picture in the ad's library by
     its number; "try" for a try of the scene's newest fix by its number (try 0 is the clip it
-    fixes); "person" for the presenter's portrait as it stands; "place" for the picture of the
-    scene's place its next clip is sent (the presenter in it, or the room alone). Ask one
+    fixes); "starting_picture" or "end_picture" for the corresponding numbered picture on a
+    scene card; "person" for the presenter's portrait as it stands; "place" for the picture of
+    the scene's place its next clip is sent (the presenter in it, or the room alone). Ask one
     question, about what you need to know."""
 
     name: ClassVar[str] = "look"
@@ -275,8 +278,8 @@ class Look(Tool):
     )
     what: What
     number: int | None = Field(
-        description="The version's, library item's or try's number; null for the clip, the "
-        "person and the place."
+        description="The number of a version, library item, try, starting picture or end "
+        "picture; null for the clip, the person and the place."
     )
     question: str = Field(description="What you need to know, in one or two sentences.")
 
@@ -296,8 +299,8 @@ def look_at(job: Job, scene: int | None, what: What, number: int | None, questio
         raise Refused("ask the look one question, about what you need to know.")
     if (number is None) != (what in _UNNUMBERED):
         raise Refused(
-            "the clip, the person and the place take no number; a version, a library item or "
-            "a try takes its number."
+            "the clip, the person and the place take no number. A version, library item, try, "
+            "starting picture or end picture takes its number."
         )
     found = _scene_of(job, scene, needed=what not in ("library_item", "person"))
     title, shown, pictures = _what_is_shown(job, found, what, number)
@@ -350,13 +353,27 @@ def _what_is_shown(
     if what == "place":
         assert scene is not None
         return _place_shown(scene)
-    assert number is not None, "look_at refuses a library item or a try with no number"
+    assert number is not None, "look_at refuses a numbered kind with no number"
     if what == "library_item":
         return _library_item_shown(job, number)
     if what == "try":
         assert scene is not None
         return _try_of(scene, number)
+    if what == "starting_picture" or what == "end_picture":
+        assert scene is not None
+        return _scene_picture_shown(scene, what, number)
     assert_never(what)
+
+
+def _scene_picture_shown(
+    scene: Scene, kind: scene_pictures.PictureKind, number: int
+) -> tuple[str, str, list[Image]]:
+    picture = scene_pictures.numbered(scene, kind, number)
+    name = kind.replace("_", " ")
+    if picture is None:
+        raise Refused(f"Scene {scene.number} has no {name} {number}.")
+    title = f"Scene {scene.number}, {name} {number}"
+    return title, f"{title} from the scene card.", [Image(label=title, key=picture.file)]
 
 
 def _library_item_shown(job: Job, number: int) -> tuple[str, str, list[Image]]:
