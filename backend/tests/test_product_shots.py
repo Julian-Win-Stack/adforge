@@ -202,6 +202,7 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     assert music["seconds"] >= 4 + 5 + 4 + 2
 
     prompts = ModelCall.objects.filter(purpose="scene_agent").select_related("system_prompt")
+    assert prompts.exists()
     for call in prompts:
         assert call.system_prompt is not None
         words = call.system_prompt.instructions
@@ -215,6 +216,7 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     starting = playbooks.read("starting-guide")
     edit = playbooks.read("edit")
     assert planning not in before.get("snapshot", "")
+    assert edit not in before.get("snapshot", "")
     assert planning in page["snapshot"]
     assert starting in page["snapshot"]
     assert edit not in page["snapshot"]

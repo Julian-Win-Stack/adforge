@@ -44,3 +44,31 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The video model tends to follow a positive description better than a list of bans, so describe the action first and back it with a short “no X” if it helps.
 - The model tends to drift if it has to land a gradual change, so with an end picture, describe a page-backed finished state, an early counted beat that reaches it, and what comes afterwards. A short negative can clarify what stays the same.
 - The model tends to distort a moving product, so finish with “The [product] keeps its exact shape, colour and printed words.” Name any part that drifted on the previous try. Lock the look while the wanted movement continues.
+
+## Filming people
+
+- In the starting-picture prompt, say who is there, how old they are and what they wear. An unstated person comes back random.
+- Start the person who carries the ad from a candid phone picture in the scene, with real-looking skin.
+- For worn products or several looks, make one picture with the looks side by side, with the same person and room. Film each shot from its panel.
+- Alternate product shots with people-only shots, where people move more naturally.
+- Cut people-only shots on the action. Give them two to three seconds and a specific, lively prompt.
+- Show tension with what the body does, such as leaning in, gripping a sleeve or covering her mouth.
+- People filmed between two fixed frames go stiff. Give them a strong action.
+- Match the energy the owner asked for.
+
+## When the product is in view
+
+- Keep made footage from passing as the shop's own place, staff or customers.
+- Film from a starting picture that shows the exact product.
+- Use the shop photo as the first frame when it already gives you the shot.
+- Extend a flat background with its own colour. Have the picture model extend a textured background.
+- For a product in a new place, give the product photo first when drawing the starting picture.
+- Describe each part of the product and its printed words in the drawing prompt, ending with "Do not alter the product design."
+- Look at every starting picture before filming from it.
+- Frame the product large. A small label often comes out garbled once it moves.
+- If the picture model rewrites small text, paste the real pixels back over the product.
+- Before filming, zoom into the label and compare it with the real one word by word. Fix the picture first.
+- Make the close frame of a push-in from the starting picture's real pixels. Leave the scaling out of the finished video.
+- For a product with parts, such as a lid, make one picture per state from the product photo and the previous picture.
+- Compare the first and last frames for colour drift. Describe the colours you want to keep.
+- When you want no speech, say "no speech, no voices, no voiceover" and check that no words are heard.

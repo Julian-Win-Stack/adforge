@@ -69,14 +69,14 @@ def test_both_kinds_draw_from_their_shared_picture_through_the_chat(
         .order_by("id")
         .values_list("system_prompt__instructions", flat=True)
     )
-    talking, people = prompts[0], prompts[2]
-    assert talking is not None and people is not None
-    for words in (talking, people):
+    # The scene agents each take two turns, first talking and then B-roll.
+    assert len(prompts) == 4
+    for turn_number, words in enumerate(prompts):
+        assert words is not None
         assert playbooks.read("people") in words
         assert playbooks.read("checking") in words
         assert playbooks.read("product-shot") not in words
-    assert playbooks.read("talking-scene") in talking
-    assert playbooks.read("talking-scene") not in people
+        assert (playbooks.read("talking-scene") in words) == (turn_number < 2)
     draws = handoffs("draw_scene_picture")
     # Her talking is drawn from her portrait and the room alone, not the shared picture's camera.
     assert PORTRAIT_JOB in draws[0]["prompt"]
