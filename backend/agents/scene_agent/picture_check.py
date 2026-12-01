@@ -10,8 +10,8 @@ from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page
-from jobs.models import Job, Scene
+from jobs import notices, page, step_lines
+from jobs.models import Job, Scene, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.presenter_words import presenter_words
 
@@ -153,7 +153,7 @@ def check(
     key: str,
     photos: list[SelectedPhoto],
     *,
-    scene: int,
+    scene_step: SceneStep,
     colour: str | None = None,
     for_owner: bool = True,
     starting: Scene | None = None,
@@ -167,6 +167,7 @@ def check(
     assert starting is None or passed_start is None
     if not settings.QUALITY_CHECKS:
         return {"status": "passed", "answers": None}
+    scene = scene_step.scene.number
     owner = (
         "\n".join(
             job.session.messages.filter(role=Message.Role.USER, pasted_page=False).values_list(
@@ -202,37 +203,40 @@ def check(
         PictureCheckAnswers if starting is None else StartingPictureAnswers
     )
     try:
-        answer = call_model(
-            job=job,
-            purpose="check_scene_picture",
-            instructions=instructions(starting is not None, passed_start=passed_start is not None)
-            + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else ""),
-            handoff=handoff,
-            output=output,
-            pay_once=True,
-            images=[
-                Image(
-                    label="The starting picture to check:"
-                    if starting is not None
-                    else "The end picture to check:",
-                    key=key,
-                ),
-                *(
-                    [
-                        Image(
-                            label="The passed starting picture it was edited from:",
-                            key=passed_start,
-                        )
-                    ]
-                    if passed_start is not None
-                    else []
-                ),
-                *(
-                    Image(label=line, key=photo.file)
-                    for line, photo in zip(lines, photos, strict=True)
-                ),
-            ],
-        )
+        with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
+            answer = call_model(
+                job=job,
+                purpose="check_scene_picture",
+                instructions=instructions(
+                    starting is not None, passed_start=passed_start is not None
+                )
+                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else ""),
+                handoff=handoff,
+                output=output,
+                pay_once=True,
+                images=[
+                    Image(
+                        label="The starting picture to check:"
+                        if starting is not None
+                        else "The end picture to check:",
+                        key=key,
+                    ),
+                    *(
+                        [
+                            Image(
+                                label="The passed starting picture it was edited from:",
+                                key=passed_start,
+                            )
+                        ]
+                        if passed_start is not None
+                        else []
+                    ),
+                    *(
+                        Image(label=line, key=photo.file)
+                        for line, photo in zip(lines, photos, strict=True)
+                    ),
+                ],
+            )
     except (
         BlockedBySafetyFilter,
         UnusableReply,

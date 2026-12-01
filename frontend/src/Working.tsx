@@ -29,8 +29,16 @@ export function clockText(seconds: number): string {
 
 /** The agent's turn in the chat: its bubble with bouncing dots, what it is doing now, and
  * how long the turn has run since `since` (the owner's last message), ticking each second. */
-export function Working({ cards, since }: { cards: SceneCard[]; since: string | null }) {
-  const step = workingStep(cards);
+export function Working({
+  cards,
+  since,
+  stepLine,
+}: {
+  cards: SceneCard[];
+  since: string | null;
+  stepLine: string | null;
+}) {
+  const step = stepLine ?? workingStep(cards);
   const now = useNow();
   const started = since === null ? NaN : Date.parse(since);
   return (

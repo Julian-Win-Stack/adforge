@@ -20,6 +20,7 @@ from jobs import (
     library,
     notices,
     scene_pictures,
+    step_lines,
     work,
 )
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -263,12 +264,17 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
             > lifecycle.MOST_TRIES
         )
         try:
-            clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first() or work._make_clip(
-                step,
-                motion=row.video_prompt,
-                sent=sent,
-                new_render_refusal=lifecycle.CLIP_LIMIT_REACHED if beyond_cap else "",
-            )
+            clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first()
+            if clip is None:
+                with step_lines.showing(
+                    scene.job, f"filming clip {row.number}", scene_step=fixing.step
+                ):
+                    clip = work._make_clip(
+                        step,
+                        motion=row.video_prompt,
+                        sent=sent,
+                        new_render_refusal=lifecycle.CLIP_LIMIT_REACHED if beyond_cap else "",
+                    )
         except Exception as error:
             # A render that failed, whatever stopped it, used up its try: the last one ends
             # the run by the cap, as a last try that failed its check does.
@@ -289,7 +295,10 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
             if transcript is not None:
                 clip_words.trim_leading_words(step, clip, transcript)
             if "verdict" not in (clip.ruling or {}):
-                work._judge_clip(step, clip)
+                with step_lines.showing(
+                    scene.job, f"checking clip {row.number}", scene_step=fixing.step
+                ):
+                    work._judge_clip(step, clip)
                 clip.refresh_from_db()
         if transcript is not None:
             clip_words.record_pace(step, clip, transcript)

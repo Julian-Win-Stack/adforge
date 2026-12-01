@@ -31,6 +31,7 @@ from jobs import (
     library_items,
     notices,
     real_photo,
+    step_lines,
 )
 from jobs.models import ProducedItem, Scene
 from jobs.pace import LONGEST_CLIP_SECONDS, SHORTEST_CLIP_SECONDS
@@ -152,46 +153,49 @@ class UseRealPhoto(Tool):
         )
         if original is None:
             raise Refused(f"library item {number} is no longer in the library.")
-        # The shop's own model shows as photographed, unless the owner asked for a made-up
-        # person, who is swapped in (#775).
-        item = face_swap.for_clip(scene.job, original, scene=scene.number)
-        # A try that drew the bands before failing after is answered from its record.
-        drawn = (
-            ModelCall.objects.filter(
-                tool_call=call, purpose="extend_real_photo", outcome=ModelCall.Outcome.SUCCEEDED
+        with step_lines.showing(
+            scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=call.agent_fix.step
+        ):
+            # The shop's own model shows as photographed, unless the owner asked for a made-up
+            # person, who is swapped in (#775).
+            item = face_swap.for_clip(scene.job, original, scene=scene.number)
+            # A try that drew the bands before failing after is answered from its record.
+            drawn = (
+                ModelCall.objects.filter(
+                    tool_call=call, purpose="extend_real_photo", outcome=ModelCall.Outcome.SUCCEEDED
+                )
+                .order_by("created_at", "pk")
+                .first()
             )
-            .order_by("created_at", "pk")
-            .first()
-        )
-        try:
-            fitted = real_photo.fit(
-                scene.job,
-                item.file,
-                self.focus_x,
-                self.focus_y,
-                extended=str(drawn.output["file"]) if drawn and drawn.output else None,
-            )
-        except real_photo.PhotoNotFitted as error:
-            raise _drawn_instead(scene, number, str(error)) from error
-        except BlockedBySafetyFilter as error:
-            notices.post_refused_by_the_filter(
-                scene.job, f"library item {number}", "its background wasn't extended"
-            )
-            raise _drawn_instead(
-                scene, number, "its background couldn't be extended around it"
-            ) from error
-        except real_photo.PixelsNotPasted as error:
-            notices.post_notice(
-                scene.job,
-                notices.PIXELS_NOT_PASTED_BACK,
-                f"Scene {scene.number}: library item {number}'s pixels couldn't be pasted back "
-                f"over its extended background ({error}).",
-                Message.Level.PROBLEM,
-                scene=scene.number,
-            )
-            raise _drawn_instead(
-                scene, number, "its background couldn't be extended around it"
-            ) from error
+            try:
+                fitted = real_photo.fit(
+                    scene.job,
+                    item.file,
+                    self.focus_x,
+                    self.focus_y,
+                    extended=str(drawn.output["file"]) if drawn and drawn.output else None,
+                )
+            except real_photo.PhotoNotFitted as error:
+                raise _drawn_instead(scene, number, str(error)) from error
+            except BlockedBySafetyFilter as error:
+                notices.post_refused_by_the_filter(
+                    scene.job, f"library item {number}", "its background wasn't extended"
+                )
+                raise _drawn_instead(
+                    scene, number, "its background couldn't be extended around it"
+                ) from error
+            except real_photo.PixelsNotPasted as error:
+                notices.post_notice(
+                    scene.job,
+                    notices.PIXELS_NOT_PASTED_BACK,
+                    f"Scene {scene.number}: library item {number}'s pixels couldn't be pasted back "
+                    f"over its extended background ({error}).",
+                    Message.Level.PROBLEM,
+                    scene=scene.number,
+                )
+                raise _drawn_instead(
+                    scene, number, "its background couldn't be extended around it"
+                ) from error
         photos = [
             SelectedPhoto(
                 file=item.file,
@@ -205,7 +209,7 @@ class UseRealPhoto(Tool):
             scene.job,
             fitted.file,
             photos,
-            scene=scene.number,
+            scene_step=call.agent_fix.step,
             colour=colour,
             starting=scene,
             making="starting picture",

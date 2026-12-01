@@ -286,13 +286,13 @@ export async function removeFolder(folderId: string): Promise<void> {
   if (!response.ok) await refused(response);
 }
 
-/** What a poll brings: new messages, whether the owner's pause holds, and the last
- * message number the Producer read. The read mark can change even without new messages. */
+/** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
   messages: Message[];
   paused: boolean;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
+  stepLine: string | null;
 };
 
 const NO_PENDING_PASTED_PAGES: readonly number[] = [];
@@ -302,6 +302,7 @@ export async function getMessagesSince(sessionId: string, after: number): Promis
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
   const pendingPastedPages = response.headers.get("X-Pending-Pasted-Pages");
+  const line = response.headers.get("X-Step-Line");
   return {
     messages,
     paused: response.headers.get("X-Session-Paused") === "true",
@@ -309,6 +310,7 @@ export async function getMessagesSince(sessionId: string, after: number): Promis
     pendingPastedPages: pendingPastedPages
       ? pendingPastedPages.split(",").map(Number)
       : NO_PENDING_PASTED_PAGES,
+    stepLine: line === null ? null : (JSON.parse(line) as string),
   };
 }
 
