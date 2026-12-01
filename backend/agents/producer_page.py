@@ -13,8 +13,11 @@ from chat import messages
 from chat.models import Message
 from gateway.types import UnusableReply
 from jobs import (
+    firecrawl,
     notices,
     page,
+    page_branding,
+    photos,
     product_card,
     product_options,
     step_lines,
@@ -157,6 +160,10 @@ class ReadPage(Tool):
                 product.page_text = ""
                 product.page_reviews = []
                 product.selling_facts = {}
+                product.shop_logo = ""
+                product.brand_colours = []
+                product.page_branding_queued_at = None
+                product.page_branding_retried = False
                 product.page_text_full = ""
                 product.page_html_key = ""
                 product.save(
@@ -165,6 +172,10 @@ class ReadPage(Tool):
                         "page_text",
                         "page_reviews",
                         "selling_facts",
+                        "shop_logo",
+                        "brand_colours",
+                        "page_branding_queued_at",
+                        "page_branding_retried",
                         "page_text_full",
                         "page_html_key",
                         *discarded_card,
@@ -226,10 +237,28 @@ class ReadPage(Tool):
             if picked.urls is None:
                 skipped = save_photos(job, product_page.photo_urls)
             else:
+                logo_urls = product_page.shop_logo_urls
+                if logo_urls and isinstance(read.marked, firecrawl.Marked):
+                    logo_urls = page_branding.with_current_sources(
+                        logo_urls, photos.numbered(read.marked.marks), download.final_url
+                    )
+                logos = {photos.same_key(url) for url in logo_urls}
+                urls = [
+                    url
+                    for url in picked.urls
+                    if photos.same_key(url) not in logos
+                    and photos.same_key(picked.as_given.get(url, url)) not in logos
+                ]
+                if picked.urls and not urls:
+                    urls = product_page.photo_urls
+                    declared = True
                 skipped = save_photos(
                     job,
-                    picked.urls,
-                    copies=picked.copies,
+                    urls,
+                    copies={
+                        url: tuple(link for link in links if photos.same_key(link) not in logos)
+                        for url, links in picked.copies.items()
+                    },
                     labels=picked.labels,
                     faces=picked.faces,
                     unnoted=picked.unnoted,
@@ -337,12 +366,12 @@ class UsePhotos(Tool):
                 "the ad is already planned, so its product photos can't change now. A photo of "
                 "the shop owner's own thing goes with a note on a scene, once its clip is made."
             )
-        attached_photos = messages.owner_photos(call.session)
+        attached_photos = messages.owner_photos(call.session, through=call.read_up_to)
         said = {each.photo: each.shows for each in self.photos}
-        unsaid = [number for number in range(1, len(attached_photos) + 1) if number not in said]
-        if len(said) != len(self.photos) or set(said) - set(range(1, len(attached_photos) + 1)):
+        unsaid = [number for number in attached_photos if number not in said]
+        if len(said) != len(self.photos) or set(said) - attached_photos.keys():
             raise Refused(
-                f"the chat has {_owner_photos(len(attached_photos))}: say what each shows, "
+                f"the chat has {_owner_photos(attached_photos)}: say what each shows, "
                 "once, by its number."
             )
         if unsaid:
@@ -354,7 +383,7 @@ class UsePhotos(Tool):
         kept = set(job.photos.values_list("file", flat=True))
         position = job.photos.aggregate(last=Max("position"))["last"] or 0
         added = 0
-        for number, attached in enumerate(attached_photos, 1):
+        for number, attached in attached_photos.items():
             if attached.file in kept or number in others:
                 continue
             position += 1
@@ -370,7 +399,7 @@ class UsePhotos(Tool):
         add_kept_photos(job)
         count = job.photos.filter(from_video=None).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
-        kept_before = [number for number in others if attached_photos[number - 1].file in kept]
+        kept_before = [number for number in others if attached_photos[number].file in kept]
         presenter_files = ProducedItem.objects.filter(
             job__session=call.session, kind=ProducedItem.Kind.PORTRAIT
         ).values_list("file", flat=True)
@@ -378,8 +407,7 @@ class UsePhotos(Tool):
         others = [
             number
             for number in others
-            if number not in kept_before
-            and attached_photos[number - 1].file not in saved_presenters
+            if number not in kept_before and attached_photos[number].file not in saved_presenters
         ]
         if kept_before:
             told += (

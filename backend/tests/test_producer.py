@@ -30,6 +30,7 @@ from .conftest import (
     COPIED,
     FACTS_OK,
     LABELLED,
+    MISSING_SHOP_LOGO,
     MUG_FRONT,
     MUG_SIDE,
     NO_FACE,
@@ -76,6 +77,7 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
     assert [text for _, text in recorded(api, session_id)] == [
         NO_FIRECRAWL,
         labelled_by_the_call(2),
+        MISSING_SHOP_LOGO[1],
     ]
     job = Job.objects.get(session_id=session_id)
     assert (job.product_url, job.target_seconds) == (product_page_url, 15)
@@ -281,6 +283,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert [text for _, text in recorded(api, session_id)] == [
         NO_FIRECRAWL,
         labelled_by_the_call(2),
+        MISSING_SHOP_LOGO[1],
     ]
     first, _check, _copy, _front, _side, _front_label, _side_label, second = [
         request.get_json() for request, _ in httpserver.log if request.path == "/v1/responses"

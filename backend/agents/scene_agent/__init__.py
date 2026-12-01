@@ -106,7 +106,9 @@ def started(step: SceneStep) -> AgentFix:
                 "quotes": [
                     {"text": quote.text, "message_id": quote.message.pk}
                     for quote in check_session_quotes(
-                        step.tool_call.session, step.tool_call.arguments.get("quotes", [])
+                        step.tool_call.session,
+                        step.tool_call.arguments.get("quotes", []),
+                        through=step.tool_call.read_up_to,
                     )
                 ],
             },
@@ -183,7 +185,10 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     else:
         clip_length = h3_clip_seconds(len(scene.line.split()))
     plan = "\n".join(
-        media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
+        scene_facts(each)
+        if each.on_screen and is_silent(each)
+        else media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1)
+        for each in scenes
     )
     intro = "\n\n".join(
         [

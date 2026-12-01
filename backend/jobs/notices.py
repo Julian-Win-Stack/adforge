@@ -52,6 +52,9 @@ def _developer(name: str, *, failure: bool = True, product_wide: bool = False) -
     return Kind(name, for_owner=False, failure=failure, product_wide=product_wide)
 
 
+WITHDRAWN_FILE_NOT_REMOVED = _developer("withdrawn_file_not_removed")
+
+
 # What the shop owner is shown: what they must act on, and replies to what they just did.
 PAGE_UNREADABLE = _owner("page_unreadable", asks=True, product_wide=True)
 NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True, product_wide=True)
@@ -150,6 +153,9 @@ HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
 PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
+SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)
+PAGE_BRANDING_FAILED = _developer("page_branding_failed", product_wide=True)
+PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, product_wide=True)
 PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)

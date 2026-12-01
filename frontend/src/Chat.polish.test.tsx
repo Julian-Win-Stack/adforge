@@ -112,6 +112,70 @@ test("only an unread owner message waits, until a poll says the Producer read it
   expect(screen.getAllByText("Keep it to ten seconds.")).toHaveLength(1);
 });
 
+test("waiting owner messages can be edited or removed and lose their controls when read", async () => {
+  let messages = [
+    { ...said("user", "The ad is for a mug."), seq: 1 },
+    { ...said("user", "Keep it to ten seconds."), seq: 2 },
+    { ...said("user", "Actually, forget this note."), seq: 3 },
+  ];
+  let readUpTo = 1;
+  let change = 0;
+  vi.stubGlobal("fetch", async (raw: string, request?: RequestInit) => {
+    const url = new URL(raw, "http://x");
+    if (request?.method === "PATCH") {
+      expect(url.pathname.endsWith("/messages/2/")).toBe(true);
+      const { text } = JSON.parse(String(request.body)) as { text: string };
+      const edited = { ...messages[1], text, change: ++change };
+      messages = [messages[0], edited, messages[2]];
+      return Response.json(edited);
+    }
+    if (request?.method === "DELETE") {
+      expect(url.pathname.endsWith("/messages/3/")).toBe(true);
+      messages = messages.filter(({ seq }) => seq !== 3);
+      change++;
+      readUpTo = 2;
+      return new Response(null, { status: 204 });
+    }
+    const after = Number(url.searchParams.get("after") ?? 0);
+    return Response.json(
+      messages.filter(({ seq }) => seq > after),
+      {
+        headers: {
+          "X-Producer-Read-Up-To": String(readUpTo),
+          "X-Message-Change": String(change),
+        },
+      },
+    );
+  });
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+
+  const first = (await screen.findByText("The ad is for a mug.")).closest("li")!;
+  expect(within(first).queryByRole("button", { name: "Edit waiting message" })).toBeNull();
+  const second = screen.getByText("Keep it to ten seconds.").closest("li")!;
+  await userEvent.click(within(second).getByRole("button", { name: "Edit waiting message" }));
+  const editor = within(second).getByRole("textbox", { name: "Edit message" });
+  fireEvent.change(editor, { target: { value: "Keep it to fifteen seconds." } });
+  await userEvent.click(within(second).getByRole("button", { name: "Save" }));
+  await screen.findByText("Keep it to fifteen seconds.");
+  expect(screen.queryByText("Keep it to ten seconds.")).toBeNull();
+
+  const third = screen.getByText("Actually, forget this note.").closest("li")!;
+  await userEvent.click(within(third).getByRole("button", { name: "Remove waiting message" }));
+  await waitFor(() => expect(screen.queryByText("Actually, forget this note.")).toBeNull());
+
+  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  expect(screen.queryByRole("button", { name: "Edit waiting message" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove waiting message" })).toBeNull();
+});
+
 test("a pasted page waits for its check even if the Producer read a later message", async () => {
   const messages = [
     said("user", "Stoneware mug. Holds 350 ml.", { pasted_page: true }),

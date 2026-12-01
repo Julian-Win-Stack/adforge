@@ -121,6 +121,7 @@ PRODUCT_PAGE = """<!doctype html>
 
 # What the page check answers for the mug's page.
 READABLE = {"decision": "readable", "reason": "The page names the mug, its price and its size."}
+MISSING_SHOP_LOGO = ("info", "The accepted page shows no shop logo.")
 
 # What the copy model copies out of the mug's page: all of it but the price.
 COPIED = {

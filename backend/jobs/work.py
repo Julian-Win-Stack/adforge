@@ -29,7 +29,7 @@ from django.utils import timezone
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown, with_retries
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Attachment, Message
 from gateway import catalog, service_limits
 from gateway.gateway import (
@@ -916,7 +916,9 @@ def keep_page(
     *,
     pasted: bool = False,
 ) -> None:
-    """Store the product text, reviews, selling facts and original page on its Product."""
+    """Store the accepted page and schedule its Product card and shop branding."""
+    from .tasks import queue_page_branding
+
     product = job.product
     product.page_text = copied.text
     product.page_reviews = copied.reviews
@@ -926,6 +928,10 @@ def keep_page(
     # Where the page is, so another link to the same product is known as this ad's.
     product.page_final_url = download.final_url[:2000]
     product.page_canonical_url = product_page.canonical[:2000]
+    product.shop_logo = ""
+    product.brand_colours = []
+    product.page_branding_queued_at = timezone.now()
+    product.page_branding_retried = False
     with transaction.atomic():
         card_fields = product_card.pending_fields(product, pasted=pasted)
         product.save(
@@ -937,6 +943,10 @@ def keep_page(
                 "page_html_key",
                 "page_final_url",
                 "page_canonical_url",
+                "shop_logo",
+                "brand_colours",
+                "page_branding_queued_at",
+                "page_branding_retried",
                 *card_fields,
             ]
         )
@@ -944,6 +954,7 @@ def keep_page(
         job.save(update_fields=["status"])
         if card_fields:
             transaction.on_commit(lambda: product_card.resume(job))
+        queue_page_branding(job, product.page_html_key, download.charset)
 
 
 def check_page(job: Job, download: page.Download, product_page: page.ProductPage) -> PageCheck:
@@ -5504,13 +5515,7 @@ def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessag
     if job.session is None:
         # A job started before sessions existed has no conversation.
         return []
-    said = (
-        job.session.messages.exclude(role=Message.Role.NOTICE)
-        .exclude(pasted_page=True)
-        .prefetch_related("attachments")
-    )
-    if until is not None:
-        said = said.filter(created_at__lte=until)
+    said = waiting_messages.read_for_check(job.session, until=until)
     return [
         ChatMessage(
             by="user" if message.role == Message.Role.USER else "producer",

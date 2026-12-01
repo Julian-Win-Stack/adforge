@@ -53,6 +53,11 @@ def exists(key: str) -> bool:
     return bool(default_storage.exists(key))
 
 
+def delete(key: str) -> None:
+    """Remove a file the shop owner withdrew before it was used."""
+    default_storage.delete(key)
+
+
 def whole_picture(data: bytes) -> bool:
     """Whether `data` decodes as a whole picture, not one a stopped worker left half-saved: a
     `whole` check for `save_once`."""

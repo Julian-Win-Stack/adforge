@@ -12,7 +12,7 @@ from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
-from chat.messages import chat_pictures
+from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
 from jobs import product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
@@ -75,12 +75,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
 
 def _chat_picture_list(session: Session, read_up_to: int) -> str:
     """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
-    owner_number = 0
     lines = []
-    for number, picture in enumerate(chat_pictures(session, through=read_up_to), start=1):
+    for number, picture in chat_pictures(session, through=read_up_to).items():
         if picture.message.role == Message.Role.USER:
-            owner_number += 1
-            origin = f"owner photo {owner_number}"
+            origin = f"owner photo {owner_photo_number(picture)}"
         elif picture.scene is not None:
             origin = f"scene {picture.scene}"
             if picture.version:

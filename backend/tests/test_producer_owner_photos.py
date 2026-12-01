@@ -171,7 +171,7 @@ def owner_file(number: int) -> str:
     from chat.messages import owner_photos
     from chat.models import Session
 
-    return owner_photos(Session.objects.get())[number - 1].file
+    return owner_photos(Session.objects.get())[number].file
 
 
 def clean_pictures() -> list[str]:
