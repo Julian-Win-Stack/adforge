@@ -5,8 +5,10 @@ from collections.abc import Callable
 import pytest
 from rest_framework.test import APIClient
 
+from agents.models import ToolCall
+from chat.models import Session
 from gateway.fake import FakeModel, turn
-from jobs.models import AgentFixTry, Scene
+from jobs.models import AgentFixTry, Job, Scene
 
 from .conftest import HeldSteps, facts_ok, paid_for, results_of
 from .test_card_versions import cards
@@ -171,6 +173,64 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
     )
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert paid_for() == paid
+
+
+@pytest.mark.usefixtures("shown")
+def test_an_ad_one_refilm_and_an_ad_two_voice_change_cannot_share_a_generic_yes(
+    fake_model: FakeModel, say: Callable[..., None], session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    first = session.jobs.get(number=1)
+    change = {"remake": "voice", "voice": "A quiet, measured voice."}
+    owner_says(fake_model, say, "Use a new voice.", ("remake_person", change))
+    first_quote = ToolCall.objects.get(tool="remake_person")
+    yes = "Yes, use that voice."
+    owner_says(
+        fake_model,
+        say,
+        yes,
+        ("remake_person", {**change, "cost_quote": first_quote.pk, "confirmation": yes}),
+    )
+    second = Job.start(session)
+    second.person_gender = first.person_gender
+    second.person_looks = first.person_looks
+    second.person_voice = first.person_voice
+    second.save(update_fields=["person_gender", "person_looks", "person_voice"])
+    second.scenes.create(number=1, line=first.scenes.get(number=1).line)
+    owner_says(fake_model, say, "Make a presenter for ad 2.", ("create_person", {"ad": 2}))
+    restore = {"ad": 1, "scene": 2, "version": 1}
+    second_voice = {"ad": 2, "remake": "voice", "voice": "A warm, higher voice."}
+    owner_says(
+        fake_model,
+        say,
+        "What would these changes need?",
+        ("use_version", restore),
+        ("remake_person", second_voice),
+    )
+    refilm = ToolCall.objects.get(tool="use_version")
+    voice = ToolCall.objects.filter(tool="remake_person", job=second).get()
+
+    answer = "Yes, go ahead."
+    owner_says(
+        fake_model,
+        say,
+        answer,
+        ("use_version", {**restore, "cost_quote": refilm.pk, "confirmation": answer}),
+        ("remake_person", {**second_voice, "cost_quote": voice.pk, "confirmation": answer}),
+    )
+    assert results_of("use_version")[-1].startswith("Refused:")
+    assert results_of("remake_person")[-1].startswith("Refused:")
+
+    answer = "Yes, refilm the old version in ad 1."
+    owner_says(
+        fake_model,
+        say,
+        answer,
+        ("use_version", {**restore, "cost_quote": refilm.pk, "confirmation": answer}),
+        ("remake_person", {**second_voice, "cost_quote": voice.pk, "confirmation": answer}),
+    )
+    assert "is restored for the agreed refilm" in results_of("use_version")[-1]
+    assert results_of("remake_person")[-1].startswith("Refused:")
 
 
 @pytest.mark.parametrize(
