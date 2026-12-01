@@ -96,6 +96,22 @@ class Session(models.Model):
         return self.name or f"Session {self.pk}"
 
 
+class StepLine(models.Model):
+    """What one running operation is doing, displayed in the waiting bubble."""
+
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE)
+    action = models.TextField()
+    started_at = models.DateTimeField(auto_now_add=True)
+    active = models.BooleanField(default=True)
+    scene_step = models.ForeignKey("jobs.SceneStep", on_delete=models.CASCADE, null=True)
+    # A worker restart can put the same scene step back in the queue. The old claim then
+    # no longer owns a line, even if that worker never got to the cleanup.
+    scene_taken_at = models.DateTimeField(null=True)
+
+    def __str__(self) -> str:
+        return self.action
+
+
 class Message(models.Model):
     """One turn in a session, from the user or the agent, or a notice the code posts when a
     step fell back or failed, or a scene's starting picture or clip started being made. The

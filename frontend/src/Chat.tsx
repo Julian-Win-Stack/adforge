@@ -80,6 +80,7 @@ export function Chat({
   const [paused, setPaused] = useState(false);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
+  const [stepLine, setStepLine] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
   const thread = useRef<HTMLDivElement>(null);
@@ -125,6 +126,7 @@ export function Chat({
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
+        setStepLine(polled.stepLine);
         setPollError(null);
       } catch {
         if (stopped) return;
@@ -282,6 +284,7 @@ export function Chat({
   // The agent's turn runs while it has yet to answer the owner, or while a scene is still being
   // made after it has; it is timed from the owner's last message.
   const agentWorking =
+    stepLine !== null ||
     (producerHasTheFloor && !waitingOnOwner) ||
     (sessionId !== null && !paused && cards.some((card) => card.making !== null));
   const turnStarted =
@@ -461,7 +464,7 @@ export function Chat({
                   Waiting for your answer
                 </div>
               )}
-              {agentWorking && <Working cards={cards} since={turnStarted} />}
+              {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
             </div>
           </div>
 

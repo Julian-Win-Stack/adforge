@@ -21,6 +21,9 @@ _Avoid_: error message (for a fallback the user can't act on)
 **Developer record**:
 Where every notice is kept for the developer: the job's warnings and Sentry, one issue per kind of failure.
 
+**Step line**:
+The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work and is shown only while the operation runs.
+
 **Nudge**:
 A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message.
 
