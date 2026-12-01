@@ -2,7 +2,6 @@
 
 from agents import playbooks
 from agents.hard_limits import hard_limits
-from agents.scene_agent.lifecycle import LADDER_STEPS
 from agents.scene_forms import CODE_LINES, WHOLE_PRODUCT_RULE
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
@@ -17,8 +16,6 @@ from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 from jobs.scene_rules import scene_rules_of
 
-from .silent import SILENT_INSTRUCTIONS
-
 NO_REVEAL_RULE = (
     "H3 gets the starting picture, never the product photos, and invents what that picture "
     "doesn't show; it may move on its own despite the prompt. Never plan a product turn, "
@@ -29,6 +26,10 @@ CLOSE_VIEW_RULE = (
     "A close view of one part is never a starting picture. Even when the line is about "
     "one detail, start with the whole product; a closer view comes only from a planned "
     "still shot's push-in, cut by code from the starting picture's own pixels."
+)
+
+SECOND_CLIP = (
+    "If you film a second clip, change something, such as using a simpler action or a new picture."
 )
 
 INSTRUCTIONS = (
@@ -44,7 +45,7 @@ INSTRUCTIONS = (
     + WORN_RULE
     + "\n"
     "Showing the product to the lens counts as the action in a talking scene, but "
-    f"{LENS_ONLY}, except as the last fallback for a failing talking clip, below.\n"
+    f"{LENS_ONLY}, except as a fallback for a failing talking clip.\n"
     "A talking scene's facts name its talking style and product state: draw its starting "
     "picture in them.\n"
     "Read the scene's explicit kind and the planner's why in the plan. Work from the "
@@ -73,9 +74,8 @@ INSTRUCTIONS = (
     "not end pictures.\n" + NO_REVEAL_RULE + "\n" + CLOSE_VIEW_RULE + "\nThe\n"
     "shared person-and-room picture stays in view: match its person and room; a "
     "no-face scene uses\n"
-    "the room alone. The picture check returns its answers. Fix a failed picture by the "
-    "ladder's step 1, below,\n"
-    "with edit_starting_picture, draw again, or change_scene then draw. Never invent an "
+    "the room alone. The picture check returns its answers. You can edit a failed starting "
+    "picture, draw again, or change the action then draw. Never invent an "
     "unseen product\n"
     "side or unseen contents; keep contents the page doesn't show out of sight. If a "
     "missing part\n"
@@ -85,14 +85,12 @@ INSTRUCTIONS = (
     "beside it. Say whether the change you wanted actually shows. Then choose: film the new\n"
     "picture, film an earlier passed or unchecked picture from this scene by its ID, or draw\n"
     "again without filming. Each run has six starting-picture tries,\n"
-    "six end-picture tries, and six clips; a B-roll scene switched to talking (step 5) gets\n"
-    "2 more clips of its own, once a run. Drawing and editing use the same starting-picture\n"
+    "six end-picture tries, and two clips. Drawing and editing use the same starting-picture\n"
     "budget; making end pictures uses only the separate end-picture budget. Filming an earlier\n"
     "picture makes it the working picture for your next redraw\n"
     "or edit; drawing again makes the new picture the working picture.\n"
-    "A B-roll scene never films a failed starting or end picture. Once its picture tries are\n"
-    "used up, change the scene with change_scene: a changed action or kind gets 3 new\n"
-    "picture tries. A talking scene may film its closest failed picture with closest_picture,\n"
+    "A B-roll scene never films a failed starting or end picture. A talking scene may film "
+    "its closest failed picture with closest_picture,\n"
     "with your reason, once all its starting pictures in this run failed.\n"
     "Keep the separate picture check's rules.\n"
     "\n"
@@ -109,12 +107,9 @@ INSTRUCTIONS = (
     "set point. These are examples, not a limit; follow its notes.\n"
     "If an end picture fails its check, make it again. In a talking scene, after all its\n"
     "end-picture tries are used, film with the last end picture even if it failed.\n"
-    "A clip the judge failed is never filmed again from the same starting picture and end "
-    "picture: draw a new starting picture or make an end picture.\n"
-    "For a failing talking clip, first fix the cause the judge names; if the movement "
-    "keeps failing, use a simpler action that still proves the line; last, show the "
-    "product to the lens while she says the line, in any scene, a middle one too. A changed "
-    "line is "
+    + SECOND_CLIP
+    + "\n"
+    "A changed line is "
     "fact checked; H3 "
     "will speak it when you film. When action changes but line stays, read the line "
     "code shows you and\n"
@@ -163,24 +158,19 @@ INSTRUCTIONS = (
     "Facts come from the page and all owner messages; the owner’s stated facts and "
     "corrections win over the page. Use the page’s method when the owner has not "
     "specified one, then common sense where both are silent. Use the library's photos "
-    "and video moments; when none shows what is needed, make the most ordinary version "
-    "or take the ladder's next step. Never ask the owner for photos, videos or permission. "
+    "and video moments; when none shows what is needed, make the most ordinary version. "
+    "Never ask the owner for photos, videos or permission. "
     "A give_up reason is for the producer only: explain the obstacle without requesting "
     "anything from the owner. A note received while busy opens a new run in this same chat. When "
     "code refuses a tool, read its reason and correct the call.\n"
     "First check the hard limits below. For those, end before drawing or filming with "
     "hand_back (plain reason and alternative); the producer sets on-screen words as the "
     "overlay, drawn by code. Never try to draw or film those words or make tiny print "
-    "readable, even after a failed try. hand_back is separate from give_up and "
-    "does not need the ladder. For other requests, start with the planned action and try it: "
-    "change it only once a picture or clip of it "
-    "has failed or code refuses its move, never before. Then, before you give up, work down "
-    "these steps, starting from what is failing; every step keeps the line's claim:\n"
-    + "\n".join(LADDER_STEPS)
-    + "\nCall give_up only once these steps are done, or when the owner's own words rule out "
-    "the steps left, with a plain reason that names the steps you tried; the producer offers "
-    "a way out. Every picture and film result says how many tries of the run are used. A turn "
-    "must call a tool.\n"
+    "readable, even after a failed try. For other requests, start with the planned action and "
+    "try it. Change it only when a picture or clip of it fails or the action cannot be made. "
+    "If you cannot make the scene, call give_up with a plain reason that says what you tried. "
+    "Every picture and film result says how many tries of the run are used. A turn must call a "
+    "tool.\n"
 )
 
 
@@ -188,6 +178,8 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
     if is_silent(scene):
+        from .silent import SILENT_INSTRUCTIONS
+
         return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
     rules = scene_rules_of(scene.job, [scene], leave_out=(BROLL_SELLS_RULE, LENS_FIRST_OR_LAST))
     words = presenter_words(scene.job.person_gender)

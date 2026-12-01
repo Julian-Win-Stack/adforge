@@ -413,7 +413,10 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
                 "finished_at",
                 "reason",
                 "asked",
+                # Older recordings can contain the counter and the extra picture tries.
                 "clips_at_talking_switch",
+                "starting_picture_limit",
+                "end_picture_limit",
             )
         }
         # started() always ensures window 1 exists. Keep its older receipt so it
@@ -427,7 +430,8 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
             finished_at=None,
             reason="",
             asked=False,
-            clips_at_talking_switch=None,
+            starting_picture_limit=6,
+            end_picture_limit=6,
         )
         fix = {
             key: value

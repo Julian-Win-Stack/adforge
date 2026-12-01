@@ -3,7 +3,7 @@
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import F, Q, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from agents import loop
@@ -77,78 +77,8 @@ ENDED_BY_CAP = (
 )
 
 
-# The four cases an end picture fixes: guidance, never a limit (Julian, Nov 6 06:12/06:14).
-END_PICTURE_CASES = (
-    "An end picture (make_end_picture) is the clip's last frame, edited from its starting "
-    "picture. It helps when the clip must end on a result where the product touched; when a "
-    "push-in must end on a crop of the real label; when the clip drifts or ends in the wrong "
-    "place; or when the action must stop at a set point, such as a press that stops part "
-    "way down. These are examples, not a limit."
-)
-
-
-# The try-another-way ladder (round 13 root cause 2, spec #514): said whole in the scene
-# agent's instructions, and its picture and clip steps told again, each once a run.
-# Step 1's hide branch, Julian Nov 18 (#716, hands-test-1/2): covering a wrong part with a
-# hand moved the grip onto the wrong spot (a tumbler held by its body, then the clip jumped
-# to the handle).
-LADDER_STEPS = (
-    "1. From the first failed picture, starting or end, make a bigger change than a small "
-    "edit. A wrong part the scene doesn't need (the line doesn't name it and the action "
-    "doesn't use it): hide it right away: turn it so a plain side faces the camera, or make "
-    "a fresh drawing without it; never cover it with a hand. Never invent it, and don't "
-    "spot-edit it. "
-    "A wrong part the scene needs (the line names it or the action uses it): never hide it. "
-    "A needed non-text mark: draw the product closer to the camera, keeping the whole "
-    "product inside the frame, so that part is big and clear. A wrong shape or assembly: "
-    "a fresh drawing, not an edit.",
-    "2. The action can't physically happen: film the nearest version that can, such as "
-    "putting the product down, supporting it, or using the other hand.",
-    "3. The movement fails: switch at once to a different action that still proves the line. "
-    "In the different action, the part that broke never moves: for example, a cover that broke "
-    "while it opened is filmed already open. The same move made shorter, slower or smaller, or "
-    "started part way through, is not a different action.",
-    "4. Still failing: show the result instead of the process: the product in hand or beside "
-    "the spot it touched, with the result visible and little motion.",
-    "5. Still failing: switch the scene to a talking scene with change_scene. Keep the same "
-    "line; pick a talking style and product state the plan's rules accept, with a camera "
-    "setup and a product state different from the talking scene before it, so it fits the "
-    "other scenes.",
-    "6. If no talking version passes the plan's rules, or its clips fail too, give up: the "
-    "scene keeps its last try in the ad and the owner can swap in any try.",
-)
-
-
-# Told once, at the run's first starting or end picture that failed its check.
-# The failed-picture rule (spec #514), told in the system prompt and with the picture steps.
-FAILED_PICTURE_RULE = (
-    "A B-roll scene never films a failed starting or end picture: once its picture tries are "
-    "used up, change the scene with the ladder, and the changed scene gets 3 new picture "
-    "tries. A talking scene may film its closest failed picture."
-)
-PICTURE_STEPS = (
-    "A picture failed its check. Fix it by what fails, and before you give up, work down "
-    "these steps:\n" + "\n".join(LADDER_STEPS[:2]) + "\n" + FAILED_PICTURE_RULE
-)
-
-
-# Told once a run, at its first clip the judge failed: where the clip goes wrong, then the
-# ladder's clip steps.
-FIX_ORDER = (
-    "Fix it by where the clip first goes wrong. Wrong in the first frame: draw a new starting "
-    "picture. Goes wrong during the move: switch at once to a different action (ladder step 3). "
-    "Ends wrong, or must stop at a set point: make an end picture. After the judge fails a clip, "
-    "the same starting picture and end picture are not filmed again. " + END_PICTURE_CASES
-)
-
-CLIP_STEPS = (
-    FIX_ORDER
-    + "\nIf it keeps failing, work down these steps before you give up:\n"
-    + "\n".join(LADDER_STEPS[2:5])
-)
-
-
-MOST_TRIES = 6
+MOST_TRIES = 2
+CLIP_LIMIT_REACHED = "This run has used both of its clips."
 
 
 def tries_used(run: int | None) -> str:
@@ -163,33 +93,13 @@ def tries_used(run: int | None) -> str:
         f"\nUsed in this run: starting pictures {window.starting_pictures} of "
         f"{window.starting_picture_limit}, end pictures {window.end_pictures} of "
         f"{window.end_picture_limit}, "
-        f"clips {window.clips} of {clip_limit(window)}."
+        f"clips {window.clips} of {MOST_TRIES}."
     )
 
 
 def picture_words(made: ProducedItem) -> str:
-    """What code adds to a starting or end picture's result: the ladder's picture steps when
-    `made` is its run's first picture that failed its check, and the tries the run has used."""
-    run = (made.sent or {}).get("run")
-    return _picture_steps(made, run) + tries_used(run)
-
-
-def _picture_steps(made: ProducedItem, run: int | None) -> str:
-    if run is None or made.scene_id is None:
-        return ""
-    first_failed = (
-        ProducedItem.objects.filter(
-            scene_id=made.scene_id,
-            kind__in=(ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE),
-            sent__run=run,
-            ruling__status="failed",
-        )
-        .order_by("created_at", "pk")
-        .first()
-    )
-    if first_failed is None or first_failed.pk != made.pk:
-        return ""
-    return "\n" + PICTURE_STEPS
+    """Add the current run's tries to a starting or end picture's result."""
+    return tries_used((made.sent or {}).get("run"))
 
 
 def _calls(fixing: AgentFix) -> QuerySet[ToolCall]:
@@ -359,7 +269,6 @@ def passes(row: AgentFixTry) -> bool:
 
 
 def _told(
-    fixing: AgentFix,
     row: AgentFixTry,
     *,
     changed: list[str] | None = None,
@@ -387,29 +296,8 @@ def _told(
                 Image(label=f"{label}'s starting picture {row.picture.pk}", key=row.picture.file)
             )
     run = (row.sent or {}).get("scene_run")
-    reminder = ""
-    # Count only this run's judge failures, up to the try whose result is being told.
-    if (row.clip.ruling or {}).get("verdict") == "fail":
-        fails = (
-            AgentFixTry.objects.filter(
-                agent_fix=fixing,
-                sent__scene_run=run,
-                clip__ruling__verdict="fail",
-            )
-            .filter(Q(created_at__lt=row.created_at) | Q(created_at=row.created_at, pk__lte=row.pk))
-            .count()
-        )
-        if fails == 1:
-            words.append(CLIP_STEPS)
-        step = min(fails + 2, 5)
-        step_words = LADDER_STEPS[step - 1].removeprefix(f"{step}. ")
-        reminder = (
-            f"\nClips the judge failed in this run: {fails}. Where did this one first go wrong? "
-            "In the first frame: draw a new starting picture. At the end: make an end picture. "
-            f"During the move: take step {step} now: {step_words}"
-        )
     words.append("It passes." if row.passed else "It fails.")
-    return ToolResult("\n".join(words) + reminder + tries_used(run), pictures)
+    return ToolResult("\n".join(words) + tries_used(run), pictures)
 
 
 def _refuse_a_missing_own_place(scene: Scene, person_shown: str) -> None:
@@ -459,146 +347,17 @@ def _row(scene: Scene) -> dict[str, Any]:
     return {field: getattr(scene, field) for field in ROW}
 
 
-# A run's picture tries, and what a B-roll scene does once a picture failed (spec #514).
-# A changed scene whose picture tries ran out gets more, up to MOST_PICTURES_EVER of each kind.
-NEW_PICTURE_TRIES = 3
-MOST_PICTURES_EVER = 12
-CHANGE_WITH_THE_LADDER = "change the scene with the ladder"
-NEVER_FILMS_A_FAILED_PICTURE = (
-    f"A B-roll scene never films a failed picture: {CHANGE_WITH_THE_LADDER}."
-)
+NEVER_FILMS_A_FAILED_PICTURE = "A B-roll scene cannot film a failed picture."
 
 
-def picture_tries_used_up(
-    scene: Scene, run: SceneAgentRun, kind: Literal["starting", "end"]
-) -> str:
-    """Why a draw, edit or end picture is refused once the run's `kind` tries are used: a
-    talking scene uses or films what it has, a B-roll scene changes the scene for new tries."""
+def picture_tries_used_up(run: SceneAgentRun, kind: Literal["starting", "end"]) -> str:
+    """Explain why the run cannot make another picture of this kind."""
     limit = run.starting_picture_limit if kind == "starting" else run.end_picture_limit
-    other = "End pictures" if kind == "starting" else "Starting pictures"
-    used = f"All {limit} {kind}-picture tries of this run have been used. "
-    if scene.kind == Scene.Kind.TALKING:
-        then = (
-            "Film one already drawn, or the closest failed one with closest_picture."
-            if kind == "starting"
-            else "Film with the last end picture, even if it failed."
-        )
-    elif limit < MOST_PICTURES_EVER:
-        then = (
-            f"A B-roll scene never films a failed picture: {CHANGE_WITH_THE_LADDER} for "
-            "new picture tries, or film a passed picture."
-        )
-    else:
-        then = (
-            f"This run can't get more picture tries ({MOST_PICTURES_EVER} of each kind at "
-            "most): film a passed picture or carry on down the ladder."
-        )
-    return f"{used}{then} {other} have their own tries."
-
-
-def more_picture_tries(run: SceneAgentRun) -> str:
-    """Give a run whose scene's action or kind just changed 3 new tries of starting and of end
-    pictures past those used, when either kind is used up, never past MOST_PICTURES_EVER.
-    What the scene agent is told, or "" when no budget was used up."""
-    run.refresh_from_db()
-    if (
-        run.starting_pictures < run.starting_picture_limit
-        and run.end_pictures < run.end_picture_limit
-    ):
-        return ""
-    starting = min(
-        MOST_PICTURES_EVER,
-        max(run.starting_picture_limit, run.starting_pictures + NEW_PICTURE_TRIES),
-    )
-    end = min(MOST_PICTURES_EVER, max(run.end_picture_limit, run.end_pictures + NEW_PICTURE_TRIES))
-    added = [
-        f"{more} new {kind}-picture {'try' if more == 1 else 'tries'}"
-        for kind, more in (
-            ("starting", starting - run.starting_picture_limit),
-            ("end", end - run.end_picture_limit),
-        )
-        if more
-    ]
-    SceneAgentRun.objects.filter(pk=run.pk).update(
-        starting_picture_limit=starting, end_picture_limit=end
-    )
-    said = (
-        f"The changed scene gets {' and '.join(added)}"
-        if added
-        else f"No new picture tries: a run has {MOST_PICTURES_EVER} of each kind at most"
-    )
     return (
-        f"{said}. Used in this run: starting pictures {run.starting_pictures} of {starting}, "
-        f"end pictures {run.end_pictures} of {end}."
+        f"All {limit} {kind}-picture tries of this run have been used. "
+        "Film a usable picture you already have, or report that you could not make the scene."
     )
-
-
-# Ladder step 5 (spec #514): a B-roll scene switched to talking gets 2 clips of its own, once a
-# run, even when the run's clips are used. Until the switch, the cap doesn't end a B-roll run.
-TALKING_SWITCH_CLIPS = 2
-TALKING_STEP = (
-    "All {clips} clips of this run are used and none passed. The run stays open for one more "
-    "step: switch the scene to talking with change_scene (step 5), which gets "
-    f"{TALKING_SWITCH_CLIPS} clips of its own, or give up."
-)
-
-
-def clip_limit(run: SceneAgentRun) -> int:
-    """The clips `run` may film: MOST_TRIES, or, while its scene is talking after a switch,
-    the clips used at the switch plus TALKING_SWITCH_CLIPS when that is more. Switched back
-    to B-roll, the scene can't film the talking scene's clips. A finished run keeps the
-    limit it ended with, since ending it puts the scene row back."""
-    if run.clips_at_talking_switch is None:
-        return MOST_TRIES
-    if run.finished_at is None and _scene_kind(run) != Scene.Kind.TALKING:
-        return MOST_TRIES
-    return max(MOST_TRIES, run.clips_at_talking_switch + TALKING_SWITCH_CLIPS)
-
-
-def _scene_kind(run: SceneAgentRun) -> str | None:
-    kinds = Scene.objects.filter(pk=run.agent_fix.step.scene_id).values_list("kind", flat=True)
-    return kinds.first()
-
-
-def talking_step_open(run: SceneAgentRun) -> bool:
-    """Whether `run`'s scene is B-roll and the run hasn't yet been switched to talking, so
-    using its clips doesn't end it: ladder step 5 is still to try."""
-    return run.clips_at_talking_switch is None and _scene_kind(run) == Scene.Kind.BROLL
 
 
 def clips_used_up(run: SceneAgentRun) -> bool:
-    """Whether `run` has filmed all its clips and the cap ends it."""
-    return run.clips >= clip_limit(run) and not talking_step_open(run)
-
-
-def talking_step(run: SceneAgentRun) -> str:
-    """What the scene agent is told once a B-roll run used its clips with the talking step
-    still open, or "" otherwise."""
-    if run.clips < clip_limit(run):
-        return ""
-    if talking_step_open(run):
-        return TALKING_STEP.format(clips=run.clips)
-    if run.clips_at_talking_switch is not None and run.clips < max(
-        MOST_TRIES, run.clips_at_talking_switch + TALKING_SWITCH_CLIPS
-    ):
-        return (
-            "This run's B-roll clips are used; its other clips are the talking scene's: "
-            "switch back to talking with change_scene, or give up."
-        )
-    return ""
-
-
-def switched_to_talking(run: SceneAgentRun) -> str:
-    """Record the clips `run` had used when change_scene switched its B-roll scene to
-    talking. Only the first switch of a run counts: switching back and forth adds none.
-    What the scene agent is told when the talking scene can't draw a picture to film, or ""."""
-    SceneAgentRun.objects.filter(pk=run.pk, clips_at_talking_switch__isnull=True).update(
-        clips_at_talking_switch=F("clips")
-    )
-    run.refresh_from_db()
-    if run.starting_pictures < run.starting_picture_limit:
-        return ""
-    return (
-        "This run has no starting-picture tries left, so the talking scene can't draw a "
-        "picture to film its clips: give up (step 6)."
-    )
+    return run.clips >= MOST_TRIES

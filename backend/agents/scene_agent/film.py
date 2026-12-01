@@ -84,6 +84,8 @@ class Film(Tool):
         row = fixing.tries.filter(tool_call=call).first()
         if row is None:
             window = current_run(fixing)
+            if lifecycle.clips_used_up(window):
+                raise Refused(lifecycle.CLIP_LIMIT_REACHED)
             if self.picture is not None and self.closest_picture is not None:
                 raise Refused("Choose picture or closest_picture, not both.")
             picture = current_picture(call)
@@ -96,15 +98,11 @@ class Film(Tool):
             if self.closest_picture is not None:
                 if scene.kind == Scene.Kind.BROLL:
                     raise Refused(lifecycle.NEVER_FILMS_A_FAILED_PICTURE)
-                # Only the run's pictures drawn for the scene's kind count: a scene switched to
-                # talking isn't blocked by the pictures it drew while it was B-roll.
-                own = [
-                    each
-                    for each in scene.produced.filter(
+                own = list(
+                    scene.produced.filter(
                         kind=ProducedItem.Kind.STARTING_PICTURE, sent__run=window.pk
                     )
-                    if (each.sent or {}).get("kind", scene.kind) == scene.kind
-                ]
+                )
                 failed = [each for each in own if (each.ruling or {}).get("status") == "failed"]
                 if (
                     window.starting_pictures < window.starting_picture_limit
@@ -138,10 +136,6 @@ class Film(Tool):
             if not scene_pictures.matches(picture, scene):
                 raise Refused("The starting picture is out of date; draw and check a new picture.")
             window = current_run(fixing)
-            if window.clips >= lifecycle.clip_limit(window):
-                raise Refused(
-                    lifecycle.talking_step(window) or "This run has finished filming its clips."
-                )
             # Code's fixed lines are exempt; only the agent's form boxes are checked.
             boxes: list[str] = []
             for value in self.form.model_dump().values():
@@ -281,6 +275,9 @@ def submit_try(
     """Keep a new clip try of `window` before it is paid for: its clip step, its row and one
     more of the run's clips used."""
     with transaction.atomic():
+        reserved = SceneAgentRun.objects.filter(pk=window.pk, clips__lt=lifecycle.MOST_TRIES)
+        if not reserved.update(clips=F("clips") + 1):
+            raise Refused(lifecycle.CLIP_LIMIT_REACHED)
         step = lifecycle._try_step(
             fixing,
             call,
@@ -288,7 +285,7 @@ def submit_try(
             picture=picture,
             motion_prompt=prompt,
         )
-        row = AgentFixTry.objects.create(
+        return AgentFixTry.objects.create(
             agent_fix=fixing,
             number=fixing.tries.count() + 1,
             tool_call=call,
@@ -298,8 +295,6 @@ def submit_try(
             video_prompt=prompt,
             sent=sent.model_dump(mode="json"),
         )
-        SceneAgentRun.objects.filter(pk=window.pk).update(clips=F("clips") + 1)
-    return row
 
 
 def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> SceneAgentRun:
@@ -313,9 +308,19 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
     assert sent.scene_run is not None
     window = SceneAgentRun.objects.get(pk=sent.scene_run)
     if row.clip is None:
+        # Older workers could reserve a third try before making the provider request.
+        # Recover clips already requested, but apply the new cap to unstarted renders.
+        beyond_cap = (
+            window.clips > lifecycle.MOST_TRIES
+            and fixing.tries.filter(sent__scene_run=window.pk, number__lte=row.number).count()
+            > lifecycle.MOST_TRIES
+        )
         try:
             clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first() or work._make_clip(
-                step, motion=row.video_prompt, sent=sent
+                step,
+                motion=row.video_prompt,
+                sent=sent,
+                new_render_refusal=lifecycle.CLIP_LIMIT_REACHED if beyond_cap else "",
             )
         except Exception as error:
             # A render that failed, whatever stopped it, used up its try: the last one ends
@@ -361,7 +366,7 @@ def close_try(fixing: AgentFix, row: AgentFixTry, window: SceneAgentRun) -> Tool
         # An in-flight clip belongs to the window that submitted it. A newer note
         # stays active, including when this old clip passed or used its last try.
         if current_run(fixing).pk != window.pk:
-            return lifecycle._told(fixing, row)
+            return lifecycle._told(row)
         if row.passed:
             AgentFix.objects.filter(pk=fixing.pk).update(
                 passed=row.clip, finished_at=timezone.now()
@@ -373,13 +378,7 @@ def close_try(fixing: AgentFix, row: AgentFixTry, window: SceneAgentRun) -> Tool
             fixing.ended_by_cap = True
             fixing.save(update_fields=["ended_by_cap"])
             finish(fixing, lifecycle.ENDED_BY_CAP)
-        else:
-            told = lifecycle._told(fixing, row)
-            step_five = lifecycle.talking_step(window)
-            if step_five:
-                return ToolResult(f"{told.text}\n{step_five}", told.pictures)
-            return told
-    return lifecycle._told(fixing, row)
+    return lifecycle._told(row)
 
 
 def _note_a_judge_failed_pair(
@@ -387,7 +386,7 @@ def _note_a_judge_failed_pair(
 ) -> None:
     """Record filming `picture` with `end_picture` again when the clip judge failed the last
     clip filmed from that same pair (round 11: the same picture filmed again failed 5 of 6
-    times). The scene agent is told not to; code no longer refuses it, as the refusal never
+    times). The scene agent is asked to change the second clip. The earlier refusal never
     fired in round 12 (Julian, Nov 9 2026, rules review). Only the clip judge's fail counts."""
     end_file = end_picture.file if end_picture is not None else None
     last = next(
@@ -417,7 +416,7 @@ def _note_a_judge_failed_pair(
     )
 
 
-# Why a run ended when the video model made none of its six tries.
+# Why a run ended when the video model made none of its tries.
 NO_CLIP_RENDERED = "the video model couldn't make any of its {tries} tries."
 
 

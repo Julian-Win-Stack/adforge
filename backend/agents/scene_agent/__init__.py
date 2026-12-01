@@ -20,7 +20,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 
-from . import lifecycle, media
+from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
 from .draw_starting_picture import DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
@@ -268,7 +268,7 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
                     call_id=call.call_id,
                     tool=call.tool,
                     arguments=call.arguments,
-                    result=call.result,
+                    result=history.tool_result(call.tool, call.result),
                     pictures=[Shown(**picture) for picture in call.pictures],
                 )
             )
@@ -314,7 +314,15 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
     if not recovering_paid:
         lifecycle._parked_by_the_pause(fixing)
     if lifecycle._ended(fixing):
-        loop._refuse_unrun(call, loop.PAUSED if fixing.paused_at else "the run ended.")
+        if fixing.paused_at:
+            reason = loop.PAUSED
+        elif call.tool in {Film.name, FilmSilent.name} and lifecycle.clips_used_up(
+            current_run(fixing)
+        ):
+            reason = lifecycle.CLIP_LIMIT_REACHED
+        else:
+            reason = "the run ended."
+        loop._refuse_unrun(call, reason)
     else:
         if call.tool in {
             "draw_starting_picture",

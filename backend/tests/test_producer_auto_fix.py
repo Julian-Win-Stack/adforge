@@ -110,20 +110,19 @@ def start_live_scene(
 
 
 @pytest.fixture
-def fixed_on_try_2(
+def fixed_on_second_clip(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> SceneStep:
-    """Three clips in one scene chat, each from its own starting picture; the first two fail
-    and the third passes."""
+    """Two clips in one scene chat from distinct pictures. The second passes."""
     from gateway.fake import turn
 
     from .test_scene_film import FILM
     from .test_scene_pictures import PICTURE_FORM
 
-    fake_model.respond("check_clip_product", failing(FLOATS), failing(SPINS))
+    fake_model.respond("check_clip_product", failing(FLOATS))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
@@ -131,8 +130,6 @@ def fixed_on_try_2(
         # A clip the judge failed is fixed with a new starting picture.
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone tracks the hand"}})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone drifts left"}})]),
     )
     step = start_live_scene(fake_model, steps, say)
     run(fake_model, steps)
@@ -203,39 +200,38 @@ def remade_twice(
 
 
 def test_failed_clips_are_fixed_in_the_scene_agents_same_chat(
-    fixed_on_try_2: SceneStep,
+    fixed_on_second_clip: SceneStep,
     fake_model: FakeModel,
 ) -> None:
     from .conftest import handoffs
 
     conversations = handoffs("scene_agent")
     assert FLOATS in str(conversations[2])
-    assert SPINS in str(conversations[4])
     assert not [request for request in fake_model.turns_taken if request.purpose == "fix_scene"]
     assert "remake_clip_prompt" not in paid_for()
     assert "rewrite_clip_prompt" not in paid_for()
-    assert "passed" in fixed_on_try_2.result
+    assert "passed" in fixed_on_second_clip.result
 
 
 def test_each_filmed_try_is_a_card_version_with_its_starting_picture(
-    fixed_on_try_2: SceneStep,
+    fixed_on_second_clip: SceneStep,
     api: Any,
     session_id: str,
 ) -> None:
     card = next(
         each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
     )
-    assert [each["verdict"] for each in card["versions"]] == ["fail", "fail", "pass"]
-    assert [each["in_ad"] for each in card["versions"]] == [False, False, True]
-    assert len({each["picture"] for each in card["versions"]}) == 3
+    assert [each["verdict"] for each in card["versions"]] == ["fail", "pass"]
+    assert [each["in_ad"] for each in card["versions"]] == [False, True]
+    assert len({each["picture"] for each in card["versions"]}) == 2
     assert all(each["sent"]["mode"] == "start_frame" for each in card["versions"])
     assert all(each["sent"]["pictures"] == [] for each in card["versions"])
-    assert paid_for().count("draw_scene_picture") == 3
-    assert paid_for().count("make_broll_clip") == 3
+    assert paid_for().count("draw_scene_picture") == 2
+    assert paid_for().count("make_broll_clip") == 2
 
 
 def test_the_producer_is_told_once_when_the_scene_passes(
-    fixed_on_try_2: SceneStep,
+    fixed_on_second_clip: SceneStep,
 ) -> None:
     from .conftest import handoffs
 

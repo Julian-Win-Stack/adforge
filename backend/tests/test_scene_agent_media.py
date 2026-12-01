@@ -83,12 +83,8 @@ def test_scene_chat_keeps_fault_words_shared_picture_and_latest_frames_under_the
                 for item in range(1, 27)
             ]
         ),
-        # Each judge-failed clip is fixed with a new starting picture.
-        *[
-            turn(calls=[call])
-            for _ in range(3)
-            for call in (("draw_starting_picture", PICTURE_FORM), ("film", FILM))
-        ],
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
         turn(calls=[("look_at_library", {"item": 25, "video": None, "moment": None})]),
         turn(calls=[("give_up", {"reason": "Need another product view."})]),
     )
@@ -113,7 +109,7 @@ def test_scene_chat_keeps_fault_words_shared_picture_and_latest_frames_under_the
     assert len(library) == 25
     assert any(label.startswith("Library item 25:") for label in library)
     assert "Shared room alone" in labels
-    assert any("Try 3, new clip" in label for label in labels)
+    assert any("Try 1, new clip" in label for label in labels)
     assert "fill the room kept for them" in results_of("look_at_library")[25]
     words = "\n".join(
         each.result if isinstance(each, ToolUse) else each.text

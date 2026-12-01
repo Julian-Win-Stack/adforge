@@ -466,8 +466,7 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     from .test_producer_auto_fix import FLOATS, failing
     from .test_scene_pictures import PICTURE_FORM
 
-    count = 6 if at_cap else 1
-    # Scene 3 is talking: a B-roll run stays open past its 6 clips for the talking step.
+    count = 2 if at_cap else 1
     fake_model.respond("check_clip_product", *[failing(FLOATS) for _ in range(count)])
     fake_model.respond(
         "scene_agent",
@@ -491,7 +490,7 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     assert "gave up" in str(handoffs("produce"))
     visible = recorded(api, session_id)
     if at_cap:
-        assert any("6 tries" in text for kind, text in visible)
+        assert any("2 tries" in text for kind, text in visible)
     else:
         assert any("last clip stays" in text for kind, text in visible)
 
@@ -663,7 +662,7 @@ def test_a_refused_h3_render_is_told_to_the_agent_and_kept_in_the_warnings_repor
     )
 
 
-@pytest.mark.parametrize("filmed", [5, 0], ids=["five filmed first", "none filmed"])
+@pytest.mark.parametrize("filmed", [1, 0], ids=["one filmed first", "none filmed"])
 def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
@@ -680,12 +679,11 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
     from .conftest import recorded
     from .test_producer_auto_fix import FLOATS, failing
 
-    # Scene 3 is talking: a B-roll run stays open past its 6 clips for the talking step.
     fake_model.respond("check_clip_product", *[failing(FLOATS) for _ in range(filmed)])
     fake_model.respond(
         "make_clip",
         *[{} for _ in range(filmed)],
-        *[ClipFailed("Creatify rejected the render") for _ in range(5 - filmed)],
+        *[ClipFailed("Creatify rejected the render") for _ in range(1 - filmed)],
         # A last render refused for money, not by the video model, ends the run too.
         RefusedForMoney("Creatify is out of credits"),
     )
@@ -693,7 +691,7 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
         "scene_agent",
         *[
             turn(calls=[call])
-            for _ in range(6)
+            for _ in range(2)
             for call in (("draw_starting_picture", PICTURE_FORM), ("film", FILM))
         ],
         turn(calls=[("film", FILM)]),
@@ -705,16 +703,16 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
     )
     run(fake_model, steps)
 
-    # The run ended on the 6th try: the agent wasn't given a 7th turn.
+    # The run ended on the second clip attempt, so the agent never tries a third clip.
     assert fake_model.left("scene_agent") == 1
     shown = [message["text"] for message in api.get(f"/api/sessions/{session_id}/messages/").json()]
     failed = [text for _, text in recorded(api, session_id) if "film tool failed" in text]
-    assert len(failed) == 6 - filmed
+    assert len(failed) == 2 - filmed
     assert "RefusedForMoney: Creatify is out of credits" in failed[-1]
     if filmed:
-        # Its tries are the owner's to pick from, as when the 6th try fails its check.
+        # Its tries are the owner's to pick from, as when the second clip fails its check.
         assert AgentFix.objects.get().ended_by_cap
-        assert any(f"None of the {filmed} tries" in text for text in shown)
+        assert any("None of the 1 tries" in text for text in shown)
     else:
         # No clip to pick from: the producer takes its recovery run.
         assert not AgentFix.objects.get().ended_by_cap

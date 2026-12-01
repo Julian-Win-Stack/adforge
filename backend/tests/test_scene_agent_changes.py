@@ -11,7 +11,6 @@ from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
 from jobs.plan_rules import (
-    AT_LEAST_ONE_BROLL,
     BOX_NEEDS_PACKAGING,
     LENS_FIRST_OR_LAST,
     SETUP_LOOKS,
@@ -19,7 +18,7 @@ from jobs.plan_rules import (
 from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
-from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded
+from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded, results_of
 from .test_producer_broll import BROLL_PLAN, calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
@@ -259,7 +258,7 @@ def test_an_action_another_scene_films_is_refused_without_another_check(
 
 
 @pytest.mark.parametrize("changed_scene", [2, 3])
-def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothing(
+def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -268,10 +267,7 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
 ) -> None:
     from jobs.models import Scene
 
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    # The planned B-roll pair ends in scene 3. Either scene can later become talking.
+    # The planned B-roll pair ends in scene 3. A switch must come from the owner.
     Scene.objects.filter(number=3).update(
         kind=Scene.Kind.BROLL,
         kind_why="The mug's inside needs a close view away from her face.",
@@ -284,32 +280,10 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
         name: getattr(scene, name)
         for name in ("line", "shows", "usage", "result", "broll_kind", "person_shown")
     }
-    wanted = {**fields, "kind": "talking"}
-    if changed_scene == 2:
-        # A middle scene talks only while she uses the mug (ticket #403).
-        wanted.update(talking_style="talking while doing it", product_state="in use")
-    fake_model.respond("fact_check", facts_ok(changed_scene))
-    fake_model.respond("transcribe_line", {"text": scene.line})
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-
-    def after_refusal() -> Any:
-        scene.refresh_from_db()
-        assert (scene.kind, scene.line) == (Scene.Kind.BROLL, fields["line"])
-        assert Scene.objects.get(number=3).second_state
-        return turn(calls=[("change_scene", wanted)])
-
-    def after_change() -> Any:
-        scene.refresh_from_db()
-        assert scene.kind == Scene.Kind.TALKING
-        assert not Scene.objects.get(number=3).second_state
-        return turn(calls=[("draw_starting_picture", PICTURE_FORM)])
-
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("change_scene", {**wanted, "line": "mug " * 40})]),
-        after_refusal,
-        after_change,
-        turn(calls=[("film", FILM)]),
+        turn(calls=[("change_scene", {**fields, "kind": "talking"})]),
+        turn(calls=[("give_up", {"reason": "The scene needs a different approach."})]),
     )
     calling(
         fake_model,
@@ -322,8 +296,17 @@ def test_a_kind_change_keeps_second_state_pairs_valid_and_refusal_changes_nothin
     run(fake_model, steps)
 
     scene.refresh_from_db()
+    assert (scene.kind, scene.line) == (Scene.Kind.BROLL, fields["line"])
+    assert Scene.objects.get(number=3).second_state
+
+    wanted = {"scene": changed_scene, "kind": "talking", "owner_asked": True}
+    if changed_scene == 2:
+        # A middle scene talks only while she uses the mug (ticket #403).
+        wanted.update(talking_style="talking while doing it", product_state="in use")
+    calling(fake_model, say, ("edit_scene", wanted))
+
+    scene.refresh_from_db()
     assert scene.kind == Scene.Kind.TALKING
-    assert scene.status == Scene.Status.FINISHED
     assert not Scene.objects.get(number=3).second_state
 
 
@@ -598,6 +581,16 @@ def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_not
 ) -> None:
     # Round 12's KONG scene 3 was lost when this fallback was refused (Julian, Nov 9 2026): a
     # change to one scene goes ahead, and the rules it now breaks are recorded.
+    from .test_scene_review_fixes import TALKING_2, broll_before_the_last, check_middle_scenes
+
+    broll_before_the_last(fake_model, say, "A hand sets the mug down on the table.")
+    calling(
+        fake_model,
+        say,
+        ("edit_scene", {"scene": 2, "kind": "talking", "owner_asked": True, **TALKING_2}),
+    )
+    assert not results_of("edit_scene")[-1].startswith("Refused:")
+    check_middle_scenes(fake_model, say)
     fake_model.respond("fact_check", facts_ok(2))
 
     def changed() -> Any:
@@ -617,8 +610,6 @@ def test_a_middle_scene_falling_back_to_the_lens_goes_ahead_with_a_developer_not
     ]
     assert notice.startswith("The scene agent changed scene 2 and it went ahead")
     assert f"Scene 2 only shows the product to the lens. {LENS_FIRST_OR_LAST}" in notice
-    # Scene 2 was the ad's only B-roll scene, so that rule is named too.
-    assert AT_LEAST_ONE_BROLL in notice
 
 
 @pytest.mark.parametrize(

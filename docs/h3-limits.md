@@ -22,8 +22,7 @@ answers these asks itself (an overlay, or a plain "can't" with the overlay offer
 starting a scene agent. As a backup, a scene agent given one anyway ends before drawing or
 filming with hand_back: a reason and an alternative for the producer, who sets the overlay
 or tells the owner once. Every hand_back is recorded as a developer notice
-(`SCENE_HANDED_BACK`), without an owner notice. This is separate from give_up after the
-failed-try ladder.
+(`SCENE_HANDED_BACK`), without an owner notice. Use give_up when the scene agent could not make the scene.
 
 ## 1. It copies whatever is in the pictures
 
@@ -78,8 +77,8 @@ failed-try ladder.
 - **How we get around it:**
   - Rule: a result shows only where the product touched.
   - From the first try the scene agent can draw an end picture as the clip's last frame (`agents/scene_agent/make_end_picture.py:MakeEndPicture`). If H3 refuses it, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
-  - Starting and end pictures each get six tries per run, stored on the run. When `change_scene` changes the action or kind after a picture budget is used up, the run gets 3 more tries of each kind past those used, never past 12 of each. A B-roll scene never films a failed starting or end picture (`film` refuses: change the scene with the ladder); a talking scene may film its closest failed picture (`CLOSEST_PICTURE_FILMED`) or, once its end-picture tries are used, the last failed end picture (`FAILED_END_PICTURE_FILMED`).
-  - A run films 6 clips. A B-roll scene that `change_scene` switches to talking (ladder step 5) gets 2 clips of its own, once a run: its limit becomes the larger of 6 and the clips used at the switch plus 2 (`SceneAgentRun.clips_at_talking_switch`, `agents/scene_agent/lifecycle.py:clip_limit`). A B-roll run that used its 6 clips, even on a failed render, stays open and is told to switch to talking or give up (`TALKING_STEP`); only then does the cap end it. A switched scene films its closest failed picture once its own talking pictures in the run are used up and failed; its earlier B-roll pictures don't block it (#521).
+  - Starting and end pictures each get six tries per run, stored on the run (`SceneAgentRun`). A talking scene may film its closest failed starting picture (`CLOSEST_PICTURE_FILMED`) or, once its end-picture tries are used, the last failed end picture (`FAILED_END_PICTURE_FILMED`). B-roll clips need usable pictures.
+  - The scene agent can attempt two clips in one run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). An owner's remake starts a new run with its own picture and clip budgets.
   - The result is described as a finished state backed by a short "no X" (`VideoForm.shows_up_later`).
   - Contents are shown coming out or already finished, never changing, in talking and B-roll scenes, even when a page photo or video shows the change (`jobs/planning.py:CONTENTS_RULE`, #653; Julian's OK, Nov 14 2026 20:58 UTC). Starting and end pictures show the same state; if both are needed, each gets a B-roll scene joined by a cut. For contents used on the body, the order is the finished spot as a page photo shows it, visibly different and clearly framed with no pointing or rubbing; then contents coming out onto a fingertip, palm or applicator; then talking, still never applying. Finished scenes move the product, glass or spoon, never the contents. Cleaners wiping or scrubbing marks and drink or sauce pours stay allowed. This replaces the old page-photo/video applying exception (round 13 root cause 4; applying never passed: Glow Recipe R6, Krave R8-R10, Bondi R12-R13; Julian passed the Nov 10 2026 result/fingertip test). The rule is told to the planner and every scene kind, never checked.
   - Without her face (except a planned still shot), a hand or the product is never told to stay unmoving (`agents/scene_agent/instructions.py:INSTRUCTIONS`, `VideoForm.beats`).
@@ -163,7 +162,7 @@ failed-try ladder.
 ## 14. Failed renders
 
 - **What H3 does:** A render can fail or be refused. Creatify sends back the reason.
-- **How we get around it:** Six tries per scene (`agents/scene_agent/lifecycle.py:MOST_TRIES`). If Creatify's reply is lost after a paid request, we can't tell if it was charged, so it isn't asked for again, and a clip already paid for is collected after a restart (`gateway/creatify_adapter.py`, `jobs/work.py:_clip_asked_for`). A 429 is retried (`docs/rate-limits.md`).
+- **How we get around it:** Two clip attempts per run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). If Creatify's reply is lost after a paid request, we can't tell if it was charged, so it isn't asked for again, and a clip already paid for is collected after a restart (`gateway/creatify_adapter.py`, `jobs/work.py:_clip_asked_for`). A 429 is retried (`docs/rate-limits.md`).
 - **Status:** In code.
 
 ## 15. It copies a presenter who looks pasted onto the room
@@ -221,27 +220,15 @@ failed-try ladder.
 ## 21. It invents any product part the starting picture doesn't show
 
 - **What H3 does:** In start-picture mode it gets the starting picture, not the product photos. It guesses parts cut off by the frame, hidden under a hand or turned away when they come into view. It also moves on its own despite prompt instructions to keep a part hidden.
-- **How we get around it:** A product small enough to show whole up close (a bottle, a wallet, a shoe, a gadget) is shown whole from one side, its whole outline inside the frame. A big product spread out in the scene (a sheet on a bed, a rug on a floor) may be cut by the frame, and the clip never moves into the cut-off part; shrinking it to fit stretched the arms (#716). The agent judges size from the scene, not the plan's size field. A natural hand grip may cover part. The scene agent never plans a move that reveals a hidden part. Detail scenes still start on the whole product; a closer view comes only from a planned still shot's push-in cut from that picture's own pixels. The fix ladder drops "frame it out" and never covers a wrong part with a hand (that moved the grip onto the wrong spot): it turns a plain side to the camera or makes a fresh drawing without the part (#716). It keeps the whole product in frame when bringing a needed mark closer. Printed words the photos don't show clearly are hidden by turning the plain side to the camera, never by a hand. End pictures and picture checks are unchanged (`agents/scene_agent/instructions.py`, `agents/scene_forms.py:PictureForm`, `agents/scene_agent/lifecycle.py:LADDER_STEPS`; #707).
+- **How we get around it:** A product small enough to show whole up close (a bottle, a wallet, a shoe, a gadget) is shown whole from one side, its whole outline inside the frame. A big product spread out in the scene (a sheet on a bed, a rug on a floor) may be cut by the frame, and the clip never moves into the cut-off part; shrinking it to fit stretched the arms (#716). The agent judges size from the scene, not the plan's size field. A natural hand grip may cover part. The scene agent never plans a move that reveals a hidden part. Detail scenes still start on the whole product; a closer view comes only from a planned still shot's push-in cut from that picture's own pixels. End pictures and picture checks still cover hidden parts (`agents/scene_agent/instructions.py`, `agents/scene_forms.py:PictureForm`, #707).
   - For a draw or edit of the starting picture, a vision call describes the printed logo on the side the camera sees. The image model gets that description and, when there is room, a close-up cut from the exact product photo sent for the draw. The starting picture records the description, source photo and crop or the reason the step fell back (`agents/scene_agent/product_logo.py:describe`, #717).
 - **Proof:** Julian's graded hidden-part fails: 3 of 14 were parts cut off by the frame, 10 were covered or turned-away parts revealed later (#706). The before-filming move check above also shows that H3 invents motion despite both pictures keeping a part hidden. Hands (#716, Nov 18, picture-only tests on the same saved plans for 17 products): with the size split and no hand covers, Julian passed 63 of 65 starting pictures on hands, including the 5 scenes whose old pictures led to failed clips; hand covers in fix steps fell from 33 to 4. The 2 fails were bulky products balanced on a flat palm; with the wrapped-fingers grip added, he passed all ([side tests](test-rounds/side-tests.md#starting-picture-hands)).
 - **Status:** In code.
 
 ## How to fix a failed clip (Julian, R11)
 
-Don't keep tuning the prompt. Change the picture.
-
-- **After a judge fail**, the scene agent is told never to film the same starting and end picture again (`agents/scene_agent/instructions.py`).
-- **Fix order and clip steps.** The first judge-failed clip in each run gets the full fix order
-  and ladder steps 3 to 5 (`agents/scene_agent/lifecycle.py:CLIP_STEPS`). After `It fails.`, each
-  judge-failed film result tells the agent what to do next. A first-frame fault gets a new starting
-  picture. An ending fault gets an end picture. For a fault during the move, the first judge failure
-  in the run sends the agent straight to step 3, a different action that keeps the part that broke
-  still while proving the line. The second sends it to step 4, showing the result, and the third
-  and later send it to step 5, switching to a talking scene. A note opens a new run and resets the
-  count (#719). The run's first failed picture gets steps 1 and 2 (`PICTURE_STEPS`): hide a wrong
-  part the scene doesn't need, bring a needed non-text mark closer, redraw a wrong shape fresh, or
-  film the nearest version that can happen. Every picture and film result says the tries the run
-  has used (#517).
+- The scene agent reads the check's findings and changes something on its second clip, such as using a simpler action or a new picture (`agents/scene_agent/instructions.py:SECOND_CLIP`). Filming the same picture pair again after a failed check records a developer notice (`agents/scene_agent/film.py:_note_a_judge_failed_pair`).
+- The picture and film results report the current run's budgets (`agents/scene_agent/lifecycle.py:tries_used`). An owner note opens a new run with fresh tries.
 - **End picture cases:** a result where the product touched; a push-in onto the real label; a clip that drifts or must stop at a set point.
 - After each failed clip, the agent gets that try's starting picture back with its frames.
 

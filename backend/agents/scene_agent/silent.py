@@ -40,6 +40,7 @@ from . import lifecycle, page_views
 from . import still_shot as stills
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
 from .film import close_try, render_try, submit_try
+from .instructions import SECOND_CLIP
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
 
@@ -48,7 +49,7 @@ Start = Literal["real photo", "ai scene"]
 REAL_PHOTO: Start = "real photo"
 AI_SCENE: Start = "ai scene"
 
-SILENT_INSTRUCTIONS = """\
+SILENT_INSTRUCTIONS = f"""\
 You own one silent scene of a product-shots ad: tall, no presenter, no spoken line, no voice. \
 The ad is beautiful product shots, overlays drawn by code and music. Your scene's plan says \
 what it shows, the library photo it starts from, whether it starts on the real photo or an \
@@ -68,9 +69,9 @@ Then film_silent: the clip is a slow camera move between the starting picture an
 it around crop_x, crop_y, so the product can't drift: "push in" ends close on the detail, \
 "pull back" starts close on it. Light may move over the product (a slow sweep, a glint). \
 Nothing else moves: never ask the product to turn, swing, open or lift. Write no spoken \
-words and no quoted text in any box. Read the clip judge's answer and the frames: when it \
-fails, fix the cause (a new picture, a different crop centre or move, a shorter light \
-description) and film again. Every picture and clip result says how many tries are left. \
+words and no quoted text in any box. Read the clip judge's answer and the frames. \
+Each run can film two clips. {SECOND_CLIP} Every picture and clip result says how many tries \
+the run has used. \
 Call give_up with a plain reason, for the producer only, once nothing more can be tried. \
 Never ask the owner for anything. A turn must call a tool."""
 
@@ -145,7 +146,7 @@ class UseRealPhoto(Tool):
         if starts_on(scene) != REAL_PHOTO:
             raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
         if window.starting_pictures >= window.starting_picture_limit:
-            raise Refused(lifecycle.picture_tries_used_up(scene, window, "starting"))
+            raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
         number = int((scene.silent or {})["photo"])
         original = next(
             (each for each in library_items.originals(scene.job) if each.number == number), None
@@ -309,6 +310,8 @@ class FilmSilent(Tool):
         row = fixing.tries.filter(tool_call=call).first()
         if row is None:
             window = current_run(fixing)
+            if lifecycle.clips_used_up(window):
+                raise Refused(lifecycle.CLIP_LIMIT_REACHED)
             picture = current_picture(call)
             if self.picture is not None:
                 picture = scene.produced.filter(
@@ -326,8 +329,6 @@ class FilmSilent(Tool):
                 )
             if not scene_pictures.matches(picture, scene):
                 raise Refused("The starting picture is out of date; draw and check a new picture.")
-            if window.clips >= lifecycle.clip_limit(window):
-                raise Refused("This run has finished filming its clips.")
             if any(has_quoted_text(box) for box in self.form.model_dump().values()):
                 raise Refused("The video form has quoted text; a silent clip has no words.")
             first, last = stills.frames(

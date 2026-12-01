@@ -1582,18 +1582,12 @@ class SceneAgentRun(models.Model):
     starting_pictures = models.PositiveSmallIntegerField(default=0)
     end_pictures = models.PositiveSmallIntegerField(default=0)
     starting_picture_limit = models.PositiveSmallIntegerField(
-        default=6, help_text="Starting-picture tries this run may use; a changed scene adds 3."
+        default=6, help_text="Starting-picture tries this run may use."
     )
     end_picture_limit = models.PositiveSmallIntegerField(
-        default=6, help_text="End-picture tries this run may use; a changed scene adds 3."
+        default=6, help_text="End-picture tries this run may use."
     )
     clips = models.PositiveSmallIntegerField(default=0)
-    clips_at_talking_switch = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-        help_text="Clips used when change_scene switched this run's B-roll scene to talking, "
-        "which gives it 2 clips of its own; empty when not switched.",
-    )
     asked = models.BooleanField(default=False)
     reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

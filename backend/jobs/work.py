@@ -4200,13 +4200,18 @@ def _judge_clip(step: SceneStep, clip: ProducedItem) -> None:
 
 
 def _make_clip(
-    step: SceneStep, *, remake: int = 0, motion: str = "", sent: SentList | None = None
+    step: SceneStep,
+    *,
+    remake: int = 0,
+    motion: str = "",
+    sent: SentList | None = None,
+    new_render_refusal: str = "",
 ) -> ProducedItem:
     """Make a talking clip or the scene agent's explicit starting-picture clip.
 
     The submitted and collected model calls are checkpoints, so restarting collects
     the same clip without paying for another render. Historical sent lists are read
-    by cards and the look; they cannot be submitted as a new clip.
+    by cards and the look. A new render can be refused while paid work is still recovered.
     """
     scene = step.scene
     job = scene.job
@@ -4234,6 +4239,10 @@ def _make_clip(
     else:
         video_id = _clip_asked_for(step, handoff, making, collecting, remake=remake)
         if video_id is None:
+            if new_render_refusal:
+                from agents.loop import Refused
+
+                raise Refused(new_render_refusal)
             video_id = _ask_for_clip(job, making, handoff)
         file = collect_clip(job=job, purpose=collecting, video_id=video_id, when_slow=tell_its_slow)
     # H3's own sound and full picture are kept. Earlier B-roll clips instead receive their
