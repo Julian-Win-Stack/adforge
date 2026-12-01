@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 # Each check is asked once and fails when its answer fails it (Julian 2026-10-22 21:09, "drop
 # the vote"; docs/adr/0008-clip-judge-asks-once.md). On round 6's 43 graded clips one ask
 # matched his grades as often as 3 asks and a vote (28 vs 29): the judge's errors are its bar,
-# made by every ask alike, not noise a vote evens out (runs/gemini-judge-test/one-ask-vs-vote.md).
+# made by every ask alike, not noise a vote evens out (ADR 0008).
 ASKS = 1
 
 # PASS_THROUGH and the first question: the frame nearest each 1/FRAMES_PER_SECOND second.

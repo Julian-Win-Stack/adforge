@@ -36,7 +36,6 @@ from gateway.gateway import (
     VERDICT_SCORES,
     call_model,
     submit_broll_clip,
-    watch_video,
 )
 from gateway.models import ModelCall, SystemPrompt
 from gateway.types import Handoff, Judgement
@@ -55,6 +54,7 @@ from .conftest import (
     PICTURE_OK,
     READABLE,
     REFERENCES_ENOUGH,
+    FakeFirecrawl,
     HeldSteps,
     ScriptedProducer,
     a_video,
@@ -69,8 +69,10 @@ from .test_end_to_end import first_ad_from_one_link
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401
 from .test_producer_music import make_music
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
+from .test_product_videos import picks_videos, player  # noqa: F401
 from .test_round_results import AD, exported
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_video_watcher import DEMO, serve
 from .traced import Score, Traces
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -821,34 +823,34 @@ def test_a_piece_of_video_a_b_roll_clip_is_sent_is_shown_in_the_trace(
     ]
 
 
-class Moments(BaseModel):
-    moments: list[str]
-
-
-class Told(Handoff):
-    product_name: str
-
-
-def test_a_video_watched_is_shown_in_the_trace_as_it_was_sent(
-    traces: Traces, fake_model: FakeModel
+def test_reading_a_product_link_traces_its_video_transcript_and_frame_sheets(
+    traces: Traces,
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
 ) -> None:
-    key = file_store.save("videos/page-video.mp4", a_video(540, 960, sound=True))
-    fake_model.respond("watch_video", {"moments": ["The lid is twisted off."]})
-
-    watch_video(
-        job=None,
-        purpose="watch_video",
-        instructions="Watch the product's video.",
-        handoff=Told(product_name="Stoneware Mug"),
-        video_key=key,
-        output=Moments,
+    path = "/cdn/videos/demo.mp4"
+    serve(httpserver, path, a_video(64, 96, sound=True, seconds=2), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}{path}"))
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("transcribe_product_video", {"text": "Twist the lid."})
+    fake_model.respond("watch_video", DEMO)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": None})]),
+        turn(says="Done."),
     )
+
+    say(shampoo_page_url)
 
     (call,) = [found for trace in traces.all() for found in trace.find(name="watch_video")]
     assert call.kind == "generation"
-    assert call.value("input")["handoff"] == {"product_name": "Stoneware Mug"}
-    assert kinds_of_file(call.value("input")["shown"]) == ["video/mp4"]
-    assert call.value("output")["output"] == {"moments": ["The lid is twisted off."]}
+    assert call.value("input")["handoff"]["transcript"] == "Twist the lid."
+    assert kinds_of_file(call.value("input")["shown"]) == ["image/jpeg"] * 3
+    assert call.value("output")["output"]["moments"] == DEMO["moments"]
 
 
 class Asked(Handoff):

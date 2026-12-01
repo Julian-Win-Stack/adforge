@@ -10,7 +10,6 @@ from django.conf import settings
 PRODUCER_MODEL = "gpt-6.2-sol"
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
-LEGACY_VIDEO_MODEL = "gemini-3.8-flash"
 
 MODEL_FOR_PURPOSE: dict[str, str] = {
     "eval_judge_P1": "gpt-6.2-sol",
@@ -50,7 +49,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "pick_side_photos": "gpt-6.2-sol",
     "plan_ad": "gpt-6.2-sol",
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
-    # route (#820). The still-present legacy video adapter uses LEGACY_VIDEO_MODEL directly.
+    # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,
     "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",
@@ -170,13 +169,6 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "look": 600,
 }
 
-# How hard a Gemini model thinks before it answers, for a purpose that isn't to think as
-# settings.GEMINI_THINKING_LEVEL says: the watcher's probe asks only whether the safety filter
-# lets a part of a video through, in one word, and thinking is billed as output.
-THINKING_LEVEL_FOR_PURPOSE: dict[str, str] = {
-    "probe_video": "MINIMAL",
-}
-
 
 @dataclass(frozen=True)
 class ContextWindow:
@@ -203,10 +195,7 @@ def max_input_tokens(model: str) -> int:
     return min(window, azure) if azure else window
 
 
-# US dollars per million tokens: (input, output). From OpenAI's pricing page, and Gemini's
-# from Google's (ai.google.dev/gemini-api/docs/pricing, 2026-10-29), whose output price
-# includes thinking. Gemini 3.8 Flash's standard paid price holds through December 31, 2026,
-# and doubles to $1.50 and $7.50 on January 1, 2027.
+# US dollars per million tokens: (input, output). From OpenAI's pricing page.
 PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-5-mini": (Decimal("0.25"), Decimal("2.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")),
@@ -214,7 +203,6 @@ PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-6.1-sol": (Decimal("2.00"), Decimal("10.00")),
     "gpt-5.6-sol": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5.6-terra": (Decimal("2.00"), Decimal("12.00")),
-    "gemini-3.8-flash": (Decimal("0.75"), Decimal("3.75")),
 }
 
 # US dollars per million tokens for picture models: (text input, picture input, picture

@@ -1,6 +1,6 @@
 # Human-only checks: what the AI judge can't see
 
-Julian judges these by eye. We tried each one on both models the eval judge can use, GPT (`gpt-6.1-sol` on Azure) and Gemini (`gemini-3.8-flash`). We also tried several wordings. Neither model ever got them right. So these checks are **not part of the eval judge** (spec #644), and the graded cases that test only these faults are **left out of the judge's score**: they count as neither a catch nor a miss. They are listed in `eval-store/judge-cases/human-only.json` in project files.
+Julian judges these by eye. We tried several wordings with GPT (`gpt-6.1-sol` on Azure) and an earlier video model. Neither model got these checks right. We exclude the checks and the cases that only test these faults from the eval judge's score (spec #644). The cases are listed in `eval-store/judge-cases/human-only.json` in project files.
 
 This is a limit of today's models on our inputs, not something a better prompt has been shown to fix. Try again only when a new model comes out, and run it on the cases below first.
 
@@ -14,7 +14,7 @@ Decided by Julian on Nov 14, 2026: "if we truly cannot, just remove those test c
 
 **What we tried:**
 
-| Try | GPT | Gemini |
+| Try | GPT | Earlier video model |
 |---|---|---|
 | Question "person not pasted onto the room" (light, shadows, outline, scale, feet meeting the floor) | 0 of 3 | 0 of 3 |
 | Five named signs of a pasted person | 0 of 3 | not tried |
@@ -35,7 +35,7 @@ Both models described the pictures as "one photo, lighting matches, edges natura
 
 **What we tried:**
 
-| Try | GPT | Gemini |
+| Try | GPT | Earlier video model |
 |---|---|---|
 | First physics question | 0 of 2 | 0 of 2 (video at 5, 10 and 24 frames a second) |
 | Tuned physics draft, then several movement wordings ("strands go around tools") | 0 of 2 | not tried |
@@ -53,7 +53,7 @@ Both models said the hair "slides along the bristles naturally". Our guess, not 
 
 **What we tried:**
 
-| Try | GPT | Gemini |
+| Try | GPT | Earlier video model |
 |---|---|---|
 | Staging question ("which hand") | 0 of 1 | 0 of 1 (video at 5, 10 and 24 frames a second) |
 | "First find the body, then name the hand" | 0 of 2 tries, answers contradicted each other | not tried |
@@ -65,7 +65,7 @@ Most of her body is out of frame, so neither model could tell left from right.
 
 ## 4. Presenter feels like a real person (face and voice)
 
-Removed on Nov 13, 2026 ("AI cannot judge it"). The evidence is in spec #644 under Out of Scope. This was tested on Gemini only, because it is the model that hears the voice.
+Removed on Nov 13, 2026 ("AI cannot judge it"). Only the earlier video model was tested because it could hear the voice. The evidence is in spec #644 under Out of Scope.
 
 ## Not on this list
 

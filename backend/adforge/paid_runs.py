@@ -13,7 +13,6 @@ type KeyStage = Literal["plans", "pictures", "full", "judge"]
 # (setting, what to set), in the order a run first needs them.
 _ALWAYS = [
     ("OPENAI_API_KEY", "AZUREE_OPENAI_KEY or OPENAI_API_KEY (text and vision)"),
-    ("GEMINI_API_KEY", "GEMINI_API_KEY"),
 ]
 _PICTURES = [("OPENAI_PICTURES_KEY", "OPENAI_API_KEY (pictures are drawn on OpenAI's own API)")]
 _CLIPS = [

@@ -180,7 +180,6 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     (audio,) = fake_model.transcribed
     with wave.open(io.BytesIO(audio)) as wav:
         assert any(wav.readframes(4000))
-    assert fake_model.videos_watched == []
 
     job = Job.objects.get()
     (video,) = job.videos.all()

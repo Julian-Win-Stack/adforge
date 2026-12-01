@@ -32,7 +32,7 @@ from adforge.settings import (
     second_azure_account,
 )
 from chat.models import Session
-from gateway import catalog, creatify_adapter, fal_adapter, gateway, gemini_adapter
+from gateway import catalog, creatify_adapter, fal_adapter, gateway
 from gateway.creatify_adapter import CreatifyProvider
 from gateway.elevenlabs_adapter import ElevenLabsProvider
 from gateway.fal_adapter import FalProvider
@@ -1665,7 +1665,6 @@ BUSY_ASKS: dict[str, Callable[[str], object]] = {
     "fal": lambda base: FalProvider()._post("/busy", {}),
     "fal's music link": lambda base: fal_adapter._download(f"{base}busy"),
     "Creatify": lambda base: creatify_adapter._unkeyed("GET", f"{base}busy", "Creatify"),
-    "Gemini": lambda base: gemini_adapter._checked(httpx.get(f"{base}busy")),
     "a shop": lambda base: page.download(f"{base}busy", max_bytes=1_000, what="page"),
 }
 
@@ -1814,21 +1813,3 @@ def test_another_service_out_of_money_never_moves_pictures_to_azure(
     draw_picture(job=job, purpose="draw_person", prompt="A potter.")
 
     assert fake_model.pictures_drawn_on == ["openai"]
-
-
-def test_gemini_out_of_prepaid_credits_is_out_of_money_but_its_rate_limit_isnt() -> None:
-    from gateway.money import refuse_if_out_of_money
-
-    def gemini(message: str) -> httpx.Response:
-        said = {"error": {"code": 429, "message": message, "status": "RESOURCE_EXHAUSTED"}}
-        return httpx.Response(429, json=said)
-
-    with pytest.raises(RefusedForMoney, match="Gemini"):
-        refuse_if_out_of_money(
-            gemini(
-                "Your prepayment credits are depleted. Please go to AI Studio to manage your "
-                "project and billing."
-            ),
-            "Gemini",
-        )
-    refuse_if_out_of_money(gemini("Quota exceeded."), "Gemini")
