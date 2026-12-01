@@ -136,6 +136,10 @@ class Job(models.Model):
         help_text="The colour the ad shows the product in, picked by the producer from the "
         "product's colour list.",
     )
+    product_option = models.TextField(
+        blank=True,
+        help_text="The pack, size or other option the ad's plan sells. Blank for a legacy plan.",
+    )
     product_size = models.CharField(
         max_length=20,
         choices=ProductSize.choices,
@@ -184,6 +188,9 @@ class Job(models.Model):
     )
     person_voice = models.TextField(
         blank=True, help_text="The producer's description of the person's voice."
+    )
+    music_mood = models.TextField(
+        blank=True, help_text="The mood of the ad's instrumental music, from its plan."
     )
     product_behaviour = models.TextField(
         blank=True,
@@ -569,14 +576,34 @@ class Scene(models.Model):
     number = models.PositiveSmallIntegerField(help_text="1, 2, 3... in the order they play.")
     line = models.TextField(help_text="What the person says in this scene.")
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.TALKING)
+    on_screen = models.CharField(
+        max_length=10, blank=True, help_text="What the plan shows. Blank for a legacy scene."
+    )
+    starts_from = models.CharField(
+        max_length=10,
+        blank=True,
+        help_text="Whether the plan starts from a shop photo or a drawn picture.",
+    )
+    sound = models.CharField(
+        max_length=10, blank=True, help_text="Speaking, voice-over, or music, from the plan."
+    )
+    seconds = models.FloatField(null=True, blank=True, help_text="The scene's planned length.")
+    start_photo = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Library number of the planned starting shop photo."
+    )
+    saved_person_in_shot = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text="Whether the ad's saved person appears. Null for a legacy scene.",
+    )
     kind_why = models.TextField(
         blank=True,
         help_text="Why the planner chose this scene kind; required for new B-roll scenes.",
     )
     shows = models.TextField(
         blank=True,
-        help_text="What a B-roll scene shows, in plain words, while the person's voice says "
-        "the line over it. Blank for a scene where the person talks to camera.",
+        help_text="Who is in the shot and what happens, in plain words. Blank for a legacy "
+        "scene where the person talks to camera.",
     )
     silent = models.JSONField(
         null=True,

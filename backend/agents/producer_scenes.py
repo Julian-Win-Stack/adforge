@@ -92,7 +92,8 @@ class PlanAd(Tool):
             planned = job.model_calls.filter(
                 purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
             ).last()
-            assert planned is not None
+            if planned is None:
+                raise Refused("the ad already has a plan. Read it with read_ad.")
             return (
                 "The ad was already planned, so nothing was planned or paid for again. "
                 f"Planning it cost {dollars(_spent(job, self.name))}.\n"

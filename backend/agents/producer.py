@@ -136,6 +136,7 @@ from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
 from .plan_card import ShowPlanCard, TakeOwnersIdea
+from .plan_tools import WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
 from .producer_common import _a_planned_job as _a_planned_job
@@ -606,6 +607,7 @@ PRODUCER = Agent(
         PlanProductShots,
         MakeUpAPerson,
         PlanAd,
+        WritePlan,
         CreatePerson,
         RemakePerson,
         RunPlanningChecks,

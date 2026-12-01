@@ -63,9 +63,8 @@ def offered(job: Job) -> bool:
 
 
 def chosen(job: Job) -> str:
-    """The option the shop owner chose for the ad, as the job names it; "" for none chosen,
-    or "all" of them."""
-    return named(job, (job.chosen_plan or {}).get("product_option"))
+    """The chosen option as the page names it, or "" when the ad shows all options."""
+    return named(job, job.product_option or (job.chosen_plan or {}).get("product_option"))
 
 
 def named(job: Job, said: object) -> str:
