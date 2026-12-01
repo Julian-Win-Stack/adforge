@@ -47,7 +47,7 @@ from gateway.gateway import (
     transcription_from,
 )
 from gateway.types import BlockedBySafetyFilter, Handoff, Image, Transcription, UnusableReply, Word
-from jobs import clip_judge, colours, frame_sheets, notices, page
+from jobs import clip_judge, colours, frame_sheets, notices, page, photo_quality
 from jobs.frame_sheets import FrameSheet
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -871,8 +871,17 @@ def _keep(
                 f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture
             )
             label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
-            add_to_library(job, key, label, LookFrame(video=video.position, second=second))
-            pulled.append({"key": key, "second": second, "shows": frame.label})
+            pixel_note = photo_quality.pixel_note(job, key, picture)
+            add_to_library(
+                job,
+                key,
+                label,
+                LookFrame(video=video.position, second=second),
+                pixel_note=pixel_note,
+            )
+            pulled.append(
+                {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
+            )
         # The same look frames as video pictures, the product photos the starting picture and
         # the fact check are shown.
         save_video_pictures(job, video, pulled, pulled)

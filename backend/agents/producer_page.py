@@ -18,10 +18,7 @@ from jobs import (
     product_options,
 )
 from jobs.library_items import add_kept_photos
-from jobs.models import (
-    Job,
-    ProductPhoto,
-)
+from jobs.models import Job
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
 from jobs.product_videos import save_videos
@@ -30,6 +27,7 @@ from jobs.work import (
     DECLARED_INSTEAD,
     SkippedPhoto,
     copy_and_pick,
+    keep_attached_photo,
     keep_page,
     note_face,
     read_and_check_page,
@@ -355,10 +353,10 @@ class UsePhotos(Tool):
             position += 1
             added += 1
             # The shop owner's photo was never seen by the picker, so it is noted on its own.
-            ProductPhoto.objects.create(
-                job=job,
-                position=position,
-                file=attached.file,
+            keep_attached_photo(
+                job,
+                position,
+                attached.file,
                 has_face=note_face(job, attached.file, attached.file),
             )
         # Each joins the job's library at the next number, after the page's photos.

@@ -332,6 +332,9 @@ class ProductPhoto(models.Model):
         help_text="Where the page had it. Blank if the user uploaded it.",
     )
     file = models.CharField(max_length=500, help_text="Key in the file store.")
+    pixel_note = models.TextField(
+        blank=True, default="", help_text="Pixel dimensions and sharpness of the stored photo."
+    )
     shows_product_colour = models.BooleanField(
         default=False,
         help_text="Shows the product in the job's product colour, so the ad can use it.",
@@ -519,6 +522,9 @@ class LibraryItem(models.Model):
     )
     label = models.TextField(
         help_text="One free sentence for prompts and the planner. Code never parses it."
+    )
+    pixel_note = models.TextField(
+        blank=True, default="", help_text="Pixel dimensions and sharpness, when measured."
     )
     source = models.JSONField(
         help_text='Where it came from, as jobs.library.Source: {"came_from": ..., ...}.'
@@ -914,9 +920,15 @@ class Scene(models.Model):
         """The presenter's portrait as it stands, when the scene shows the presenter: talking
         to camera, or a B-roll scene with their face in it. None otherwise, or before the
         person is made. A new portrait makes what shows them stale (spec #247 point 9)."""
-        if (self.shows or self.kind == self.Kind.BROLL) and self.person_shown != (
-            self.PersonShown.HAS_FACE
-        ):
+        shows_saved_person = (
+            self.saved_person_in_shot
+            if self.saved_person_in_shot is not None
+            else (
+                not (self.shows or self.kind == self.Kind.BROLL)
+                or self.person_shown == self.PersonShown.HAS_FACE
+            )
+        )
+        if not shows_saved_person:
             return None
         return self.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).order_by("version").last()
 

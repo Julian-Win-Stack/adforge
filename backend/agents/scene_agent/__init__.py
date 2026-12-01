@@ -163,7 +163,11 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     scenes = list(job.scenes.order_by("number"))
     if is_silent(step.scene):
         return _silent_conversation(fixing, scenes)
-    clip_seconds = h3_clip_seconds(len(step.scene.line.split()))
+    clip_seconds = (
+        step.scene.seconds
+        if step.scene.sound == "music" and step.scene.seconds is not None
+        else h3_clip_seconds(len(step.scene.line.split()))
+    )
     plan = "\n".join(
         media._scene_facts(each, last=each is scenes[-1] and len(scenes) > 1) for each in scenes
     )
@@ -174,7 +178,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             f"The whole plan:\n{plan}",
-            f"Clip length: {clip_seconds} s. Describe the action without clock times.",
+            f"Clip length: {clip_seconds:g} s. Describe the action without clock times.",
             f"The page's words:\n{job.page_text}",
             *(
                 [
@@ -334,9 +338,7 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
-                    work.person_and_room(
-                        step, work.person_shown_for(step.scene.kind, step.scene.person_shown)
-                    )
+                    work.person_and_room(step, work.person_shown_in(step.scene))
             except work.PlaceNotDrawn as error:
                 work.say_the_place_wasnt_drawn(step, error)
                 raise
