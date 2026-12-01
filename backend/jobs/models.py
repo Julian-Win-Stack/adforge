@@ -180,6 +180,12 @@ class Product(models.Model):
         blank=True,
         help_text="Checked sources already sent for a Product card, even if the worker stopped.",
     )
+    product_card_corrected_lines = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Product card lines the owner corrected, kept when the page fills other lines.",
+    )
     legacy_job_inputs = models.JSONField(
         default=dict,
         blank=True,

@@ -7,10 +7,16 @@ from threading import Event
 from typing import Any
 
 import pytest
+from django.db.models.signals import pre_save
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
-from agents.tasks import carry_on_after_the_worker_starts
+from agents import pause
+from agents.models import ToolCall
+from agents.producer import PRODUCER
+from agents.tasks import carry_on_after_the_worker_starts, restart_dead_producers
+from chat import messages
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, UnusableReply
@@ -26,9 +32,11 @@ from .conftest import (
     facts_ok,
     handoffs,
     recorded,
+    results_of,
 )
 from .test_page_panel import FRONT, PASTE, paste, unreadable  # noqa: F401 (fixtures)
 from .test_producer_page import reading
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_product_shots import CHOSEN, THREE_SCENES, plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -139,6 +147,258 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
+def test_the_owners_size_correction_reaches_the_producer_and_the_next_scene(
+    fake_model: FakeModel, product_page_url: str, producer: ScriptedProducer
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    producer.told(
+        product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+    )
+    _written()
+
+    corrected_size = "380 ml, 12 cm tall"
+    correction = f"The mug is {corrected_size}."
+    producer.told(
+        correction,
+        (
+            "correct_product_card",
+            {"line": "real_size", "value": corrected_size, "owner_quote": correction},
+        ),
+    )
+
+    previous, current = [turn["snapshot"] for turn in handoffs("produce")[-2:]]
+    assert MUG_CARD["real_size"] in previous
+    assert corrected_size in current and MUG_CARD["real_size"] not in current
+    assert product_card.card_of(Job.objects.get()).model_dump() == {
+        **MUG_CARD,
+        "real_size": corrected_size,
+        "estimated": False,
+    }
+
+    fake_model.respond("fact_check", facts_ok(1))
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Try a new shot."})]))
+    go = "Go ahead and make the ad."
+    producer.told(
+        go,
+        ("choose_ad_style", CHOSEN),
+        ("plan_product_shots", plan([{**THREE_SCENES[0], "start": "real photo"}])),
+        ("run_planning_checks", NO_CHOICES),
+        ("create_music", {"mood": "calm warm piano"}),
+        (
+            "start_scene_agent",
+            {"scene": 1, "instruction": "Film the planned shot.", "quotes": [go]},
+        ),
+    )
+    producer.steps_run()
+
+    (scene_turn,) = handoffs("scene_agent")
+    given = scene_turn["conversation"][0]["text"]
+    assert corrected_size in given and MUG_CARD["real_size"] not in given
+
+
+def test_a_card_write_keeps_an_owner_correction_made_while_it_runs(
+    fake_model: FakeModel, product_page_url: str, producer: ScriptedProducer
+) -> None:
+    reading_started = Event()
+    release = Event()
+
+    def write_card(_: ModelRequest[Any]) -> dict[str, Any]:
+        reading_started.set()
+        assert release.wait(30)
+        return MUG_CARD
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.answer_unscripted(product_card.PURPOSE, write_card)
+    try:
+        producer.told(
+            product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+        )
+        assert reading_started.wait(5)
+        correction = "The mug is 12 cm tall."
+        producer.told(
+            correction,
+            (
+                "correct_product_card",
+                {"line": "real_size", "value": "12 cm tall", "owner_quote": correction},
+            ),
+        )
+        assert product_card.card_of(Job.objects.get()).real_size == "12 cm tall"
+    finally:
+        release.set()
+
+    assert product_card.card_of(_written()).model_dump() == {
+        **MUG_CARD,
+        "real_size": "12 cm tall",
+        "estimated": False,
+    }
+
+
+def test_a_card_correction_is_one_card_line_supported_by_the_owner(
+    fake_model: FakeModel, product_page_url: str, producer: ScriptedProducer
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    producer.told(
+        product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+    )
+    _written()
+
+    correction = "The brand is South Ceramics."
+    tool = "correct_product_card"
+    brand = {"line": "brand", "value": "South Ceramics", "owner_quote": correction}
+    producer.told(
+        correction,
+        (tool, {**brand, "line": "colour"}),
+        (tool, {**brand, "real_size": "12 cm tall"}),
+        (tool, {**brand, "owner_quote": "The brand is West Ceramics."}),
+        (tool, {**brand, "value": "West Ceramics"}),
+        (tool, {**brand, "value": ""}),
+    )
+
+    assert product_card.card_of(Job.objects.get()).model_dump() == MUG_CARD
+    results = results_of(tool)
+    assert len(results) == 5
+    assert all(result.startswith("Refused:") for result in results)
+    assert "replacement words in the owner's quote" in results[3]
+    assert "asked to clear" in results[4]
+
+
+def test_the_owner_can_correct_one_measurement_and_clear_an_unknown_size(
+    fake_model: FakeModel, product_page_url: str, producer: ScriptedProducer
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    producer.told(
+        product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+    )
+    _written()
+
+    correction = 'The mug is 4.5" tall.'
+    edit = {
+        "line": "real_size",
+        "owner_quote": correction,
+        "replaces": "about 10 cm tall",
+    }
+    producer.told(
+        correction,
+        ("correct_product_card", {**edit, "value": '5" tall'}),
+        ("correct_product_card", {**edit, "value": '4.5" tall'}),
+    )
+    refused, _ = results_of("correct_product_card")
+    assert refused.startswith("Refused:")
+    card = product_card.card_of(Job.objects.get())
+    assert card.real_size == '350 ml, 4.5" tall'
+    assert card.estimated
+
+    clear = "Please leave the size blank."
+    producer.told(
+        clear, ("correct_product_card", {"line": "real_size", "value": "", "owner_quote": clear})
+    )
+    assert product_card.card_of(Job.objects.get()).model_dump() == {
+        **MUG_CARD,
+        "real_size": "",
+        "estimated": False,
+    }
+
+
+@pytest.mark.parametrize("kept_read_mark", [True, False])
+def test_a_pending_correction_cannot_take_evidence_from_a_later_owner_message(
+    fake_model: FakeModel,
+    product_page_url: str,
+    producer: ScriptedProducer,
+    kept_read_mark: bool,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    producer.told(
+        product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+    )
+    _written()
+    session = Session.objects.get(pk=producer.session_id)
+    correction = "The mug is 12 cm tall."
+    pending = ToolCall.objects.create(
+        session=session,
+        agent=PRODUCER.name,
+        read_up_to=session.messages.latest("seq").seq if kept_read_mark else None,
+        tool="correct_product_card",
+        call_id="unfinished-correction",
+        why="Save the shop owner's measurement.",
+        arguments={"line": "real_size", "value": "12 cm tall", "owner_quote": correction},
+    )
+    messages.add(session, role=Message.Role.USER, text=correction)
+    the_producer_died(producer.session_id)
+    fake_model.respond("produce", turn(says="I see the size you sent."))
+
+    restart_dead_producers()
+
+    pending.refresh_from_db()
+    assert pending.finished_at is not None and pending.result.startswith("Refused:")
+    assert product_card.card_of(Job.objects.get()).model_dump() == MUG_CARD
+
+
+@pytest.mark.parametrize("before_commit", [True, False])
+def test_a_paused_restart_reports_whether_the_correction_committed_before_the_worker_stopped(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    before_commit: bool,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    reading(fake_model, product_page_url)
+    say(product_page_url)
+    _written()
+    correction = "The mug is 12 cm tall."
+    correction_tool = "correct_product_card"
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    correction_tool,
+                    {"line": "real_size", "value": "12 cm tall", "owner_quote": correction},
+                )
+            ]
+        ),
+    )
+    finalizing = the_worker_stops(
+        pre_save,
+        ToolCall,
+        when=lambda call: (
+            call.tool == correction_tool
+            and call.answer == "made"
+            and (call.finished_at is None) == before_commit
+        ),
+    )
+    with finalizing, pytest.raises(WorkerStopped):
+        say(correction)
+
+    checkpoint = ToolCall.objects.get(tool=correction_tool)
+    assert checkpoint.finished_at is None
+    size = MUG_CARD["real_size"] if before_commit else "12 cm tall"
+    assert product_card.card_of(Job.objects.get()).real_size == size
+    if before_commit:
+        assert not checkpoint.answer and not checkpoint.result
+    else:
+        assert checkpoint.answer == "made" and "12 cm tall" in checkpoint.result
+    reply = checkpoint.result
+
+    pause.pause(Session.objects.get(pk=session_id), wake=False)
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="I've paused."))
+    restart_dead_producers()
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished_at is not None
+    if before_commit:
+        assert checkpoint.answer == "cant" and "Nothing was done." in checkpoint.result
+    else:
+        assert checkpoint.result == reply and checkpoint.answer == "made"
+    assert product_card.card_of(Job.objects.get()).real_size == size
+
+
 def test_the_card_reader_gets_the_checked_pages_screenshot(
     fake_model: FakeModel, shampoo_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -218,23 +478,42 @@ def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 2
 
 
-def test_worker_restart_resumes_an_accepted_page_whose_card_was_never_taken(
+def test_a_restarted_card_write_keeps_the_owner_correction_for_both_ads(
     fake_model: FakeModel,
     product_page_url: str,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release = Event()
     fake_model.respond("check_page", READABLE)
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
-    reading(fake_model, product_page_url)
-
     with ThreadPoolExecutor(max_workers=1) as interrupted, monkeypatch.context() as patch:
         interrupted.submit(release.wait)
         patch.setattr(product_card, "_reading", interrupted)
         try:
-            say(product_page_url)
-            assert Job.objects.get().page_html_key
+            producer.told(
+                product_page_url, ("read_page", {"link": product_page_url, "target_seconds": None})
+            )
+            session = Session.objects.get(pk=producer.session_id)
+            assert session.product.page_html_key
+            Job.start(session)
+            size = "12 cm tall"
+            correction = f"The mug is {size}."
+            producer.told(
+                correction,
+                (
+                    "correct_product_card",
+                    {"line": "real_size", "value": size, "owner_quote": correction},
+                ),
+            )
+            assert [product_card.card_of(job).real_size for job in session.jobs.all()] == [
+                size,
+                size,
+            ]
+            snapshot = handoffs("produce")[-1]["snapshot"]
+            assert snapshot.count("Product card:") == 1
+            assert f"Real size: {size}" in snapshot
+            assert "Ad 1" in snapshot and "Ad 2" in snapshot
             interrupted.shutdown(wait=False, cancel_futures=True)
         finally:
             release.set()
@@ -242,7 +521,15 @@ def test_worker_restart_resumes_an_accepted_page_whose_card_was_never_taken(
     assert not ModelCall.objects.filter(purpose=product_card.PURPOSE).exists()
     carry_on_after_the_worker_starts()
 
-    assert _written().product_name == MUG_CARD["name"]
+    _wait_for(
+        lambda: Product.objects.filter(
+            pk=session.product.pk, product_card_status=product_card.READY
+        ).exists()
+    )
+    assert [product_card.card_of(job).model_dump() for job in session.jobs.all()] == [
+        {**MUG_CARD, "real_size": size, "estimated": False},
+        {**MUG_CARD, "real_size": size, "estimated": False},
+    ]
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 

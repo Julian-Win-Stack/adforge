@@ -157,6 +157,7 @@ from .producer_page import PAGE_TEXT_UNUSABLE as PAGE_TEXT_UNUSABLE
 from .producer_page import PANEL_NOT_NEEDED as PANEL_NOT_NEEDED
 from .producer_page import PASTE_IN_THE_PANEL as PASTE_IN_THE_PANEL
 from .producer_page import PASTE_OR_LINK as PASTE_OR_LINK
+from .producer_page import CorrectProductCard
 from .producer_page import PhotoShows as PhotoShows
 from .producer_page import ReadPage as ReadPage
 from .producer_page import SeePage as SeePage
@@ -408,6 +409,8 @@ Every fact about the product comes from its page or from the shop owner. A fact 
 gives is left out, never guessed and never asked. You have no web search tool. When a note
 is vague, act on its likeliest reading and say which reading you took. When you can't do
 something, say so plainly and say why.
+When the shop owner corrects the Product card's name, brand, real size or physical behaviour,
+call correct_product_card for that line before starting work that uses the correction.
 """
 
 UNREADABLE_PAGE_RULES = """\
@@ -625,6 +628,7 @@ PRODUCER = Agent(
         ReadPage,
         UsePhotos,
         SeePage,
+        CorrectProductCard,
         AddToLibrary,
         CantUseOwnerFiles,
         ShowPlanCard,
