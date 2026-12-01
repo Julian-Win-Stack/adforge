@@ -239,8 +239,9 @@ def _scene_facts(scene: Scene, *, last: bool = False) -> str:
     if scene.kind == Scene.Kind.TALKING:
         facts += talking_facts(scene)
     if scene.shows:
+        facts.append(f"  shows: {scene.shows}")
+    if scene.shows or scene.kind == Scene.Kind.BROLL:
         facts += [
-            f"  shows: {scene.shows}",
             f"  kind: {scene.broll_kind}; face: {scene.person_shown}",
             *([f"  how the product is used: {scene.usage}"] if scene.usage else []),
             *([f"  ends on: {scene.result}"] if scene.result else []),
@@ -256,7 +257,7 @@ def _scene_facts(scene: Scene, *, last: bool = False) -> str:
                 "  never sent for it (excluded): library item "
                 + ", ".join(str(number) for number in scene.excluded)
             )
-    else:
+    elif scene.kind == Scene.Kind.TALKING:
         facts.append("  the presenter says it to camera")
     return "\n".join(facts)
 

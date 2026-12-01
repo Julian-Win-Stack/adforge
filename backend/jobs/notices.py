@@ -161,8 +161,7 @@ PIECE_NOT_SENT = _developer("piece_not_sent")
 PACKAGING_PHOTO_NOT_SENT = _developer("packaging_photo_not_sent")
 # A starting picture drawn without the plan's product photos: none of them can be picked.
 NO_PRODUCT_PHOTO_TO_PICK = _developer("no_product_photo_to_pick")
-# A changed scene the cohesion check found not matching the others, let through as its
-# refusals ran out, or a check that gave no answer.
+# A cohesion finding on a saved scene change, or a check that gave no answer.
 SCENE_COHESION_LET_THROUGH = _developer("scene_cohesion_let_through")
 # A change to one scene after planning that newly breaks a whole-plan rule, let through
 # instead of refused (jobs.plan_rules.STILL_REFUSE_A_SCENE_CHANGE says which still refuse).

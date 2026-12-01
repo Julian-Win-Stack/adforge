@@ -2,12 +2,13 @@
 always numbered in the order they become visible."""
 
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from django.db import transaction
 from django.db.models import Max
 from django.utils.text import Truncator
 
+from gateway.types import Handoff
 from jobs.models import ProducedItem, Scene
 
 from .models import Attachment, Message, Session
@@ -17,6 +18,13 @@ NAME_LENGTH = 80
 
 # The result of the page panel's message once its pasted page is kept as the page.
 PASTE_ACCEPTED = "accepted"
+
+
+class ChatMessage(Handoff):
+    """One message in the conversation with the shop owner as a model sees it."""
+
+    by: Literal["user", "producer"]
+    text: str
 
 
 class AttachedFile(NamedTuple):

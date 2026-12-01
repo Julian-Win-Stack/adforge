@@ -9,6 +9,7 @@ from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import Turn
+from jobs.models import Scene
 
 from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, facts_ok, handoffs, results_of
 from .test_h3_planning import h3_plan
@@ -143,7 +144,7 @@ def test_a_busy_talking_scene_reads_the_owners_checked_note_in_its_same_chat(
     assert "new note" in str(results_of("give_up")).lower()
 
 
-def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
+def test_changing_kind_can_reuse_another_scenes_action_without_giving_a_why(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
@@ -151,32 +152,17 @@ def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
 ) -> None:
     fields = {
         "line": h3_plan()["plan"]["scenes"][2]["line"],
-        "shows": "Tea is stirred in the mug with a spoon.",
+        "shows": h3_plan()["plan"]["scenes"][1]["shows"],
         "usage": "",
         "result": "",
         "broll_kind": "showcase",
         "person_shown": "no face",
         "kind": "broll",
     }
-    why = "A close view inside the mug is needed."
     fake_model.respond("fact_check", facts_ok(3))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("change_scene", fields)]),
-        turn(
-            calls=[
-                (
-                    "change_scene",
-                    {
-                        **fields,
-                        "shows": h3_plan()["plan"]["scenes"][1]["shows"],
-                        "kind_why": why,
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("change_scene", {**fields, "kind_why": why})]),
-        turn(calls=[("change_scene", {**fields, "kind_why": why})]),
         turn(calls=[("give_up", {"reason": "Need another view."})]),
     )
     calling(
@@ -192,11 +178,8 @@ def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
         ),
     )
     run(fake_model, steps)
-    results = results_of("change_scene")
-    assert "say why her hands cannot show" in results[0]
-    assert "scene 2 already films this action" in results[1]
-    assert "Nothing was changed" in results[2]
-    assert "The scene row changed" in results[3]
+    [result] = results_of("change_scene")
+    assert "The scene row changed" in result
     assert "scene kind: broll" in str(handoffs("scene_agent")[-1])
     # A give-up restores the kind as well as the action before the producer sees it.
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need a photo."})]))
@@ -220,12 +203,18 @@ def test_changing_kind_needs_a_why_and_still_refuses_another_scenes_action(
     assert "scene kind: talking" in str(handoffs("scene_agent")[-1])
 
 
-def test_the_opening_scene_cannot_change_to_broll(
+def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    fake_model.respond("fact_check", facts_ok(1))
+
+    def after_change() -> Turn:
+        assert Scene.objects.get(number=1).kind == Scene.Kind.BROLL
+        return turn(calls=[("give_up", {"reason": "The scene needs another product view."})])
+
     fake_model.respond(
         "scene_agent",
         turn(
@@ -245,7 +234,7 @@ def test_the_opening_scene_cannot_change_to_broll(
                 )
             ]
         ),
-        turn(calls=[("give_up", {"reason": "Keep the opening talking."})]),
+        after_change,
     )
     calling(
         fake_model,
@@ -260,9 +249,7 @@ def test_the_opening_scene_cannot_change_to_broll(
         ),
     )
     run(fake_model, steps)
-    assert "first scene" in results_of("change_scene")[-1]
-    assert "talking" in results_of("change_scene")[-1]
-    assert "scene kind: talking" in str(handoffs("scene_agent")[-1])
+    assert results_of("change_scene")[-1].startswith("The scene row changed:")
     # The scene agent knows which scene is the hook, to tell a problem hook from a result one.
     plan = str(handoffs("scene_agent")[-1])
     assert "part: hook (the ad" in plan

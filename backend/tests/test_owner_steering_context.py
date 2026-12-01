@@ -113,6 +113,8 @@ def test_a_shared_owner_change_reaches_cohesion_while_the_other_scene_still_has_
         "kind": "talking",
         "line": Scene.objects.get(number=3).line,
         "shows": old,
+        "usage": "",
+        "result": "",
     } in given["other_scenes"]
     assert Scene.objects.get(number=2).shows == new
     assert Scene.objects.get(number=3).shows == old

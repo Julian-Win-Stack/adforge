@@ -324,14 +324,14 @@ def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:
     return changed
 
 
-def packaging_missing(scene: Scene) -> str | None:
+def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
     """Why the scene's packaging photo isn't a picture its ad's library holds, or None."""
-    if scene.packaging_photo is None or scene.kind == Scene.Kind.BROLL:
-        return None
-    if scene.job.library.filter(number=scene.packaging_photo).exists():
+    if number is None and scene.kind != Scene.Kind.BROLL:
+        number = scene.packaging_photo
+    if number is None or scene.job.library.filter(number=number).exists():
         return None
     return (
-        f"scene {scene.number or 'new'} names picture {scene.packaging_photo} as its packaging "
+        f"scene {scene.number or 'new'} names picture {number} as its packaging "
         "photo: the library has no such picture."
     )
 

@@ -48,6 +48,7 @@ INSTRUCTIONS = (
     "'The clip starts exactly like Image 1.'\n"
     "Change the action only through change_scene, before drawing or filming it. "
     "The picture and video forms never change the action. "
+    "Read any cohesion finding the change reports about how the scene fits the rest of the ad. "
     "A changed line or action is fact checked before the change is saved. A failed fact "
     "check refuses the change. H3 will speak the checked line when you film.\n" + CODE_LINES + "\n"
     "Facts come from the page and all owner messages. The owner's stated facts and "

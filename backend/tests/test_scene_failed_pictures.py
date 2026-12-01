@@ -196,7 +196,6 @@ def test_changing_the_action_adds_no_starting_or_end_picture_tries(
         *draws(6),
         *[turn(calls=[end]) for _ in range(6)],
         turn(calls=[change()]),
-        turn(calls=[change()]),
         *draws(1),
         turn(calls=[end]),
         turn(calls=[("give_up", {"reason": "The new action could not be pictured."})]),

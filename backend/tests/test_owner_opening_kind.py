@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import ProducedItem, Scene
 
 from .conftest import NO_CHOICES, HeldSteps, facts_ok, paid_for, results_of
@@ -65,7 +65,6 @@ def test_an_automatic_scene_run_changes_the_action_without_reverting_the_owner_o
     fake_model.respond(
         "scene_agent",
         turn(calls=[changed]),
-        turn(calls=[changed]),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
     )
@@ -95,13 +94,19 @@ def test_an_automatic_scene_run_changes_the_action_without_reverting_the_owner_o
     assert (first.kind, first.shows) == ("broll", AUTOMATIC)
 
 
-def test_an_automatic_run_cannot_newly_change_the_opening_to_broll(
+def test_an_automatic_run_can_change_the_opening_to_broll(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     first = Scene.objects.get(number=1)
+    fake_model.respond("fact_check", facts_ok(1))
+
+    def check_change() -> None:
+        first.refresh_from_db()
+        assert (first.kind, first.shows) == ("broll", AUTOMATIC)
+
     fake_model.respond(
         "scene_agent",
         turn(
@@ -111,7 +116,9 @@ def test_an_automatic_run_cannot_newly_change_the_opening_to_broll(
                 )
             ]
         ),
-        turn(calls=[("give_up", {"reason": "Keep the planned opening."})]),
+        meanwhile(
+            check_change, turn(calls=[("give_up", {"reason": "The new shot cannot be filmed."})])
+        ),
     )
     owner_says(
         fake_model,
@@ -132,7 +139,4 @@ def test_an_automatic_run_cannot_newly_change_the_opening_to_broll(
         ),
     )
     run(fake_model, steps)
-    assert results_of("change_scene")[-1].startswith("Refused:")
-    assert "first scene" in results_of("change_scene")[-1]
-    first.refresh_from_db()
-    assert first.kind == "talking"
+    assert results_of("change_scene")[-1].startswith("The scene row changed:")

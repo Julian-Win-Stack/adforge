@@ -1,6 +1,6 @@
 """The whole-plan rules for B-roll and talking scenes (spec #401, ticket #403), as functions
-over the scenes, so the planner's prompt, its notice or refusal, a plan edit and a scene agent's
-change_scene all hold a plan to the same rules in the same words.
+over the scenes, so the planner's prompt, its notice or refusal, and a plan edit hold a plan
+to the same rules in the same words.
 
 Each rule's words are written once here: `PLAN_INSTRUCTIONS` and the producer's instructions
 quote them. Only the rules in `REFUSED_AT_PLANNING` send a plan back (the #390 pattern); a plan
@@ -9,18 +9,19 @@ only told, never checked."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import get_args
+
+from .scene_details import ProductState as ProductState
+from .scene_details import TalkingStyle as TalkingStyle
 
 # How a talking scene is filmed: one of two camera setups, selfie or propped, with "talking
 # while doing it" filmed propped (Julian, Nov 8 2026, thread "Test talking scene camera
 # angles"). No mirrors (the judge flags them and the video model gets them wrong). The
 # walking ban had no graded failure behind it and was deleted (Julian, Nov 9).
-TalkingStyle = Literal["selfie", "propped", "talking while doing it"]
 TALKING_STYLES: tuple[str, ...] = get_args(TalkingStyle)
 
 # Where the product is in a talking scene. "Out of the box" is the product alone, no box
 # shown; the two box states need a page photo of the packaging.
-ProductState = Literal["in its box", "out of the box", "in use", "beside its box"]
 PRODUCT_STATES: tuple[str, ...] = get_args(ProductState)
 BOX_STATES = ("in its box", "beside its box")
 
