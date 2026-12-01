@@ -108,6 +108,7 @@ class StepLine(models.Model):
     # A worker restart can put the same scene step back in the queue. The old claim then
     # no longer owns a line, even if that worker never got to the cleanup.
     scene_taken_at = models.DateTimeField(null=True)
+    producer_copy = models.UUIDField(null=True)
 
     class Meta:
         constraints = [

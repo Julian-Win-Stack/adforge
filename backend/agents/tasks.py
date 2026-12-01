@@ -86,6 +86,7 @@ def run_producer(session_id: str) -> None:
         with (
             beating,
             monitoring.working_on(session=session_id, ad=session.name, step="producer"),
+            step_lines.for_producer(copy),
         ):
             _work_until_it_stops(session, copy)
     except loop.RequiredStepBlocked as error:

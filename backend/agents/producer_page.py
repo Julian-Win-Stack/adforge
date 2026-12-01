@@ -24,8 +24,7 @@ from jobs.models import (
 )
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
-from jobs.product_videos import save_videos
-from jobs.watcher import watch_videos
+from jobs.watcher import watch_page_videos
 from jobs.work import (
     DECLARED_INSTEAD,
     SkippedPhoto,
@@ -255,8 +254,9 @@ class ReadPage(Tool):
             add_kept_photos(job, product_text=copied.text)
         # The gallery videos the picker picked, each watched for its moments, look frames,
         # colour and words (jobs.watcher). One that can't be watched is told in red.
-        save_videos(job, list(picked.videos), page_url=download.final_url)
-        unread_videos = watch_videos(job, copied.text)
+        unread_videos = watch_page_videos(
+            job, copied.text, picked.videos, page_url=download.final_url
+        )
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
         keep_page(job, download, product_page, copied)

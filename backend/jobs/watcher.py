@@ -64,7 +64,7 @@ from jobs.library import (
 )
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
-from jobs.product_videos import frame_second, frames_of, sound_of
+from jobs.product_videos import frame_second, frames_of, save_videos, sound_of
 from jobs.threads import closing_its_connection
 from jobs.work import _paid_for_before, save_video_pictures
 
@@ -240,18 +240,40 @@ def _answer_for(seconds: float, named: Any = Colour) -> type[WatcherAnswer]:
     return WatcherAnswerForThisVideo
 
 
+def watch_page_videos(
+    job: Job, page_text: str, players: Sequence[dict[str, Any]], *, page_url: str
+) -> list[str]:
+    """Keep the page's picked videos and watch their files as one chat operation."""
+    if not players:
+        return watch_videos(job, page_text)
+    with step_lines.showing(job.session, step_lines.WATCHING_PAGE_VIDEOS):
+        save_videos(job, players, page_url=page_url)
+        return _watch_videos(job, page_text, _unwatched_videos(job))
+
+
 def watch_videos(
     job: Job, page_text: str, *, only: Sequence[ProductVideo] | None = None
 ) -> list[str]:
     """Watch the job's unwatched videos in parallel within the watcher cap, and
     keep what was seen; `only` these of them, when given. Gives back a line for the producer
     for each video not watched or that couldn't be."""
+    waiting = _unwatched_videos(job, only)
+    # A saved page video with a file has its source link. Owner uploads have no link.
+    page_session = job.session if any(video.source_url for video in waiting) else None
+    with step_lines.showing(page_session, step_lines.WATCHING_PAGE_VIDEOS):
+        return _watch_videos(job, page_text, waiting)
+
+
+def _unwatched_videos(job: Job, only: Sequence[ProductVideo] | None = None) -> list[ProductVideo]:
     chosen = None if only is None else {video.pk for video in only}
-    waiting = [
+    return [
         video
         for video in job.videos.exclude(file="").order_by("position")
         if video.watched is None and not video.thrown_out and (chosen is None or video.pk in chosen)
     ]
+
+
+def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> list[str]:
     told: list[str] = []
     to_watch: list[ProductVideo] = []
     for video in waiting:
@@ -261,14 +283,9 @@ def watch_videos(
             to_watch.append(video)
     if not to_watch:
         return told
-    # A saved page video with a file has its source link. Owner uploads have no link.
-    page_session = job.session if any(video.source_url for video in to_watch) else None
-    with (
-        step_lines.showing(page_session, step_lines.WATCHING_PAGE_VIDEOS),
-        ThreadPoolExecutor(
-            max_workers=max(1, min(len(to_watch), settings.WATCH_VIDEO_CONCURRENCY))
-        ) as pool,
-    ):
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(len(to_watch), settings.WATCH_VIDEO_CONCURRENCY))
+    ) as pool:
         asked = [
             pool.submit(
                 contextvars.copy_context().run,

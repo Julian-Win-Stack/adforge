@@ -3,10 +3,16 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import timedelta
+from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
+from django.utils import timezone
 
+from adforge import monitoring
 from chat.models import Message, Session, StepLine
 
 from . import notices
@@ -20,6 +26,19 @@ FETCHING_PAGE = "Fetching the page"
 COPYING_AND_PICKING = "Copying text and picking photos"
 NOTING_PHOTOS = "Noting the photos"
 WATCHING_PAGE_VIDEOS = "Watching the page's videos"
+
+
+_producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
+
+
+@contextmanager
+def for_producer(copy: UUID) -> Iterator[None]:
+    """Give the Producer's Step lines the same lifetime as its claim on the session."""
+    token = _producer_copy.set(copy)
+    try:
+        yield
+    finally:
+        _producer_copy.reset(token)
 
 
 @contextmanager
@@ -52,6 +71,7 @@ def showing(
                 action=action,
                 scene_step=scene_step,
                 scene_taken_at=scene_step.taken_at if scene_step is not None else None,
+                producer_copy=_producer_copy.get() if isinstance(scope, Session) else None,
             )
     except Exception as error:
         _failed(scope, action, "record", error)
@@ -65,8 +85,17 @@ def showing(
 
 def current(session: Session) -> str | None:
     """The newest line still owned by a running operation in this session."""
+    alive_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
     latest = (
         StepLine.objects.filter(Q(session=session) | Q(job__session=session), active=True)
+        .filter(
+            Q(producer_copy__isnull=True)
+            | Q(
+                producer_copy=F("session__producer_copy"),
+                session__producer_running=True,
+                session__producer_beat_at__gte=alive_since,
+            )
+        )
         .filter(
             Q(scene_step__isnull=True)
             | Q(
@@ -88,9 +117,18 @@ def clear_abandoned_chat_lines() -> None:
     """Remove chat work that stopped with the previous worker."""
     try:
         with transaction.atomic():
-            StepLine.objects.filter(session__isnull=False).delete()
-    except Exception:
-        logger.exception("Could not clear chat step lines left by the previous worker")
+            abandoned = list(
+                StepLine.objects.filter(session__isnull=False).select_related("session")
+            )
+    except Exception as error:
+        monitoring.failed(
+            notices.STEP_LINE_FAILED.name,
+            f"Could not find chat step lines left by the previous worker: {error}",
+        )
+        return
+    for line in abandoned:
+        if line.session is not None:
+            _clear(line.session, line)
 
 
 def _clear(scope: Job | Session, line: StepLine) -> None:

@@ -13,7 +13,7 @@ def _remove_chat_lines(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('chat', '0027_merge_waiting_and_running_status'),
+        ('chat', '0028_step_line_producer_copy'),
         ('jobs', '0112_merge_ideas_and_selling_facts'),
     ]
 
