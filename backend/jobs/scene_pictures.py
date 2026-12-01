@@ -4,7 +4,7 @@ from typing import Literal
 
 from . import cut_and_send, library_items
 from .library import PagePhoto
-from .models import ProducedItem, Scene, SceneStep
+from .models import PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
 
 type PictureKind = Literal["starting_picture", "end_picture"]
 
@@ -46,6 +46,14 @@ def current(scene: Scene) -> ProducedItem | None:
 
 
 def matches(picture: ProducedItem, scene: Scene) -> bool:
+    if scene.on_screen and (
+        picture.step is None
+        or any(
+            picture.step.plan_choices.get(field) != getattr(scene, field)
+            for field in PICTURE_PLAN_CHOICES
+        )
+    ):
+        return False
     record = picture.sent or {}
     if any(getattr(scene, field) != value for field, value in record.get("scene", {}).items()):
         return False

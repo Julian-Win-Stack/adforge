@@ -162,7 +162,15 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (SceneAgentRun, "scene_before"),
     *(
         (SceneStep, name)
-        for name in ("needs", "owner_part", "scene_pictures", "piece", "excluded", "pictures_sent")
+        for name in (
+            "needs",
+            "owner_part",
+            "scene_pictures",
+            "piece",
+            "excluded",
+            "pictures_sent",
+            "plan_choices",
+        )
     ),
 }
 

@@ -1,5 +1,6 @@
 """Plan, change and start work on scenes for the Producer."""
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
@@ -27,6 +28,7 @@ from jobs.models import (
 )
 from jobs.notices import post_notice
 from jobs.picture_rules import NO_FACE_RULE
+from jobs.plan_form import SavedPerson, ScenePlan
 from jobs.plan_rules import ProductState, TalkingStyle
 from jobs.planning import (
     BrollKind,
@@ -366,6 +368,16 @@ class _OwnerChange(Tool):
 class _SceneFields(_OwnerChange):
     """What a plan edit can give a scene, each null to leave it as it is."""
 
+    scene_plan: ScenePlan | None = Field(
+        default=None, description="For a plan written on the plan form, give the whole new scene."
+    )
+    person: SavedPerson | None = Field(
+        default=None,
+        description="Choose a saved person if this edit needs one and the ad has none.",
+    )
+    voice: str | None = Field(
+        default=None, description="Choose a voice if this edit needs one and the ad has none."
+    )
     kind: Literal["talking", "broll"] | None = Field(
         default=None,
         description=f"Talking on camera, or B-roll. {NO_FACE_RULE} Null keeps it.",
@@ -438,6 +450,12 @@ class _SceneFields(_OwnerChange):
     def _fields(self) -> dict[str, Any]:
         return {name: getattr(self, name) for name in plan_edits.EDITABLE}
 
+    def _refuse_mixed_fields(self) -> None:
+        if any(value is not None for key, value in self._fields().items() if key != "overlay"):
+            raise Refused(
+                "for the plan form, give the new scene in scene_plan and leave the old fields null."
+            )
+
 
 class ShortenOwnerLine(Tool):
     """Shorten the shop owner's own too-long line, only after they chose shortening over
@@ -477,11 +495,9 @@ class ShortenOwnerLine(Tool):
 
 
 class EditScene(_SceneFields):
-    """Change any of a scene's fields in the plan: its line, whether it shows the product or
-    the person talking and what it shows, its labels, its part, its overlay. Hands back which
-    of the scene's steps the change made stale; nothing is made again until you call the
-    scene tools for it. A changed line, or a change to what the scene shows, is checked
-    against the page again: run the planning checks before making anything for it."""
+    """Change a scene on the plan form with scene_plan. Give every choice in the replacement.
+    The tool returns all plan problems, or says what changed and which work is out of date.
+    Run the fact checks again when the tool asks. For a legacy plan, use the individual fields."""
 
     name = "edit_scene"
 
@@ -496,6 +512,25 @@ class EditScene(_SceneFields):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene)
+        if scene.on_screen:
+            self._refuse_mixed_fields()
+            if self.scene_plan is None and self.overlay is None:
+                raise Refused("give the whole changed scene with scene_plan.")
+            return _run_form_edit(
+                call,
+                scene.job,
+                lambda: plan_edits.edit_form_scene(
+                    scene.job,
+                    self.scene,
+                    self.scene_plan,
+                    self.overlay,
+                    line_change_reason=self.line_change_reason,
+                    person=self.person,
+                    voice=self.voice,
+                ),
+            )
+        if self.scene_plan is not None or self.person is not None or self.voice is not None:
+            raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
         if product_shots.is_silent(scene):
             return _edit_silent_scene(scene, self._fields())
         try:
@@ -539,9 +574,28 @@ def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
     )
 
 
+def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited]) -> str:
+    """Keep a completed form edit and its answer together for checkpoint recovery."""
+    try:
+        with transaction.atomic():
+            changed = edit()
+            result = (
+                _plan_edited(job, changed)
+                if changed.changed
+                else "The plan already is as asked, so nothing changed."
+            )
+            call.result = result
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+            return result
+    except plan_edits.CantEdit as cant:
+        raise Refused(str(cant)) from None
+
+
 class AddScene(_SceneFields):
     """Add a scene to the plan at the number you give, the scenes from there on moved one
-    later. It has nothing made yet: run the planning checks on it, then make its steps."""
+    later. Use scene_plan for the plan form and the individual fields for a legacy plan.
+    Run the fact checks on the new scene before making its steps."""
 
     name = "add_scene"
 
@@ -549,6 +603,19 @@ class AddScene(_SceneFields):
 
     def run(self, call: ToolCall) -> str:
         job = _a_planned_job(call)
+        if job.scenes.exclude(on_screen="").exists():
+            self._refuse_mixed_fields()
+            if (new := self.scene_plan) is None:
+                raise Refused("give the whole new scene with scene_plan.")
+            return _run_form_edit(
+                call,
+                job,
+                lambda: plan_edits.add_form_scene(
+                    job, self.at, new, self.overlay, person=self.person, voice=self.voice
+                ),
+            )
+        if self.scene_plan is not None or self.person is not None or self.voice is not None:
+            raise Refused("this ad has a legacy plan. Add its scene using the individual fields.")
         if product_shots.is_product_shots(job):
             raise Refused(
                 "a product-shots ad gets a new scene by planning it again with plan_product_shots."
@@ -574,6 +641,8 @@ class RemoveScene(_OwnerChange):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene)
+        if scene.on_screen:
+            return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
         try:
             edited = plan_edits.remove_scene(scene, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:
@@ -593,6 +662,8 @@ class ReorderScenes(_OwnerChange):
 
     def run(self, call: ToolCall) -> str:
         job = _a_planned_job(call)
+        if job.scenes.exclude(on_screen="").exists():
+            return _run_form_edit(call, job, lambda: plan_edits.reorder(job, self.order))
         try:
             edited = plan_edits.reorder(job, self.order, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:

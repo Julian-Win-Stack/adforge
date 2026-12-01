@@ -9,9 +9,8 @@ from jobs import colours, notices
 from jobs.library import library_of
 from jobs.models import Job, Scene
 from jobs.owner_direction import owner_steering
-from jobs.plan_checks import CheckedPlan, check_plan
-from jobs.plan_form import PlanForm, ScenePlan
-from jobs.scene_paths import ScenePath
+from jobs.plan_checks import CheckedPlan, check_plan, scene_fields
+from jobs.plan_form import PlanForm
 
 from .loop import Refused, Tool
 from .models import ToolCall
@@ -48,7 +47,7 @@ class WritePlan(Tool, PlanForm):
 
     def _save(self, call: ToolCall, job: Job, checked: CheckedPlan) -> str:
         Scene.objects.bulk_create(
-            _scene_row(job, number, scene, path)
+            Scene(job=job, number=number, **scene_fields(scene, path))
             for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
         )
         job.person_gender = self.person.gender if self.person else ""
@@ -122,23 +121,3 @@ def _ask_for_product_photo(call: ToolCall, job: Job) -> None:
             Message.Level.PROBLEM,
         )
 
-
-def _scene_row(job: Job, number: int, scene: ScenePlan, path: ScenePath) -> Scene:
-    silent = None
-    if path.silent_start is not None:
-        silent = {"start": path.silent_start, "photo": scene.start_photo, "seconds": scene.seconds}
-    return Scene(
-        job=job,
-        number=number,
-        kind=path.kind,
-        on_screen=scene.on_screen,
-        starts_from=scene.starts_from,
-        sound=scene.sound,
-        seconds=scene.seconds,
-        shows=scene.shows,
-        saved_person_in_shot=scene.saved_person_in_shot,
-        line=scene.line or "",
-        start_photo=scene.start_photo,
-        person_shown=path.person_shown,
-        silent=silent,
-    )
