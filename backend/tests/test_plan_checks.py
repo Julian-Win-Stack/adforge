@@ -153,7 +153,8 @@ def test_a_short_exact_owner_line_stays_usable_but_cannot_exceed_the_h3_limit() 
     short = "Still hot."
     long = " ".join(["word"] * 40)
     both = [
-        {**scene, "line": line} for scene, line in zip(MIXED_SCENES, (short, long), strict=False)
+        {**MIXED_SCENES[0], "line": short, "seconds": 5},
+        {**MIXED_SCENES[1], "line": long},
     ]
     form = PlanForm.model_validate(plan(scenes=both))
     checked = check_plan(
