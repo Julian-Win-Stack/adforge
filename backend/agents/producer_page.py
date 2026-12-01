@@ -1,5 +1,6 @@
-"""Read the product page and keep the shop owner's product photos."""
+"""Read the product page and keep the owner's product photos and card corrections."""
 
+import re
 from typing import Literal
 
 from django.core.exceptions import ValidationError
@@ -23,7 +24,7 @@ from jobs import (
     step_lines,
 )
 from jobs.library_items import add_kept_photos
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, ProducedItem, Product
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
 from jobs.watcher import watch_page_videos
@@ -51,6 +52,7 @@ from .producer_common import (
     _product_job,
     _with_product_page,
     listed_numbers,
+    normalised_note,
 )
 
 # What the chat shows the shop owner when the product page can't be read: plain words, as
@@ -80,6 +82,92 @@ PASTE_IN_THE_PANEL = (
 
 # What the shop owner is told when a page is read while the page panel is open.
 PANEL_NOT_NEEDED = "The page from your new link was read, so there's no need to paste it."
+
+
+_CARD_LINE_WORDS: dict[product_card.CardLine, str] = {
+    "name": "(?:product )?name",
+    "brand": "brand(?: name)?",
+    "real_size": "(?:real )?size|dimensions|measurements",
+    "behaviour": "(?:physical )?behaviou?r|how (?:it|the product) behaves",
+}
+
+
+def _owner_wants_card_line_cleared(line: product_card.CardLine, quote: str) -> bool:
+    subject = rf"(?:(?:the|its) )?(?:{_CARD_LINE_WORDS[line]})(?: line| field)?"
+    return bool(
+        re.fullmatch(
+            rf"(?:please )?(?:(?:remove|clear|omit|leave out) {subject}|"
+            rf"(?:leave|keep) {subject} blank|"
+            rf"{subject} (?:is unknown|isn't known|is not known|are unknown)|"
+            rf"(?:i|we) (?:don't|do not) know {subject})[.!]?",
+            quote.casefold().replace("’", "'"),
+        )
+    )
+
+
+class CorrectProductCard(Tool):
+    """Correct one Product card line for every ad in the chat when the shop owner says it is wrong.
+    Costs nothing."""
+
+    name = "correct_product_card"
+
+    line: product_card.CardLine = Field(description="The one Product card line to correct.")
+    value: str = Field(
+        description="The exact replacement words from the owner's quote, including units. Use an "
+        "empty string when the owner asks to clear this line or says it is unknown."
+    )
+    owner_quote: str = Field(
+        description="The exact clause in the shop owner's message that states the corrected fact "
+        "for this line or asks to clear it."
+    )
+    replaces: str | None = Field(
+        default=None,
+        description="The exact old words on this line that the new words replace. Use null to "
+        "replace or clear the whole line.",
+    )
+
+    def run(self, call: ToolCall) -> str:
+        value = normalised_note(self.value)
+        self._check_owner_words(call, value)
+        product = Product.objects.filter(session=call.session).first()
+        if product is None:
+            raise Refused("read the product page before correcting its card.")
+        replaces = None if self.replaces is None else normalised_note(self.replaces)
+        with transaction.atomic():
+            try:
+                kept = product_card.correct(product, self.line, value, replaces=replaces)
+            except product_card.CorrectionError as error:
+                raise Refused(str(error)) from error
+            if kept is None:
+                raise Refused("read the product page before correcting its card.")
+            result = f"Corrected the Product card.\n\n{product_card.for_producer(kept)}".strip()
+            # Settle the successful reply after a restart even if the owner has paused meanwhile.
+            call.result = result
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+            return result
+
+    def _check_owner_words(self, call: ToolCall, value: str) -> None:
+        quote = normalised_note(self.owner_quote)
+        if call.read_up_to is None:
+            raise Refused("quote the shop owner's correction from a message you already read.")
+        owner = call.session.messages.filter(
+            role=Message.Role.USER, pasted_page=False, seq__lte=call.read_up_to
+        ).order_by("-seq")
+        if not any(
+            next(product_card.literal_fragments(normalised_note(text), quote), None) is not None
+            for text in owner.values_list("text", flat=True).iterator()
+        ):
+            raise Refused(
+                "quote the shop owner's correction exactly from a message you already read."
+            )
+        if value:
+            if next(product_card.literal_fragments(quote, value), None) is None:
+                raise Refused("use replacement words in the owner's quote for this line.")
+        elif self.replaces is not None or not _owner_wants_card_line_cleared(self.line, quote):
+            raise Refused(
+                "quote where the shop owner asked to clear this line or said it was unknown."
+            )
 
 
 class ReadPage(Tool):

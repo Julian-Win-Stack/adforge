@@ -301,6 +301,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "read_page",
         "use_photos",
         "see_page",
+        "correct_product_card",
         "add_to_library",
         "cant_use_owner_files",
         "show_plan_card",
