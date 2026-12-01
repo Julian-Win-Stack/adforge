@@ -1,5 +1,6 @@
 """Shared lookups, checks and reply helpers for the Producer's tools."""
 
+from collections.abc import Collection
 from decimal import Decimal
 
 from django.db.models import QuerySet, Sum
@@ -18,14 +19,22 @@ from .loop import Refused, Tool
 from .models import ToolCall
 
 
-def _owner_photos(count: int) -> str:
-    return (
-        "no owner photo"
-        if count == 0
-        else f"owner photos 1 to {count}"
-        if count > 1
-        else ("owner photo 1")
+def _owner_photos(numbers: Collection[int]) -> str:
+    return owner_file_names("photo", numbers)
+
+
+def owner_file_names(name: str, numbers: Collection[int]) -> str:
+    if not numbers:
+        return f"no owner {name}"
+    ordered = sorted(numbers)
+    if len(ordered) == 1:
+        return f"owner {name} {ordered[0]}"
+    given = (
+        f"1 to {len(ordered)}"
+        if ordered == list(range(1, len(ordered) + 1))
+        else listed_numbers(ordered)
     )
+    return f"owner {name}s {given}"
 
 
 def listed_numbers(numbers: list[int]) -> str:

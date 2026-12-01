@@ -43,10 +43,10 @@ from .scene_agent.lifecycle import PLACE_NAMES
 
 
 def _presenter_photo(call: ToolCall, number: int) -> str:
-    attached = messages.owner_photos(call.session, up_to=call.read_up_to)
-    if not 1 <= number <= len(attached):
-        raise Refused(f"the chat has {_owner_photos(len(attached))}.")
-    return attached[number - 1].file
+    attached = messages.owner_photos(call.session, through=call.read_up_to)
+    if (photo := attached.get(number)) is None:
+        raise Refused(f"the chat has {_owner_photos(attached)}.")
+    return photo.file
 
 
 class CreatePerson(AdTool):

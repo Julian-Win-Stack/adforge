@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Literal, NamedTuple
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Count, F, Max, Q, Sum
 from django.utils.text import Truncator
 
 from gateway.types import Handoff
@@ -171,37 +171,55 @@ def as_read(message: Message, *, numbered: bool = False) -> str:
     return f"{message.text}\n\n{note}" if message.text else note
 
 
-def owner_photos(session: Session, *, up_to: int | None = None) -> list[Attachment]:
-    """Every photo the shop owner attached in the chat, in the order sent: owner photo 1
-    first. With `up_to`, only photos the reader had seen by that message sequence."""
-    photos = Attachment.objects.filter(
-        message__session=session,
-        message__role=Message.Role.USER,
-        kind=Attachment.Kind.PICTURE,
-    )
-    if up_to is not None:
-        photos = photos.filter(message__seq__lte=up_to)
-    return list(photos.order_by("message__seq", "position"))
+def owner_photos(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
+    """The owner's available photos by the numbers the Producer was given."""
+    return numbered_files(session, Attachment.Kind.PICTURE, through=through)
 
 
-def chat_pictures(session: Session, *, through: int | None = None) -> list[Attachment]:
-    """Every picture attached in the chat, in the order shown, from the owner or the app."""
-    pictures = Attachment.objects.filter(message__session=session, kind=Attachment.Kind.PICTURE)
+def chat_pictures(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
+    """Pictures posted by the owner or app, with stable numbers across withdrawals."""
+    return numbered_files(session, Attachment.Kind.PICTURE, through=through, owner_only=False)
+
+
+def owner_videos(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
+    """The owner's available videos by the numbers the Producer was given."""
+    return numbered_files(session, Attachment.Kind.VIDEO, through=through)
+
+
+def numbered_files(
+    session: Session, kind: str, *, through: int | None = None, owner_only: bool = True
+) -> dict[int, Attachment]:
+    # A pending paste can be withdrawn even below the Producer's mark. Read the file
+    # rows and the number reservations together under the sender's lock.
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=session.pk)
+        return _numbered_files(locked, kind, through=through, owner_only=owner_only)
+
+
+def _numbered_files(
+    session: Session, kind: str, *, through: int | None, owner_only: bool
+) -> dict[int, Attachment]:
+    files = Attachment.objects.filter(message__session=session, kind=kind).select_related("message")
+    if owner_only:
+        files = files.filter(message__role=Message.Role.USER)
     if through is not None:
-        pictures = pictures.filter(message__seq__lte=through)
-    return list(pictures.select_related("message").order_by("message__seq", "position"))
-
-
-def owner_videos(session: Session) -> list[Attachment]:
-    """Every video the shop owner attached in the chat, in the order sent: owner video 1
-    first."""
-    return list(
-        Attachment.objects.filter(
-            message__session=session,
-            message__role=Message.Role.USER,
-            kind=Attachment.Kind.VIDEO,
-        ).order_by("message__seq", "position")
+        files = files.filter(message__seq__lte=through)
+    field = _removed_field(kind)
+    reservations = iter(
+        session.messages.filter(**{f"{field}__gt": 0}).order_by("seq").values_list("seq", field)
     )
+    removed = next(reservations, None)
+    gaps = 0
+    numbered = {}
+    for index, file in enumerate(files.order_by("message__seq", "position"), 1):
+        while removed is not None and removed[0] < file.message.seq:
+            gaps += removed[1]
+            removed = next(reservations, None)
+        if file.message.pasted_page and not file.message.pasted_page_result:
+            # The page reader takes this separately. Keep its number even while pending.
+            continue
+        numbered[index + gaps] = file
+    return numbered
 
 
 def page_panel_wanted(session: Session) -> bool:
@@ -222,13 +240,17 @@ def page_panel_wanted(session: Session) -> bool:
 
 
 def _owner_files_before(message: Message, kind: str) -> int:
-    """How many files of `kind` the shop owner attached in the chat before `message`."""
-    return Attachment.objects.filter(
-        message__session_id=message.session_id,
-        message__role=Message.Role.USER,
-        message__seq__lt=message.seq,
-        kind=kind,
-    ).count()
+    """Count earlier owner file slots of this kind, including those withdrawn."""
+    before = Message.objects.filter(
+        session_id=message.session_id,
+        role__in=[Message.Role.USER, Message.Role.WITHDRAWN],
+        seq__lt=message.seq,
+    ).annotate(kept=Count("attachments", filter=Q(attachments__kind=kind)))
+    return before.aggregate(total=Sum(F("kept") + F(_removed_field(kind))))["total"] or 0
+
+
+def _removed_field(kind: str) -> str:
+    return "removed_pictures" if kind == Attachment.Kind.PICTURE else "removed_videos"
 
 
 def _sent_with_notes(message: Message) -> bool:

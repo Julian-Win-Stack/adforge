@@ -159,6 +159,14 @@ export function App() {
         title={open ? sessionTitle(open) : null}
         sidebarOpen={sidebarOpen}
         onShowSidebar={() => setSidebarOpen(true)}
+        onTitleChanged={(id, name) => {
+          setSessions((all) => {
+            const found = all.find((session) => session.id === id);
+            return found && found.name !== name
+              ? all.map((session) => (session.id === id ? { ...session, name } : session))
+              : all;
+          });
+        }}
         onSent={(sent) => {
           remember(sent.session);
           setOpenId(sent.session.id);

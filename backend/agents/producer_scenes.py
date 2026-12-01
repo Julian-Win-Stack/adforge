@@ -5,6 +5,7 @@ from typing import Any, Literal
 from django.db import IntegrityError, transaction
 from pydantic import Field, StrictInt, field_validator
 
+from chat import waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.models import ModelCall
 from jobs import (
@@ -302,25 +303,30 @@ def _hand_the_answer_back(
     asked_filing: AskedChangeFiling | None = None,
 ) -> str | None:
     """Hand back the owner's media reply, or let a note without media use its usual path."""
-    replies = call.session.messages.filter(
-        role=Message.Role.USER,
-        created_at__gt=question.asked_at,
-        created_at__lte=call.created_at,
-    )
-    if several_ads:
-        replies = replies.filter(
-            pk__in=[quote["message_id"] for quote in checked_quotes], pasted_page=False
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=call.session_id)
+        replies = locked.messages.filter(
+            role=Message.Role.USER,
+            created_at__gt=question.asked_at,
+            created_at__lte=call.created_at,
         )
-    written = list(replies.prefetch_related("attachments").order_by("seq"))
-    files = [
-        file
-        for each in written
-        for file in each.attachments.all()
-        if file.kind in (Attachment.Kind.PICTURE, Attachment.Kind.VIDEO)
-        and (not several_ads or file.note_for_id in (None, scene.pk))
-    ]
-    if not files:
-        return None
+        if call.read_up_to is not None:
+            replies = replies.filter(seq__lte=call.read_up_to)
+        if several_ads:
+            replies = replies.filter(
+                pk__in=[quote["message_id"] for quote in checked_quotes], pasted_page=False
+            )
+        written = list(replies.prefetch_related("attachments").order_by("seq"))
+        files = [
+            file
+            for each in written
+            for file in each.attachments.all()
+            if file.kind in (Attachment.Kind.PICTURE, Attachment.Kind.VIDEO)
+            and (not several_ads or file.note_for_id in (None, scene.pk))
+        ]
+        if not files:
+            return None
+        waiting_messages.mark_taken(locked, written)
     words = "\n".join(each.text.strip() for each in written if each.text.strip())
     try:
         handed = owner_answers.answer(

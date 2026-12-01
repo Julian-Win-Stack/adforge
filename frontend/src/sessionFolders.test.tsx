@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
@@ -53,7 +53,14 @@ function fakeBackend() {
       Object.assign(session, body);
       return Response.json(session);
     }
-    if (url.match(/^\/api\/sessions\/[\w-]+\/(messages\/\?after=\d+|scenes\/)$/)) {
+    const poll = url.match(/^\/api\/sessions\/([\w-]+)\/messages\/\?after=\d+$/);
+    if (poll) {
+      const current = sessions.find((session) => session.id === poll[1])!;
+      return Response.json([], {
+        headers: { "X-Session-Name": encodeURIComponent(current.name) },
+      });
+    }
+    if (url.match(/^\/api\/sessions\/[\w-]+\/scenes\/$/)) {
       return Response.json([]);
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
@@ -75,6 +82,9 @@ function fakeBackend() {
     folderOf(id: string) {
       return sessions.find((one) => one.id === id)!.folder;
     },
+    rename(id: string, name: string) {
+      sessions.find((one) => one.id === id)!.name = name;
+    },
   };
 }
 
@@ -93,6 +103,25 @@ afterEach(() => {
 function sidebar() {
   return within(screen.getByRole("navigation", { name: "Sessions" }));
 }
+
+test("the chat header and sidebar follow a session name changed by a message edit", async () => {
+  const server = fakeBackend();
+  const id = server.session("Stoneware mug");
+  render(<App />);
+
+  const session = await sidebar().findByText("Stoneware mug");
+  await act(async () => {
+    fireEvent.click(session);
+  });
+  expect(screen.getAllByText("Stoneware mug")).toHaveLength(2);
+  server.rename(id, "Tasse d’été");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getAllByText("Tasse d’été")).toHaveLength(2);
+  expect(screen.queryByText("Stoneware mug")).toBeNull();
+});
 
 /** The names of the sessions shown outside any folder, top to bottom. */
 function looseSessions() {

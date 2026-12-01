@@ -39,6 +39,7 @@ from .producer_common import (
     _with_product_page,
     listed_numbers,
     normalised_note,
+    owner_file_names,
 )
 from .scene_agent.photos import evidence_photos
 
@@ -90,12 +91,12 @@ class MakePicture(Tool):
         attached = (
             messages.chat_pictures(call.session, through=call.read_up_to)
             if self.chat_pictures
-            else []
+            else {}
         )
-        missing = [number for number in self.chat_pictures if not 1 <= number <= len(attached)]
+        missing = [number for number in self.chat_pictures if number not in attached]
         if missing:
             raise Refused(f"the chat has no picture {listed_numbers(missing)}.")
-        chat_references = [(number, attached[number - 1].file) for number in self.chat_pictures]
+        chat_references = [(number, attached[number].file) for number in self.chat_pictures]
         ancestry = []
         if library_job is not None and chat_references:
             ancestry = _library_ancestry(
@@ -190,15 +191,19 @@ def _show_made_picture(session: Session, file: str) -> int:
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         pictures = messages.chat_pictures(locked)
-        for number, picture in enumerate(pictures, start=1):
+        for number, picture in pictures.items():
             if picture.file == file and picture.message.role == Message.Role.AGENT:
                 return number
-        messages.add(
+        posted = messages.add(
             locked,
             role=Message.Role.AGENT,
             carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, file)],
         )
-        return len(pictures) + 1
+        return next(
+            number
+            for number, picture in messages.chat_pictures(locked).items()
+            if picture.message_id == posted.pk
+        )
 
 
 class OwnerPhotoShows(BaseModel):
@@ -240,18 +245,17 @@ class AddToLibrary(Tool):
                 "the ad isn't planned yet: before the plan, the shop owner's product photos go "
                 "in with use_photos."
             )
-        photos, videos = messages.owner_photos(call.session), messages.owner_videos(call.session)
+        photos = messages.owner_photos(call.session, through=call.read_up_to)
+        videos = messages.owner_videos(call.session, through=call.read_up_to)
         numbers = [each.photo for each in self.photos]
         if not numbers and not self.videos:
             raise Refused("name at least one of the shop owner's photos or videos.")
         if len(set(numbers)) != len(numbers) or len(set(self.videos)) != len(self.videos):
             raise Refused("name each photo and video once.")
-        wrong = [n for n in numbers if not 1 <= n <= len(photos)]
-        wrong_videos = [n for n in self.videos if not 1 <= n <= len(videos)]
+        wrong = [n for n in numbers if n not in photos]
+        wrong_videos = [n for n in self.videos if n not in videos]
         if wrong or wrong_videos:
-            raise Refused(
-                f"the chat has {_owner_photos(len(photos))} and {_owner_videos(len(videos))}."
-            )
+            raise Refused(f"the chat has {_owner_photos(photos)} and {_owner_videos(videos)}.")
         if any(not each.shows.strip() for each in self.photos):
             raise Refused("say what each photo shows.")
         taken: list[tuple[str, owner_answers.Taken]] = [
@@ -259,7 +263,7 @@ class AddToLibrary(Tool):
                 f"Owner photo {each.photo}: ",
                 owner_answers.into_the_library(
                     job,
-                    photos=[photos[each.photo - 1].file],
+                    photos=[photos[each.photo].file],
                     videos=[],
                     shows=each.shows.strip(),
                     cleaned_of=each.shows.strip(),
@@ -275,7 +279,7 @@ class AddToLibrary(Tool):
                     owner_answers.into_the_library(
                         job,
                         photos=[],
-                        videos=[videos[number - 1].file],
+                        videos=[videos[number].file],
                         shows="",
                         cleaned_of="",
                         without_it="",
@@ -332,14 +336,14 @@ class CantUseOwnerFiles(Tool):
         named: list[str] = []
         files: list[Attachment] = []
         for kind, numbers, owned in (
-            ("photo", self.photos, messages.owner_photos(call.session)),
-            ("video", self.videos, messages.owner_videos(call.session)),
+            ("photo", self.photos, messages.owner_photos(call.session, through=call.read_up_to)),
+            ("video", self.videos, messages.owner_videos(call.session, through=call.read_up_to)),
         ):
             if len(set(numbers)) != len(numbers):
                 raise Refused(f"name each {kind} once.")
-            if any(not 1 <= number <= len(owned) for number in numbers):
-                raise Refused(f"the chat has {len(owned)} owner {kind}(s): name one it has.")
-            files.extend(owned[number - 1] for number in numbers)
+            if any(number not in owned for number in numbers):
+                raise Refused(f"the chat has {owner_file_names(kind, owned)}: name one it has.")
+            files.extend(owned[number] for number in numbers)
             named.extend(f"{kind} {number}" for number in numbers)
         job = _product_job(call)
         if job is None:
@@ -367,14 +371,8 @@ def _what_went_in(photos_in: int, videos_in: int) -> str:
     return f"Thanks, I have your {' and '.join(each for each in (photos, videos) if each)}."
 
 
-def _owner_videos(count: int) -> str:
-    return (
-        "no owner video"
-        if count == 0
-        else f"owner videos 1 to {count}"
-        if count > 1
-        else "owner video 1"
-    )
+def _owner_videos(numbers: dict[int, Attachment]) -> str:
+    return owner_file_names("video", numbers)
 
 
 class CorrectOwnerPart(AdTool):
@@ -412,10 +410,10 @@ class CorrectOwnerPart(AdTool):
             )
         file = None
         if self.photo is not None:
-            attached = messages.owner_photos(call.session)
-            if not 1 <= self.photo <= len(attached):
-                raise Refused(f"the chat has {_owner_photos(len(attached))}.")
-            file = attached[self.photo - 1].file
+            attached = messages.owner_photos(call.session, through=call.read_up_to)
+            if self.photo not in attached:
+                raise Refused(f"the chat has {_owner_photos(attached)}.")
+            file = attached[self.photo].file
         _no_clip_being_made(scene)
         try:
             if file is not None:
