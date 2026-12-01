@@ -165,6 +165,7 @@ _SETUP_CLOCK = """
         previous = visibleState;
         return changed;
     };
+    return animations.length > 0 || svgs.length > 0;
 }
 """
 
@@ -473,7 +474,7 @@ async def _draw(
                 problems.append("The words page could not load.")
                 return None
             await page.add_style_tag(content=source.font_css)
-            await page.evaluate(_SETUP_CLOCK, source.intervals)
+            moving = await page.evaluate(_SETUP_CLOCK, source.intervals)
             await page.evaluate("() => document.fonts.ready.then(() => true)")
             await page.wait_for_load_state("networkidle")
             compositor = await context.new_cdp_session(page)
@@ -483,10 +484,17 @@ async def _draw(
             )
             frame = None
             input_bytes = 0
+            last_visibility = None
             for number, second in enumerate(seconds):
                 if problems:
                     return None
-                changed = await page.evaluate("(second) => window.drawWordsClock(second)", second)
+                visibility = tuple(start <= second < end for start, end in source.intervals)
+                changed = False
+                if moving or visibility != last_visibility:
+                    changed = await page.evaluate(
+                        "(second) => window.drawWordsClock(second)", second
+                    )
+                    last_visibility = visibility
                 if frame is None or changed:
                     picture = await compositor.send(
                         "Page.captureScreenshot",
