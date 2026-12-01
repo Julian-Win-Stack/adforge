@@ -7,6 +7,7 @@ from django.conf import settings
 from pydantic import BaseModel, Field
 
 from adforge.retry import OutsideServiceDown
+from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
@@ -151,9 +152,8 @@ def check(
     scene = scene_step.scene.number
     owner = (
         "\n".join(
-            job.session.messages.filter(role=Message.Role.USER, pasted_page=False).values_list(
-                "text", flat=True
-            )
+            message.text
+            for message in waiting_messages.read_for_check(job.session, owner_only=True)
         )
         if job.session
         else ""

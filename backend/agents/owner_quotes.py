@@ -44,8 +44,13 @@ def check_quotes(messages: Iterable[Message], quotes: Sequence[str]) -> list[Che
     return checked
 
 
-def check_session_quotes(session: Session, quotes: Sequence[str]) -> list[CheckedQuote]:
-    return check_quotes(session.messages.order_by("seq"), quotes)
+def check_session_quotes(
+    session: Session, quotes: Sequence[str], *, through: int | None = None
+) -> list[CheckedQuote]:
+    said = session.messages.order_by("seq")
+    if through is not None:
+        said = said.filter(seq__lte=through)
+    return check_quotes(said, quotes)
 
 
 def _words(text: str) -> list[str]:

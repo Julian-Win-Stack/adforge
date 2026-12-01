@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type FormEvent,
@@ -28,6 +29,7 @@ import { MorePhotosPanel, PagePanel, wordCount } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { ScenePanel } from "./ScenePanel";
 import { Working } from "./Working";
+import { WaitingMessage } from "./WaitingMessage";
 import { useSceneWork, type WatchClip } from "./sceneWork";
 import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
 import { nextFollowing } from "./follow";
@@ -61,6 +63,7 @@ export function Chat({
   sidebarOpen,
   onShowSidebar,
   onSent,
+  onTitleChanged,
   copiedFrom = null,
 }: {
   sessionId: string | null;
@@ -68,6 +71,7 @@ export function Chat({
   sidebarOpen: boolean;
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
+  onTitleChanged?: (sessionId: string, name: string) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
 }) {
@@ -81,8 +85,11 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<string | null>(null);
+  const [taken, setTaken] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
+  const lastChange = useRef<number | null>(null);
+  const removed = useRef(new Set<number>());
   const thread = useRef<HTMLDivElement>(null);
   // A new session is made once, so a refused first message doesn't leave another empty
   // session behind on every retry.
@@ -93,19 +100,28 @@ export function Chat({
    * once, but anything posted between the last poll and it still comes with the next poll.
    * A poll that was already on its way when a message was sent comes back holding that
    * message too, so a number already shown is left out. */
-  function show(arrived: Message[], fromPoll: boolean) {
-    const unseen = fromPoll ? arrived.filter((message) => message.seq > lastSeq.current) : arrived;
-    if (unseen.length === 0) return;
-    if (fromPoll) lastSeq.current = Math.max(lastSeq.current, ...unseen.map(({ seq }) => seq));
+  function show(arrived: Message[], fromPoll: boolean, withdrawn: readonly number[] = []) {
+    if (arrived.length === 0 && withdrawn.length === 0) return;
+    if (fromPoll) lastSeq.current = Math.max(lastSeq.current, ...arrived.map(({ seq }) => seq));
+    for (const seq of withdrawn) removed.current.add(seq);
     setMessages((shown) => {
-      const had = new Set(shown.map(({ seq }) => seq));
-      const added = unseen.filter(({ seq }) => !had.has(seq));
-      if (added.length === 0) return shown;
-      return [...shown, ...added].sort((a, b) => a.seq - b.seq);
+      const current = new Map(shown.map((message) => [message.seq, message]));
+      for (const seq of withdrawn) current.delete(seq);
+      for (const message of arrived) {
+        const already = current.get(message.seq);
+        if (
+          !removed.current.has(message.seq) &&
+          (!already || (message.change ?? 0) > (already.change ?? 0))
+        ) {
+          current.set(message.seq, message);
+        }
+      }
+      return [...current.values()].sort((a, b) => a.seq - b.seq);
     });
   }
   // Asks the server for what's new now, instead of at the next tick; set while polling runs.
   const pollNow = useRef<() => void>(() => {});
+  const showTitle = useEffectEvent((id: string, name: string) => onTitleChanged?.(id, name));
 
   useEffect(() => {
     if (sessionId === null) return;
@@ -120,13 +136,20 @@ export function Chat({
       clearTimeout(timer);
       asking = true;
       try {
-        const polled = await getMessagesSince(sessionId as string, lastSeq.current);
+        const polled = await getMessagesSince(
+          sessionId as string,
+          lastSeq.current,
+          lastChange.current,
+        );
         if (stopped) return;
-        show(polled.messages, true);
+        if (polled.sessionName !== null) showTitle(sessionId as string, polled.sessionName);
+        lastChange.current = polled.change;
+        show(polled.messages, true, polled.removed);
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        setTaken(polled.taken);
         setPollError(null);
       } catch {
         if (stopped) return;
@@ -448,12 +471,24 @@ export function Chat({
                           )}
                         </>
                       )}
-                      {message.role === "user" &&
-                        (message.pasted_page
-                          ? pendingPastedPages.includes(message.seq)
-                          : producerReadUpTo !== null && message.seq > producerReadUpTo) && (
-                          <span className="message-waiting">waiting</span>
-                        )}
+                      {message.role === "user" && sessionId !== null && (
+                        <WaitingMessage
+                          sessionId={sessionId}
+                          seq={message.seq}
+                          text={message.text}
+                          waiting={
+                            message.pasted_page
+                              ? pendingPastedPages.includes(message.seq)
+                              : producerReadUpTo !== null && message.seq > producerReadUpTo
+                          }
+                          taken={taken.includes(message.seq) || Boolean(message.answers_plan_card)}
+                          onChange={(edited) => {
+                            if (edited) show([edited], false);
+                            else show([], false, [message.seq]);
+                          }}
+                          onRefresh={() => pollNow.current()}
+                        />
+                      )}
                     </li>
                   ),
                 )}

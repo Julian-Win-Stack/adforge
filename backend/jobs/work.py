@@ -29,7 +29,7 @@ from django.utils import timezone
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown, with_retries
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Attachment, Message
 from gateway import catalog, service_limits
 from gateway.gateway import (
@@ -5511,13 +5511,7 @@ def _conversation(job: Job, *, until: datetime | None = None) -> list[ChatMessag
     if job.session is None:
         # A job started before sessions existed has no conversation.
         return []
-    said = (
-        job.session.messages.exclude(role=Message.Role.NOTICE)
-        .exclude(pasted_page=True)
-        .prefetch_related("attachments")
-    )
-    if until is not None:
-        said = said.filter(created_at__lte=until)
+    said = waiting_messages.read_for_check(job.session, until=until)
     return [
         ChatMessage(
             by="user" if message.role == Message.Role.USER else "producer",
