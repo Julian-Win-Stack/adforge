@@ -17,9 +17,9 @@ from jobs import clip_judge, library, library_items, owner_parts, scene_pictures
 from jobs.models import AgentFix, Job, ProducedItem, Scene
 
 from . import page_for_producer, picture_budget
-from .loop import Refused, Tool, ToolResult
+from .loop import Refused, ToolResult
 from .models import ToolCall
-from .producer_common import _the_job
+from .producer_common import AdTool, _product_job, _the_ad
 from .scene_agent.media import judge_words, try_parts, try_shown
 
 
@@ -192,7 +192,7 @@ _NUMBERED = ("version", "try", "library_item", *_CARD_PICTURES)
 _SCENE_MEDIA = ("clip", "version", "try", "place", *_CARD_PICTURES)
 
 
-class See(Tool):
+class See(AdTool):
     """See pictures in your own conversation. Use clip for a scene's latest clip and its
     references, version for an earlier scene version, or try for a try of its latest fix
     (0 is the clip it fixes). Use starting_picture or end_picture for the numbered picture
@@ -214,12 +214,20 @@ class See(Tool):
 
     def while_working(self, call: ToolCall) -> AbstractContextManager[None]:
         action = _look_action(self.what, self.scene, self.number)
-        if action is not None and (job := _the_job(call)) is not None:
-            return step_lines.showing(job, action)
+        if action is not None and (job := self._job(call)) is not None:
+            scope = call.session if self._shared_library else job
+            return step_lines.showing(scope, action)
         return super().while_working(call)
 
+    @property
+    def _shared_library(self) -> bool:
+        return self.scene is None and self.what in ("library", "library_item")
+
+    def _job(self, call: ToolCall) -> Job | None:
+        return _product_job(call) if self._shared_library else _the_ad(call, self.ad)
+
     def run(self, call: ToolCall) -> ToolResult:
-        job = _the_job(call)
+        job = self._job(call)
         if job is None:
             raise Refused("there is no ad yet, so there are no pictures to see.")
         if self.what in _NUMBERED and self.number is None:

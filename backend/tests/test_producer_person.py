@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from agents.producer_person import CreatePerson
+from agents.producer_common import _the_ad
 from chat import messages
 from chat.models import Session
 from gateway.fake import FakeModel, turn
@@ -123,7 +123,7 @@ def test_a_pending_presenter_call_keeps_its_ad_after_another_is_added(session_id
     Job.start(Session.objects.get(pk=session_id))
     call.refresh_from_db()
 
-    assert CreatePerson()._job(call) == job
+    assert _the_ad(call, None) == job
 
 
 def test_a_clip_with_a_reselected_photo_uses_the_current_presenter(session_id: str) -> None:

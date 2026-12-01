@@ -338,7 +338,8 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert read_page["parameters"]["required"] == ["link", "target_seconds", "why"]
     # A strict tool's arguments, nested ones too, list every field and allow no others.
     checks = tools["run_planning_checks"]["parameters"]
-    assert checks["required"] == ["why"]
+    assert checks["required"] == ["ad", "why"]
+    assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
     seconds = tools["show_plan_card"]["parameters"]["$defs"]["Idea"]["properties"]["seconds"]
     assert seconds["type"] == "integer"

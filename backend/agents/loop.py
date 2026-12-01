@@ -57,7 +57,7 @@ from gateway.types import (
     rules_broken,
 )
 from jobs import notices, page, product_card
-from jobs.models import Job, SceneStep
+from jobs.models import Job, Product, SceneStep
 from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -278,24 +278,24 @@ def traced_ad(session: Session, job: Job | None = None) -> tracing.Ad:
     """The ad `session` makes, as its traces are named and tagged: the session's name (with
     the first message it was taken from, while it keeps that name), and
     `job`'s product name and site, the host of its page's final address (or of its product
-    link, before the page is read) without "www.". `job` is the session's latest when not
-    given."""
+    link, before the page is read) without "www.". The shared Product supplies those facts
+    for a Producer turn that isn't for one ad."""
     # The session takes its name from the first words the user types: photos alone have none.
     said = session.messages.filter(role=Message.Role.USER).exclude(text="")
     first = said.order_by("seq").first()
     named_from = first.text if first and session.name == messages.name_from(first.text) else ""
-    job = job if job is not None else session.jobs.first()
-    if job is None:
+    product = job.product if job is not None else Product.objects.filter(session=session).first()
+    if product is None:
         return tracing.Ad(session.name, first_said=named_from)
     try:
-        site = page.site_of(urlsplit((job.page_final_url or job.product_url).strip()))
+        site = page.site_of(urlsplit((product.page_final_url or product.product_url).strip()))
     except ValueError:
         # A link too broken to read is no site: the ad is named without it. Like every
         # tracing failure it is logged (Sentry takes it as an error), not a notice: a notice
         # would be written again for each message and scene step of the ad (#288, S1).
-        logger.exception("Couldn't read the site of job %s's page for its trace", job.pk)
+        logger.exception("Couldn't read the site of Product %s's page for its trace", product.pk)
         site = ""
-    return tracing.Ad(session.name, product_card.card_of(job).name, site, first_said=named_from)
+    return tracing.Ad(session.name, product_card.card_of(product).name, site, first_said=named_from)
 
 
 @dataclass(frozen=True)
@@ -372,7 +372,8 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
             return WorkEnd(read_up_to)
         worked = True
         # The turn is traced with the tools it asked for inside it.
-        job = session.jobs.first()
+        ads = list(session.jobs.order_by("number")[:2])
+        job = ads[0] if len(ads) == 1 else None
         words = presenter_words(job.person_gender if job else "")
         with tracing.agent_turn(agent.name):
             turn = take_a_turn(
@@ -723,7 +724,9 @@ def _say_it_ran_without_a_why(call: ToolCall) -> None:
         "no reason kept for it."
     )
     logger.warning("Session %s: %s", call.session_id, text)
-    notices.record(call.session, notices.TOOL_WITHOUT_A_WHY, text, Message.Level.PROBLEM)
+    notices.record(
+        call.session, notices.TOOL_WITHOUT_A_WHY, text, Message.Level.PROBLEM, job=call.job
+    )
 
 
 # What is recorded for the developer when a model's paid answer broke a rule of its output
@@ -741,12 +744,11 @@ def _say_it_broke_a_rule_again(call: ToolCall, broke: AnswerBrokeItsRules) -> No
     # The rule it broke goes with the warning, so a developer reading it knows why.
     text = f"{BROKE_A_RULE_AGAIN} The {call.tool} answer broke: {rules_broken(broke)}."
     logger.warning("Session %s: %s", call.session_id, text)
-    # A model's answer is only had for an ad's work, so the session has its job.
-    job = call.session.jobs.first()
+    source = call.job if call.job is not None else notices.product_for(call.session)
     # Recorded once while the last warning in red is this same one: the agent may call again
     # and break the same rule, and a different rule is recorded too.
-    if job is not None and not (job.warnings and job.warnings[-1]["text"] == text):
-        post_notice(job, notices.ANSWER_BROKE_A_RULE, text, Message.Level.PROBLEM)
+    if not (source.warnings and source.warnings[-1]["text"] == text):
+        post_notice(source, notices.ANSWER_BROKE_A_RULE, text, Message.Level.PROBLEM)
 
 
 def _level(result: str) -> dict[str, str]:
@@ -827,7 +829,9 @@ def _say_the_tool_failed(call: ToolCall, error: Exception) -> None:
         f"The {call.agent}'s {call.tool} tool failed{on} ({type(error).__name__}{said}). "
         "The agent was told and carries on."
     )
-    notices.record(call.session, notices.TOOL_FAILED, text, Message.Level.PROBLEM, scene=scene)
+    notices.record(
+        call.session, notices.TOOL_FAILED, text, Message.Level.PROBLEM, scene=scene, job=call.job
+    )
 
 
 def why_it_failed(error: Exception, stopped: str) -> str:
@@ -988,12 +992,7 @@ def say_it_stopped(
     """Tell the shop owner, as a "needs you" notice, that the producer stopped, as `told`,
     and record `why` for the developer."""
     notices.record(session, notices.PRODUCER_GAVE_UP, why, Message.Level.PROBLEM)
-    job = session.jobs.first()
-    if job is None:
-        # Before the ad has a job there is no job to keep the warning with.
-        messages.add(session, role=Message.Role.NOTICE, level=Message.Level.PROBLEM, text=told)
-    else:
-        post_notice(job, kind, told, Message.Level.PROBLEM)
+    post_notice(notices.product_for(session), kind, told, Message.Level.PROBLEM)
 
 
 def held_by_the_step_limit(session: Session) -> bool:
@@ -1042,7 +1041,9 @@ def _conversation(
     said = list(
         session.messages.select_related("answers_plan_card").prefetch_related("attachments")
     )
-    finished = _finished_steps(agent, session).order_by("finished_at", "id")
+    finished = (
+        _finished_steps(agent, session).select_related("scene__job").order_by("finished_at", "id")
+    )
     read = list(finished.filter(producer_read_at__isnull=False))
     unread = list(finished.filter(producer_read_at__isnull=True))
     # A version swapped in from a card waits until code has assembled the ad for it, at the
@@ -1078,10 +1079,30 @@ def _conversation(
         else {}
     )
     still_shown = {call.pk for call in newest.values()}
-    conversation = [
-        _as_given(each, still_shown=isinstance(each, ToolCall) and each.pk in still_shown)
-        for each in in_order
-    ]
+    has_ad_context = bool(read or unread) or any(
+        message.role == Message.Role.USER and message.step_ad is not None for message in said
+    )
+    numbered_ads = has_ad_context and session.jobs.count() > 1
+    conversation: list[Happened] = []
+    for each in in_order:
+        if (
+            numbered_ads
+            and isinstance(each, Message)
+            and each.role == Message.Role.USER
+            and each.step_ad is not None
+        ):
+            conversation.append(
+                StepFinished(
+                    text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
+                )
+            )
+        conversation.append(
+            _as_given(
+                each,
+                still_shown=isinstance(each, ToolCall) and each.pk in still_shown,
+                numbered_ads=numbered_ads,
+            )
+        )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
 
 
@@ -1180,13 +1201,21 @@ _OLD_SCENE_RECOVERY_INSTRUCTION = (
 
 
 def _as_given(
-    happened: Message | ToolCall | SceneStep | SystemNote, *, still_shown: bool = False
+    happened: Message | ToolCall | SceneStep | SystemNote,
+    *,
+    still_shown: bool = False,
+    numbered_ads: bool = False,
 ) -> Happened:
     if isinstance(happened, SceneStep):
+        prefix = (
+            f"Ad {happened.scene.job.number}, scene {happened.scene.number}: "
+            if numbered_ads
+            else ""
+        )
         result = happened.result
         if happened.kind == SceneStep.Kind.SCENE_AGENT:
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
-        return StepFinished(text=result)
+        return StepFinished(text=prefix + result)
     if isinstance(happened, SystemNote):
         return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:

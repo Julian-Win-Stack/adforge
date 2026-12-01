@@ -339,6 +339,31 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
+def test_the_typed_idea_is_kept_only_on_the_named_ad(
+    producer: ScriptedProducer, product_page_url: str, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    session = Session.objects.get(pk=session_id)
+    first = session.jobs.get(number=1)
+    second = Job.start(session)
+    choice = {"idea": None, "idea_number": 2, "option_named": ""}
+
+    producer.told(
+        "Make the second idea for ad 2.",
+        ("take_owners_idea", choice),
+        ("take_owners_idea", {**choice, "ad": 2}),
+        "Ad 2 has its idea.",
+    )
+
+    ambiguous, kept = results_of("take_owners_idea")
+    assert "this chat has 2 ads" in ambiguous
+    assert "I kept" in kept
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert not first.chosen_plan
+    assert second.chosen_plan and second.chosen_plan["idea"]["title"] == "Fits the cup holder"
+
+
 def test_replacing_a_card_waits_for_an_answer_that_arrived_during_the_model_turn(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:

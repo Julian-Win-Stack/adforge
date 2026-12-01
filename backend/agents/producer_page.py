@@ -48,9 +48,10 @@ from .money import dollars
 from .producer_common import (
     _owner_photos,
     _page_read,
+    _product_has_plan,
+    _product_job,
     _spent,
-    _the_job,
-    _with_its_page,
+    _with_product_page,
     listed_numbers,
 )
 
@@ -124,14 +125,14 @@ class ReadPage(Tool):
                 call.session, notices.SAVED_PAGE_MISSING, str(error), Message.Level.PROBLEM
             )
             raise Failed(str(error)) from error
-        job = _the_job(call)
+        job = _product_job(call)
         if job is None or not _page_read(job):
             return told
         # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
     def _read(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _product_job(call)
         existing_ad = job is not None
         if job is None:
             job = Job.start(call.session, product_url=self.link, target_seconds=self.target_seconds)
@@ -360,8 +361,8 @@ class UsePhotos(Tool):
     )
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        job = _with_its_page(call, "the photos belong to its ad")
-        if job.scenes.exists():
+        job = _with_product_page(call, "the photos belong to its ad")
+        if _product_has_plan(job):
             raise Refused(
                 "the ad is already planned, so its product photos can't change now. A photo of "
                 "the shop owner's own thing goes with a note on a scene, once its clip is made."
@@ -441,7 +442,7 @@ class SeePage(Tool):
     )
 
     def run(self, call: ToolCall) -> ToolResult:
-        job = _the_job(call)
+        job = _product_job(call)
         if job is None or not _page_read(job):
             raise Refused("no product page has been read yet, so there is nothing to see.")
         first = 1 if self.from_library_number is None else self.from_library_number

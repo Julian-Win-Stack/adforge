@@ -61,12 +61,9 @@ class ProductCard(BaseModel):
         return bool(self.name or self.brand or self.real_size or self.behaviour)
 
 
-def card_of(job: Job) -> ProductCard:
+def card_of(source: Job | Product) -> ProductCard:
     """The saved Product card, including facts already kept by earlier planners."""
-    return _facts(job.product)
-
-
-def _facts(product: Product) -> ProductCard:
+    product = source.product if isinstance(source, Job) else source
     return ProductCard(
         name=product.product_name,
         brand=product.brand,
@@ -76,11 +73,11 @@ def _facts(product: Product) -> ProductCard:
     )
 
 
-def for_producer(job: Job) -> str:
+def for_producer(product: Product) -> str:
     """Give the Producer the current accepted card, or the reason its size is absent."""
-    if job.product.product_card_status == FAILED:
+    if product.product_card_status == FAILED:
         return NO_KNOWN_SIZE
-    card = card_of(job)
+    card = card_of(product)
     if not card.has_facts:
         return ""
     facts = (
@@ -214,7 +211,7 @@ def _write(job: Job, source: _Source) -> None:
 
 
 def _finished(product: Product) -> bool:
-    return product.product_card_status in (READY, FAILED) or _facts(product).has_facts
+    return product.product_card_status in (READY, FAILED) or card_of(product).has_facts
 
 
 def _read(job: Job, product: Product, source: _Source) -> ProductCard:
@@ -269,7 +266,7 @@ def _adopt(job: Job, source: _Source, read: ProductCard | Exception) -> None:
             kept.product_card_status = FAILED
             kept.save(update_fields=["product_card_status"])
             notices.post_notice(
-                job, notices.PRODUCT_CARD_FAILED, f"{NO_KNOWN_SIZE} {read}", Message.Level.PROBLEM
+                kept, notices.PRODUCT_CARD_FAILED, f"{NO_KNOWN_SIZE} {read}", Message.Level.PROBLEM
             )
             return
         kept.product_name = read.name[:200]

@@ -3,7 +3,7 @@
 from typing import Any
 
 from . import card_versions
-from .models import ProducedItem, Scene
+from .models import Job, ProducedItem, Scene
 
 
 def choice(clip: ProducedItem) -> str | None:
@@ -51,10 +51,14 @@ def reason(clip: ProducedItem) -> str:
 def note(clip: ProducedItem, words: str) -> str:
     """A normal scene note carrying the owner's choice, judge's uncertainty and own words."""
     assert clip.scene is not None
-    text = (
-        f"Scene {clip.scene.number}: This clip looks wrong. "
-        f"The judge could not check: {reason(clip)}"
+    job = clip.scene.job
+    named = (
+        f"Ad {job.number}, scene {clip.scene.number}"
+        if job.session_id
+        and Job.objects.filter(session_id=job.session_id).exclude(pk=job.pk).exists()
+        else f"Scene {clip.scene.number}"
     )
+    text = f"{named}: This clip looks wrong. The judge could not check: {reason(clip)}"
     return text + (f"\nOwner note: {words}" if words else "")
 
 

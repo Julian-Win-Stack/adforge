@@ -823,7 +823,7 @@ def _say_pictures_moved_to_azure(
 ) -> None:
     """Tell the shop owner in red, with the ad's warning line, that the session's pictures
     are drawn on Azure from now on, and say it in the server log."""
-    from jobs.notices import post_pictures_moved_to_azure
+    from jobs.notices import post_pictures_moved_to_azure, product_for
 
     logger.warning(
         "OpenAI refused a picture for money (%s); session %s's pictures are drawn on Azure "
@@ -831,7 +831,7 @@ def _say_pictures_moved_to_azure(
         refused,
         session.pk if session else None,
     )
-    told = job if job is not None else session.jobs.first() if session else None
+    told = job if job is not None else product_for(session) if session else None
     if told is not None:
         post_pictures_moved_to_azure(told)
 
@@ -841,10 +841,10 @@ def _say_out_of_money(
 ) -> None:
     """Record for the developer, once per ad and service, that `service` refused a call
     because our account there is out of money, and say it in the server log."""
-    from jobs.notices import post_out_of_money
+    from jobs.notices import post_out_of_money, product_for
 
     logger.warning("%s refused a call for money: %s", service, refused)
-    told = job if job is not None else session.jobs.first() if session else None
+    told = job if job is not None else product_for(session) if session else None
     if told is not None:
         post_out_of_money(told, service)
 

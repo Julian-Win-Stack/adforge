@@ -51,15 +51,16 @@ from jobs.work import (
     why_the_checks_havent_passed,
 )
 
-from .loop import Failed, Refused, Tool
+from .ad_approvals import VERSION_RESTORED
+from .loop import Failed, Refused
 from .models import ToolCall
 from .money import dollars
-from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes, _the_job
+from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
-class CreateMusic(Tool):
+class CreateMusic(AdTool):
     """Create background music for the plan and its end card. Use the ad's planned music
     description unless it needs to change. Only once the planning checks have passed."""
 
@@ -73,7 +74,7 @@ class CreateMusic(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the music is as long as its script.")
         not_passed = why_the_checks_havent_passed(job)
@@ -125,7 +126,7 @@ def _clip_with_the_photos_in_use(
     )
 
 
-class AssembleAd(Tool):
+class AssembleAd(AdTool):
     """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
     the music and the end card, and show it to the shop owner in the chat. Speaking and
     voice-over clips keep their sound and have captions timed from the words. Music-only
@@ -137,7 +138,7 @@ class AssembleAd(Tool):
     runs_while_paused = True
 
     def run(self, call: ToolCall) -> str:
-        job = _the_job(call)
+        job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
         ad, again = assemble_the_ad(call.session, job)
@@ -187,16 +188,14 @@ def _spent_since_the_ad_before(session: Session, ad: ProducedItem) -> str:
     )
     if before is None:
         return ""
-    spent: Decimal | None = session.model_calls.filter(created_at__gt=before.created_at).aggregate(
-        cost=Sum("cost_usd")
-    )["cost"]
+    spent = _summed(_paid_for_the_ad(session, ad.job).filter(created_at__gt=before.created_at))
     return (
-        f" The changes since ad version {before.version} cost {dollars(spent or Decimal(0))}:"
+        f" The changes since ad version {before.version} cost {dollars(spent)}:"
         " tell the shop owner in one line what changed and what it cost."
     )
 
 
-class UseVersion(Tool):
+class UseVersion(AdTool):
     """Use one of a scene's versions again, numbered as the scene's card and read_ad number
     them (v1 is its first), for nothing: its clip is brought back as the scene's newest
     version, with nothing made, judged or paid for, and once an ad has been shown it is
@@ -223,7 +222,7 @@ class UseVersion(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         number = scene.number
         made = versions(scene)
         chosen = made[self.version - 1] if 1 <= self.version <= len(made) else None
@@ -246,7 +245,7 @@ class UseVersion(Tool):
             except SceneBusy as busy:
                 raise Refused(str(busy)) from busy
             return (
-                f"Scene {number}'s v{self.version} is restored for the agreed refilm. "
+                f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
                 "No filming has been paid for yet. Start its scene agent to draw a current picture "
                 "and film it with the current voice and presenter, then assemble the ad."
             )
@@ -277,7 +276,7 @@ class UseVersion(Tool):
         )
 
 
-class KeepTry(Tool):
+class KeepTry(AdTool):
     """Keep a clip the shop owner names on the scene card, even if it failed a check. Pass
     its clip number as version. Once an ad has been shown, assemble it again with that clip."""
 
@@ -296,7 +295,7 @@ class KeepTry(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene)
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
         number = scene.number
         if (self.version is None) == (self.try_number is None):
             raise Refused("give one clip number from the scene card.")
@@ -373,7 +372,7 @@ def _assembled_again(call: ToolCall) -> str:
     """Once an ad has been shown, assemble it again from the scenes as they stand and say so,
     as a sentence to follow another; or say why it wasn't. Blank before the first ad: the
     producer assembles that one once every scene is made."""
-    return assembled_again(call.session, _the_job(call))
+    return assembled_again(call.session, call.job)
 
 
 def assembled_again(session: Session, job: Job | None) -> str:
@@ -393,7 +392,7 @@ def assembled_again(session: Session, job: Job | None) -> str:
     )
 
 
-class CostSoFar(Tool):
+class CostSoFar(AdTool):
     """What the ad has cost so far, in all and by part: each scene's steps, with the fixing
     agent's work on them; each of your other tools; and your own turns. Costs nothing."""
 
@@ -404,9 +403,9 @@ class CostSoFar(Tool):
     def run(self, call: ToolCall) -> str:
         from .producer import PRODUCER
 
-        paid = call.session.model_calls.all()
+        job = _the_ad(call, self.ad)
+        paid = _paid_for_the_ad(call.session, job)
         total = _summed(paid)
-        job = _the_job(call)
         scenes = list(job.scenes.order_by("number")) if job is not None else []
         by_scene = {
             scene.number: _summed(
@@ -436,6 +435,13 @@ class CostSoFar(Tool):
             *([f"the rest {dollars(total - counted)}"] if total != counted else []),
         ]
         return f"The ad has cost {dollars(total)} so far: {_listed(parts)}."
+
+
+def _paid_for_the_ad(session: Session, job: Job | None) -> QuerySet[ModelCall]:
+    paid = session.model_calls.all()
+    if job is not None and session.jobs.exclude(pk=job.pk).exists():
+        return paid.filter(Q(job=job) | Q(tool_call__job=job))
+    return paid
 
 
 def _summed(calls: QuerySet[ModelCall]) -> Decimal:
@@ -564,10 +570,15 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
 def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
     """Show the finished ad in the chat, unless it already is, as after a restart: with
     what it was made for, if given, so two of them can be told apart."""
-    if not Attachment.objects.filter(message__session=session, file=ad.file).exists():
+    prior = Attachment.objects.filter(message__session=session, file=ad.file)
+    same_ad = Q(ad=ad.job.number)
+    if ad.job.number == 1:
+        same_ad |= Q(ad__isnull=True)
+    if not prior.filter(same_ad).exists():
         messages.add(
             session,
             role=Message.Role.AGENT,
+            ad=ad.job.number,
             text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
             carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
         )

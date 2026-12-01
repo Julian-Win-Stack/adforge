@@ -14,7 +14,7 @@ from agents.tasks import carry_on_after_the_worker_starts
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, UnusableReply
-from jobs import product_card
+from jobs import notices, product_card
 from jobs.models import Job, Product
 
 from .conftest import (
@@ -79,17 +79,18 @@ def test_the_page_read_replies_before_its_card_is_ready(
     )
     assert job.product_behaviour == MUG_CARD["behaviour"]
     assert not job.scenes.exists()
-    reading(fake_model, product_page_url)
-    say("Read the same page again.")
-    assert ModelCall.objects.filter(purpose="write_product_card").count() == 1
-    snapshot = handoffs("produce")[-1]["snapshot"]
-    assert all(value in snapshot for value in MUG_CARD.values() if isinstance(value, str))
     assert job.session is not None
     other = Job.start(job.session)
     product_card.ensure(other)
+    reading(fake_model, product_page_url)
+    say("Read the same page again.")
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    assert snapshot.count("Product card:") == 1
+    assert all(value in snapshot for value in MUG_CARD.values() if isinstance(value, str))
     assert other.product_id == job.product_id
     assert product_card.card_of(other) == product_card.card_of(job)
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
+    assert ModelCall.objects.filter(purpose="check_page").count() == 1
 
 
 def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_started(
@@ -182,10 +183,15 @@ def test_a_failed_card_leaves_the_page_read_and_tells_the_producer_about_the_mis
     assert job.page_html_key and not job.real_size
     assert any(product_card.NO_KNOWN_SIZE in text for _, text in recorded(api, session_id))
     assert ("agent", "Done.") in chat(api, session_id)
+    assert job.session is not None
+    other = Job.start(job.session)
+    assert not job.ad_warnings and not other.ad_warnings
+    warnings = job.product.warnings
+    assert sum(warning["kind"] == notices.PRODUCT_CARD_FAILED.name for warning in warnings) == 1
 
     fake_model.respond("produce", turn(says="I have the product page."))
     say("What do you have so far?")
-    assert product_card.NO_KNOWN_SIZE in handoffs("produce")[-1]["snapshot"]
+    assert handoffs("produce")[-1]["snapshot"].count(product_card.NO_KNOWN_SIZE) == 1
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 

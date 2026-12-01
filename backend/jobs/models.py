@@ -396,6 +396,10 @@ class Job(models.Model):
                 session=session, defaults={"product_url": product_url}
             )
             last = product.jobs.aggregate(last=Max("number"))["last"] or 0
+            # A chat-wide notice may have created the Product before the first ad.
+            if last == 0 and product_url and not product.product_url:
+                product.product_url = product_url
+                product.save(update_fields=["product_url"])
             return cls.objects.create(
                 session=session,
                 product=product,

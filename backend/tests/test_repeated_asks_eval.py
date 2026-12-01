@@ -8,13 +8,18 @@ from typing import Any
 import pytest
 from pytest_httpserver import HTTPServer
 
+from agents.loop import STOPPED
 from agents.models import ToolCall
+from chat import messages
+from chat.models import Message, Session
 from evals.repeated_asks.cases import Case, OwnerMessage, load_cases
 from evals.repeated_asks.counts import counts
 from gateway.fake import FakeModel, turn
+from jobs import notices
+from jobs.models import Job
 
 from .conftest import HeldSteps
-from .repeated_asks_play import play
+from .repeated_asks_play import _ask, _before, play
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -265,6 +270,26 @@ def test_the_player_records_the_developer_reason_when_the_producer_is_cut_off(
     assert not record["error"]
     [reason] = ask["cut_offs"]
     assert "The scripted producer service stopped responding" in reason
+
+
+def test_the_player_collects_only_new_shared_and_matching_ad_stop_reasons() -> None:
+    session = Session.objects.create()
+    first, second = Job.start(session), Job.start(session)
+    why = notices.PRODUCER_GAVE_UP
+    notices.record(session, why, "Earlier shared stop", Message.Level.PROBLEM)
+    notices.post_notice(second, why, "Earlier ad two stop", Message.Level.PROBLEM)
+    before = _before(session)
+
+    messages.add(session, role=Message.Role.USER, ad=2, text="Make the handle brighter.")
+    notices.record(session, why, "Current shared stop", Message.Level.PROBLEM)
+    notices.post_notice(first, why, "Stop for ad one", Message.Level.PROBLEM)
+    notices.post_notice(second, why, "Stop for ad two", Message.Level.PROBLEM)
+    notices.record(session, notices.PRODUCER_STOPPED, STOPPED, Message.Level.PROBLEM)
+
+    assert _ask(session, 1, "Make the handle brighter.", before)["cut_offs"] == [
+        "Current shared stop",
+        "Stop for ad two",
+    ]
 
 
 def test_the_player_can_script_a_scene_run_that_breaks_without_a_clip(playing: Playing) -> None:

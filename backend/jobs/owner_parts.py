@@ -49,7 +49,7 @@ from .library import (
     entry,
 )
 from .library import OwnerPart as PartSource
-from .models import Job, LibraryItem, ProducedItem, ReferencePhoto, Scene, SceneStep
+from .models import Job, LibraryItem, ProducedItem, Product, ReferencePhoto, Scene, SceneStep
 from .notices import post_notice, post_refused_by_the_filter
 from .picture_check import StartingPictureCheckHandoff
 from .planning import OwnerPart as OwnerPart  # the planner plans it; scenes keep it as is
@@ -632,24 +632,38 @@ def _kept(job: Job, part: OwnerPart, file: str, label: PictureLabel) -> LibraryI
     """The part's library item, now `file` labelled `label`: the item it already has, drawn
     again in place, keeping its number, its recolours of the old drawing dropped (they show
     the part as it was); else a new item at the next number."""
-    source = PartSource(part=reference_photos.name_of(part.what))
-    with one_job_at_a_time(LIBRARY_LOCK, job):
+    name = reference_photos.name_of(part.what)
+    source = PartSource(part=name, ad=job.number)
+    with one_job_at_a_time(LIBRARY_LOCK, job), transaction.atomic():
+        Product.objects.select_for_update().get(pk=job.product_id)
         row = job.library.filter(source=source.model_dump()).order_by("number").first()
+        if row is None:
+            row = _legacy_item(job, name)
         if row is None:
             number = add_to_library(job, file, label, source).number
             return job.library.get(number=number)
-        fields: dict[str, Any] = {"file": file, **label.model_dump()}
+        fields: dict[str, Any] = {"file": file, "source": source.model_dump(), **label.model_dump()}
         for field, value in fields.items():
             setattr(row, field, value)
         # Read back through its schema, so a bad row is never kept.
         entry(row)
-        with transaction.atomic():
-            row.save(update_fields=list(fields))
-            job.library.filter(
-                source__came_from=Recoloured.model_fields["came_from"].default,
-                source__of=row.number,
-            ).delete()
+        row.save(update_fields=list(fields))
+        job.library.filter(
+            source__came_from=Recoloured.model_fields["came_from"].default,
+            source__of=row.number,
+        ).delete()
         return row
+
+
+def _legacy_item(job: Job, name: str) -> LibraryItem | None:
+    """Keep a bare-name item's number only when it belongs to this ad."""
+    legacy = job.library.filter(source=PartSource(part=name).model_dump())
+    if job.product.jobs.exclude(pk=job.pk).exists():
+        references = Scene.with_removed.filter(owner_part_picture__in=legacy)
+        own = references.filter(job=job).values("owner_part_picture_id")
+        other = references.exclude(job=job).values("owner_part_picture_id")
+        legacy = legacy.filter(pk__in=own).exclude(pk__in=other)
+    return legacy.order_by("number").first()
 
 
 def _a_look(label: PictureLabel) -> PictureLabel:
