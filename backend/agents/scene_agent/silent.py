@@ -1,10 +1,9 @@
-"""Make a silent scene from a shop photo fitted to the tall frame or a drawn picture.
+"""Make a product shot from a shop photo fitted to the tall frame or a drawn picture.
 
 Film either between the picture and a crop, or from a drawn picture alone for an action.
 The usual scene try (film.py) makes, judges and settles the clip.
 """
 
-import math
 from typing import ClassVar, Literal
 
 from pydantic import Field
@@ -30,9 +29,10 @@ from jobs import (
     notices,
     real_photo,
     step_lines,
+    work,
 )
 from jobs.models import ProducedItem, Scene
-from jobs.pace import LONGEST_CLIP_SECONDS, SHORTEST_CLIP_SECONDS
+from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
 from . import lifecycle, page_views
 from . import still_shot as stills
@@ -48,8 +48,13 @@ REAL_PHOTO: Start = "real photo"
 AI_SCENE: Start = "ai scene"
 
 _SILENT_SCENE = """\
-You own one tall scene filmed without speech. The plan says who or what is in the shot, \
+You own one tall scene. The plan says who or what is in the shot, \
 what happens, what picture it starts from and its length."""
+_VOICE_OVER = (
+    "Code adds the planned line and the ad's off-camera voice to the clip. "
+    "Describe the visuals in the form without writing speech."
+)
+_MUSIC_ONLY = "H3 films without speech. The app adds the music to the joined ad."
 _REAL_PHOTO_START = """\
 A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
 of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
@@ -74,9 +79,8 @@ Never ask the owner for anything. A turn must call a tool."""
 SILENT_INSTRUCTIONS = "\n\n".join(
     (
         _SILENT_SCENE,
-        _REAL_PHOTO_START
-        + " If code can't use the photo, it says why and the scene becomes drawn.\n"
-        + _DRAWN_START,
+        _MUSIC_ONLY,
+        _REAL_PHOTO_START + "\n" + _DRAWN_START,
         _SILENT_FILM,
     )
 )
@@ -86,19 +90,33 @@ def instructions_for_start(scene: Scene) -> str:
     if not scene.on_screen:
         return SILENT_INSTRUCTIONS
     start = _REAL_PHOTO_START if starts_on(scene) == REAL_PHOTO else _DRAWN_START
-    return "\n\n".join((_SILENT_SCENE, start, _SILENT_FILM))
+    sound = _VOICE_OVER if scene.sound == "voice_over" else _MUSIC_ONLY
+    return "\n\n".join((_SILENT_SCENE, sound, start, _SILENT_FILM))
 
 
 def scene_facts(scene: Scene) -> str:
-    """A silent scene as the scene agent reads it in the whole plan."""
+    """A product shot as the scene agent reads it in the whole plan."""
     plan = scene.silent or {}
-    facts = [
-        f"Scene {scene.number} (silent)",
-        f"  shows: {scene.shows}",
-        f"  starts from: library item {plan['photo']}, {starts_on(scene)}",
-        f"  planned movement: {plan['move']}",
-        f"  length: {plan['seconds']} s",
-    ]
+    if scene.on_screen:
+        start = starts_on(scene)
+        if start == REAL_PHOTO:
+            start = f"library item {scene.start_photo}, {start}"
+        facts = [
+            f"Scene {scene.number} (product shot)",
+            f"  shows: {scene.shows}",
+            f"  starts from: {start}",
+            f"  length: {scene.seconds} s",
+        ]
+        if scene.sound == "voice_over":
+            facts.append(f'  voice-over: "{scene.line}"')
+    else:
+        facts = [
+            f"Scene {scene.number} (silent)",
+            f"  shows: {scene.shows}",
+            f"  starts from: library item {plan['photo']}, {starts_on(scene)}",
+            f"  planned movement: {plan['move']}",
+            f"  length: {plan['seconds']} s",
+        ]
     if scene.overlay:
         facts.append(f'  overlay: "{scene.overlay}" (code draws this on the finished ad)')
     return "\n".join(facts)
@@ -106,16 +124,18 @@ def scene_facts(scene: Scene) -> str:
 
 def starts_on(scene: Scene) -> str:
     """What the silent scene starts on: "real photo" or "ai scene"."""
-    if scene.on_screen:
-        return REAL_PHOTO if scene.starts_from == "real_photo" else AI_SCENE
-    return str((scene.silent or {}).get("start", AI_SCENE))
+    stored = (scene.silent or {}).get("start")
+    if stored in (REAL_PHOTO, AI_SCENE):
+        return str(stored)
+    return REAL_PHOTO if scene.starts_from == "real_photo" else AI_SCENE
 
 
 def clip_seconds(scene: Scene) -> int:
-    """The whole seconds the video model films for the scene: its planned length, rounded
-    up, within what the model films. Assembly cuts it to the planned length."""
+    """Film a voice-over at the speaking pace, or round up a music-only shot's length."""
+    if scene.sound == "voice_over":
+        return h3_clip_seconds(len(scene.line.split()))
     seconds = scene.seconds if scene.seconds is not None else float((scene.silent or {})["seconds"])
-    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
+    return h3_planned_clip_seconds(seconds)
 
 
 class DrawSilentPicture(Tool):
@@ -302,6 +322,11 @@ class FilmSilent(Tool):
             window = current_run(fixing)
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
+            try:
+                seconds = clip_seconds(scene)
+            except ValueError as error:
+                raise Refused(str(error)) from error
+            voice = work.voice_words(scene.job) if scene.sound == "voice_over" else None
             picture = starting_picture(call, self.picture)
             if scene.saved_person_in_shot and starts_on(scene) == REAL_PHOTO:
                 portrait = scene.portrait_shown()
@@ -313,7 +338,13 @@ class FilmSilent(Tool):
             # The clip judge gets the photos and page views the picture was drawn with.
             evidence = evidence_photos(picture)
             first, last = self._frames(scene, picture, evidence)
-            prompt = silent_video_prompt(self.form, self.move, action=scene.shows)
+            prompt = silent_video_prompt(
+                self.form,
+                self.move,
+                action=scene.shows,
+                line=scene.line if voice is not None else "",
+                voice_words=voice or "",
+            )
             photos = [
                 *(photo for photo in evidence if photo.library_number is not None),
                 *page_views.drawn_with(picture),
@@ -343,11 +374,12 @@ class FilmSilent(Tool):
                     )
                     for number, (photo, label) in enumerate(zip(photos, labels, strict=True), 1)
                 ],
-                seconds=clip_seconds(scene),
+                seconds=seconds,
+                voice_words=voice,
             )
             row = submit_try(fixing, call, window, picture, prompt, sent)
-        # A silent clip has no spoken words to read.
-        window = render_try(fixing, row, transcribe=False)
+        # Read the sound from the submitted try, including when recovering a paid render.
+        window = render_try(fixing, row, transcribe=(row.sent or {}).get("voice_words") is not None)
         return close_try(fixing, row, window)
 
     def _frames(
