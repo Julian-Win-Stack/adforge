@@ -11,10 +11,10 @@ from decimal import Decimal
 
 from django.db.models import Q
 
-from chat.models import Session
+from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
-from jobs.models import Job, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.product_shots import is_silent
 
 from . import playbooks
@@ -31,22 +31,23 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session) -> str:
-    """The ad's state and the advice for the stages it has reached."""
+    """The ad's state and the advice for its current stage."""
     job = session.jobs.first()
     if job is None:
         return ""
+    scenes = list(job.scenes.order_by("number"))
     # The first tool answer that shows the page starts planning. Its full result stays
-    # on the row after folding, so the same advice travels with later turns too.
+    # on the row after folding, so advice travels with later planning turns too.
     planning = (
         (playbooks.read("planning"), playbooks.read("starting-guide"))
-        if session.tool_calls.filter(
+        if (not scenes or job.status == Job.Status.PLANNED)
+        and session.tool_calls.filter(
             job=job,
             tool__in=("read_page", "see_page", "use_photos"),
             result__contains=f"\n\n{PAGE_HEADING}",
         ).exists()
         else ()
     )
-    scenes = list(job.scenes.order_by("number"))
     if not scenes:
         return "\n\n".join(planning)
     style = job.get_ad_style_display().lower()
@@ -59,17 +60,37 @@ def ad_as_it_stands(session: Session) -> str:
         f"Spent in this chat so far, your own turns included: {dollars(_spent(session))}. To "
         f"tell the shop owner the total, write {TOTAL_COST}."
     )
-    # A running or failed try can leave a file behind. Wait until the plan has a
-    # finished clip for every scene before handing over the edit playbook.
-    edit = (
-        (playbooks.read("edit"),)
-        if all(
-            scene.status == Scene.Status.FINISHED and any(version.clip for version in found)
-            for scene, found in versions
-        )
-        else ()
-    )
+    edit = (playbooks.read("edit"),) if _edit_pending(session, job, versions) else ()
     return "\n\n".join(("\n".join(lines), *planning, *edit))
+
+
+def _edit_pending(
+    session: Session, job: Job, versions: Sequence[tuple[Scene, list[work.Version]]]
+) -> bool:
+    """All clips are ready and their edit is still to be delivered."""
+    cuts = []
+    for scene, found in versions:
+        if scene.status != Scene.Status.FINISHED:
+            return False
+        clip = next((version.clip for version in reversed(found) if version.clip), None)
+        if clip is None:
+            return False
+        cuts.append((clip.pk, scene.overlay))
+
+    ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
+    if (
+        ad is None
+        or not Attachment.objects.filter(
+            message__session=session, message__role=Message.Role.AGENT, file=ad.file
+        ).exists()
+    ):
+        return True
+    if cuts != [(cut["clip"], cut.get("overlay") or "") for cut in ad.cuts]:
+        return True
+    music = work.latest(job, ProducedItem.Kind.MUSIC)
+    if music is not None and ad.made_from_id != music.pk:
+        return True
+    return bool(job.end_card and (ad.end_card or {}).get("card") != job.end_card)
 
 
 def scene_in_full(scene: Scene) -> str:

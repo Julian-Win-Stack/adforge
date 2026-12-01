@@ -19,6 +19,7 @@ from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
+from agents import playbooks
 from agents.fold import fold_if_past, fold_point
 from agents.models import ToolCall
 from agents.money import dollars
@@ -119,9 +120,7 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"].startswith(folded.fold_line)
-    snapshot = snapshot_given(producer_turns())
-    assert snapshot.count("# Planning playbook") == 1
-    assert snapshot.count("# Starting guide") == 1
+    assert playbooks.read("planning") not in snapshot_given(producer_turns())
     assert "pictures" not in read
     (person,) = [each for each in given if each.get("tool") == "create_person"]
     assert person["result"] == call("create_person").result
@@ -136,6 +135,26 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
         ("user", "Anything new?"),
         ("agent", "Nothing yet."),
     ]
+
+
+def test_a_folded_page_keeps_one_copy_of_each_planning_playbook_while_planning(
+    fake_model: FakeModel,
+    page_read: str,
+    sized: None,
+    settings: Settings,
+    say: Callable[..., None],
+) -> None:
+    fold_past(settings, 1)
+    fake_model.respond("produce", turn(says="The mug works as a gift."))
+    say("What idea do you have?")
+    assert call("read_page").fold_line
+
+    fake_model.respond("produce", turn(says="A product close-up would show the finish."))
+    say("How would it open?")
+    given = snapshot_given(producer_turns())
+    assert given.count(playbooks.read("planning")) == 1
+    assert given.count(playbooks.read("starting-guide")) == 1
+    assert playbooks.read("edit") not in given
 
 
 def test_a_producer_that_folded_replied_then_died_takes_no_turn_when_started_again(

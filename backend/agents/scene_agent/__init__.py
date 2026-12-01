@@ -425,21 +425,18 @@ def run(step: SceneStep) -> ProducedItem | None:
 
 def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
     """A legacy B-roll plan leaves a worn showcase and a product-alone shot ambiguous."""
-    # Use the current run's explicit choice. A scene change or another film choice can
-    # replace it, and a new run may have a different instruction from the owner.
+    # A submitted try records both the filming choice and the actual scene as filmed.
+    # A refusal or a preview of a change leaves that evidence in place.
     last = (
-        lifecycle._calls(fixing)
-        .filter(
-            tool__in=(ChangeScene.name, Film.name),
-            created_at__gte=window.created_at,
-            finished_at__isnull=False,
-        )
+        fixing.tries.filter(tool_call__tool=Film.name, sent__scene_run=window.pk)
+        .select_related("tool_call")
+        .order_by("number")
         .last()
     )
     return (
         last is not None
-        and last.tool == Film.name
-        and last.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+        and last.tool_call.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+        and last.scene_row == lifecycle._row(fixing.step.scene)
     )
 
 

@@ -9,6 +9,7 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from agents import playbooks
 from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -162,6 +163,7 @@ def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_
     still = {**FILM, "still_shot": PUSH_IN}
     fake_model.respond(
         "scene_agent",
+        turn(calls=[("film", still)]),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", still)]),
         turn(calls=[("film", {**still, "crop_x": 60})]),
@@ -176,10 +178,12 @@ def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_
         .order_by("id")
         .values_list("system_prompt__instructions", flat=True)
     )
-    _, first_shot, retry, *_ = prompts
-    assert first_shot is not None and retry is not None
-    assert "# People playbook" in first_shot
-    assert "# Product-shot playbook" in retry
-    assert "# Checking playbook" in retry
-    assert "# People playbook" not in retry
-    assert "# Talking-scene playbook" not in retry
+    _, after_refusal, first_shot, retry, *_ = prompts
+    assert after_refusal is not None and first_shot is not None and retry is not None
+    for words in (after_refusal, first_shot):
+        assert playbooks.read("people") in words
+        assert playbooks.read("product-shot") not in words
+    assert playbooks.read("product-shot") in retry
+    assert playbooks.read("checking") in retry
+    assert playbooks.read("people") not in retry
+    assert playbooks.read("talking-scene") not in retry
