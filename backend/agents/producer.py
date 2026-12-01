@@ -58,11 +58,11 @@ from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
-from jobs.picture_rules import NO_FACE_RULE as NO_FACE_RULE
 from jobs.plan_rules import FIRST_IS_TALKING, RULES, styles_said
 from jobs.plan_rules import ProductState as ProductState
 from jobs.plan_rules import TalkingStyle as TalkingStyle
 from jobs.planning import LAST_SCENE_FREE_HAND, SPOKEN_LINE_RULE
+from jobs.planning import NO_FACE_RULE as NO_FACE_RULE
 from jobs.planning import BrollKind as BrollKind
 from jobs.planning import Part as Part
 from jobs.planning import PersonGender as PersonGender

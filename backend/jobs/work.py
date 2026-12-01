@@ -162,11 +162,11 @@ from .picture_check import (
     STARTING_PICTURE_CHECK,
     StartingPictureVerdict,
 )
-from .picture_rules import NO_FACE_RULE
 from .planning import (
     BROLL_ONE_ACTION_INSTRUCTIONS,
     END_CARD_SECONDS,
     HOW_TO_METHOD,
+    NO_FACE_RULE,
     NOT_A_CLAIM,
     PLAN_INSTRUCTIONS,
     SPOKEN_LINE_RULE,
@@ -3032,7 +3032,7 @@ _ROOMS = (ProducedItem.Kind.ROOM_ALONE, ProducedItem.Kind.SCENE_ROOM)
 
 def person_shown_for(kind: str, asked: str = "") -> Scene.PersonShown:
     """H3 talking scenes show her face; B-roll keeps it out of frame unless `asked` is "has
-    face" (a one-sided brush on her hair: picture_rules.NO_FACE_RULE's one exception)."""
+    face" (a one-sided brush on her hair: planning.NO_FACE_RULE's one exception)."""
     if kind == Scene.Kind.TALKING or asked == Scene.PersonShown.HAS_FACE:
         return Scene.PersonShown.HAS_FACE
     return Scene.PersonShown.NO_FACE
@@ -3190,6 +3190,14 @@ def _room_of(place: ProducedItem) -> ProducedItem | None:
     return None
 
 
+# The separators in presenter-in-room text already saved by the older prompt.
+_LEGACY_PERSON_IN_ROOM_TEXT = (
+    "An upright 9:16 photo of a real, everyday customer: {presenter} Whatever setting that names, "
+    "draw them in the room below, in the clothes it describes. The room: {room} It is a "
+    "lived-in room, {style}"
+)
+
+
 def _place_words(place: ProducedItem) -> str:
     """The words a picture of a place shows the room by, for drawing the presenter in it
     again (`presenter_in_place`): the words its room was first drawn from (the before-
@@ -3204,6 +3212,7 @@ def _place_words(place: ProducedItem) -> str:
             break
         filled = (
             _filled_in(PERSON_IN_ROOM_PROMPT, found.text)
+            or _filled_in(_LEGACY_PERSON_IN_ROOM_TEXT, found.text)
             or _filled_in(SCENE_NEW_PLACE_PROMPT, found.text)
             or _filled_in(SCENE_PLACE_EDIT_PROMPT, found.text)
             or {}

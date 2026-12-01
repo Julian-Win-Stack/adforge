@@ -4,6 +4,7 @@ from typing import Literal
 
 TalkingStyle = Literal["selfie", "propped", "talking while doing it"]
 ProductState = Literal["in its box", "out of the box", "in use", "beside its box"]
+BOX_STATES = ("in its box", "beside its box")
 
 
 def packaging_photo_number(number: int | None) -> int | None:

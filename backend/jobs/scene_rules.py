@@ -11,13 +11,13 @@ from jobs.presenter_words import presenter_words
 
 from .models import Job, Scene
 from .owner_direction import OWNER_WORDS_RULE
-from .picture_rules import HAIR_TOOL_RULE
 from .plan_rules import LENS_FIRST_OR_LAST, MIDDLE_IS_BROLL
 from .planning import (
     ACTION_IN_NO_OTHER_SCENE,
     BROLL_ONE_ACTION_INSTRUCTIONS,
     BROLL_SELLS_RULE,
     CONTENTS_RULE,
+    HAIR_TOOL_RULE,
     HOW_TO_METHOD,
     KEEPS_THE_HOOK,
     KEEPS_THE_LAST_SCENE,

@@ -65,6 +65,11 @@ def test_both_kinds_draw_from_their_shared_picture_through_the_chat(
     # Once drawing is chosen, the next turn sees the shared picture.
     assert "Shared person and room" in str(agents[1])
     assert "Shared room alone" in str(agents[2])
+    for request in (agents[1], agents[2]):
+        shared = next(
+            item for item in request["conversation"] if item.get("call_id") == "shared-picture"
+        )
+        assert shared["result"] == shared["pictures"][0]["label"]
     prompts = list(
         ModelCall.objects.filter(purpose="scene_agent")
         .order_by("id")
