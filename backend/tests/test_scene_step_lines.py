@@ -7,9 +7,11 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
+from agents.scene_agent.instructions import STEP_LINE
 from chat.models import StepLine
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, Turn
+from jobs.models import AgentFixTry
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, recorded
 from .test_pause import pause
@@ -102,6 +104,116 @@ def test_the_chat_tracks_picture_checks_and_two_clip_attempts_without_agent_mess
     assert _line(api, session_id) is None
     for model in ("produce", "scene_agent", "check_scene_picture", "check_clip_product"):
         assert all(line not in str(handoffs(model)) for line in seen if line)
+
+
+def test_the_scene_agent_explains_its_next_try_in_the_waiting_bubble(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    drawing = "The shared room fits the shot, drawing the starting picture."
+    first = "The starting picture is ready, filming the pour."
+    second = (
+        "The cup moved out of the picture, so this time I am filming the pour from much farther "
+        "back to keep it in view and show the whole counter."
+    )
+    filming: list[str | None] = []
+
+    def while_drawing() -> dict[str, Any]:
+        assert _line(api, session_id) == f"Scene 2: {drawing}"
+        return {}
+
+    def while_checking_picture() -> dict[str, Any]:
+        assert _line(api, session_id) == "Scene 2: checking the picture"
+        return PICTURE_PASSES
+
+    def while_filming() -> dict[str, Any]:
+        filming.append(_line(api, session_id))
+        return {}
+
+    fake_model.respond("draw_scene_picture", while_drawing)
+    fake_model.respond("check_scene_picture", while_checking_picture)
+    fake_model.respond("make_clip", while_filming, while_filming)
+    fake_model.respond("check_clip_product", failing("The cup moved."), CLIP_PRODUCT_OK)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "step_line": drawing})]),
+        turn(calls=[("film", {**FILM, "step_line": first})]),
+        turn(
+            calls=[
+                (
+                    "film",
+                    {"form": {**FILM["form"], "camera": "Show the counter"}, "step_line": second},
+                )
+            ]
+        ),
+        turn(calls=[("give_up", {"reason": "Done."})]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+
+    assert filming == [
+        "Scene 2: The starting picture is ready, filming the pour.",
+        "Scene 2: The cup moved out of the picture, so this time I am filming the pour from much "
+        "farther back to keep it in view…",
+    ]
+    first_try, second_try = AgentFixTry.objects.select_related("tool_call").order_by("number")
+    assert first_try.clip_id is not None and second_try.clip_id is not None
+    assert first_try.tool_call.why == first
+    assert second_try.tool_call.why == second
+    assert _line(api, session_id) is None
+    request = next(turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent")
+    assert request.instructions.splitlines().count(STEP_LINE) == 1
+    for tool in request.tools:
+        schema = tool.arguments.model_json_schema()
+        assert "step_line" in schema["properties"]
+        assert "step_line" not in schema.get("required", [])
+    for purpose in ("produce", "scene_agent", "check_scene_picture", "check_clip_product"):
+        given = str(handoffs(purpose))
+        assert all(line not in given for line in (drawing, first, second))
+
+
+def test_an_unrecordable_scene_explanation_keeps_the_clip_call_and_fixed_step_line(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    filming: list[str | None] = []
+
+    def while_filming() -> dict[str, Any]:
+        filming.append(_line(api, session_id))
+        return {}
+
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("make_clip", while_filming)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", {**FILM, "step_line": "The picture looks ready\x00, filming now."})]),
+        turn(calls=[("give_up", {"reason": "Done."})]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+
+    assert filming == ["Scene 2: filming clip 1"]
+    filmed = AgentFixTry.objects.get()
+    assert filmed.clip_id is not None
+    assert filmed.tool_call.why == ""
+    assert _line(api, session_id) is None
 
 
 def test_the_newest_running_scene_line_gives_way_to_the_older_one_when_done(

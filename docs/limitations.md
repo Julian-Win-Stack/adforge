@@ -11,6 +11,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 ## Developer notes
 
+- **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
+
 - **Product-shots ads show the shop's model as photographed.** A product photo with the shop's own model is used as it is, face included, with no face swap and no made-up person. Only when the owner asks for a made-up person is one created and swapped into the scenes whose photo shows the model, and only those scenes are made again. Person-talking ads still swap every stranger's face for the presenter. (#775, 2026-11-27.)
 
 - **The agent never asks for a photo or video; a wrong guess is fixed by a note afterwards.** An ad needs a readable page and a product photo before it can start. Changing the voice or refilming an old version requires the owner's agreement. (#662, 2026-11-15.)

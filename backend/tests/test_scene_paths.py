@@ -8,7 +8,7 @@ from jobs.scene_paths import ScenePath, path_for
 ON_CAMERA = "A person talking on screen needs their speaking voice."
 DRAWN_START = "A person talking on screen needs a drawn starting picture."
 PERSON_SPEAKS = "To hear someone speak on screen, choose a person talking for the shot."
-SHOP_PHOTO_VOICE = "Voice-over on a shot starting from a shop photo cannot be filmed yet."
+SHOP_PHOTO_VOICE = "Voice-over on a shop photo of someone using the product cannot be filmed yet."
 TEXT_VOICE = "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
 TEXT_MUSIC = "Only-text scenes with music cannot be made yet."
 
@@ -26,11 +26,15 @@ type Expected = tuple[str, str, str | None] | str
             "drawn",
             (PERSON_SPEAKS, ("broll", "has face", None), ("broll", "has face", None)),
         ),
-        ("product", "real_photo", (PERSON_SPEAKS, SHOP_PHOTO_VOICE, ("silent", "", "real photo"))),
+        (
+            "product",
+            "real_photo",
+            (PERSON_SPEAKS, ("silent", "", "real photo"), ("silent", "", "real photo")),
+        ),
         (
             "product",
             "drawn",
-            (PERSON_SPEAKS, ("broll", "no face", None), ("silent", "", "ai scene")),
+            (PERSON_SPEAKS, ("silent", "", "ai scene"), ("silent", "", "ai scene")),
         ),
         ("text", "real_photo", (PERSON_SPEAKS, TEXT_VOICE, TEXT_MUSIC)),
         ("text", "drawn", (PERSON_SPEAKS, TEXT_VOICE, TEXT_MUSIC)),

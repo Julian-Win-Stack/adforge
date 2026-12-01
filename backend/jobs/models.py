@@ -58,6 +58,18 @@ class Product(models.Model):
         blank=True,
         help_text="Stock, rating and sale dates from the shop record or the page's declared data.",
     )
+    shop_logo = models.CharField(
+        max_length=500,
+        blank=True,
+        help_text="File-store key of the shop logo found on the product page.",
+    )
+    brand_colours = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Up to three hex colours from the shop's page or logo.",
+    )
+    page_branding_queued_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    page_branding_retried = models.BooleanField(default=False)
     photo_worry = models.TextField(
         blank=True,
         help_text="Why the page's photos are doubtful, handed to the planner to ask with its "

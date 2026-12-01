@@ -202,7 +202,7 @@ def test_a_cut_out_that_keeps_failing_cant_be_had_and_another_picture_step_sends
     )
     assert problems(api, session_id) == [said]
     job.refresh_from_db()
-    assert [warning["text"] for warning in job.warnings] == [said]
+    assert [warning["text"] for warning in job.warnings if warning["level"] == "problem"] == [said]
     # Nothing is tried again, and nothing asks the owner for another photo.
     assert len(asked("make_product_only")) == 3
     assert not job.photos.filter(source_url="").exists()

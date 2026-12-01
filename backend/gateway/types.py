@@ -295,6 +295,17 @@ class Turn:
     calls: tuple[ToolRequest, ...]
 
 
+def step_line_text(value: object) -> str | None:
+    """The optional scene explanation if PostgreSQL can record its full text."""
+    if not isinstance(value, str) or "\x00" in value:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class TurnReply:
     """A turn taken, what it was billed, and the summary of the model's reasoning for it:
