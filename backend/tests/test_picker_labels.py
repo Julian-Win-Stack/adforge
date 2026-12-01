@@ -415,7 +415,7 @@ def test_a_page_read_again_keeps_each_copy_group_once_without_comparing_the_phot
             raise RuntimeError("the worker stopped")
         work.keep_page(*args)
 
-    monkeypatch.setattr("agents.producer.keep_page", stops_once)
+    monkeypatch.setattr("agents.producer_page.keep_page", stops_once)
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": labelled_page, "target_seconds": None})]),

@@ -1,0 +1,440 @@
+"""Read the product page and keep the shop owner's product photos."""
+
+from typing import Literal
+
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
+from django.db.models import Max
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from adforge.retry import OutsideServiceDown
+from chat import messages
+from chat.models import Message
+from gateway.types import UnusableReply
+from jobs import (
+    notices,
+    page,
+    product_options,
+)
+from jobs.library_items import add_kept_photos
+from jobs.models import (
+    Job,
+    ProductPhoto,
+)
+from jobs.notices import post_notice
+from jobs.page_source import SavedPageMissing
+from jobs.product_videos import save_videos
+from jobs.watcher import watch_videos
+from jobs.work import (
+    DECLARED_INSTEAD,
+    SkippedPhoto,
+    copy_and_pick,
+    keep_page,
+    note_face,
+    read_and_check_page,
+    save_photos,
+)
+
+from . import (
+    hard_list,
+    page_for_producer,
+)
+from .loop import Failed, Refused, Tool, ToolResult
+from .models import ToolCall
+from .money import dollars
+from .producer_common import (
+    _owner_photos,
+    _page_read,
+    _spent,
+    _the_job,
+    _with_its_page,
+    listed_numbers,
+)
+
+# What the chat shows the shop owner when the product page can't be read: plain words, as
+# the technical reason is the producer's, in its tool's result.
+PAGE_NOT_OPENED = (
+    "I couldn't open your product page from its link. Paste its text and photos in the panel "
+    "below, or send another link."
+)
+
+
+PAGE_TEXT_UNUSABLE = "Your product page opened, but I can't use its text."
+
+
+# What follows why, when the page opened but its text can't be used.
+PASTE_OR_LINK = "Paste its text and photos in the panel below, or send another link."
+
+
+# What the producer is told when the product page can't be read, after why: the chat has asked
+# the shop owner for the page panel (ADR 0006).
+PASTE_IN_THE_PANEL = (
+    "The chat has shown the shop owner why and opened a panel under it where they can paste "
+    "the page's text and attach its photos. Tell them in one line that the page can't be read, "
+    "and that they can paste its text and attach its photos in the panel below, or send a "
+    "working link to the product's own page."
+)
+
+
+# What the shop owner is told when a page is read while the page panel is open.
+PANEL_NOT_NEEDED = "The page from your new link was read, so there's no need to paste it."
+
+
+class ReadPage(Tool):
+    """Start a job for an ad, from the link to the product's page. Reads the page and keeps
+    its text and its product photos: everything the ad says and shows comes from them. Says
+    which photos were skipped and why."""
+
+    name = "read_page"
+    stops_ad_when_filter_blocks = True
+
+    link: str = Field(description="The link to the product's page, as the shop owner gave it.")
+    target_seconds: int | None = Field(
+        description="How long the shop owner wants the ad to be, in seconds, or null if they "
+        "didn't say."
+    )
+
+    # Validators rather than max_length or ge, which OpenAI's strict schema doesn't accept.
+    @field_validator("link")
+    @classmethod
+    def _a_link_to_a_page(cls, link: str) -> str:
+        if len(link) > 2000:
+            raise ValueError("it is over 2,000 characters, too long to be stored")
+        try:
+            URLValidator(schemes=["http", "https"])(link)
+        except ValidationError:
+            raise ValueError(f'"{link}" isn\'t a link to a web page') from None
+        return link
+
+    @field_validator("target_seconds")
+    @classmethod
+    def _a_length_that_can_be_stored(cls, seconds: int | None) -> int | None:
+        if seconds is not None and not 1 <= seconds <= 32_767:
+            raise ValueError("the length has to be from 1 to 32,767 seconds")
+        return seconds
+
+    def run(self, call: ToolCall) -> str | ToolResult:
+        try:
+            told = self._read(call)
+        except SavedPageMissing as error:
+            notices.record(
+                call.session, notices.SAVED_PAGE_MISSING, str(error), Message.Level.PROBLEM
+            )
+            raise Failed(str(error)) from error
+        job = _the_job(call)
+        if job is None or not _page_read(job):
+            return told
+        # The producer reads the page and sees its photos itself (ADR 0016).
+        return page_for_producer.with_the_page(job, told)
+
+    def _read(self, call: ToolCall) -> str:
+        job = _the_job(call)
+        # Before anything is read again. A page that wasn't read, with no product photo kept,
+        # had nothing made from it: a new link is read for the same ad.
+        if job is not None and _page_read(job):
+            hard_list.refuse_another_product(job, self.link)
+        if job is None:
+            job = Job.objects.create(
+                session=call.session, product_url=self.link, target_seconds=self.target_seconds
+            )
+            call.job = job
+            call.save(update_fields=["job"])
+        elif _page_read(job):
+            # A read that stopped once the page was kept may have left photos out of the
+            # job's library: they join it now.
+            add_kept_photos(job)
+            return (
+                f"{self.link} was already read for this ad, so nothing was read or paid for "
+                f"again. Reading it cost {dollars(_spent(job, self.name))}. The ad has "
+                f"{_photos(job.photos.filter(from_video=None).count())}."
+            )
+        else:
+            # The page before wasn't read successfully, so nothing has been made from it: the
+            # ad is the same one, from this link, and has no page until this one is read.
+            job.product_url = self.link
+            job.target_seconds = self.target_seconds
+            job.page_text = ""
+            job.page_text_full = ""
+            job.page_html_key = ""
+            job.status = Job.Status.READING_PAGE
+            job.save(
+                update_fields=[
+                    "product_url",
+                    "target_seconds",
+                    "page_text",
+                    "page_text_full",
+                    "page_html_key",
+                    "status",
+                ]
+            )
+        try:
+            checked = read_and_check_page(job, self.link)
+        except page.PageUnreadable as error:
+            post_notice(
+                job,
+                notices.PAGE_UNREADABLE,
+                PAGE_NOT_OPENED,
+                Message.Level.PROBLEM,
+                wants_pasted_page=True,
+            )
+            raise Failed(f"the page couldn't be read: {error} {PASTE_IN_THE_PANEL}") from error
+        read, product_page, check = checked.read, checked.product_page, checked.check
+        download = read.download
+        if check.decision == "unreadable":
+            post_notice(
+                job,
+                notices.PAGE_UNREADABLE,
+                f"{PAGE_TEXT_UNUSABLE} {check.reason} {PASTE_OR_LINK}",
+                Message.Level.PROBLEM,
+                wants_pasted_page=True,
+            )
+            raise Failed(
+                f"the page was read but can't be used: {check.reason} {PASTE_IN_THE_PANEL}"
+            )
+        # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
+        # The photos are picked while the text is copied.
+        try:
+            text, picked = copy_and_pick(job, read, product_page)
+        except (UnusableReply, OutsideServiceDown) as error:
+            raise Failed(
+                f"picking this product's own text out of the page failed ({error}), so the "
+                "page wasn't read. Tell the shop owner they can ask to read it again."
+            ) from error
+        for notice, level in picked.notices:
+            post_notice(job, notices.PHOTO_PICKER, notice, level)
+        # The product's colour list, before any photo is labelled from it (#273 point 2).
+        if picked.colours:
+            job.colours = list(picked.colours)
+            job.save(update_fields=["colours"])
+        # The product options too, before any photo is labelled with one (#780).
+        if picked.options:
+            job.product_options = list(picked.options)
+            job.save(update_fields=["product_options"])
+        # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
+        # the notice already names, not a doubt about this page's photos.
+        declared = picked.urls is None and read.marked is not None
+        if picked.urls is None:
+            skipped = save_photos(job, product_page.photo_urls)
+        else:
+            skipped = save_photos(
+                job,
+                picked.urls,
+                copies=picked.copies,
+                labels=picked.labels,
+                faces=picked.faces,
+                unnoted=picked.unnoted,
+                as_given=picked.as_given,
+                seen_small=picked.seen_small,
+            )
+            if skipped and not job.photos.exclude(source_url="").exists():
+                post_notice(
+                    job, notices.PAGE_PHOTOS_NOT_KEPT, _none_kept(skipped), Message.Level.PROBLEM
+                )
+                skipped = save_photos(job, product_page.photo_urls)
+                declared = True
+            elif skipped:
+                post_notice(
+                    job,
+                    notices.PAGE_PHOTOS_NOT_KEPT,
+                    _not_downloaded(skipped),
+                    Message.Level.PROBLEM,
+                )
+        # The job's library starts from the page's photos, labelled, before the videos' look
+        # frames join it.
+        add_kept_photos(job, product_text=text)
+        # The gallery videos the picker picked, each watched for its moments, look frames,
+        # colour and words (jobs.watcher). One that can't be watched is told in red.
+        save_videos(job, list(picked.videos), page_url=download.final_url)
+        unread_videos = watch_videos(job, text)
+        # Only once every photo is kept: a worker that stops part-way through them leaves the
+        # page unread, so the read run again keeps them all rather than the few already kept.
+        keep_page(job, download, product_page, text)
+        if messages.page_panel_wanted(call.session):
+            post_notice(
+                job,
+                notices.PANEL_CLOSED,
+                PANEL_NOT_NEEDED,
+                Message.Level.INFO,
+                wants_pasted_page=False,
+            )
+        # The pictures cut from its videos are the planner's, not news to the owner.
+        kept = job.photos.filter(from_video=None).count()
+        if kept == 0:
+            post_notice(
+                job,
+                notices.NO_PRODUCT_PHOTO,
+                "I couldn't find a photo of your product on the page. Attach one and I'll make "
+                "the ad.",
+                Message.Level.PROBLEM,
+            )
+        told = [f"Started job {job.pk} and read {download.final_url}. {check.reason}"]
+        if download.final_url != self.link:
+            told.append(f"The link led to {download.final_url}, so that is the page read.")
+        told.append(f"Kept {_photos(kept)}.")
+        if product_options.offered(job):
+            told.append(
+                "The page sells these product options: "
+                f"{'; '.join(job.product_options)}. Ask which one the ad is for on the plan card."
+            )
+        told += unread_videos
+        if skipped:
+            told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
+            told += [f"- {photo.url}: {photo.reason}" for photo in skipped]
+        if kept == 0:
+            told.append(
+                "Every scene is made from a product photo, so ask the shop owner to attach "
+                "at least one."
+            )
+        job.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
+        job.save(update_fields=["photo_worry"])
+        if job.photo_worry:
+            told.append(
+                f"The photos are in doubt: {job.photo_worry} Call plan_ad now: the planner "
+                "will plan with the photos that clearly show the product."
+            )
+        return "\n".join(told)
+
+
+class PhotoShows(BaseModel):
+    """What one of the shop owner's photos shows, from what they said about it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    photo: int = Field(
+        description='The photo\'s number, as the chat gives it: "owner photo 3" is 3.'
+    )
+    shows: Literal["the product", "something else"] = Field(
+        description='"the product" when it shows the product the ad sells; "something else" '
+        "when they said it shows their own thing for the ad, such as their toilet or their "
+        "kitchen. If their words don't say, look at the photo, take the likeliest reading, "
+        "and tell them what you chose."
+    )
+
+
+class UsePhotos(Tool):
+    """Add the product photos the shop owner attached to their messages in this chat to the
+    job, after the page's own. Say what each of their photos shows: only those of the product
+    are added. Use it when the page had no usable photos or they want their own used."""
+
+    name = "use_photos"
+
+    photos: list[PhotoShows] = Field(
+        description="Every photo the shop owner attached in this chat, each once."
+    )
+
+    def run(self, call: ToolCall) -> str | ToolResult:
+        job = _with_its_page(call, "the photos belong to its ad")
+        if job.scenes.exists():
+            raise Refused(
+                "the ad is already planned, so its product photos can't change now. A photo of "
+                "the shop owner's own thing goes with a note on a scene, once its clip is made."
+            )
+        attached_photos = messages.owner_photos(call.session)
+        said = {each.photo: each.shows for each in self.photos}
+        unsaid = [number for number in range(1, len(attached_photos) + 1) if number not in said]
+        if len(said) != len(self.photos) or set(said) - set(range(1, len(attached_photos) + 1)):
+            raise Refused(
+                f"the chat has {_owner_photos(len(attached_photos))}: say what each shows, "
+                "once, by its number."
+            )
+        if unsaid:
+            raise Refused(
+                "say what each of the shop owner's photos shows: you left out owner photo"
+                f"{'s' if len(unsaid) > 1 else ''} {listed_numbers(unsaid)}."
+            )
+        others = [number for number, shows in said.items() if shows == "something else"]
+        kept = set(job.photos.values_list("file", flat=True))
+        position = job.photos.aggregate(last=Max("position"))["last"] or 0
+        added = 0
+        for number, attached in enumerate(attached_photos, 1):
+            if attached.file in kept or number in others:
+                continue
+            position += 1
+            added += 1
+            # The shop owner's photo was never seen by the picker, so it is noted on its own.
+            ProductPhoto.objects.create(
+                job=job,
+                position=position,
+                file=attached.file,
+                has_face=note_face(job, attached.file, attached.file),
+            )
+        # Each joins the job's library at the next number, after the page's photos.
+        add_kept_photos(job)
+        count = job.photos.filter(from_video=None).count()
+        told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
+        kept_before = [number for number in others if attached_photos[number - 1].file in kept]
+        others = [number for number in others if number not in kept_before]
+        if kept_before:
+            told += (
+                f" Owner photo{'s' if len(kept_before) > 1 else ''} "
+                f"{listed_numbers(kept_before)} {'were' if len(kept_before) > 1 else 'was'} "
+                "already added as a product photo before, and can't be taken out now: tell "
+                "the shop owner so."
+            )
+        if others:
+            # Before the plan every photo is a product photo, so one of their own thing would
+            # be planned as the product (Julian 17:55; test C9).
+            told += (
+                f" Owner photo{'s' if len(others) > 1 else ''} {listed_numbers(others)} "
+                f"show{'' if len(others) > 1 else 's'} something else than the product, so "
+                f"{'they weren' if len(others) > 1 else 'it wasn'}'t added: tell the shop owner "
+                "it can't be used yet, and to send it with a note on a scene once the first "
+                "version is made. Plan the ad without it."
+            )
+        return page_for_producer.with_the_page(job, told) if _page_read(job) else told
+
+
+class SeePage(Tool):
+    """Read the product page's text and see its product photos again, as they stand now:
+    after the shop owner pasted the page in the page panel, or whenever you need them back."""
+
+    name = "see_page"
+    runs_while_paused = True
+
+    def run(self, call: ToolCall) -> ToolResult:
+        job = _the_job(call)
+        if job is None or not _page_read(job):
+            raise Refused("no product page has been read yet, so there is nothing to see.")
+        return page_for_producer.with_the_page(job, "The product page as it stands:")
+
+
+def _not_downloaded(skipped: list[SkippedPhoto]) -> str:
+    """The notice for picked photos that couldn't be kept: how many, and which."""
+    listed = "\n".join(f"- {photo.url}: {photo.reason}" for photo in skipped)
+    return (
+        f"{_photos(len(skipped)).capitalize()} picked off the page couldn't be kept, so the ad "
+        f"is made without {'them' if len(skipped) != 1 else 'it'}; the rest were kept:\n{listed}"
+    )
+
+
+def _none_kept(skipped: list[SkippedPhoto]) -> str:
+    """The notice for when no photo picked off the page could be kept, and the page's
+    declared photos are used instead."""
+    listed = "".join(f"\n- {photo.url}: {photo.reason}" for photo in skipped)
+    return (
+        f"None of the {_photos(len(skipped))} picked off the page could be kept. "
+        f"{DECLARED_INSTEAD}{listed}"
+    )
+
+
+# Fewer photos than this kept off the page are doubtful: the ad has little to show.
+FEWEST_SURE_PHOTOS = 2
+
+
+def _doubtful(blocked: bool, declared: bool, kept: int) -> str:
+    """Why the photos kept off the page are doubtful, or "" if they aren't."""
+    declared_ones = (
+        "the ones the page declares for search engines, which may show other products or miss "
+        "this one."
+    )
+    if blocked:
+        return f"the shop's page blocked our page reader, so the photos are {declared_ones}"
+    if declared:
+        return f"no photos could be picked off the page, so they are {declared_ones}"
+    if kept < FEWEST_SURE_PHOTOS:
+        return f"only {_photos(kept)} was found on the page."
+    return ""
+
+
+def _photos(count: int) -> str:
+    return f"{count} product photo{'s' if count != 1 else ''}"

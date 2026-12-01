@@ -1,0 +1,342 @@
+"""Create and change the presenter and the places where scenes are filmed."""
+
+from typing import Any, Literal
+
+from django.db import transaction
+from pydantic import Field
+
+from chat import messages
+from chat.models import Attachment, Message, Session
+from gateway.types import BlockedBySafetyFilter
+from jobs import (
+    notices,
+    product_shots,
+    stale,
+)
+from jobs.models import (
+    Job,
+    ProducedItem,
+    Scene,
+)
+from jobs.notices import post_notice
+from jobs.planning import (
+    PersonGender,
+)
+from jobs.work import (
+    NoPlaceYet,
+    NoPresenterYet,
+    create_person,
+    drawn_for,
+    edit_scene_place,
+    latest,
+    new_scene_place,
+    person_shown_for,
+    remake_person,
+    show_once,
+)
+
+from . import (
+    voice_changes,
+)
+from .loop import Refused, Tool
+from .models import ToolCall
+from .money import dollars
+from .producer_common import _a_planned_scene, _owner_photos, _scenes, _the_job
+from .scene_agent.lifecycle import PLACE_NAMES
+
+
+class CreatePerson(Tool):
+    """Create the person who presents the ad: a portrait and shared voice words.
+    The portrait is shown now; the voice is heard in the clips, with no advance sample."""
+
+    name = "create_person"
+    waits_for_the_plan_card = True
+
+    def run(self, call: ToolCall) -> str:
+        job = _the_job(call)
+        if job is None or not job.scenes.exists():
+            raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
+        if product_shots.is_product_shots(job):
+            raise Refused(
+                "a product-shots ad has no presenter, so no person is made for it. Run the "
+                "planning checks, make the music, then start every scene."
+            )
+        portrait = create_person(job)
+        if not _shown_before(call.session, portrait.file):
+            messages.add(
+                call.session,
+                role=Message.Role.AGENT,
+                carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, portrait.file)],
+            )
+        return (
+            "The person is made and their portrait is shown. "
+            "Their voice will be heard in the clips."
+        )
+
+
+class RemakePerson(Tool):
+    """Make the presenter again: their look, voice words, or both. New descriptions replace
+    the plan's description. A new look draws and shows a portrait; the instruction goes on
+    top of its standard prompt. A voice change first quotes the cost of filming every scene
+    again; judge whether the owner's later reply clearly agrees to the quoted cost. A no,
+    question or unclear reply is not consent. After agreement in their own words, give
+    cost_quote and their exact full reply as confirmation. No advance voice sample is made.
+    To copy a person from an owner chat photo, give its photo number with look or both.
+    Tell the owner the cost of refilming the scenes showing the presenter before calling
+    their scene agents. Nothing is filmed until you call them. Look at the new portrait first."""
+
+    name = "remake_person"
+    waits_for_the_plan_card = True
+
+    remake: Literal["look", "voice", "both"] = Field(
+        description='What to make again: "look" for a new portrait, "voice" for new voice words, '
+        '"both" for both.'
+    )
+    gender: PersonGender | None = Field(
+        default=None,
+        description="What the person presents as, when it changes; it goes into both the "
+        "portrait and the voice, so remake both. Null keeps it.",
+    )
+    looks: str | None = Field(
+        default=None,
+        description="How the person looks, in full, replacing the plan's description, when the "
+        "look is made again. Null keeps it.",
+    )
+    voice: str | None = Field(
+        default=None,
+        description="How the person's voice sounds, in full, replacing the plan's description, "
+        "when the voice is made again. Null keeps it.",
+    )
+    instruction: str | None = Field(
+        default=None,
+        description="Your detailed instruction for the portrait or the new voice words, "
+        "on top of the standard prompt, such as what the shop owner asked for. Null for none.",
+    )
+
+    photo: int | None = Field(
+        default=None,
+        description="The owner chat photo number to copy the presenter's appearance from, "
+        'with "look" or "both". Null draws from words alone.',
+    )
+
+    cost_quote: int | None = Field(
+        default=None,
+        description="The earlier remake_person cost quote to approve; null requests a quote.",
+    )
+    confirmation: str | None = Field(
+        default=None,
+        description="The owner's full later confirmation message, exactly as written; "
+        "never an extracted yes.",
+    )
+
+    def run(self, call: ToolCall) -> str:
+        if completed := voice_changes.completed(call):
+            return completed
+        job = _the_job(call)
+        if job is None or latest(job, ProducedItem.Kind.PORTRAIT) is None:
+            raise Refused("the person hasn't been made yet: create the person first.")
+        look = self.remake in ("look", "both")
+        voice = self.remake in ("voice", "both")
+        if self.looks is not None and not look:
+            raise Refused('new looks are drawn in a new portrait: remake "look" or "both".')
+        if self.voice is not None and not voice:
+            raise Refused('a new voice description needs a new voice: remake "voice" or "both".')
+        if self.gender is not None and self.gender != job.person_gender and self.remake != "both":
+            raise Refused(
+                'a new gender is both seen and heard: remake "both", so the portrait and the '
+                "voice match."
+            )
+        photo = None
+        if self.photo is not None:
+            if not look:
+                raise Refused('a photo changes the presenter\'s look: remake "look" or "both".')
+            attached = messages.owner_photos(call.session)
+            if not 1 <= self.photo <= len(attached):
+                raise Refused(f"the chat has {_owner_photos(len(attached))}.")
+            photo = attached[self.photo - 1].file
+        changed: dict[str, Any] = {
+            field: value.strip() if isinstance(value, str) else value
+            for field, value in (
+                ("person_gender", self.gender),
+                ("person_looks", self.looks),
+                ("person_voice", self.voice),
+            )
+            if value is not None
+        }
+        if voice:
+            if (
+                not self.instruction
+                and changed.get("person_voice", job.person_voice) == job.person_voice
+                and changed.get("person_gender", job.person_gender) == job.person_gender
+            ):
+                raise Refused(
+                    "describe the new voice in full, or give the instruction that changes it."
+                )
+            proposal = self.model_dump(exclude={"cost_quote", "confirmation"})
+            quote = voice_changes.consent(
+                job, call, proposal, quote_id=self.cost_quote, confirmation=self.confirmation
+            )
+            if quote is not None:
+                return quote
+            if self.instruction:
+                changed["person_voice"] = (
+                    f"{changed.get('person_voice', job.person_voice)}. {self.instruction.strip()}"
+                )
+        # Made from the person as described now; the plan keeps the new description only once
+        # they are made, so a failed remake leaves it describing the person the ad shows.
+        for field, value in changed.items():
+            setattr(job, field, value)
+        try:
+            portrait = remake_person(
+                job, look=look, instruction=self.instruction or "", call=call, photo=photo
+            )
+        except BlockedBySafetyFilter as refused:
+            if photo is None:
+                raise
+            reason = (
+                f"I couldn't use that presenter photo because it was refused ({refused}). "
+                "I'm keeping the presenter already in the ad."
+            )
+            post_notice(job, notices.PRESENTER_PHOTO_REFUSED, reason, Message.Level.PROBLEM)
+            raise Refused(reason) from refused
+        shown = (
+            [messages.AttachedFile(Attachment.Kind.PICTURE, portrait.file)]
+            if portrait is not None and not _shown_before(call.session, portrait.file)
+            else []
+        )
+        with transaction.atomic():
+            if changed:
+                Job.objects.filter(pk=job.pk).update(**changed)
+            if shown:
+                messages.add(call.session, role=Message.Role.AGENT, carrying=shown)
+            voice_changes.checkpoint(call, voice_changed=voice, text="")
+            if voice:
+                job.scenes.update(status=Scene.Status.PLANNED)
+            result = (
+                "Changed the H3 person. "
+                + ("The new portrait is made. " if look else "")
+                + (
+                    "The voice words are kept; no voice sample is made. "
+                    "Refilm every scene with start_scene_agent, then assemble the ad. "
+                    if voice
+                    else ""
+                )
+                + " ".join(_person_stale(job, look))
+            )
+            from .scene_tools import forward_change
+
+            for scene in job.scenes.order_by("number"):
+                if voice or (
+                    look
+                    and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None)
+                ):
+                    result += " " + forward_change(
+                        call,
+                        scene,
+                        "person changed: use the current presenter and voice words; "
+                        "draw a fresh starting picture and film again.",
+                    )
+            # Description, owner attachments and recovery result commit together,
+            # after provider calls have already kept their paid checkpoints.
+            voice_changes.checkpoint(call, voice_changed=voice, text=result)
+        return call.result
+
+
+def _shown_before(session: Session, file: str) -> bool:
+    """Whether the chat already shows `file`, as after a restart."""
+    return Attachment.objects.filter(message__session=session, file=file).exists()
+
+
+def _person_stale(job: Job, new_look: bool) -> list[str]:
+    """What a new person made stale, scene by scene, for remake_person's answer: each scene's
+    stale steps, and the scenes whose picture of the presenter in their place shows the
+    person as they were."""
+    said = [line for scene in job.scenes.order_by("number") if (line := stale.after_edit(scene))]
+    faces = [
+        scene.number
+        for scene in job.scenes.order_by("number")
+        if scene.shows and scene.person_shown == Scene.PersonShown.HAS_FACE
+    ]
+    if new_look and faces:
+        said.append(
+            f"The picture of the presenter in the place of {_scenes(faces)} shows the person "
+            "as they were: it is drawn again for the new person when the scene's clip is next "
+            "made."
+        )
+    said.append(
+        "Make again what you decide the change needs with the scene tools, then assemble the ad."
+        if len(said) > 0
+        else "Nothing made for the ad is stale."
+    )
+    return said
+
+
+class SetPlace(Tool):
+    """Give a scene that shows the product a place of its own, for that scene only: a new
+    place drawn fresh from your words (new_place), or a small edit of the picture of the place
+    it has now (edit), which is cheaper and keeps the look already seen. A scene showing the
+    presenter's face is drawn with the presenter standing in it; one showing nobody, the room
+    alone. That picture is what its clips are sent of where it happens. Hands back the
+    picture made and which steps it made stale: nothing is filmed until you make the scene's
+    clip again. Look at it (look, what "place") before you do."""
+
+    name = "set_place"
+    waits_for_the_plan_card = True
+
+    scene: int = Field(description="The number of the scene.")
+    new_place: str | None = Field(
+        default=None,
+        description="The new place, described in full, to be drawn fresh. Null for an edit.",
+    )
+    edit: str | None = Field(
+        default=None,
+        description="A small change to the picture of the scene's place as it is now, such as "
+        "the light or what to clear away. Null for a new place.",
+    )
+
+    def run(self, call: ToolCall) -> str:
+        scene = _a_planned_scene(call, self.scene)
+        words = [each for each in (self.new_place, self.edit) if each is not None]
+        if len(words) != 1:
+            raise Refused("give a new place or an edit, one of the two.")
+        if not words[0].strip():
+            raise Refused("the words are blank: write the new place or the edit.")
+        drawn = drawn_for(person_shown_for(scene.kind, scene.person_shown))
+        try:
+            made = (
+                new_scene_place(scene, drawn, words[0])
+                if self.new_place is not None
+                else [edit_scene_place(scene, drawn, words[0])]
+            )
+        except NoPlaceYet as missing:
+            raise Refused(
+                f"the ad has no {PLACE_NAMES[drawn]} yet to edit: it is drawn with the first "
+                "scene that shows the product. Give a new place instead."
+            ) from missing
+        except NoPresenterYet as missing:
+            raise Refused(
+                "the person hasn't been made yet, and the scene shows them: create the person "
+                "first."
+            ) from missing
+        picture = made[-1]
+        show_once(scene.job, made)
+        stale_line = stale.after_edit(scene)
+        from .scene_tools import forward_change
+
+        forwarded = forward_change(
+            call,
+            scene,
+            f"place changed: {words[0].strip()} Use its new place; "
+            "draw a fresh starting picture and film again.",
+        )
+        return " ".join(
+            [
+                f"Made scene {scene.number}'s own {PLACE_NAMES[drawn]} (version "
+                f"{picture.version}), for this scene only: the other scenes keep theirs, and "
+                "it was shown to the shop owner in the chat. Its next clip is sent it. It cost "
+                f"{dollars(call.cost_usd())}. Look at it (look, scene {scene.number}, what "
+                '"place") before its clip is made.',
+                stale_line or "Nothing made for the scene is stale.",
+                forwarded,
+            ]
+        )
