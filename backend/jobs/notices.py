@@ -79,6 +79,8 @@ TARGET_LENGTH_KEPT = _owner("target_length_kept", failure=False)
 PRODUCER_STOPPED = _owner("producer_stopped", failure=False)
 # The service's filter exhausted required work; its details are PRODUCER_GAVE_UP's.
 AD_BLOCKED_BY_FILTER = _owner("ad_blocked_by_filter", failure=False)
+# A required step in one of several ads is waiting for the owner's next message.
+AD_WAITING_AFTER_FILTER = _owner("ad_waiting_after_filter", failure=False, asks=True)
 
 # #345: the owner must see when an original stranger's face can reach the ad.
 FACE_SWAP_FAILED = _owner("face_swap_failed")
@@ -215,6 +217,7 @@ TOOL_WITHOUT_A_WHY = _developer("tool_without_a_why")
 # An agent's tool raised: an outside service failed (a refused H3 render, say) or code broke.
 TOOL_FAILED = _developer("tool_failed")
 STEP_LINE_FAILED = _developer("step_line_failed")
+REQUIRED_AD_STEP_BLOCKED = _developer("required_ad_step_blocked")
 # Starting a late note failed after its completed scene was safely committed.
 PENDING_NOTE_FAILED = _developer("pending_note_failed")
 # The producer's make_picture made no picture: it failed its check, or couldn't be checked.

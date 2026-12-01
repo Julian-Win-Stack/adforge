@@ -141,12 +141,40 @@ test("the Ideas card shows free-form ideas, how long they run and every question
   expect(within(card).getByText(ideas.pick_why!)).toBeTruthy();
   expect(within(card).getByText("Product demo · 42 s")).toBeTruthy();
   expect(within(card).getByText("Shows it working at once.")).toBeTruthy();
-  expect(within(card).getAllByRole("radiogroup")).toHaveLength(5);
+  expect(within(card).getAllByRole("radiogroup")).toHaveLength(4);
+  expect(within(card).getAllByRole("checkbox")).toHaveLength(3);
   expect(within(card).getAllByText("Agent's pick")).toHaveLength(5);
   expect(within(card).queryByText(/Want 30 seconds/)).toBeNull();
 
   await userEvent.click(within(card).getByRole("button", { name: "Use the agent's picks" }));
   await waitFor(() => expect(posted[0].body).toEqual({ use_picks: true }));
+});
+
+test.each([
+  { all: false, ideas: [0, 2] },
+  { all: true, ideas: [0, 1, 2] },
+])("the Ideas card submits several picks together ($all)", async ({ all, ideas }) => {
+  const card = {
+    ...CARD,
+    buy: "An everyday purchase.",
+    longer: undefined,
+    questions: [
+      ...CARD.questions,
+      { key: "question_1" as const, asks: "Show a hand?", choices: ["Yes", "No"], pick: 1 },
+    ],
+  };
+  const posted = await session([LINK, said("agent", "", { plan_card: card })]);
+  const form = screen.getByRole("form", { name: "Ideas card" });
+  await userEvent.click(within(form).getByRole("radio", { name: "Yes" }));
+  if (all) {
+    await userEvent.click(within(form).getByRole("button", { name: "Do all 3" }));
+  } else {
+    await userEvent.click(within(form).getByRole("checkbox", { name: /Ten-year guarantee/ }));
+    await userEvent.click(within(form).getByRole("button", { name: "Make these ads" }));
+  }
+
+  await waitFor(() => expect(posted[0].body).toEqual({ choices: { question_1: 0 }, ideas }));
+  expect(posted).toHaveLength(1);
 });
 
 test("an open card shows 3 plans with the agent's pick chosen and both buttons ready", async () => {

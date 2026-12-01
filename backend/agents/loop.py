@@ -797,6 +797,11 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
             and tool is not None
             and tool.stops_ad_when_filter_blocks
         ):
+            if stopped := _stop_only_its_ad(call, tool, error):
+                return ToolAnswer.cant(
+                    f"{FAILED} {why_it_failed(error, 'the tool')} "
+                    f"Ad {stopped.number} is waiting for the shop owner."
+                )
             raise RequiredStepBlocked(call.tool, error) from error
         if not isinstance(error, EXPECTED_FAILURES):
             logger.exception("The %s tool failed for checkpoint %s", call.tool, call.pk)
@@ -806,6 +811,35 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
         else:
             _say_the_tool_failed(call, error)
         return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}")
+
+
+def _stop_only_its_ad(call: ToolCall, tool: type[Tool], error: BlockedBySafetyFilter) -> Job | None:
+    from .producer_common import AdTool
+
+    job = call.job
+    if (
+        not issubclass(tool, AdTool)
+        or job is None
+        or not call.session.jobs.exclude(pk=job.pk).exists()
+    ):
+        return None
+    with transaction.atomic():
+        # Publish the chat notice and update the ad under the same lock order as a card answer.
+        Session.objects.select_for_update().get(pk=call.session_id)
+        notices.post_notice(
+            job,
+            notices.AD_WAITING_AFTER_FILTER,
+            f"The AI service's safety filter stopped work on ad {job.number}. "
+            f"Send me a message to pick up ad {job.number}.",
+            Message.Level.PROBLEM,
+        )
+        notices.post_notice(
+            job,
+            notices.REQUIRED_AD_STEP_BLOCKED,
+            f"The safety filter blocked required step {call.tool} for ad {job.number} ({error}).",
+            Message.Level.PROBLEM,
+        )
+    return job
 
 
 def _scene_of(call: ToolCall) -> int | None:

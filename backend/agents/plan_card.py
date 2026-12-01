@@ -7,17 +7,18 @@ this endpoint and can be shown or answered using their original choices.
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, Field, field_validator
 
 from chat import messages
 from chat.models import Message, Session
 from jobs import notices, product_options
-from jobs.models import AdStyle, Job, PlanCard
+from jobs.models import AdStyle, Job, PlanCard, ProducedItem, Scene
 
 from .loop import Refused, Tool
 from .models import ToolCall
-from .producer_common import AdTool, _the_ad
+from .producer_common import AdTool, _keep_job, _the_ad
 
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
@@ -243,7 +244,13 @@ class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
 
 
-def answer(card: PlanCard, choices: dict[str, int] | None, idea: str = "") -> Message:
+def answer(
+    card: PlanCard,
+    choices: dict[str, int] | None,
+    idea: str = "",
+    *,
+    ideas: list[int] | None = None,
+) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer."""
     owner_idea = idea.strip() if choices is not None else ""
     with transaction.atomic():
@@ -253,10 +260,26 @@ def answer(card: PlanCard, choices: dict[str, int] | None, idea: str = "") -> Me
             raise Replaced
         if card.answered_at is not None:
             raise NotOpen
-        job = session.jobs.first()
-        option = _finish(card, job, choices, owner_idea)
-        assert card.answer is not None
-        said = "\n".join(_said(question, card.answer) for question in card.card["questions"])
+        modern = "buy" in card.card
+        if ideas is not None and not modern:
+            raise NotAChoice("This plan card takes one plan.")
+        picked = _picks(card, choices, owner_idea, ideas=ideas)
+        card.answer = picked
+        job = (
+            (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
+        )
+        option = _keep_choice(job, chosen(card)) if job is not None else ""
+        if job is not None and modern and not option:
+            numbers = [job.number]
+            if ideas is not None:
+                for index in picked["plan"][1:]:
+                    ad = Job.start(session)
+                    _keep_choice(ad, chosen(card, idea_index=index))
+                    numbers.append(ad.number)
+            if ideas is not None or session.jobs.exclude(pk=job.pk).exists():
+                picked["ads"] = numbers
+        _save_answer(card, picked, option)
+        said = "\n".join(_said(question, picked) for question in card.card["questions"])
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
         message = messages.add(
@@ -267,9 +290,34 @@ def answer(card: PlanCard, choices: dict[str, int] | None, idea: str = "") -> Me
         return message
 
 
+def _draft_ads(session: Session) -> QuerySet[Job]:
+    """Find page-read drafts that have never had an accepted idea or made anything."""
+    return session.jobs.filter(
+        Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO),
+        ~Exists(Scene.with_removed.filter(job_id=OuterRef("pk"))),
+        ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
+        status=Job.Status.PAGE_READ,
+    ).order_by("number")
+
+
+def _typed_draft(session: Session, call: ToolCall, number: int | None) -> Job | None:
+    drafts = _draft_ads(session)
+    if number is not None or call.job_id is not None:
+        job = _the_ad(call, number)
+        if job is not None and not drafts.filter(pk=job.pk).exists():
+            raise Refused(f"ad {job.number} already has work. Use this card to start another ad.")
+        return job
+    first_two = list(drafts[:2])
+    if len(first_two) > 1:
+        raise Refused(f"this chat has {session.jobs.count()} ads, so say which ad number to use.")
+    if first_two:
+        return _the_ad(call, first_two[0].number)
+    return _keep_job(call, Job.start(session))
+
+
 def _finish(
     card: PlanCard,
-    job: Job | None,
+    job: Job,
     choices: dict[str, int] | None,
     idea: str,
     *,
@@ -277,11 +325,40 @@ def _finish(
     option: str = "",
 ) -> str:
     """Keep picks and direction under the session lock. Give an option missing photos."""
+    picked = _picks(card, choices, idea, option=option)
+    card.answer = picked
+    selection = _with_direction(chosen(card), direction, option)
+    missing = _keep_choice(job, selection)
+    if (
+        not missing
+        and "buy" in card.card
+        and Job.objects.filter(session_id=card.session_id).exclude(pk=job.pk).exists()
+    ):
+        picked["ads"] = [job.number]
+    _save_answer(card, picked, missing)
+    return missing
+
+
+def _picks(
+    card: PlanCard,
+    choices: dict[str, int] | None,
+    idea: str,
+    *,
+    ideas: list[int] | None = None,
+    option: str = "",
+) -> dict[str, Any]:
     questions = card.card["questions"]
     unknown = set(choices or {}) - {question["key"] for question in questions}
     if unknown:
         raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
-    if choices is not None and "plan" not in choices and not idea:
+    if ideas is not None:
+        if choices is None or idea or "plan" in choices:
+            raise NotAChoice(
+                "Send the ideas as one list, or send your own idea or the agent's picks."
+            )
+        if not ideas or len(set(ideas)) != len(ideas):
+            raise NotAChoice("Pick one or more different ideas.")
+    elif choices is not None and "plan" not in choices and not idea:
         raise NotAChoice("Pick an idea, or say what you'd rather have.")
     if len(idea) > MOST_IDEA_CHARACTERS:
         raise NotAChoice(f"Say your idea in up to {MOST_IDEA_CHARACTERS} characters.")
@@ -290,6 +367,11 @@ def _finish(
         key = question["key"]
         if key == "plan" and idea:
             picked[key] = None
+            continue
+        if key == "plan" and ideas is not None:
+            if any(not 0 <= index < len(question["choices"]) for index in ideas):
+                raise NotAChoice("Pick from the ideas shown on this card.")
+            picked[key] = sorted(ideas)
             continue
         index = (choices or {}).get(key, question["pick"])
         if option and key not in (choices or {}) and (options := question.get("product_options")):
@@ -302,17 +384,18 @@ def _finish(
         picked[key] = index
     if idea:
         picked["idea"] = idea
+    return picked
+
+
+def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
     card.answer = picked
-    selection = _with_direction(chosen(card), direction, option)
-    missing = _keep_choice(job, selection) if job is not None else ""
     if missing:
         picked[NO_PHOTO] = missing
     card.answered_at = timezone.now()
     card.save(update_fields=["answer", "answered_at"])
-    return missing
 
 
-def chosen(card: PlanCard) -> dict[str, Any]:
+def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     """The idea, the owner's own words, and the answer to each of the card's questions."""
     assert card.answer is not None
     kept: dict[str, Any] = {}
@@ -323,6 +406,8 @@ def chosen(card: PlanCard) -> dict[str, Any]:
         key = question["key"]
         index = card.answer[key]
         if key == "plan":
+            if isinstance(index, list):
+                index = index[0] if idea_index is None else idea_index
             kept["idea"] = None if index is None else question["choices"][index]
             continue
         answers.append(_said(question, card.answer))
@@ -406,14 +491,26 @@ def _idea_detail(idea: dict[str, Any]) -> str:
 
 def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:
     index = picked[question["key"]]
+    numbers = picked.get("ads")
     if index is None:
-        return f"{question['asks']} My own idea: {picked['idea']}"
+        label = f"Ad {numbers[0]}:" if numbers else question["asks"]
+        return f"{label} My own idea: {picked['idea']}"
+    if isinstance(index, list):
+        ideas = [_idea_label(question["choices"][i]) for i in index]
+        if numbers:
+            return "\n".join(
+                f"Ad {number}: {idea}" for number, idea in zip(numbers, ideas, strict=True)
+            )
+        return "Picked ideas: " + ", ".join(ideas)
     choice = question["choices"][index]
     if question["key"] == "plan":
-        return (
-            f"{question['asks']} “{choice['title']}” ({_idea_kind(choice)}, {choice['seconds']} s)"
-        )
+        label = f"Ad {numbers[0]}:" if numbers else question["asks"]
+        return f"{label} {_idea_label(choice)}"
     return f"{question['asks']} {choice}"
+
+
+def _idea_label(idea: dict[str, Any]) -> str:
+    return f"“{idea['title']}” ({_idea_kind(idea)}, {idea['seconds']} s)"
 
 
 def for_producer(card: PlanCard) -> str:
@@ -431,10 +528,23 @@ def for_producer(card: PlanCard) -> str:
         if question["key"] != "plan"
     ]
     also = f" Their other answers: {' '.join(others)}" if others else ""
+    numbers = card.answer.get("ads")
+    if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
+        ads = "\n".join(
+            f"Ad {number}: {_idea_detail(chosen(card, idea_index=index)['idea'])}"
+            for number, index in zip(numbers, indices, strict=True)
+        )
+        return f"[The shop owner gave their go for these ads.{also}\n{ads}]"
+    target = f" for ad {numbers[0]}" if numbers else ""
     if (idea := kept["idea"]) is None:
         return (
-            "[The shop owner gave their go with their own idea: "
+            f"[The shop owner gave their go{target} with their own idea: "
             f"“{kept['owner_idea']}”.{also} Keep their words with take_owners_idea and carry on.]"
+        )
+    if target:
+        return (
+            f"[The shop owner gave their go{target}: {_idea_detail(idea)}{also} "
+            "Plan the ad from this idea.]"
         )
     return (
         f"[The shop owner gave their go for {_idea_detail(idea)}{also} Plan the ad from this idea.]"
@@ -448,7 +558,9 @@ class TypedAnswer(BaseModel):
 
 class TakeOwnersIdea(AdTool):
     """Keep what the owner approved in the chat. Use the card's pick for a plain go, or record
-    the owner's own idea in their words. Acknowledge the choice and close an open Ideas card."""
+    the owner's own idea in their words. Acknowledge the choice and close an open Ideas card.
+    Let the open card pick its draft if the owner hasn't named one. If the owner already used
+    the card to send their own idea, use the ad number from that answer."""
 
     name = "take_owners_idea"
 
@@ -473,11 +585,15 @@ class TakeOwnersIdea(AdTool):
                 raise Refused(
                     "the owner already answered while you were working. Read their reply."
                 )
-            job = _the_ad(call, self.ad)
+            card = open_card(session)
+            job = (
+                _typed_draft(session, call, self.ad)
+                if card is not None and "buy" in card.card
+                else _the_ad(call, self.ad)
+            )
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
             selected = job.chosen_plan or {}
-            card = open_card(session)
             if card is None and (self.idea is None or not _owner_idea(selected)):
                 raise Refused("there is no open card or shop owner's idea to take.")
             named = (
@@ -524,15 +640,20 @@ class TakeOwnersIdea(AdTool):
                 chosen_option = saved.get("product_option")
                 which = f" for {chosen_option}" if chosen_option and chosen_option != "all" else ""
                 if card is not None:
+                    ad = f"Ad {job.number}: " if card.answer and card.answer.get("ads") else ""
                     messages.add(
                         session,
                         role=Message.Role.AGENT,
                         text=(
-                            f"I'll make “{idea['title']}”{which}, about {idea['seconds']} seconds."
+                            f"{ad}I'll make “{idea['title']}”{which}, "
+                            f"about {idea['seconds']} seconds."
                         ),
                         answers_plan_card=card.pk,
                     )
-                result = f"I kept {_idea_detail(idea)}{which}. Plan the ad from it now."
+                target = (
+                    f"ad {job.number}" if session.jobs.exclude(pk=job.pk).exists() else "the ad"
+                )
+                result = f"I kept {_idea_detail(idea)}{which}. Plan {target} from it now."
                 if answers := saved.get("answers"):
                     result += " " + " ".join(answers)
             call.result = result

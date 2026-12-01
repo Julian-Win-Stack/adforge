@@ -1,8 +1,8 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, type CardQuestion, type PlanCard, type PlanCardAnswer } from "./api";
 
-/** The Ideas card, including historical Plan cards. A typed idea takes the place of the
- * current pick. Once answered or replaced the card shows how it ended and takes no input. */
+/** The Ideas card accepts several ideas, a typed idea, or the agent's pick. Historical
+ * Plan cards can still take a single pick. */
 export function PlanCardView({
   card,
   state,
@@ -17,23 +17,42 @@ export function PlanCardView({
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
 }) {
   const [chosen, setChosen] = useState<Record<string, number>>(() =>
-    Object.fromEntries(card.questions.map((question) => [question.key, question.pick])),
+    Object.fromEntries(
+      card.questions.filter((question) => question.key !== "plan").map((q) => [q.key, q.pick]),
+    ),
   );
   const [idea, setIdea] = useState("");
+  const modern = card.buy !== undefined;
+  const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() =>
+    card.questions.filter((question) => question.key === "plan").map((question) => question.pick),
+  );
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const closed = state !== "open" || sending;
-  const shownChoice = (key: string) => {
+  const shownChoices = (key: string): number[] => {
+    if (key === "plan" && !answer) return selectedIdeas;
     const index = answer ? answer[key] : chosen[key];
-    return typeof index === "number" ? index : undefined;
+    return typeof index === "number" ? [index] : Array.isArray(index) ? index : [];
   };
   const shownIdea = answer ? String(answer.idea ?? "") : idea;
-  const ready = chosen.plan !== undefined || idea.trim() !== "";
+  const ready = selectedIdeas.length > 0 || idea.trim() !== "";
+  const make = shownChoices("plan").length > 1 ? "Make these ads" : "Make this ad";
+  const allIdeas = card.questions.find((question) => question.key === "plan")?.choices ?? [];
 
   function typeIdea(text: string) {
     setIdea(text);
-    if (text.trim())
-      setChosen((was) => Object.fromEntries(Object.entries(was).filter(([key]) => key !== "plan")));
+    if (text.trim()) setSelectedIdeas([]);
+  }
+
+  function choose(key: string, index: number) {
+    if (key === "plan") {
+      setIdea("");
+      setSelectedIdeas((was) =>
+        modern ? (was.includes(index) ? was.filter((i) => i !== index) : [...was, index]) : [index],
+      );
+    } else {
+      setChosen((was) => ({ ...was, [key]: index }));
+    }
   }
 
   async function send(sent: PlanCardAnswer) {
@@ -50,13 +69,19 @@ export function PlanCardView({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
-    send(chosen.plan !== undefined ? { choices: chosen } : { choices: chosen, idea: idea.trim() });
+    if (selectedIdeas.length === 0) {
+      send({ choices: chosen, idea: idea.trim() });
+    } else if (modern) {
+      send({ choices: chosen, ideas: selectedIdeas });
+    } else {
+      send({ choices: { ...chosen, plan: selectedIdeas[0] } });
+    }
   }
 
   return (
     <form
       className={`plan-card${state === "replaced" ? " replaced" : ""}`}
-      aria-label={card.buy ? "Ideas card" : "Plan card"}
+      aria-label={modern ? "Ideas card" : "Plan card"}
       onSubmit={submit}
     >
       <p className="plan-card-opening">{card.opening}</p>
@@ -66,9 +91,10 @@ export function PlanCardView({
         <Question
           key={question.key}
           question={question}
-          chosen={shownChoice(question.key)}
+          chosen={shownChoices(question.key)}
+          multiple={modern && question.key === "plan"}
           disabled={closed}
-          onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
+          onChoose={(index) => choose(question.key, index)}
           after={
             question.key === "plan" && (
               <textarea
@@ -95,15 +121,24 @@ export function PlanCardView({
           <button type="button" disabled={closed} onClick={() => send({ use_picks: true })}>
             Use the agent's picks
           </button>
+          {modern && allIdeas.length === 3 && (
+            <button
+              type="button"
+              disabled={closed}
+              onClick={() => send({ choices: chosen, ideas: allIdeas.map((_, index) => index) })}
+            >
+              Do all 3
+            </button>
+          )}
           <button type="submit" className="go" disabled={closed || !ready}>
-            Make this ad
+            {make}
           </button>
         </div>
       ) : (
         <div className="plan-card-buttons">
           <span className="plan-card-state">{state === "answered" ? "Answered" : "Replaced"}</span>
           <button type="submit" className="go" disabled>
-            Make this ad
+            {make}
           </button>
         </div>
       )}
@@ -114,12 +149,14 @@ export function PlanCardView({
 function Question({
   question,
   chosen,
+  multiple,
   disabled,
   onChoose,
   after,
 }: {
   question: CardQuestion;
-  chosen: number | undefined;
+  chosen: number[];
+  multiple: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
   /** What follows its choices, such as the box for the shop owner's own idea. */
@@ -130,7 +167,7 @@ function Question({
     <fieldset className="plan-card-question" disabled={disabled}>
       <legend id={`${name}-asks`}>{question.asks}</legend>
       <div
-        role="radiogroup"
+        role={multiple ? "group" : "radiogroup"}
         aria-labelledby={`${name}-asks`}
         className={question.key === "plan" ? "plan-card-plans" : "plan-card-chips"}
       >
@@ -140,9 +177,9 @@ function Question({
           );
           const input = (
             <input
-              type="radio"
+              type={multiple ? "checkbox" : "radio"}
               name={name}
-              checked={chosen === index}
+              checked={chosen.includes(index)}
               disabled={disabled}
               onChange={() => onChoose(index)}
             />

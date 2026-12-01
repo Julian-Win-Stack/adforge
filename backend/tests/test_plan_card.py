@@ -217,6 +217,143 @@ def _answer(api: APIClient, session_id: str, card: int, **sent: Any) -> Any:
     return api.post(f"/api/sessions/{session_id}/plan-cards/{card}/answer/", sent, format="json")
 
 
+def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    ideas = [
+        an_idea("The morning commute", seconds=15),
+        an_idea("The first sip", seconds=20),
+        an_idea("A gift for a friend", seconds=25),
+    ]
+    card = {
+        **CARD,
+        "ideas": ideas,
+        "questions": [
+            {"asks": "Show a hand?", "choices": ["Yes", "No"], "pick": 2, "product_options": None}
+        ],
+    }
+    _card_shown(producer, product_page_url, card=card)
+    draft = Job.objects.get(session_id=session_id)
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="I'll make all three."))
+
+    answered = _answer(api, session_id, card_id, ideas=[0, 1, 2], choices={"question_1": 0})
+
+    assert answered.status_code == 201, answered.json()
+    saved = list(Job.objects.filter(session_id=session_id).order_by("number"))
+    assert [ad.number for ad in saved] == [1, 2, 3]
+    assert saved[0].pk == draft.pk
+    assert {ad.product_id for ad in saved} == {draft.product_id}
+    assert [ad.target_seconds for ad in saved] == [15, 20, 25]
+    assert [ad.chosen_plan["idea"]["title"] for ad in saved if ad.chosen_plan] == [
+        idea["title"] for idea in ideas
+    ]
+    assert all(ad.chosen_plan and ad.chosen_plan["question_1"] == "Yes" for ad in saved)
+    assert _the_card(api, session_id)["answer"]["plan"] == [0, 1, 2]
+    given = str(given_to_the_producer(3))
+    for number, idea in enumerate(ideas, start=1):
+        assert f"Ad {number}: “{idea['title']}”" in given
+    assert _answer(api, session_id, card_id, ideas=[0, 1, 2]).status_code == 409
+    assert Job.objects.filter(session_id=session_id).count() == 3
+
+
+@pytest.mark.parametrize("picks", [[2], [2, 0]])
+def test_an_ideas_list_keeps_only_the_picked_ideas_in_card_order(
+    picks: list[int],
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    _card_shown(producer, product_page_url)
+    card_id = _the_card(api, session_id)["id"]
+    invalid_answers: tuple[dict[str, object], ...] = (
+        {"ideas": []},
+        {"ideas": [0, 0]},
+        {"ideas": [3]},
+        {"ideas": [1], "use_picks": True},
+    )
+    for invalid in invalid_answers:
+        assert _answer(api, session_id, card_id, **invalid).status_code == 400
+        assert _the_card(api, session_id)["state"] == "open"
+        assert Job.objects.filter(session_id=session_id, chosen_plan__isnull=True).count() == 1
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    assert _answer(api, session_id, card_id, ideas=picks).status_code == 201
+
+    ads = list(Job.objects.filter(session_id=session_id).order_by("number"))
+    assert [ad.number for ad in ads] == list(range(1, len(picks) + 1))
+    assert [ad.chosen_plan["idea"]["title"] for ad in ads if ad.chosen_plan] == [
+        IDEAS[index]["title"] for index in sorted(picks)
+    ]
+
+
+def test_a_later_own_idea_is_numbered_without_replacing_the_first_choice(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert (
+        _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True).status_code
+        == 201
+    )
+    producer.told("Show me another set of ideas.", turn(calls=[("show_plan_card", CARD)]))
+    newer = [
+        message["plan_card"] for message in _messages(api, session_id) if message.get("plan_card")
+    ][-1]
+    producer.fake_model.respond("produce", turn(says="I can make that as ad 2."))
+
+    reply = _answer(api, session_id, newer["id"], choices={}, idea="Open on a train platform.")
+
+    assert reply.status_code == 201, reply.json()
+    assert reply.json()["message"]["plan_card_answer"]["ads"] == [2]
+    one, two = Job.objects.filter(session_id=session_id).order_by("number")
+    assert one.chosen_plan and one.chosen_plan["idea"]["title"] == IDEAS[0]["title"]
+    assert two.chosen_plan and two.chosen_plan["owner_idea"] == "Open on a train platform."
+
+
+@pytest.mark.parametrize("direction", [None, an_idea("First train", seconds=15)])
+def test_typed_go_on_a_later_open_card_creates_another_ad(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    direction: dict[str, Any] | None,
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    initial = _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+    assert initial.status_code == 201
+    first = Job.objects.get(session_id=session_id)
+    before = first.chosen_plan
+    producer.told("Show more ideas.", turn(calls=[("show_plan_card", CARD)]))
+    card_id = PlanCard.objects.filter(session_id=session_id).latest("pk").pk
+    choice = {"idea": direction, "idea_number": None, "option_named": ""}
+    words = "Open on a train platform." if direction else "Go"
+
+    producer.told(
+        words,
+        ("take_owners_idea", {**choice, "ad": 1}),
+        ("take_owners_idea", choice),
+        "I have the idea.",
+    )
+
+    first.refresh_from_db()
+    assert first.chosen_plan == before
+    second = Job.objects.get(session_id=session_id, number=2)
+    assert second.product_id == first.product_id
+    assert second.chosen_plan and second.chosen_plan["idea"] == (direction or IDEAS[0])
+    if direction:
+        assert second.chosen_plan["owner_idea"] == words
+    [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
+    assert receipt["plan_card_answer"]["ads"] == [2]
+    occupied = Session.objects.get(pk=session_id).tool_calls.get(
+        tool="take_owners_idea", arguments__ad=1
+    )
+    assert occupied.answer == "cant"
+    assert second.tool_calls.get(tool="take_owners_idea").answer == "made"
+
+
 @pytest.mark.parametrize(
     ("sent", "title", "seconds", "says"),
     [
@@ -877,6 +1014,68 @@ def test_an_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made
     assert not job.scenes.exists()
     cards = [m["plan_card"] for m in _messages(api, session_id) if m.get("plan_card")]
     assert [c["state"] for c in cards] == ["answered", "open"]
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_rejected_option_leaves_a_draft_for_the_next_card(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811
+    typed: bool,
+) -> None:
+    three = {
+        **WHICH_STONE,
+        "choices": ["Jade", "Rose quartz", "Onyx"],
+        "product_options": ["Jade", "Rose quartz", "Onyx"],
+    }
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz", "Onyx"],
+        turn(calls=[("show_plan_card", _option_card(three))]),
+    )
+    producer.fake_model.respond("produce", turn(says="On it."))
+    initial = _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+    assert initial.status_code == 201
+    first = Job.objects.get(session_id=session_id)
+    before = first.chosen_plan
+    producer.told(
+        "Show another set of ideas.", turn(calls=[("show_plan_card", _option_card(three))])
+    )
+    producer.fake_model.respond(
+        "produce", turn(calls=[("show_plan_card", _option_card(WHICH_STONE))])
+    )
+    card_id = PlanCard.objects.filter(session_id=session_id).latest("pk").pk
+    rejected = _answer(api, session_id, card_id, choices={"plan": 1, "question_1": 2})
+    assert rejected.status_code == 201
+    draft = Job.objects.get(session_id=session_id, number=2)
+
+    card_id = PlanCard.objects.filter(session_id=session_id).latest("pk").pk
+    if typed:
+        producer.told(
+            "Go with the second idea and rose quartz.",
+            (
+                "take_owners_idea",
+                {
+                    "idea": None,
+                    "idea_number": 2,
+                    "option_named": "",
+                    "question_answers": [{"question": 1, "choice": 2}],
+                },
+            ),
+        )
+    else:
+        retried = _answer(api, session_id, card_id, choices={"plan": 1, "question_1": 1})
+        assert retried.status_code == 201
+
+    [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
+    assert receipt["plan_card_answer"]["ads"] == [2]
+    assert Job.objects.filter(session_id=session_id).count() == 2
+    first.refresh_from_db()
+    draft.refresh_from_db()
+    assert first.chosen_plan == before
+    assert draft.chosen_plan and draft.chosen_plan["product_option"] == "Rose quartz"
 
 
 def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
