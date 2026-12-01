@@ -54,7 +54,7 @@ its source photo, whether to fit the real photo or draw a starting picture, and 
 A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
 of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
 to the tall frame and keeps its pixels, so the buyer sees the exact product. If code can't \
-use the photo, it says so, the scene becomes an AI scene and you draw it instead.
+fit the photo or its check finds a problem you can't fix, tell the producer why.
 An AI scene: call draw_silent_picture with picks of the product photos (at least the \
 planned one) and the picture form. Draw what the plan shows. A part no photo shows is \
 drawn in its most ordinary look.
@@ -116,8 +116,7 @@ class DrawSilentPicture(Tool):
 class UseRealPhoto(Tool):
     """Start this real-photo scene on the planned product photo itself: code fits it to the
     tall frame and keeps its pixels, cropped around focus_x, focus_y or with its background
-    extended above and below. The picture check answers; you see the picture. After two
-    failed checks the scene becomes an AI scene."""
+    extended above and below. The picture check answers; you see the picture."""
 
     name: ClassVar[str] = "use_real_photo"
     focus_x: int = Field(
@@ -137,7 +136,7 @@ class UseRealPhoto(Tool):
             kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
         ).first()
         if old is not None:
-            return _switched_after(scene, result(old))
+            return result(old)
         if starts_on(scene) != REAL_PHOTO:
             raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
         if window.starting_pictures >= window.starting_picture_limit:
@@ -174,13 +173,22 @@ class UseRealPhoto(Tool):
                     extended=str(drawn.output["file"]) if drawn and drawn.output else None,
                 )
             except real_photo.PhotoNotFitted as error:
-                raise _drawn_instead(scene, number, str(error)) from error
+                reason = f"Library item {number} can't start the scene because {error}."
+                notices.post_notice(
+                    scene.job,
+                    notices.REAL_PHOTO_NOT_FITTED,
+                    f"Scene {scene.number}. {reason}",
+                    Message.Level.PROBLEM,
+                    scene=scene.number,
+                )
+                raise Refused(reason) from error
             except BlockedBySafetyFilter as error:
                 notices.post_refused_by_the_filter(
                     scene.job, f"library item {number}", "its background wasn't extended"
                 )
-                raise _drawn_instead(
-                    scene, number, "its background couldn't be extended around it"
+                raise Refused(
+                    f"Library item {number}'s background couldn't be extended because the "
+                    "picture service's safety filter refused it."
                 ) from error
             except real_photo.PixelsNotPasted as error:
                 notices.post_notice(
@@ -191,8 +199,9 @@ class UseRealPhoto(Tool):
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-                raise _drawn_instead(
-                    scene, number, "its background couldn't be extended around it"
+                raise Refused(
+                    f"Library item {number}'s original pixels couldn't be pasted back "
+                    f"because {error}."
                 ) from error
         photos = [
             SelectedPhoto(
@@ -227,61 +236,7 @@ class UseRealPhoto(Tool):
             },
             previous_picture=current_picture(call),
         )
-        answer = result(made)
-        if _failed_real_photos(scene) >= REAL_PHOTO_TRIES:
-            # The photo has had its tries: the scene goes on as an AI scene (Julian, Nov 27).
-            switch = _drawn_instead(scene, number, "its picture failed its check twice")
-            return ToolResult(text=f"{answer.text}\n{switch}", pictures=answer.pictures)
-        return answer
-
-
-# How many of a real-photo scene's pictures may fail their check before it is drawn instead.
-REAL_PHOTO_TRIES = 2
-
-
-def _failed_real_photos(scene: Scene) -> int:
-    """How many starting pictures of `scene` made from its real photo failed their check."""
-    return sum(
-        1
-        for picture in scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
-        if "real_photo" in ((picture.sent or {}).get("form") or {})
-        and (picture.ruling or {}).get("status") == "failed"
-    )
-
-
-def _switched_after(scene: Scene, answer: ToolResult) -> ToolResult:
-    """`answer`, replayed after a worker stop, still switching the scene to an AI scene, or
-    telling the agent it was switched, when its picture's failure used up the photo's tries."""
-    scene.refresh_from_db(fields=["silent"])
-    if starts_on(scene) == REAL_PHOTO:
-        if _failed_real_photos(scene) < REAL_PHOTO_TRIES:
-            return answer
-        switch = str(
-            _drawn_instead(
-                scene, int((scene.silent or {})["photo"]), "its picture failed its check twice"
-            )
-        )
-    else:
-        switch = "The scene is an AI scene now: draw it with draw_silent_picture."
-    return ToolResult(text=f"{answer.text}\n{switch}", pictures=answer.pictures)
-
-
-def _drawn_instead(scene: Scene, photo: int, why: str) -> Refused:
-    """The real photo can't start the scene: it becomes an AI scene, the owner is told, and the
-    agent is told to draw it."""
-    Scene.objects.filter(pk=scene.pk).update(silent={**(scene.silent or {}), "start": AI_SCENE})
-    notices.post_notice(
-        scene.job,
-        notices.REAL_PHOTO_NOT_USED,
-        f"Scene {scene.number} couldn't start on your photo as it is ({why}), so it starts on "
-        "a picture drawn from your photos instead.",
-        Message.Level.PROBLEM,
-        scene=scene.number,
-    )
-    return Refused(
-        f"library item {photo} can't start the scene: {why}. The scene is an AI scene now: "
-        "draw it with draw_silent_picture."
-    )
+        return result(made)
 
 
 class FilmSilent(Tool):
