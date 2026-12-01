@@ -236,7 +236,7 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
     file = file_store.save(f"jobs/{job.pk}/drawn.png", photo(21, 16, 20))
     LibraryItem.objects.bulk_create(
         LibraryItem(
-            job=job,
+            product=job.product,
             number=number,
             file=file,
             kind="side",
