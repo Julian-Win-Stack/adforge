@@ -92,7 +92,7 @@ def test_a_producer_that_stops_with_the_ad_unfinished_is_nudged_and_carries_on(
         product_page_url,
         "Here's the plan.",
         # Nudged, it carries on with a tool.
-        ("cost_so_far", {"why": "Nudged to carry on."}),
+        ("read_ad", {"scene": None, "why": "Nudged to carry on."}),
         "Carrying on with the ad.",
         # Nudged again, it tells the shop owner why it can't: that answers the nudge.
         "The remaining scenes couldn't be made from this plan.",
@@ -159,9 +159,9 @@ def test_after_two_nudges_with_no_end_the_owner_is_told_plainly_that_it_stopped(
         producer,
         product_page_url,
         turn(says="Here's the plan."),
-        turn(calls=[("cost_so_far", {"why": "Nudged."})]),
+        turn(calls=[("read_ad", {"scene": None, "why": "Nudged."})]),
         turn(),
-        turn(calls=[("cost_so_far", {"why": "Nudged again."})]),
+        turn(calls=[("read_ad", {"scene": None, "why": "Nudged again."})]),
         turn(),
     )
 
@@ -214,7 +214,7 @@ def test_no_nudge_once_the_run_is_held_by_the_step_limit(
 ) -> None:
     settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
 
-    _planned(producer, product_page_url, ("cost_so_far", {"why": "One past the limit."}))
+    _planned(producer, product_page_url, ("read_ad", {"scene": None, "why": "One past the limit."}))
 
     assert _nudges(session_id) == []
 
@@ -258,12 +258,12 @@ def test_a_turn_the_filter_stopped_is_taken_again_and_the_ad_carries_on_unseen(
 ) -> None:
     before = chat(api, session_id)
 
-    producer.told("Tell me what it costs so far", REFUSED, "It has cost $0.10 so far.")
+    producer.told("Tell me where we are", REFUSED, "The plan is ready.")
 
     assert chat(api, session_id) == [
         *before,
-        ("user", "Tell me what it costs so far"),
-        ("agent", "It has cost $0.10 so far."),
+        ("user", "Tell me where we are"),
+        ("agent", "The plan is ready."),
     ]
     assert _kinds("producer_retried") == ["producer_retried"]
     assert ["notice", "producer_retried"] in [event["fingerprint"] for event in sentry_events]
@@ -311,10 +311,10 @@ def test_each_stop_of_the_filter_gets_its_own_retries(
     producer.told(
         "Carry on",
         REFUSED,
-        turn(calls=[("cost_so_far", {"why": "To say what it cost."})]),
+        turn(calls=[("read_ad", {"scene": None, "why": "To check the plan."})]),
         REFUSED,
         REFUSED,
-        "It has cost $0.10 so far.",
+        "The plan is ready.",
     )
 
     assert _kinds("producer_retried") == ["producer_retried"] * 3

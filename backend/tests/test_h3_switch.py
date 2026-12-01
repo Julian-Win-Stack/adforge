@@ -119,7 +119,7 @@ def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(
     assert paid_for() == before
 
 
-def test_a_voice_change_waits_for_cost_consent_then_refilms_every_scene(
+def test_a_voice_change_waits_for_approval_then_refilms_every_scene(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -129,13 +129,17 @@ def test_a_voice_change_waits_for_cost_consent_then_refilms_every_scene(
     first_h3_ad(producer, fake_model, product_page_url)
     old_voice = Job.objects.get().person_voice
     request = {"remake": "voice", "voice": "Warm, low and relaxed", "instruction": None}
-    producer.told("Make her voice warmer", ("remake_person", request), "Please confirm the cost.")
+    producer.told(
+        "Make her voice warmer",
+        ("remake_person", request),
+        "Please confirm that I can refilm every scene.",
+    )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     before = paid_for()
-    assert "estimated" in quote.result.lower()
-    assert "refilm" in quote.result.lower()
+    assert "$" not in quote.result
+    assert "filming every scene again" in quote.result
     assert Job.objects.get().person_voice == old_voice
-    approved = {**request, "cost_quote": quote.pk, "confirmation": "yes go ahead"}
+    approved = {**request, "approval": quote.pk, "confirmation": "yes go ahead"}
     producer.told("yes go ahead", ("remake_person", approved), "I will refilm every scene.")
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
     assert not {"design_voice", "measure_voice"} & set(paid_for())
@@ -194,16 +198,20 @@ def test_voice_consent_requires_a_real_quote_and_the_owners_exact_reply(
     before = paid_for()
     producer.told(
         "yes go ahead",
-        ("remake_person", {**request, "cost_quote": 999999, "confirmation": "yes go ahead"}),
-        "I need to quote the price first.",
+        ("remake_person", {**request, "approval": 999999, "confirmation": "yes go ahead"}),
+        "I need to ask before refilming.",
     )
     assert Job.objects.get().person_voice == old_voice
-    producer.told("Quote the price", ("remake_person", request), "Please confirm the cost.")
+    producer.told(
+        "Ask me before refilming",
+        ("remake_person", request),
+        "Please confirm that I can refilm every scene.",
+    )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     for confirmation in (None, "yes"):
         producer.told(
             "yes go ahead",
-            ("remake_person", {**request, "cost_quote": quote.pk, "confirmation": confirmation}),
+            ("remake_person", {**request, "approval": quote.pk, "confirmation": confirmation}),
             "I need the full reply.",
         )
         assert Job.objects.get().person_voice == old_voice
@@ -238,14 +246,18 @@ def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
         "Filming.",
     )
     request = {"remake": "voice", "voice": "Warm, low and relaxed"}
-    producer.told("Make her voice warmer", ("remake_person", request), "Please confirm the cost.")
+    producer.told(
+        "Make her voice warmer",
+        ("remake_person", request),
+        "Please confirm that I can refilm every scene.",
+    )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     clips_before = job.produced.filter(kind="clip").count()
     producer.finished_meanwhile()
     assert job.produced.filter(kind="clip").count() == clips_before + 1
     # A worker wake cannot approve even by supplying a plausible confirmation.
     producer.woken(
-        ("remake_person", {**request, "cost_quote": quote.pk, "confirmation": "yes"}),
+        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
         "Waiting for your agreement.",
     )
     assert Job.objects.get().person_voice == old_voice
@@ -259,7 +271,7 @@ def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
     before = list(producer.said())
     producer.told(
         "yes",
-        ("remake_person", {**request, "cost_quote": quote.pk, "confirmation": "yes"}),
+        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
         "I will refilm every scene.",
     )
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
@@ -276,9 +288,13 @@ def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
     first_h3_person(producer, fake_model, product_page_url)
     old_voice = Job.objects.get().person_voice
     request = {"remake": "voice", "voice": "Warm, low and relaxed"}
-    producer.told("Make her voice warmer", ("remake_person", request), "Please confirm the cost.")
+    producer.told(
+        "Make her voice warmer",
+        ("remake_person", request),
+        "Please confirm that I can refilm every scene.",
+    )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    assert "$1.90" in producer.said()[-2]
+    assert "$" not in producer.said()[-2]
     producer.told(
         "Shorten scene two",
         (
@@ -291,19 +307,19 @@ def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
     paid = paid_for()
     producer.told(
         "yes",
-        ("remake_person", {**request, "cost_quote": quote.pk, "confirmation": "yes"}),
-        "Please agree to the updated price.",
+        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
+        "Please agree to the new refilm request.",
     )
     assert Job.objects.get().person_voice == old_voice
     assert paid_for() == paid
     fresh_messages = producer.said()[before:]
     assert len(fresh_messages) == 2
     assert "changed" in fresh_messages[0].lower()
-    assert "$1.66" in fresh_messages[0]
+    assert "$" not in fresh_messages[0]
     fresh = ToolCall.objects.filter(tool="remake_person").latest("pk")
     producer.told(
         "ok do it",
-        ("remake_person", {**request, "cost_quote": fresh.pk, "confirmation": "ok do it"}),
+        ("remake_person", {**request, "approval": fresh.pk, "confirmation": "ok do it"}),
         "I will refilm every scene.",
     )
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
@@ -403,13 +419,17 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     from agents.models import ToolCall
 
     request = {"remake": "voice", "voice": "Calm and gentle"}
-    producer.told("Change the voice", ("remake_person", request), "Please confirm the cost.")
+    producer.told(
+        "Change the voice",
+        ("remake_person", request),
+        "Please confirm that I can refilm every scene.",
+    )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     producer.told(
         "Yes, change the voice",
         (
             "remake_person",
-            {**request, "cost_quote": quote.pk, "confirmation": "Yes, change the voice"},
+            {**request, "approval": quote.pk, "confirmation": "Yes, change the voice"},
         ),
         "Every scene needs filming again.",
     )

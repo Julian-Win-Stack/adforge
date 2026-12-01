@@ -91,7 +91,9 @@ def test_the_third_try_closes_the_change_and_the_fourth_ask_is_answered(
     refusal = record["asks"][3]["tool_calls"][0]["result"]
     assert "closed" in refusal.lower() and DESCRIPTION in refusal
     assert all(text in refusal for text in REPEATS)
-    assert FAILED in refusal and refusal.count("$") == 3
+    tries = [line for line in refusal.splitlines() if line.startswith("Try ")]
+    assert len(tries) == 3 and all(FAILED in line for line in tries)
+    assert "$" not in refusal
     assert "alternative" in refusal.lower()
     assert "use_version" not in refusal
 

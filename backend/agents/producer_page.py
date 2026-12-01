@@ -43,13 +43,11 @@ from . import (
 )
 from .loop import Failed, Refused, Tool, ToolResult
 from .models import ToolCall
-from .money import dollars
 from .producer_common import (
     _owner_photos,
     _page_read,
     _product_has_plan,
     _product_job,
-    _spent,
     _with_product_page,
     listed_numbers,
 )
@@ -143,8 +141,7 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             return (
-                f"{self.link} was already read for this ad, so nothing was read or paid for "
-                f"again. Reading it cost {dollars(_spent(job, self.name))}. The ad has "
+                f"{self.link} was already read for this ad, so it was not read again. The ad has "
                 f"{_photos(job.photos.filter(from_video=None).count())}."
             )
         if existing_ad:

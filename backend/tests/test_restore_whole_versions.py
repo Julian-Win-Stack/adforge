@@ -1,5 +1,6 @@
 """Whole versions return through the card and chat without another paid check."""
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -10,7 +11,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs.models import AgentFixTry, Job, Scene
 
-from .conftest import HeldSteps, facts_ok, paid_for, results_of
+from .conftest import HeldSteps, facts_ok, handoffs, paid_for, results_of
 from .test_card_versions import cards
 from .test_pick_from_tries import current_clip, use_on_card
 from .test_producer_broll import checked, run  # noqa: F401
@@ -120,7 +121,7 @@ def test_swapping_restores_the_clip_and_scene_without_paying_again(
         assert paid_for() == paid
 
 
-def test_old_voice_version_quotes_refilm_before_restoring_anything(
+def test_old_voice_version_asks_to_refilm_before_restoring_anything(
     shown: object,  # noqa: F811
     fake_model: FakeModel,
     say: Callable[..., None],
@@ -149,14 +150,27 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
     assert current_clip(2) == before
     version = cards(api, session_id)[2][0]
     assert not version["free"]
-    assert "old voice" in version["refilm"] and "$" in version["refilm"]
+    assert "old voice" in version["refilm"] and "$" not in version["refilm"]
     notices = list(
         Message.objects.filter(role="agent", text__contains="old voice").values_list(
             "text", flat=True
         )
     )
-    assert any("$" in notice and "refilm" in notice for notice in notices)
+    assert any("$" not in notice and "refilm" in notice for notice in notices)
     refilm_quote = ToolCall.objects.filter(tool="use_version").latest("pk")
+    prefix = "version-refilm-quote:v1 "
+    saved, _, _ = refilm_quote.result.removeprefix(prefix).partition("\n")
+    offer = json.loads(saved)
+    offer["offer"] = (
+        "v1 was made with the old voice. Filming it again costs about $0.20 for one try; "
+        "pictures, checks and retries may add to it. Would you like to refilm it?"
+    )
+    refilm_quote.result = (
+        prefix + json.dumps(offer) + "\nNothing changed or paid for. Wait for the owner's answer. "
+        f"If they agree, call use_version with cost_quote={refilm_quote.pk} and their full reply "
+        "as confirmation."
+    )
+    refilm_quote.save(update_fields=["result"])
     owner_says(
         fake_model,
         say,
@@ -173,6 +187,10 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
     )
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert paid_for() == paid
+    history = handoffs("produce")[-1]["conversation"]
+    assert "$0.20" not in str(history)
+    assert "cost_quote" not in str(history)
+    assert "Would you like to refilm it?" in str(history)
 
 
 @pytest.mark.usefixtures("shown")
@@ -280,7 +298,7 @@ def test_a_talking_version_stays_free_until_its_presenter_changes(
     )
     version = cards(api, session_id)[1][0]
     assert not version["free"]
-    assert "old presenter" in version["refilm"] and "$" in version["refilm"]
+    assert "old presenter" in version["refilm"] and "$" not in version["refilm"]
     assert current_clip(1) == before
     assert paid_for() == paid
 
