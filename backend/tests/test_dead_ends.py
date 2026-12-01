@@ -732,7 +732,7 @@ def test_dead_end_a_clip_from_a_failed_step_is_kept_or_made_again_on_the_produce
     assert ad.captions
 
 
-def test_dead_end_a_step_with_no_heartbeat_is_failed_and_the_producer_starts_it_again(
+def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     api: APIClient,
     say: Callable[..., None],
     producer: ScriptedProducer,
@@ -746,6 +746,18 @@ def test_dead_end_a_step_with_no_heartbeat_is_failed_and_the_producer_starts_it_
     long_ago = timezone.now() - timedelta(minutes=6)
     SceneStep.objects.filter(pk=step_id).update(taken_at=long_ago, seen_at=long_ago)
 
+    fake_model.respond("produce", turn(says="Scene 2 stopped. Film it again or remove it?"))
+    tasks.fail_dead_steps()
+    assert fake_model.left("produce") == 0
+
+    dead = SceneStep.objects.get(pk=step_id)
+    assert dead.status == SceneStep.Status.FAILED
+    assert "wait for the owner's choice" in dead.result
+    assert ToolCall.objects.filter(tool="start_scene_agent").count() == 1
+    assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
+        api, session_id
+    )
+
     script_scene_agents(fake_model)
     fake_model.respond(
         "produce",
@@ -755,21 +767,14 @@ def test_dead_end_a_step_with_no_heartbeat_is_failed_and_the_producer_starts_it_
                 {
                     "scene": 2,
                     "instruction": "Make the scene after its old step stopped.",
-                    "quotes": ["Go on"],
+                    "quotes": ["Film scene 2 again"],
                 },
             ),
             "Scene 2's clip stopped; I started it again.",
         ),
     )
-    tasks.fail_dead_steps()
+    say("Film scene 2 again")
     assert fake_model.left("produce") == 0
-
-    dead = SceneStep.objects.get(pk=step_id)
-    assert dead.status == SceneStep.Status.FAILED
-    assert "Start it again with start_scene_agent for scene 2, or skip it" in dead.result
-    assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
-        api, session_id
-    )
     assert last_result("start_scene_agent").startswith("Started scene 2's agent")
 
     # Started again, it finishes, and the ad is made.
