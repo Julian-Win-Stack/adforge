@@ -44,6 +44,7 @@ export function SessionList({
   copiedAfter = {},
   folders,
   openId,
+  multipleAds = false,
   onOpen,
   onNew,
   onSessionSaved,
@@ -57,6 +58,7 @@ export function SessionList({
   copiedAfter?: Record<string, string>;
   folders: Folder[];
   openId: string | null;
+  multipleAds?: boolean;
   onOpen: (sessionId: string) => void;
   onNew: () => void;
   /** A session the server changed: renamed or filed in another folder. */
@@ -569,7 +571,9 @@ export function SessionList({
           </section>
         </div>
 
-        <div className="sidebar-foot">One agent. One box. One finished ad.</div>
+        <div className="sidebar-foot">
+          One agent. One box. {multipleAds ? "Multiple ads." : "One finished ad."}
+        </div>
       </div>
       {menu && (
         <Menu

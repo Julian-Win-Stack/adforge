@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { ApiError } from "./api";
-import type { CardPicture, CardStartingPicture, CardVersion, Message } from "./api";
+import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
 import { CheckIcon, ChevronIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
 import { SceneClipPlayer } from "./SceneClipPlayer";
-import { adFinished, noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
+import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
 import {
   MOST_NOTE_PHOTOS,
   fixLabel,
@@ -22,13 +22,15 @@ const EMPTY: CardVersion[] = [];
  * carry photos or videos, sent with the notes, each with its scene. The notes and clips are
  * the chat's `work`, shared with the scene list under the finished ad. */
 export function ScenePanel({
-  messages,
+  finished,
   work,
   watch = null,
+  adChoices,
 }: {
-  messages: Message[];
+  finished: boolean;
   work: SceneWork;
   watch?: WatchClip | null;
+  adChoices?: { numbers: number[]; onSelect: (ad: number) => void };
 }) {
   const { cards } = work;
   // Until the owner folds or opens the cards, they are open, except on a phone once the ad
@@ -37,7 +39,7 @@ export function ScenePanel({
   const open =
     watch && chosen?.request !== watch.request
       ? true
-      : (chosen?.open ?? !(isPhone() && adFinished(messages)));
+      : (chosen?.open ?? !(isPhone() && finished && !adChoices));
   const choose = (open: boolean) => setChosen({ open, request: watch?.request });
   const [drag, setDrag] = useState<{
     pointer: number;
@@ -94,7 +96,9 @@ export function ScenePanel({
         />
       )}
       <button className="scene-panel-toggle" aria-expanded={open} onClick={() => choose(!open)}>
-        <span className="scene-panel-title">Your ad, scene by scene</span>
+        <span className="scene-panel-title">
+          {adChoices ? "Scenes by ad" : "Your ad, scene by scene"}
+        </span>
         <span className="scene-panel-count">{cards.length}</span>
         {!open && (
           <span className="scene-thumbs" aria-hidden="true">
@@ -115,15 +119,29 @@ export function ScenePanel({
         )}
         <ChevronIcon />
       </button>
+      {open && adChoices && (
+        <div className="scene-ad-picker" role="group" aria-label="Choose scenes by ad">
+          {adChoices.numbers.map((ad) => (
+            <button
+              key={ad}
+              type="button"
+              aria-pressed={ad === work.ad}
+              onClick={() => adChoices.onSelect(ad)}
+            >
+              Ad {ad}
+            </button>
+          ))}
+        </div>
+      )}
       {open && (
         <p className="scene-panel-sub">Something off? Write what to change under that scene.</p>
       )}
       {open && (
         // Once the owner is in the cards, the ad landing doesn't fold them away under them.
         <form className="scene-form" onSubmit={submit} onFocus={() => choose(true)}>
-          <ol className="scene-cards">
+          <ol className="scene-cards" aria-label={adChoices ? `Ad ${work.ad} scenes` : undefined}>
             {cards.map((card) => (
-              <li key={card.scene}>
+              <li key={`${work.ad}:${card.scene}`}>
                 <SceneCardView
                   card={card}
                   watch={watch?.scene === card.scene ? watch : null}
