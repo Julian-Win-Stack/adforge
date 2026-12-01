@@ -14,6 +14,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("overlay", ["Hand-thrown", None])
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_both_agents_are_told_code_draws_the_planned_overlay(
     fake_model: FakeModel,
     product_page_url: str,

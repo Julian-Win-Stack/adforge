@@ -103,7 +103,7 @@ def test_the_scene_agent_hands_a_kind_change_back_to_the_producer(
     assert {"const": "broll", "type": "string"} in kind["anyOf"]
     assert all(choice.get("const") != "talking" for choice in kind["anyOf"])
     assert results_of("change_scene")[-1].startswith(
-        "Refused: The producer can change this scene to talking in the plan."
+        "Refused: The Producer can change this scene's filming path in the plan."
     )
     scene.refresh_from_db()
     assert scene.kind == Scene.Kind.BROLL

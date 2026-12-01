@@ -14,6 +14,7 @@ from chat import session_copy
 from chat.models import Folder, Message, Session, StepLine
 from evals.owner_notes.chat import Chat, Notes, send_notes
 from gateway.fake import FakeModel, turn
+from jobs import plan_edits
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneStep
 from jobs.work import end_card_parts
 
@@ -60,9 +61,17 @@ def fix_scene_2(fake_model: FakeModel, session: Session) -> None:
 
 def set_exact_line(fake_model: FakeModel, api: APIClient, session: Session, line: str) -> None:
     """Keep a checked owner script through the same chat path the copy must preserve."""
+    plan = plan_edits.scene_plan(Scene.objects.get(job__session=session, number=2)).model_dump()
     fake_model.respond(
         "produce",
-        turn(calls=[("edit_scene", {"scene": 2, "line": line, "owner_asked": True})]),
+        turn(
+            calls=[
+                (
+                    "edit_scene",
+                    {"scene": 2, "scene_plan": {**plan, "line": line}, "owner_asked": True},
+                )
+            ]
+        ),
         turn(says="I’ll keep those exact words."),
     )
     response = api.post(

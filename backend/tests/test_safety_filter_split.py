@@ -118,6 +118,7 @@ def refusals(api: APIClient, session_id: str) -> list[tuple[str, str]]:
 
 
 @pytest.mark.without_end_card_rules
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_picture_the_planners_safety_filter_refuses_is_left_out_and_the_ad_is_planned(
     api: APIClient,
     fake_model: FakeModel,
@@ -163,6 +164,7 @@ def test_a_picture_the_planners_safety_filter_refuses_is_left_out_and_the_ad_is_
 
 
 @pytest.mark.without_end_card_rules
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_when_the_planners_filter_refuses_a_picture_on_each_sheet_both_are_left_out(
     api: APIClient,
     fake_model: FakeModel,
@@ -196,6 +198,7 @@ def test_when_the_planners_filter_refuses_a_picture_on_each_sheet_both_are_left_
 
 
 @pytest.mark.without_end_card_rules
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_plan_made_again_past_the_same_refusal_tells_the_chat_once(
     api: APIClient,
     fake_model: FakeModel,
@@ -220,6 +223,7 @@ def test_a_plan_made_again_past_the_same_refusal_tells_the_chat_once(
 
 
 @pytest.mark.without_end_card_rules
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_picture_the_planner_wasnt_shown_is_never_marked_in_the_ads_colour(
     fake_model: FakeModel,
     five_photos_page: str,

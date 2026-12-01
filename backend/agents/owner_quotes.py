@@ -4,6 +4,8 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from django.db.models import QuerySet
+
 from chat.models import Message, Session
 
 
@@ -47,10 +49,29 @@ def check_quotes(messages: Iterable[Message], quotes: Sequence[str]) -> list[Che
 def check_session_quotes(
     session: Session, quotes: Sequence[str], *, through: int | None = None
 ) -> list[CheckedQuote]:
-    said = session.messages.order_by("seq")
+    return check_quotes(_said(session, through), quotes)
+
+
+def checked_owner_lines(
+    session: Session, lines: Iterable[str], *, through: int | None = None
+) -> set[str]:
+    """Find the spoken lines that appear in owner messages the caller has read."""
+    messages = list(_said(session, through))
+    exact = set()
+    for line in set(lines):
+        try:
+            check_quotes(messages, [line])
+        except QuoteNotFound:
+            continue
+        exact.add(line)
+    return exact
+
+
+def _said(session: Session, through: int | None) -> QuerySet[Message]:
+    said = session.messages.filter(role=Message.Role.USER, pasted_page=False).order_by("seq")
     if through is not None:
         said = said.filter(seq__lte=through)
-    return check_quotes(said, quotes)
+    return said
 
 
 def _words(text: str) -> list[str]:

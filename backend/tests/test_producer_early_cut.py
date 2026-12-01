@@ -78,7 +78,7 @@ def checked(
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", facts_ok(*range(1, len(the_plan["plan"]["scenes"]) + 1)))
+    fake_model.respond("fact_check", facts_ok(*range(1, len(the_plan["scenes"]) + 1)))
     say("Make the person and check the script")
 
 

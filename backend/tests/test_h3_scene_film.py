@@ -14,7 +14,16 @@ from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_clip_seconds
 
-from .conftest import HeldSteps, WorkerStopped, facts_ok, handoffs, paid_for, results_of, silences
+from .conftest import (
+    HeldSteps,
+    WorkerStopped,
+    facts_ok,
+    handoffs,
+    paid_for,
+    plan_for_scenes,
+    results_of,
+    silences,
+)
 from .test_h3_planning import h3_plan
 from .test_producer_broll import LINE_2, calling, run
 from .test_scene_film import FILM
@@ -27,10 +36,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def h3_agent_ready(
     fake_model: FakeModel, page_read: str, say: Callable[..., None], settings: Any
 ) -> Job:
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here is the plan."))
     plan = h3_plan()
     plan["plan"]["scenes"][1]["line"] = LINE_2 + " At home, every day."
-    fake_model.respond("plan_ad", plan)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan_for_scenes(plan))]),
+        turn(says="Here is the plan."),
+    )
     say("Plan it")
     job = Job.objects.get()
     # Scripted starting records: a checked plan and its portrait, with no voice file.
@@ -205,7 +217,6 @@ def test_video_form_can_quote_a_product_detail_and_keeps_the_script(
     planned["plan"]["person_voice"] = voice
     line = planned["plan"]["scenes"][0]["line"]
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", planned)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
@@ -219,7 +230,7 @@ def test_video_form_can_quote_a_product_detail_and_keeps_the_script(
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("plan_ad", {}),
+        ("write_plan", plan_for_scenes(planned)),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         (

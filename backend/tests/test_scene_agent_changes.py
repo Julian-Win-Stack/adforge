@@ -1,4 +1,4 @@
-"""Scene row changes through the chat, with outside models scripted."""
+"""Changes to saved legacy scene rows through the chat, with outside models scripted."""
 
 from collections.abc import Callable
 from typing import Any
@@ -13,7 +13,8 @@ from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
 from .conftest import HeldSteps, facts_ok, handoffs, paid_for, recorded, results_of
-from .test_producer_broll import BROLL_PLAN, calling, checked, run  # noqa: F401
+from .legacy_ads import archived_broll_checked as checked  # noqa: F401 (a fixture)
+from .test_producer_broll import BROLL_PLAN, calling, run
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)

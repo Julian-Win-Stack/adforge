@@ -36,18 +36,15 @@ Say = Callable[..., None]
 BRUSHING = "her hand runs the brush down a lock of her hair, bristles in, its back to the lens"
 
 
-def test_the_hair_rule_is_told_to_the_planner_the_producer_and_scene_agent() -> None:
-    from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
+def test_the_hair_rule_is_told_to_the_legacy_planner_and_scene_agents() -> None:
     from jobs.planning import PLAN_INSTRUCTIONS
     from jobs.scene_rules import Place, rules_for
 
     assert PLAN_INSTRUCTIONS.count(HAIR_TOOL_RULE) == 1
-    # Every scene kind, everywhere a scene can change after planning: the producer, the
-    # scene agent and the fact check's rewrite read the same scene rules.
+    # The scene agent and the fact-check rewrite read the same rules for each kind of scene.
     for told in (
         rules_for([Place(1, broll=False)], 3),
         rules_for([Place(2, broll=True)], 3),
-        PRODUCER_INSTRUCTIONS,
     ):
         assert told.count(HAIR_TOOL_RULE) == 1
 

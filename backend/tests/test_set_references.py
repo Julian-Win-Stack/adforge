@@ -16,26 +16,21 @@ from .test_scene_pictures import PICTURE_FORM
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
 
-# A materialized cut-out is a pick's only when the side picker fails (#524).
-@pytest.mark.usefixtures("side_picker_refused")
 @pytest.mark.parametrize("version_kind", ["product_only", "recoloured"])
 @pytest.mark.parametrize("tool", ["draw_starting_picture", "edit_starting_picture"])
 def test_excluding_a_materialized_version_refuses_its_original_before_any_image_cost(
     fake_model: FakeModel,
-    request: pytest.FixtureRequest,
+    scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     version_kind: str,
     tool: str,
 ) -> None:
-    from jobs.library import library_of
+    from jobs.library import PictureLabel, ProductOnly, Recoloured, add_to_library, library_of
     from jobs.models import Job
 
-    from .conftest import LABELLED
     from .test_scene_pictures import PICTURE_PASSES
 
-    fake_model.respond("label_photo", LABELLED, {**LABELLED, "alone": "no", "colour": "black"})
-    request.getfixturevalue("scene_agent_ready")
     selected = [{"item": 2, "take": "Copy the handle."}]
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
@@ -49,11 +44,17 @@ def test_excluding_a_materialized_version_refuses_its_original_before_any_image_
         ("start_scene_agent", {"scene": 2, "instruction": "Show use.", "quotes": ["Go on"]}),
     )
     run(fake_model, steps)
-    version = next(
-        item for item in library_of(Job.objects.get()) if item.source.came_from == version_kind
+    job = Job.objects.get()
+    original = next(item for item in library_of(job) if item.number == 2)
+    label = PictureLabel.model_validate(
+        original.model_dump(include=set(PictureLabel.model_fields))
+    ).model_copy(update={"colour": "green", "alone": "yes"})
+    source = (
+        ProductOnly(of=original.number)
+        if version_kind == "product_only"
+        else Recoloured(of=original.number, colour=label.colour)
     )
-    assert paid_for().count("make_product_only") == 1
-    assert paid_for().count("recolour_picture") == 1
+    version = add_to_library(job, original.file, label, source)
     before = list(fake_model.edits_asked)
 
     fake_model.respond(

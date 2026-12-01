@@ -10,6 +10,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 
 from .conftest import HeldSteps, WorkerStopped, facts_ok, handoffs, paid_for, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_broll_sent_list_end_to_end import page_with_a_video  # noqa: F401
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401
@@ -95,7 +96,7 @@ def test_restart_during_pause_finishes_started_draw_but_refuses_unstarted_draw(
 
 def test_drawing_uses_the_scene_face_choice_after_a_row_change(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:

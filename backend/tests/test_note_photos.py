@@ -426,8 +426,7 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
     api: APIClient,
     session_id: str,
 ) -> None:
-    # A B-roll scene is added before the last first: the plan keeps one when scene 2 goes, and
-    # its last scene stays talking (jobs.plan_rules).
+    # Add another scene to keep the numbering occupied when the note's original scene is removed.
     fake_model.respond(
         "produce",
         *scripted_turns(
@@ -435,12 +434,15 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
                 "add_scene",
                 {
                     "at": 3,
-                    "line": "Set it down on the table and it stays warm every single day.",
-                    "kind": "broll",
-                    "kind_why": "The mug on the table needs a close view.",
-                    "shows": "A hand sets the mug down on the table.",
-                    "broll_kind": "showcase",
-                    "person_shown": "no face",
+                    "scene_plan": {
+                        "on_screen": "using",
+                        "starts_from": "drawn",
+                        "sound": "voice_over",
+                        "seconds": 5,
+                        "line": "Set it down on the table and it stays warm every single day.",
+                        "shows": "A hand sets the mug down on the table.",
+                        "saved_person_in_shot": False,
+                    },
                 },
             ),
             ("remove_scene", {"scene": 2}),

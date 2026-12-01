@@ -114,8 +114,7 @@ def colour_reference(
     """The library number of the picture a clip's pictures are recoloured from: a look frame
     of the page video `colour_video`, the one whose piece gave the clip its colour, when a
     piece is sent; else, or when that video has no look frame and the clip is `in_ad_colour`,
-    the first of the planner's colour photos. Not approved yet (audit item 14): the reference
-    when no piece is sent. None when there is none."""
+    a saved colour photo or a photo chosen in the checked plan that shows the ad's colour."""
     candidates: list[LibraryEntry] = []
     if colour_video is not None:
         candidates = [
@@ -129,10 +128,15 @@ def colour_reference(
 
 
 def _colour_photos(job: Job, originals: Sequence[LibraryEntry]) -> list[LibraryEntry]:
-    """The originals the planner named as its colour photos, showing the ad's colour."""
+    """Start with archived colour references, then use matching checked plan selections."""
     positions = library_sheets.photo_positions(job)
     marked = set(job.photos.filter(shows_product_colour=True).values_list("position", flat=True))
-    return [item for item in originals if positions.get(item.number) in marked]
+    saved = [item for item in originals if positions.get(item.number) in marked]
+    if saved:
+        return saved
+    chosen = set(job.product_photos)
+    colour = ad_colour(job)
+    return [item for item in originals if item.number in chosen and item.colour == colour]
 
 
 def _pieces(

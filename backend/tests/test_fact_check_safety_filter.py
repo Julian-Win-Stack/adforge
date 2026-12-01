@@ -1,20 +1,52 @@
 """Fact-check photo refusals, driven through the owner's chat with outside models faked."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter, ModelRequest
-from jobs.models import Job, ProducedItem, Scene
+from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn
+from jobs.models import Job, ProducedItem
 
-from .conftest import FACTS_OK, HeldSteps, a_plan_with, chat, facts_ok, recorded, results_of
-from .test_producer_checks import checking, images_shown
+from .conftest import (
+    FACTS_OK,
+    NO_CHOICES,
+    READABLE,
+    HeldSteps,
+    chat,
+    checked_plan,
+    facts_ok,
+    recorded,
+    results_of,
+)
+from .test_producer_checks import images_shown
 from .test_safety_filter_split import refused_over
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def checking_facts(
+    fake_model: FakeModel,
+    link: str,
+    plan: dict[str, Any],
+    *,
+    target_seconds: int | None = None,
+    reply: str = "Here's where your ad stands.",
+    after_checks: Sequence[Turn] = (),
+) -> None:
+    """Save a checked plan before calling the fact checker through the Producer."""
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": link, "target_seconds": target_seconds})]),
+        turn(calls=[("write_plan", plan)]),
+        turn(calls=[("create_person", {})]),
+        turn(calls=[("run_planning_checks", NO_CHOICES)]),
+        *after_checks,
+        turn(says=reply),
+    )
 
 
 def test_a_refused_fact_check_photo_is_left_out_and_filming_can_start(
@@ -25,10 +57,10 @@ def test_a_refused_fact_check_photo_is_left_out_and_filming_can_start(
     api: APIClient,
     session_id: str,
 ) -> None:
-    checking(
+    checking_facts(
         fake_model,
         product_page_url,
-        a_plan_with(colour_photos=[1, 2]),
+        checked_plan(product_photos=[1, 2]),
         after_checks=[
             turn(
                 calls=[
@@ -67,11 +99,12 @@ def test_a_fact_check_refused_even_without_photos_never_passes(
     product_page_url: str,
     say: Callable[..., None],
 ) -> None:
-    checking(fake_model, product_page_url, a_plan_with(colour_photos=[1, 2]), target_seconds=12)
     new_line = " ".join(["tea"] * 25)
+    plan = checked_plan(product_photos=[1, 2])
+    plan["scenes"][1].update(line=new_line, seconds=10)
+    checking_facts(fake_model, product_page_url, plan, target_seconds=12)
 
-    def refuse(request: ModelRequest[Any]) -> dict[str, Any]:
-        Scene.objects.filter(number=2).update(line=new_line)
+    def refuse(_: ModelRequest[Any]) -> dict[str, Any]:
         raise BlockedBySafetyFilter("content_filter")
 
     fake_model.answer_unscripted("fact_check", refuse)
@@ -108,12 +141,12 @@ def test_a_filmed_scene_can_change_after_a_fact_check_photo_is_left_out(
     from .test_scene_film import FILM
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
-    plan = a_plan_with(colour_photos=[1, 2])
-    checking(fake_model, product_page_url, plan)
+    plan = checked_plan(product_photos=[1, 2])
+    checking_facts(fake_model, product_page_url, plan)
     fake_model.respond("fact_check", FACTS_OK)
     say(product_page_url)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond("transcribe_line", {"text": plan["plan"]["scenes"][1]["line"]})
+    fake_model.respond("transcribe_line", {"text": plan["scenes"][1]["line"]})
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),

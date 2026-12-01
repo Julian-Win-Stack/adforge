@@ -21,6 +21,7 @@ from jobs import assembly, work
 from jobs.models import AgentFix, OwnerQuestion, ProducedItem, Scene, SceneStep
 
 from .conftest import chat, paid_for, recorded
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_pick_from_tries import (
     current_clip,
     failed_ad,  # noqa: F401 (a fixture)

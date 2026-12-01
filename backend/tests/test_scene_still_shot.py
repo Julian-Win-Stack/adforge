@@ -10,7 +10,7 @@ import pytest
 
 from adforge import file_store
 from agents import playbooks
-from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA, StillShot
+from agents.scene_forms import BROLL_CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA, StillShot
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ClipFailed
@@ -18,6 +18,7 @@ from jobs import notices
 from jobs.models import Job
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
@@ -86,7 +87,7 @@ def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
         if call.system_prompt is not None
     ]
     assert len(told) == 3
-    assert all(CODE_LINES in prompt for prompt in told)
+    assert all(BROLL_CODE_LINES in prompt for prompt in told)
 
 
 def test_only_a_broll_scene_can_be_a_still_shot(
@@ -163,9 +164,9 @@ def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
 
 
 @pytest.mark.parametrize("direction", ["push in", "how it looks: push in"])
-def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_move(
+def test_an_archived_still_shot_retry_gets_product_shot_advice_after_choosing_its_move(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],

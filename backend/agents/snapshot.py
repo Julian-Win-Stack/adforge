@@ -42,7 +42,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         (playbooks.read("planning"), playbooks.read("starting-guide"))
         if (
             not plans
-            or any(not scenes or job.status == Job.Status.PLANNED for job, scenes in plans)
+            or any(
+                not scenes or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
+                for job, scenes in plans
+            )
         )
         and session.tool_calls.filter(
             Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),

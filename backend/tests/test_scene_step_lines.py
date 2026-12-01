@@ -13,7 +13,15 @@ from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, Turn
 from jobs.models import AgentFixTry, Job
 
-from .conftest import CLIP_PRODUCT_OK, FACTS_OK, NO_CHOICES, HeldSteps, handoffs, recorded
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    FACTS_OK,
+    NO_CHOICES,
+    HeldSteps,
+    handoffs,
+    plan_for_scenes,
+    recorded,
+)
 from .test_pause import pause
 from .test_producer_auto_fix import failing
 from .test_producer_broll import BROLL_PLAN, calling, run
@@ -191,12 +199,11 @@ def test_the_scene_agents_two_ad_progress_names_the_ad_and_keeps_the_full_explan
     session = Session.objects.get(pk=session_id)
     first_ad = session.jobs.get()
     second_ad = Job.start(session)
-    fake_model.respond("plan_ad", BROLL_PLAN)
     fake_model.respond("fact_check", FACTS_OK)
     calling(
         fake_model,
         say,
-        ("plan_ad", {"ad": 2}),
+        ("write_plan", plan_for_scenes(BROLL_PLAN, ad=2)),
         ("create_person", {"ad": 2}),
         ("run_planning_checks", {**NO_CHOICES, "ad": 2}),
     )

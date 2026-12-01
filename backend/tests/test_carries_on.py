@@ -25,7 +25,7 @@ from jobs import notices
 from jobs.models import Job, Scene, SceneStep
 from jobs.notices import post_notice
 
-from .conftest import PLAN, READABLE, ScriptedProducer, chat, given_to_the_producer
+from .conftest import READABLE, ScriptedProducer, chat, checked_plan, given_to_the_producer
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -58,11 +58,10 @@ def _planned(producer: ScriptedProducer, product_page_url: str, *after: Any) -> 
     """The page read and the ad planned in one message, the producer then going to stop with
     every scene unmade, and taking `after`."""
     producer.fake_model.respond("check_page", READABLE)
-    producer.fake_model.respond("plan_ad", PLAN)
     producer.told(
         f"Make an ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": None, "why": "To start."}),
-        ("plan_ad", {"why": "The page is read."}),
+        ("write_plan", checked_plan(why="The page is read.")),
         *after,
     )
 
@@ -183,7 +182,7 @@ def test_no_nudge_while_a_scene_step_is_running(
         SceneStep.objects.create(
             scene=scene,
             kind=SceneStep.Kind.CLIP,
-            tool_call=ToolCall.objects.get(tool="plan_ad"),
+            tool_call=ToolCall.objects.get(tool="write_plan"),
             line=scene.line,
         )
         return turn(says="Scene 1's clip is on its way.")

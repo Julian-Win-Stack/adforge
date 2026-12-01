@@ -15,6 +15,7 @@ from .conftest import (
     facts_ok,
     handoffs,
     paid_for,
+    plan_for_scenes,
     results_of,
 )
 from .test_h3_planning import h3_plan
@@ -48,13 +49,12 @@ def script_h3_scenes(fake: FakeModel, lines: list[str]) -> None:
 def first_h3_ad(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     planned = h3_plan()
     fake.respond("check_page", READABLE)
-    fake.respond("plan_ad", planned)
     fake.respond("fact_check", facts_ok(1, 2, 3))
     script_h3_scenes(fake, [scene["line"] for scene in planned["plan"]["scenes"]])
     producer.told(
         link,
         ("read_page", {"link": link, "target_seconds": None}),
-        ("plan_ad", {}),
+        ("write_plan", plan_for_scenes(planned)),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "light upbeat lo-fi"}),
@@ -174,12 +174,11 @@ def test_a_voice_change_waits_for_approval_then_refilms_every_scene(
 
 def first_h3_person(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     fake.respond("check_page", READABLE)
-    fake.respond("plan_ad", h3_plan())
     fake.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         link,
         ("read_page", {"link": link, "target_seconds": None}),
-        ("plan_ad", {}),
+        ("write_plan", plan_for_scenes(h3_plan())),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         "Here is the planned presenter.",
@@ -265,7 +264,16 @@ def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
     assert "has not confirmed" in ToolCall.objects.filter(tool="remake_person").latest("pk").result
     producer.told(
         "Show the mug on a shelf in scene two",
-        ("edit_scene", {"scene": 2, "shows": "The mug stands on a shelf."}),
+        (
+            "edit_scene",
+            {
+                "scene": 2,
+                "scene_plan": {
+                    **plan_for_scenes(h3_plan())["scenes"][1],
+                    "shows": "The mug stands on a shelf.",
+                },
+            },
+        ),
         "I changed the action.",
     )
     assert job.scenes.get(number=2).shows == "The mug stands on a shelf."
@@ -300,7 +308,14 @@ def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
         "Shorten scene two",
         (
             "edit_scene",
-            {"scene": 2, "line": "Enjoy warm tea from this handmade mug at home every single day."},
+            {
+                "scene": 2,
+                "scene_plan": {
+                    **plan_for_scenes(h3_plan())["scenes"][1],
+                    "line": "Enjoy warm tea from this handmade mug at home every single day.",
+                    "seconds": 5,
+                },
+            },
         ),
         "I changed the line.",
     )
@@ -448,6 +463,7 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     assert api.get(f"/api/sessions/{session_id}/messages/").status_code == 200
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_quote(
     producer: ScriptedProducer,
     fake_model: FakeModel,

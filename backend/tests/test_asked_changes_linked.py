@@ -98,12 +98,16 @@ def test_a_scene_can_join_later_and_keep_its_tries_when_another_is_removed(
                             "add_scene",
                             {
                                 "at": 4,
-                                "line": "Before you head out the door, glide the brush through "
-                                "your hair for easy styling.",
-                                "kind": "talking",
-                                "shows": "The presenter sets the brush down by the door.",
-                                "talking_style": "propped",
-                                "product_state": "out of the box",
+                                "scene_plan": {
+                                    "on_screen": "talking",
+                                    "starts_from": "drawn",
+                                    "sound": "speaking",
+                                    "seconds": 6,
+                                    "line": "Before you head out the door, glide the brush through "
+                                    "your hair for easy styling.",
+                                    "shows": "The presenter sets the brush down by the door.",
+                                    "saved_person_in_shot": True,
+                                },
                                 "owner_asked": True,
                             },
                         )

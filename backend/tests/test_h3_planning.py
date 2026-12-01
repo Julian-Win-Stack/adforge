@@ -20,12 +20,17 @@ from .conftest import (
     a_plan_with,
     broll,
     facts_ok,
+    handoffs,
     paid_for,
+    plan_for_scenes,
     recorded,
     results_of,
 )
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 
 def h3_plan(count: int = 3) -> dict[str, Any]:
@@ -94,6 +99,25 @@ def h3_plan(count: int = 3) -> dict[str, Any]:
 def script_plan(
     fake_model: FakeModel,
     link: str,
+    plan: dict[str, Any],
+    *,
+    target: int | None = None,
+    checks: bool = False,
+) -> None:
+    """Read the page and save the dialogue and scenes through the checked plan."""
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": link, "target_seconds": target})]),
+        turn(calls=[("write_plan", plan_for_scenes(plan))]),
+        *([turn(calls=[("run_planning_checks", NO_CHOICES)])] if checks else []),
+        turn(says="Here is your ad's plan."),
+    )
+    fake_model.respond("check_page", READABLE)
+
+
+def script_historical_plan(
+    fake_model: FakeModel,
+    link: str,
     *plans: dict[str, Any],
     target: int | None = None,
     checks: bool = False,
@@ -109,10 +133,11 @@ def script_plan(
     fake_model.respond("plan_ad", *plans)
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_new_plan_keeps_the_kind_and_why_of_every_scene(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
 ) -> None:
-    script_plan(fake_model, product_page_url, h3_plan())
+    script_historical_plan(fake_model, product_page_url, h3_plan())
 
     say(product_page_url)
 
@@ -125,6 +150,7 @@ def test_a_new_plan_keeps_the_kind_and_why_of_every_scene(
     assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_repeated_claims_go_straight_from_planning_to_the_planning_checks(
     fake_model: FakeModel,
     product_page_url: str,
@@ -141,7 +167,7 @@ def test_repeated_claims_go_straight_from_planning_to_the_planning_checks(
     ]
     for scene, line in zip(plan["plan"]["scenes"], lines, strict=True):
         scene["line"] = line
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
@@ -163,6 +189,7 @@ def test_repeated_claims_go_straight_from_planning_to_the_planning_checks(
     ]
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_talking_lines_own_opinion_needs_no_source_at_the_fact_check(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -171,7 +198,7 @@ def test_a_talking_lines_own_opinion_needs_no_source_at_the_fact_check(
     line = "Okay, I'm obsessed with this Stoneware Mug. My mornings feel better already."
     plan = h3_plan()
     plan["plan"]["scenes"][0]["line"] = line
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
 
     def check(request: Any) -> dict[str, Any]:
         assert NOT_A_CLAIM in request.instructions
@@ -188,6 +215,7 @@ def test_a_talking_lines_own_opinion_needs_no_source_at_the_fact_check(
     assert not any(asked.purpose == "rewrite_line" for asked in fake_model.asked)
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_casual_recommendation_keeps_the_price_and_brand_through_planning_checks(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -196,7 +224,7 @@ def test_a_casual_recommendation_keeps_the_price_and_brand_through_planning_chec
         "Honestly, I love this Stoneware Mug. Grab yours for twenty four dollars from Kiln & Co."
     )
     plan["plan"]["scenes"][-1]["line"] = closer
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
@@ -206,12 +234,13 @@ def test_a_casual_recommendation_keeps_the_price_and_brand_through_planning_chec
     assert Job.objects.get().scenes.get(number=3).line == closer
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_new_plan_keeps_its_quality_fields_on_the_scenes_and_the_job(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
 ) -> None:
     plan = h3_plan(4)
     plan["plan"]["scenes"][3].update(product_state="beside its box", packaging_photo=2)
-    script_plan(fake_model, product_page_url, plan)
+    script_historical_plan(fake_model, product_page_url, plan)
 
     say(product_page_url)
 
@@ -231,6 +260,7 @@ def test_a_new_plan_keeps_its_quality_fields_on_the_scenes_and_the_job(
     )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_plan_without_talking_styles_is_kept_with_a_developer_notice(
     fake_model: FakeModel,
     product_page_url: str,
@@ -245,7 +275,7 @@ def test_a_plan_without_talking_styles_is_kept_with_a_developer_notice(
         {key: value for key, value in scene.items() if key not in QUALITY_FIELDS}
         for scene in bare["plan"]["scenes"]
     ]
-    script_plan(fake_model, product_page_url, bare)
+    script_historical_plan(fake_model, product_page_url, bare)
 
     say(product_page_url)
 
@@ -284,6 +314,7 @@ def test_a_plan_without_talking_styles_is_kept_with_a_developer_notice(
         ({"end_card_price": "$350"}, 'The end card price "$350" isn\'t on the page'),
     ],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_brand_or_end_card_not_from_the_page_is_kept_with_a_developer_notice(
     fake_model: FakeModel,
     product_page_url: str,
@@ -300,7 +331,7 @@ def test_a_brand_or_end_card_not_from_the_page_is_kept_with_a_developer_notice(
         broken["plan"]["scenes"][-1]["line"] = change["last_line"]
     else:
         broken["plan"].update(change)
-    script_plan(fake_model, product_page_url, broken)
+    script_historical_plan(fake_model, product_page_url, broken)
 
     say(product_page_url)
 
@@ -335,6 +366,7 @@ def a_plan_with_no_brand() -> dict[str, Any]:
     return plan
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_page_that_never_writes_its_brand_plans_with_no_brand_in_the_last_line(
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -342,7 +374,7 @@ def test_a_page_that_never_writes_its_brand_plans_with_no_brand_in_the_last_line
     say: Callable[..., None],
 ) -> None:
     link = a_page_that_never_writes_its_brand(httpserver)
-    script_plan(fake_model, link, a_plan_with_no_brand())
+    script_historical_plan(fake_model, link, a_plan_with_no_brand())
 
     say(link)
 
@@ -358,6 +390,7 @@ def test_a_page_that_never_writes_its_brand_plans_with_no_brand_in_the_last_line
     assert BRAND_RULE in " ".join(planner.instructions.split())
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_brand_the_page_text_never_writes_is_noticed_even_when_the_link_has_it(
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -369,7 +402,7 @@ def test_a_brand_the_page_text_never_writes_is_noticed_even_when_the_link_has_it
     link = a_page_that_never_writes_its_brand(httpserver)
     guessed = h3_plan()
     guessed["plan"]["brand"] = "KilnandCo"
-    script_plan(fake_model, link, guessed)
+    script_historical_plan(fake_model, link, guessed)
 
     say(link)
 
@@ -380,6 +413,7 @@ def test_a_brand_the_page_text_never_writes_is_noticed_even_when_the_link_has_it
     )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_the_page_words_of_the_brand_and_end_card_are_matched_however_they_are_written(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -388,7 +422,7 @@ def test_the_page_words_of_the_brand_and_end_card_are_matched_however_they_are_w
     plan["plan"].update(
         brand="kiln & co", end_card_line="Hand thrown, holds 350 ml", end_card_price="$24"
     )
-    script_plan(fake_model, product_page_url, plan)
+    script_historical_plan(fake_model, product_page_url, plan)
 
     say(product_page_url)
 
@@ -400,10 +434,11 @@ def test_the_page_words_of_the_brand_and_end_card_are_matched_however_they_are_w
     )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_plan_with_five_scenes_is_refused_and_the_planner_fixes_it(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
 ) -> None:
-    script_plan(fake_model, product_page_url, h3_plan(5), h3_plan(4))
+    script_historical_plan(fake_model, product_page_url, h3_plan(5), h3_plan(4))
 
     say(product_page_url)
 
@@ -434,6 +469,7 @@ def test_a_plan_with_five_scenes_is_refused_and_the_planner_fixes_it(
         ),
     ],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_kind_that_cannot_be_filmed_is_refused_before_the_plan_is_kept(
     fake_model: FakeModel,
     product_page_url: str,
@@ -445,7 +481,7 @@ def test_a_kind_that_cannot_be_filmed_is_refused_before_the_plan_is_kept(
 ) -> None:
     bad = h3_plan()
     bad["plan"]["scenes"][scene - 1].update(change)
-    script_plan(fake_model, product_page_url, bad, h3_plan())
+    script_historical_plan(fake_model, product_page_url, bad, h3_plan())
 
     say(product_page_url)
 
@@ -454,10 +490,11 @@ def test_a_kind_that_cannot_be_filmed_is_refused_before_the_plan_is_kept(
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_an_owners_long_target_allows_more_than_four_scenes_and_needs_no_measured_voice(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
 ) -> None:
-    script_plan(fake_model, product_page_url, h3_plan(7), target=70, checks=True)
+    script_historical_plan(fake_model, product_page_url, h3_plan(7), target=70, checks=True)
     fake_model.respond("fact_check", facts_ok(*range(1, 8)))
 
     say(f"Make a 70 second ad for {product_page_url}")
@@ -481,7 +518,8 @@ def test_a_no_face_scene_may_show_her_feet(
 
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "no face", action)
+    assert (scene.on_screen, scene.saved_person_in_shot, scene.shows) == ("using", False, action)
+    assert handoffs("fact_check")[0]["lines"][1]["shows"] == action
 
 
 @pytest.mark.parametrize("target", [None, 50], ids=["no target", "owner target"])
@@ -506,6 +544,7 @@ def test_a_43_second_ad_keeps_its_plan_with_an_optional_target(
     assert "shorten_script" not in {request.purpose for request in fake_model.asked}
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_plan_with_no_broll_and_two_selfies_is_kept_and_noticed_in_the_rules_words(
     fake_model: FakeModel,
     product_page_url: str,
@@ -525,7 +564,7 @@ def test_a_plan_with_no_broll_and_two_selfies_is_kept_and_noticed_in_the_rules_w
         "product_state": "in use",
         "shows_to_lens": False,
     }
-    script_plan(fake_model, product_page_url, bad)
+    script_historical_plan(fake_model, product_page_url, bad)
 
     say(product_page_url)
 

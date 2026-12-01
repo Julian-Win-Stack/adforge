@@ -31,6 +31,7 @@ from .conftest import (
     facts_ok,
     handoffs,
     paid_for,
+    plan_for_scenes,
     recorded,
 )
 from .scene_script import script_scene_agents
@@ -113,12 +114,11 @@ def clips_made(
         chat_and_run(fake_model, say, steps, message, *answer)
 
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLANNED)
     fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
     chatting(
         f"Make a 30 second ad for {product_page_url}",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 30})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", plan_for_scenes(PLANNED))]),
         *([turn(calls=[("create_person", {})])] if with_person else []),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="Here's your script. Shall I make it?"),
@@ -335,7 +335,7 @@ def test_an_ad_with_no_presenter_draws_its_room_alone_from_the_before_picture(
         scene=job.scenes.get(number=3),
         kind="clip",
         person_shown="no face",
-        tool_call=ToolCall.objects.filter(tool="plan_ad").get(),
+        tool_call=ToolCall.objects.filter(tool="write_plan").get(),
     )
 
     person, room = person_and_room(step, step.person_shown)

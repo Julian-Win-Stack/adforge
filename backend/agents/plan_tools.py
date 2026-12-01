@@ -16,7 +16,7 @@ from jobs.plan_form import PlanForm, ScenePlan
 from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .owner_quotes import QuoteNotFound, check_quotes
+from .owner_quotes import checked_owner_lines
 from .producer_common import AdTool, _with_its_page
 
 
@@ -252,18 +252,11 @@ class WritePlan(AdTool, PlanForm):
 
     def _exact_owner_lines(self, call: ToolCall) -> set[str]:
         """Keep a spoken line the owner supplied verbatim."""
-        seen = call.session.messages.order_by("seq")
-        if call.read_up_to is not None:
-            seen = seen.filter(seq__lte=call.read_up_to)
-        messages = list(seen)
-        exact = set()
-        for line in {scene.line for scene in self.scenes if scene.line}:
-            try:
-                check_quotes(messages, [line])
-            except QuoteNotFound:
-                continue
-            exact.add(line)
-        return exact
+        return checked_owner_lines(
+            call.session,
+            (scene.line for scene in self.scenes if scene.line),
+            through=call.read_up_to,
+        )
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

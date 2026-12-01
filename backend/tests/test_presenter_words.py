@@ -56,11 +56,12 @@ def test_presenter_words_reach_the_scene_form_video_and_judge(
     from agents import playbooks
     from agents.scene_agent.instructions import INSTRUCTIONS
     from agents.scene_forms import LIP_SYNC_LINE, VideoForm
-    from jobs.checks import FACT_CHECK_INSTRUCTIONS
+    from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
     from jobs.clip_judge import TALKING_SCENE_CONTEXT
 
     facts = next(r for r in fake_model.asked if r.purpose == "fact_check")
-    assert facts.instructions == words.render(FACT_CHECK_INSTRUCTIONS)
+    assert words.render(FACT_CHECK_INSTRUCTIONS) in facts.instructions
+    assert words.render(PLAN_FORM_FACT_RULES) in facts.instructions
     (video,) = handoffs("make_broll_clip")
     assert words.render(LIP_SYNC_LINE) in video["prompt"]
     assert line in video["prompt"]

@@ -17,6 +17,7 @@ from jobs.library import OwnerPart, library_of
 from jobs.models import ReferencePhoto, Scene
 
 from .conftest import NO_CHOICES, PLAN, HeldSteps, broll, facts_ok, handoffs
+from .legacy_ads import save_legacy_ad
 from .part_scene import part_scene_agent, script_part_picture  # noqa: F401
 from .test_producer_broll import LINE_2, SHOWS, calling, instructed, run  # noqa: F401
 from .test_producer_owner_photos import (  # noqa: F401 (fixtures)
@@ -73,9 +74,7 @@ TWO_BROLL_PLAN: dict[str, Any] = {
 def checked(fake_model: FakeModel, page_read: str, say: Say) -> None:
     """A chat whose ad is planned with scenes 2 and 3 showing the mug, has its person, and
     whose four scenes passed the fact check."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", TWO_BROLL_PLAN)
-    say("Plan it")
+    save_legacy_ad(TWO_BROLL_PLAN)
     fake_model.respond(
         "produce",
         turn(calls=[("create_person", {})]),

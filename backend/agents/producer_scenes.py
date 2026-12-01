@@ -114,7 +114,7 @@ class PlanAd(AdTool):
             )
             raise Refused("the ad has no product photos; the chat asked for one.")
         wait_for_watch(job)
-        decision = plan(job)
+        decision = plan(job, call=call)
         if not decision.has_product_photo:
             post_notice(
                 job,
@@ -556,6 +556,7 @@ class EditScene(_SceneFields):
                     line_change_reason=self.line_change_reason,
                     person=self.person,
                     voice=self.voice,
+                    through=call.read_up_to,
                 ),
             )
         if self.scene_plan is not None or self.person is not None or self.voice is not None:
@@ -645,7 +646,13 @@ class AddScene(_SceneFields):
                 call,
                 job,
                 lambda: plan_edits.add_form_scene(
-                    job, self.at, new, self.overlay, person=self.person, voice=self.voice
+                    job,
+                    self.at,
+                    new,
+                    self.overlay,
+                    person=self.person,
+                    voice=self.voice,
+                    through=call.read_up_to,
                 ),
             )
         if self.scene_plan is not None or self.person is not None or self.voice is not None:
@@ -676,7 +683,9 @@ class RemoveScene(_OwnerChange):
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if scene.on_screen:
-            return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
+            return _run_form_edit(
+                call, scene.job, lambda: plan_edits.remove_scene(scene, through=call.read_up_to)
+            )
         try:
             edited = plan_edits.remove_scene(scene, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:
@@ -697,7 +706,9 @@ class ReorderScenes(_OwnerChange):
     def run(self, call: ToolCall) -> str:
         job = _a_planned_job(call, ad=self.ad)
         if job.scenes.exclude(on_screen="").exists():
-            return _run_form_edit(call, job, lambda: plan_edits.reorder(job, self.order))
+            return _run_form_edit(
+                call, job, lambda: plan_edits.reorder(job, self.order, through=call.read_up_to)
+            )
         try:
             edited = plan_edits.reorder(job, self.order, owner_asked=self.owner_asked)
         except plan_edits.CantEdit as cant:

@@ -10,6 +10,7 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Scene, SceneAgentRun
 
 from .conftest import HeldSteps, handoffs, recorded, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .scene_script import script_scene_agents
 from .test_pick_from_tries import failed_ad  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401

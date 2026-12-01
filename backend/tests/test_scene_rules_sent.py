@@ -22,7 +22,8 @@ from jobs.planning import (
 )
 
 from .conftest import HeldSteps, ScriptedProducer, facts_ok, handoffs, picture, results_of
-from .test_h3_planning import h3_plan, script_plan
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
+from .test_h3_planning import h3_plan
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_producer_checks import failing
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -65,6 +66,7 @@ def broll_rules_in(told: str) -> bool:
     )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_skin_product_plan_and_scene_agent_receive_the_shared_contents_rule(
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -134,23 +136,17 @@ def test_a_skin_product_plan_and_scene_agent_receive_the_shared_contents_rule(
     producer.steps_run()
 
     assert "Daily Lotion" in str(handoffs("plan_ad"))
-    for purpose in ("plan_ad", "produce", "scene_agent"):
+    for purpose in ("plan_ad", "scene_agent"):
         for told in asked(fake_model, purpose):
             assert CONTENTS_RULE in told
             assert "films the applying only when a page photo or video shows" not in told
 
 
-def test_the_producer_is_sent_every_places_rules(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
-) -> None:
-    script_plan(fake_model, product_page_url, h3_plan())
+def test_the_producer_leaves_the_legacy_scene_order_to_historical_plans() -> None:
+    from agents.producer import INSTRUCTIONS
 
-    say(product_page_url)
-
-    told = asked(fake_model, "produce")[0]
-    assert KEEPS_THE_HOOK in told
-    assert KEEPS_THE_LAST_SCENE in told
-    assert broll_rules_in(told)
+    for legacy_rule in (KEEPS_THE_HOOK, KEEPS_THE_LAST_SCENE, MIDDLE_IS_BROLL):
+        assert legacy_rule not in INSTRUCTIONS
 
 
 def test_a_broll_scene_gets_its_playbooks_without_the_planners_shape_rules(
@@ -183,7 +179,7 @@ def test_a_broll_scene_gets_its_playbooks_without_the_planners_shape_rules(
 
 def test_the_scene_agent_gets_new_playbooks_after_a_kind_change(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:

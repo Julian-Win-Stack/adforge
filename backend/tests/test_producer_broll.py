@@ -30,9 +30,11 @@ from .conftest import (
     drawn_in,
     handoffs,
     paid_for,
+    plan_for_scenes,
     results_of,
     silences,
 )
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -87,9 +89,17 @@ DOES_A_JOB: dict[str, Any] = {
 def checked(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
     """A chat whose ad is planned with scene 2 showing the mug, has its person, and whose
     three scenes passed the fact check."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", BROLL_PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan_for_scenes(BROLL_PLAN))]),
+        turn(says="Here's the plan."),
+    )
     say("Plan it")
+    check_broll_plan(fake_model, say)
+
+
+def check_broll_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
+    """Create the presenter and check the plan before testing a B-roll scene."""
     fake_model.respond(
         "produce",
         turn(calls=[("create_person", {})]),
@@ -275,7 +285,7 @@ def unlabelled(
 )
 def test_a_scene_whose_broll_labels_changed_gets_its_clip_written_from_them(
     fake_model: FakeModel,
-    ready: None,
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     change: dict[str, Any],

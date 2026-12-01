@@ -16,7 +16,7 @@ HANDED_BACK = "Handed back:"
 
 class HandBack(Tool):
     """End before drawing or filming for a documented video-model hard limit.
-    Tell the producer why and what can be done instead: it sets an overlay or tells the owner.
+    Tell the Producer why and what can be done instead. It handles on-screen text in the edit.
     """
 
     name: ClassVar[str] = "hand_back"

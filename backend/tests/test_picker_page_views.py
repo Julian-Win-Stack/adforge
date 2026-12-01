@@ -24,7 +24,10 @@ from .conftest import HeldSteps, handoffs, photo, recorded
 from .library_photos import label, page_photo
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_face_swap import FACE_PASSES
+from .test_scene_face_swap import (
+    FACE_PASSES,
+    scene_two_with_presenter,  # noqa: F401
+)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
@@ -334,7 +337,7 @@ def test_a_page_photo_whose_file_is_gone_is_never_shown_to_the_picker_or_sent(
 
 def test_a_strangers_face_in_a_views_crop_is_swapped_for_the_presenter(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    scene_two_with_presenter: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],

@@ -17,8 +17,8 @@ from adforge.retry import OutsideServiceDown
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
 from jobs import library_sheets, side_photos
-from jobs.cut_and_send import ad_colour
-from jobs.library import OwnerPhoto, PagePhoto, add_to_library
+from jobs.cut_and_send import ad_colour, colour_reference
+from jobs.library import OwnerPhoto, PagePhoto, add_to_library, library_of
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto
 
 from .conftest import HeldSteps, handoffs, paid_for, photo, recorded
@@ -26,7 +26,11 @@ from .library_photos import label
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_end_pictures import END_PICTURE
-from .test_scene_face_swap import FACE_PASSES
+from .test_scene_face_swap import (
+    FACE_PASSES,
+    checked_scene_two,
+    scene_two_with_presenter,  # noqa: F401
+)
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -247,27 +251,36 @@ def test_a_failed_picker_keeps_the_redraw_and_is_not_asked_again(
 
 def test_an_other_colour_picks_crop_is_recoloured(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    page_read: str,
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    checked_scene_two(fake_model, say)
+    job = Job.objects.get()
+    assert job.product_photos == [1] and not job.colour_photo_positions
     number = held_photo(colour="black")
     fake_model.respond("pick_side_photos", picker_answer(number))
     draw(fake_model, steps, say, number)
     crop = crop_of(number)
     (recolour,) = handoffs("recolour_picture")
-    assert recolour["pictures"][0] == crop.file
+    assert recolour["pictures"] == [crop.file, job.library.get(number=1).file]
     painted = LibraryItem.objects.get(source__came_from="recoloured", source__of=crop.number)
     assert painted.file in handoffs("draw_scene_picture")[0]["pictures"]
     # A version of a crop is the crop's photo's too: never shown as an item to pick.
-    assert painted.number not in library_sheets.sheets_of(Job.objects.get(), drawn=False).entries
+    assert painted.number not in library_sheets.sheets_of(job, drawn=False).entries
     assert f"\n{painted.number}. " not in told_to_the_scene_agent(fake_model)
+    assert job.session is not None
+    other = Job.start(job.session)
+    other.product_colour = job.product_colour
+    other.product_photos = [number]
+    other.save(update_fields=["product_colour", "product_photos"])
+    assert colour_reference(other, library_of(other), None, in_ad_colour=True) is None
 
 
 def test_a_strangers_face_is_swapped_on_the_crop(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    scene_two_with_presenter: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],

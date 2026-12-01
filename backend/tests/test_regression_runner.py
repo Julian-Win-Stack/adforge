@@ -31,7 +31,10 @@ from jobs.work import why_the_checks_havent_passed
 from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked
 from .test_h3_planning import h3_plan
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 
 @pytest.fixture

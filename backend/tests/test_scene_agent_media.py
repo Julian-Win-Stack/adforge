@@ -8,6 +8,7 @@ from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 
 from .conftest import HeldSteps, facts_ok, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401
 from .test_clip_judge_references import DETAIL_NOT_SHOWN
 from .test_make_picture import PASSES
 from .test_producer_broll import SHOWS, calling, checked, run  # noqa: F401
@@ -123,7 +124,7 @@ def test_scene_chat_keeps_fault_words_shared_picture_and_latest_frames_under_the
 @pytest.mark.parametrize("redraw", [False, True])
 def test_latest_visual_block_borrows_library_room_and_a_later_draw_stays_visible(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     redraw: bool,

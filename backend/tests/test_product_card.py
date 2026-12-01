@@ -37,7 +37,7 @@ from .conftest import (
 from .test_page_panel import FRONT, PASTE, paste, unreadable  # noqa: F401 (fixtures)
 from .test_producer_page import reading
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
-from .test_product_shots import CHOSEN, THREE_SCENES, plan
+from .test_write_plan import MIXED_SCENES, plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -112,7 +112,7 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
     fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Try a new shot."})]))
-    real_photo = {**THREE_SCENES[0], "start": "real photo"}
+    real_photo = plan(scenes=[MIXED_SCENES[2]], person=None, voice=None)
     with ThreadPoolExecutor(max_workers=1) as worker:
         worker.submit(release.wait)
         monkeypatch.setattr(product_card, "_reading", worker)
@@ -120,8 +120,7 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
             producer.told(
                 product_page_url,
                 ("read_page", {"link": product_page_url, "target_seconds": None}),
-                ("choose_ad_style", CHOSEN),
-                ("plan_product_shots", plan([real_photo], product_name="Other Name")),
+                ("write_plan", real_photo),
                 ("run_planning_checks", NO_CHOICES),
                 ("create_music", {"mood": "calm warm piano"}),
                 (
@@ -181,8 +180,7 @@ def test_the_owners_size_correction_reaches_the_producer_and_the_next_scene(
     go = "Go ahead and make the ad."
     producer.told(
         go,
-        ("choose_ad_style", CHOSEN),
-        ("plan_product_shots", plan([{**THREE_SCENES[0], "start": "real photo"}])),
+        ("write_plan", plan(scenes=[MIXED_SCENES[2]], person=None, voice=None)),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "calm warm piano"}),
         (

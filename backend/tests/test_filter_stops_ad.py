@@ -26,6 +26,7 @@ KIND_MESSAGE = (
 )
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_blocked_plan_stops_before_another_tool_or_turn_and_a_message_wakes_it(
     fake_model: FakeModel,
     page_read: str,

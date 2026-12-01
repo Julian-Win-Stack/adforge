@@ -21,7 +21,7 @@ from chat.models import Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
-from jobs import notices, work
+from jobs import notices, plan_edits, work
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import (
     AgentFix,
@@ -47,6 +47,7 @@ from .conftest import (
     recorded,
     scripted_turns,
 )
+from .legacy_ads import archived_broll_checked, archived_planned  # noqa: F401
 from .legacy_records import historical_snapshot, seed_legacy_clip, seed_legacy_fix
 from .scene_script import script_scene_agents
 from .test_producer_auto_fix import legacy_clip_of_scene_2 as clip_of_scene_2
@@ -189,7 +190,7 @@ def test_a_clip_step_that_stops_after_its_first_clip_leaves_its_scene_to_make_ag
 
 def test_a_clip_kept_before_its_step_ended_can_be_kept_for_nothing(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -488,7 +489,7 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
 
 
 def test_a_page_read_again_after_the_plan_keeps_every_photo_and_its_colour_mark(
-    checked: None,  # noqa: F811
+    archived_planned: None,  # noqa: F811
 ) -> None:
     job = Job.objects.get()
     before = list(job.photos.order_by("position").values_list("pk", "position", "source_url"))
@@ -621,7 +622,8 @@ def test_a_starting_picture_is_made_with_no_photo_marked_in_the_ads_colour(
     assert made.sent["photos"][0]["file"] == job.photos.get(position=2).file
     assert (
         ModelCall.objects.get(purpose="check_scene_picture").handoff["product_colour"]
-        == "sage-green"
+        == job.product_colour
+        == "green"
     )
 
 
@@ -677,7 +679,7 @@ def red_in_the_chat(api: APIClient, session_id: str) -> list[str]:
 @pytest.fixture
 def clipped_but_2(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -786,8 +788,7 @@ def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     assert ProducedItem.objects.filter(kind="finished_ad").exists(), last_result("assemble_ad")
 
 
-# The last line keeps saying the brand.
-ON_SALE = "Yours today for just $19.00 from Kiln & Co, on sale."
+ON_SALE = "Yours today for just $19.00 from Kiln & Co, now on sale."
 
 
 def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_part_named(
@@ -803,11 +804,12 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
         content_type="text/html",
     )
     checked_before = ModelCall.objects.filter(purpose="fact_check").count()
+    closing = plan_edits.scene_plan(Scene.objects.get(number=3)).model_dump()
     producer.told(
         f"Add my teapot too ({other_product}), and have scene 3 say it's on sale for $19.",
         [
             ("read_page", {"link": other_product, "target_seconds": None}),
-            ("edit_scene", {"scene": 3, "line": ON_SALE}),
+            ("edit_scene", {"scene": 3, "scene_plan": {**closing, "line": ON_SALE}}),
         ],
         "Scene 3 now says it's on sale. The teapot needs an ad of its own: start a new ad for it.",
     )
@@ -816,9 +818,9 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     refused = last_result("read_page")
     assert refused.startswith("Refused:") and "start a new ad for that" in refused
     assert ToolCall.objects.filter(tool="read_page").latest("id").answer == "cant"
-    assert Scene.objects.get(number=3).line == ON_SALE
     edited = ToolCall.objects.get(tool="edit_scene")
-    assert edited.answer == "made"
+    assert edited.answer == "made", edited.result
+    assert Scene.objects.get(number=3).line == ON_SALE
     # The new line isn't checked by the edit: it waits for the producer's planning checks
     # (#254: the checks run again on changed lines; code never reruns on its own).
     assert "Run the planning checks to review the claims in scene 3" in edited.result
@@ -829,6 +831,7 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
 NO_PICTURE_9 = "There's no picture 9 in the library."
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_a_paid_answer_the_validator_rejects_goes_back_to_its_model_once_with_why(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -860,6 +863,7 @@ def test_dead_end_a_paid_answer_the_validator_rejects_goes_back_to_its_model_onc
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_a_paid_plan_the_validator_rejects_three_times_is_a_failed_answer_said_in_red(
     api: APIClient,
     session_id: str,
@@ -904,6 +908,7 @@ def test_dead_end_a_paid_plan_the_validator_rejects_three_times_is_a_failed_answ
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_the_planner_has_three_tries_each_told_the_rule_its_last_plan_broke(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -936,6 +941,7 @@ def test_dead_end_the_planner_has_three_tries_each_told_the_rule_its_last_plan_b
         pytest.param(10, [9, 10], id="a different rule broken is warned too"),
     ],
 )
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_dead_end_each_rule_a_paid_answer_breaks_twice_is_warned_once_naming_it(
     api: APIClient,
     session_id: str,
@@ -966,6 +972,7 @@ def test_dead_end_each_rule_a_paid_answer_breaks_twice_is_warned_once_naming_it(
     assert Job.objects.get().scenes.count() == 3
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_paid_answer_the_model_refused_is_not_asked_again_nor_said_in_red(
     api: APIClient,
     session_id: str,
@@ -1022,6 +1029,7 @@ def test_a_scene_step_a_producer_tool_runs_at_once_never_asks_its_models_again(
     assert again.instructions == first.instructions
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_a_paid_answer_rejected_twice_again_is_recorded_once_until_something_else_is(
     api: APIClient,
     session_id: str,

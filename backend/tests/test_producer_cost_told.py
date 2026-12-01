@@ -8,8 +8,10 @@ from agents.models import SystemNote, ToolCall
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel
+from jobs.models import Job
 
-from .conftest import PLAN, READABLE, ScriptedProducer, chat, handoffs, results_of
+from .conftest import READABLE, ScriptedProducer, chat, handoffs, results_of
+from .test_write_plan import plan
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -23,17 +25,19 @@ def test_the_plan_choice_still_tells_the_shop_owner_the_selected_product_price(
 ) -> None:
     choice = "I picked the 350 ml Stoneware Mug at $24.00."
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", {**PLAN, "choices": choice})
 
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("plan_ad", {}),
-        "Your plan is ready.",
+        ("write_plan", plan()),
+        choice,
     )
 
+    assert Job.objects.get().product_option == "350 ml"
+    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
+    assert "24.00 USD" in ToolCall.objects.get(tool="read_page").result
+    assert "24.00 USD" in str(handoffs("produce")[-1]["conversation"])
     assert choice in [text for _, text in chat(api, session_id)]
-    assert choice in results_of("plan_ad")[-1]
 
 
 def test_old_tool_answers_keep_the_product_price_when_the_producer_reads_them_again(

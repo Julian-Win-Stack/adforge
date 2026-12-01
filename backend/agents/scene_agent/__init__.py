@@ -84,7 +84,7 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
     if not scene.on_screen:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
-    return [LookAtLibrary, LookAtTry, picture, FilmSilent, GiveUp]
+    return [LookAtLibrary, LookAtTry, picture, FilmSilent, KeepClip, GiveUp]
 
 
 @cache
@@ -568,11 +568,18 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     end = "parked for the owner's pause" if fixing.paused_at else f"gave up: {fixing.gave_up}"
     handed_back = run.reason.startswith(HANDED_BACK)
     if handed_back:
-        end = (
-            run.reason + " If the owner asked for words shown on screen, set them as the overlay "
-            "with edit_scene. Otherwise, including readable tiny print or label letters, tell "
-            "the owner once in plain words why, and offer the alternative."
-        )
+        if step.scene.on_screen:
+            end = (
+                run.reason + " Save requested on-screen words, including readable label letters, "
+                "with write_words_page once the clips and music are ready. For other requests, "
+                "tell the owner once in plain words why, and offer the alternative."
+            )
+        else:
+            end = (
+                run.reason + " If the owner asked for words shown on screen, set them as the "
+                "overlay with edit_scene. Otherwise, including readable tiny print or label "
+                "letters, tell the owner once in plain words why, and offer the alternative."
+            )
     if not fixing.paused_at and (run.kept is not None or fixing.passed_id is not None):
         end = (
             "passed"

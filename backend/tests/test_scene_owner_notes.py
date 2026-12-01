@@ -96,6 +96,7 @@ def test_an_idle_note_preserves_the_earlier_scene_chat(
     assert "Try a closer view." in given
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_one_note_reaches_two_scenes_with_only_their_own_quotes(
     fake_model: FakeModel,
     page_read: str,

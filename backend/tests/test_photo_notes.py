@@ -23,6 +23,7 @@ from .conftest import (
     ScriptedProducer,
     handoffs,
     photo,
+    plan_for_scenes,
     recorded,
     screenshot,
 )
@@ -61,8 +62,7 @@ def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(
     assert " px, " in tile_text(side_item)
     assert len(page["pictures"]) == 1
 
-    fake_model.respond("plan_ad", BROLL_PLAN)
-    producer.told("Plan it.", ("plan_ad", {}), "Planned.")
+    producer.told("Plan it.", ("write_plan", plan_for_scenes(BROLL_PLAN)), "Planned.")
     fake_model.respond("fact_check", FACTS_OK)
     producer.told("Go ahead.", ("create_person", {}), ("run_planning_checks", NO_CHOICES), "Ready.")
     picture_of(fake_model, steps, say, 2)

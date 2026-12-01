@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 from adforge.file_store import read, save
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import assembly
+from jobs import assembly, notices
 from jobs.card_parts import CardParts, Part, PartKind, Size
 from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.planning import END_CARD_SECONDS
@@ -30,6 +30,7 @@ from .conftest import (
     drawn_in,
     loudness,
     paid_for,
+    plan_for_scenes,
     recorded,
     results_of,
     served,
@@ -93,9 +94,23 @@ def finish(
 
 @pytest.fixture
 def finished(
-    fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    request: pytest.FixtureRequest,
 ) -> None:
-    """A chat whose three scenes are finished: each has its clip."""
+    """Three finished scenes, including words from an ad saved before words pages."""
+    saved = getattr(request, "param", PLAN)["plan"]
+    job = Job.objects.get()
+    job.product.product_name = saved["product_name"]
+    job.product.save(update_fields=["product_name"])
+    job.end_card_line = saved["end_card_line"]
+    job.end_card_price = saved["end_card_price"]
+    job.colour_photo_positions = [1]
+    job.save(update_fields=["end_card_line", "end_card_price", "colour_photo_positions"])
+    for number, scene in enumerate(saved["scenes"], 1):
+        job.scenes.filter(number=number).update(overlay=scene["overlay"] or "")
     finish(fake_model, steps, say)
 
 
@@ -543,7 +558,8 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
     assert "the end card from 15 to 18" in results_of("assemble_ad")[0]
 
 
-@pytest.mark.parametrize("the_plan", [_without_a_price()])
+@pytest.mark.parametrize("the_plan", [plan_for_scenes(_without_a_price(), seconds=5)])
+@pytest.mark.parametrize("finished", [_without_a_price()], indirect=True)
 def test_the_end_card_shows_no_price_when_the_plan_has_none(
     fake_model: FakeModel, finished: None, say: Callable[..., None]
 ) -> None:
@@ -694,7 +710,12 @@ def test_an_end_card_with_no_usable_photo_is_drawn_without_one_and_says_so(
     assert ad.end_card is not None and ad.end_card["file"] == ""
     assert video(read(ad.file))[2] == pytest.approx(15 + END_CARD_SECONDS, abs=0.1)
     # The side picker's boxes fill both photos, so no crop could leave the face out: said why.
-    (said,) = [text for _, text in recorded(api, session_id) if "end card" in text]
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    (said,) = [
+        warning["text"]
+        for warning in warnings
+        if warning["kind"] == notices.END_CARD_WITHOUT_PHOTO.name
+    ]
     assert "product photo 1: the product fills it" in said
     assert "product photo 2: the product fills it" in said
 

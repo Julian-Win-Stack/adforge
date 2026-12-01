@@ -22,6 +22,7 @@ from chat.models import Message
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    colours,
     cut_and_send,
     face_swap,
     library,
@@ -356,7 +357,7 @@ class FilmSilent(Tool):
             colour = cut_and_send.planned_colour(scene)
             labels = page_views.judge_labels(scene.job, photos, colour, scene=scene.number)
             sent = library.SentList(
-                colour=colour,
+                colour=colour or colours.NONE,
                 pictures=[],
                 pieces=[],
                 left_out=[],

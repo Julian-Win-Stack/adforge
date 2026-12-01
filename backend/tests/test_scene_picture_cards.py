@@ -77,7 +77,10 @@ def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
 @pytest.mark.parametrize(
     "edit",
     [
-        ("edit_scene", {"scene": 2, "line": "A warm drink waits in this mug."}),
+        (
+            "edit_scene",
+            {"scene": 2, "line": "This mug is just right for a hot cup of tea today."},
+        ),
         ("edit_scene", {"scene": 2, "shows": "A hand turns the mug on the desk."}),
         ("set_place", {"scene": 2, "new_place": "A desk beside a tall window."}),
     ],
@@ -90,6 +93,9 @@ def test_an_edit_makes_the_broll_starting_picture_and_clip_stale(
     say: Callable[..., None],
     edit: tuple[str, dict[str, str | int]],
 ) -> None:
+    from jobs import plan_edits
+    from jobs.models import Scene
+
     from .conftest import results_of
 
     fake_model.respond(
@@ -103,7 +109,13 @@ def test_an_edit_makes_the_broll_starting_picture_and_clip_stale(
         ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
     )
     run(fake_model, steps)
-    calling(fake_model, say, edit)
+    tool, arguments = edit
+    if tool == "edit_scene":
+        current = plan_edits.scene_plan(Scene.objects.get(number=2)).model_dump()
+        changes = {field: value for field, value in arguments.items() if field != "scene"}
+        calling(fake_model, say, (tool, {"scene": 2, "scene_plan": {**current, **changes}}))
+    else:
+        calling(fake_model, say, edit)
     answer = results_of(edit[0])[-1]
     assert "starting picture" in answer and "clip" in answer and "stale" in answer
 

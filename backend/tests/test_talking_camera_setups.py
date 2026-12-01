@@ -13,6 +13,7 @@ from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
 from .conftest import HeldSteps, handoffs
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_planning import DECISION, as_planned, lens_opening, pouring, sipping_close
 from .test_producer_broll import calling, run
 from .test_producer_person_and_room import (  # noqa: F401 (fixtures)
@@ -34,7 +35,7 @@ def test_a_plan_with_neighbouring_talking_scenes_in_one_setup_still_goes_ahead()
 @pytest.mark.django_db(transaction=True)
 def test_a_talking_picture_uses_the_agents_camera_choice_and_sends_the_portrait_and_room(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:

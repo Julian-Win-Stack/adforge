@@ -29,9 +29,9 @@ from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter
 from jobs.models import Job, Product
 
 from .conftest import (
-    PLAN,
     READABLE,
     FakeFirecrawl,
+    checked_plan,
     given_to_the_producer,
     handoffs,
     paid_for,
@@ -119,8 +119,11 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     paste: Callable[..., Any],
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(says="Here's the plan."),
+    )
 
     sent = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
 
@@ -146,7 +149,6 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
         "note_face",
         "label_photo",
         "label_photo",
-        "plan_ad",
     ]
     # The chat says what was kept, and both the paste and that line carry the result.
     chat = messages(api, session_id)
@@ -161,10 +163,7 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert confirmed[0]["wants_more_photos"] is False
     assert the_paste(api, session_id)["pasted_page_result"] == "accepted"
     # The producer was told by the app, never given the paste, and planned.
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
-    # The planner reads the paste as the page text, never as something the owner said.
-    (planned_from,) = handoffs("plan_ad")
-    assert all(PASTE not in said["text"] for said in planned_from["conversation"])
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     told = given_as_text(given_to_the_producer(3))
     assert "Free shipping on orders over $50." not in told
     assert "sent the product page's text (22 words) and 2 photos through the page panel" in told
@@ -418,13 +417,12 @@ def test_a_question_typed_while_a_one_photo_paste_is_checked_doesnt_answer_the_p
         return READABLE
 
     fake_model.respond("check_page", checked_while_asked)
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]))
+    fake_model.respond("produce", turn(calls=[("write_plan", checked_plan(product_colour=None))]))
     fake_model.answer_unscripted("produce", lambda _: turn(says="I'm using the photo you sent."))
-    fake_model.respond("plan_ad", PLAN)
 
     paste(PASTE, ("front.png", FRONT))
 
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert Job.objects.get().scenes.count() == 3
 
 
@@ -503,8 +501,11 @@ def test_the_photos_of_a_pasted_page_join_the_library_as_the_pages_labelled(
     from jobs.library import PagePhoto, library_of
 
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", PLAN)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(says="Here's the plan."),
+    )
 
     paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
 
@@ -536,9 +537,10 @@ def test_one_pasted_product_photo_plans_without_asking_for_more(
     paste: Callable[..., Any],
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", PLAN)
     fake_model.respond(
-        "produce", turn(calls=[("plan_ad", {})]), turn(says="I planned with your product photo.")
+        "produce",
+        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(says="I planned with your product photo."),
     )
 
     paste(PASTE, ("front.png", FRONT))
@@ -549,5 +551,5 @@ def test_one_pasted_product_photo_plans_without_asking_for_more(
         if each["pasted_page_result"] == "accepted" and each["role"] == "notice"
     ]
     assert confirmed and confirmed[0]["wants_more_photos"] is False
-    assert results_of("plan_ad")[0].startswith("Planned 3 scenes.")
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert not results_of("ask_owner")

@@ -20,14 +20,14 @@ from .conftest import (
     READABLE,
     HeldSteps,
     OpenAIText,
-    a_plan_with,
     chat,
+    checked_plan,
     openai_turn,
     recorded,
     results_of,
 )
+from .test_fact_check_safety_filter import checking_facts
 from .test_producer_broll import calling, run
-from .test_producer_checks import checking
 from .test_safety_filter_split import five_photos_page, refused_over_picture  # noqa: F401
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -46,10 +46,10 @@ def test_azure_refused_fact_check_is_answered_on_openai(
     steps: HeldSteps,
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
-    checking(
+    checking_facts(
         fake_model,
         product_page_url,
-        PLAN,
+        checked_plan(product_photos=[1]),
         after_checks=[
             turn(
                 calls=[
@@ -94,6 +94,7 @@ def test_azure_refused_fact_check_is_answered_on_openai(
     ] == notices
 
 
+@pytest.mark.usefixtures("historical_planning_tools")
 def test_both_services_refusing_photos_keeps_sheet_splitting_on_openai(
     fake_model: FakeModel,
     five_photos_page: str,  # noqa: F811
@@ -138,7 +139,7 @@ def test_a_fact_check_refused_by_both_services_never_counts_as_checked(
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
     reply = "Send the link for another product."
-    checking(fake_model, product_page_url, PLAN, reply=reply)
+    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1]), reply=reply)
     fake_model.respond("fact_check", BlockedBySafetyFilter("text blocked"), provider="azure")
 
     def refused(_: ModelRequest[Any]) -> dict[str, Any]:
@@ -178,7 +179,7 @@ def test_both_services_refuse_a_fact_check_photo_then_it_passes_on_openai_withou
     session_id: str,
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
-    checking(fake_model, product_page_url, a_plan_with(colour_photos=[1, 2]))
+    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1, 2]))
     fake_model.respond("fact_check", BlockedBySafetyFilter("image blocked"), provider="azure")
     refused_photo: str | None = None
 
@@ -222,7 +223,7 @@ def test_an_azure_blocked_answer_is_remade_on_openai_and_every_attempt_is_billed
     settings: Settings,
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
-    checking(fake_model, product_page_url, PLAN)
+    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1]))
 
     def filtered() -> BlockedBySafetyFilter:
         return BlockedBySafetyFilter(
@@ -355,10 +356,12 @@ def test_one_scenes_refused_turn_does_not_change_another_scenes_provider(
     second = list(
         ModelCall.objects.filter(purpose="scene_agent", tool_call__agent_fix__step__scene__number=2)
     )
-    assert [(call.provider, call.outcome) for call in first] == [
+    assert [(call.provider, call.outcome) for call in first[:2]] == [
         ("azure-openai", "failed"),
         ("openai", "failed"),
     ]
+    assert first[0].images == first[1].images
+    assert all(call.provider == "openai" and call.outcome == "failed" for call in first[2:])
     assert [(call.provider, call.outcome) for call in second] == [("azure-openai", "succeeded")]
     notices = [
         warning for warning in Job.objects.get().warnings if warning["kind"] == "text_on_openai"

@@ -8,9 +8,12 @@ from gateway.fake import FakeModel
 from jobs.models import Job
 
 from .conftest import facts_ok, paid_for, results_of
-from .test_h3_planning import h3_plan, script_plan
+from .test_h3_planning import h3_plan, script_historical_plan
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("historical_planning_tools"),
+]
 
 LONG = " ".join(["mug"] * 40)
 
@@ -22,7 +25,7 @@ def test_a_long_line_and_an_unsupported_claim_are_both_reported(
 
     plan = h3_plan()
     plan["plan"]["scenes"][1]["line"] = LONG
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", failing(2, "The page gives no such claim.", passing=(1, 3)))
 
     say(product_page_url)
@@ -48,7 +51,7 @@ def test_an_interrupted_fact_check_resumes_and_reports_the_original_long_line(
 
     plan = h3_plan()
     plan["plan"]["scenes"][1]["line"] = LONG
-    script_plan(fake_model, product_page_url, plan, checks=True)
+    script_historical_plan(fake_model, product_page_url, plan, checks=True)
     fake_model.respond("fact_check", WorkerStopped(), facts_ok(1, 2, 3))
 
     with pytest.raises(WorkerStopped):

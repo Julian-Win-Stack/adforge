@@ -48,6 +48,7 @@ from gateway.types import (
 from jobs import assembly, notices, planning, product_card
 from jobs.library import SentList
 from jobs.models import Job
+from jobs.pace import h3_clip_seconds
 from jobs.page import DECLARED_DATA_HEADING
 
 from . import ffmpeg_replay, shards
@@ -1230,11 +1231,44 @@ def page_read(fake_model: FakeModel, product_page_url: str, say: Callable[..., N
     return product_page_url
 
 
+def checked_plan(**changes: Any) -> dict[str, Any]:
+    """The Producer's usual test ad, written directly on the checked plan form."""
+    return plan_for_scenes(PLAN, seconds=5, **changes)
+
+
+def plan_for_scenes(
+    fixture: dict[str, Any], *, seconds: float | None = None, **changes: Any
+) -> dict[str, Any]:
+    """Put existing test dialogue and shots on the checked form."""
+    script = fixture["plan"]
+    return {
+        "scenes": [
+            {
+                "on_screen": "using" if scene["kind"] == "broll" else "talking",
+                "starts_from": "drawn",
+                "sound": "voice_over" if scene["kind"] == "broll" else "speaking",
+                "seconds": seconds or h3_clip_seconds(len(scene["line"].split())),
+                "shows": scene["shows"],
+                "line": scene["line"],
+                "saved_person_in_shot": (
+                    scene["kind"] == "talking" or scene.get("person_shown") == "has face"
+                ),
+            }
+            for scene in script["scenes"]
+        ],
+        "person": {"looks": script["person_looks"], "gender": script["person_gender"]},
+        "voice": script["person_voice"],
+        "music_mood": "Warm acoustic guitar",
+        "product_colour": "green",
+        "product_photos": [],
+        **changes,
+    }
+
+
 @pytest.fixture
 def the_plan(request: pytest.FixtureRequest) -> dict[str, Any]:
-    """What the planner answers: PLAN, unless a test parametrizes this fixture indirectly
-    with a plan of its own, such as one for a large product."""
-    plan: dict[str, Any] = getattr(request, "param", PLAN)
+    """The Producer's checked plan, or a deliberately different form for a test."""
+    plan: dict[str, Any] = getattr(request, "param", checked_plan())
     return plan
 
 
@@ -1242,10 +1276,28 @@ def the_plan(request: pytest.FixtureRequest) -> dict[str, Any]:
 def planned(
     fake_model: FakeModel, page_read: str, the_plan: dict[str, Any], say: Callable[..., None]
 ) -> None:
-    """A chat whose ad is planned: three scenes."""
-    fake_model.respond("produce", turn(calls=[("plan_ad", {})]), turn(says="Here's the plan."))
-    fake_model.respond("plan_ad", the_plan)
+    """A chat whose Producer saved the plan form."""
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", the_plan)]), turn(says="Here's the plan.")
+    )
     say("Plan it")
+
+
+@pytest.fixture
+def historical_planning_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replay tests of the old planner and style tools until their code is retired."""
+    from dataclasses import replace
+
+    from agents import producer
+    from agents.producer_scenes import PlanAd
+    from agents.shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
+
+    live = producer.PRODUCER
+    historical = replace(
+        live, tools=[*live.tools, PlanAd, ChooseAdStyle, PlanProductShots, MakeUpAPerson]
+    )
+    monkeypatch.setattr(tasks, "PRODUCER", historical)
+    monkeypatch.setattr(producer, "PRODUCER", historical)
 
 
 def openai_reply(content: dict[str, Any], status: str = "completed") -> dict[str, Any]:

@@ -41,6 +41,7 @@ from .conftest import (
     lines,
     loudness,
     paid_for,
+    plan_for_scenes,
     producer_turns,
     results_of,
     shows_the_end_card,
@@ -139,9 +140,13 @@ def chat_and_run(
 
 @pytest.fixture
 def ad_made_through_the_chat(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    historical_planning_tools: None,
 ) -> None:
-    """A chat that took the mug's ad from the shop owner's first message to the finished ad."""
+    """An older ad whose overlong draft is shortened by the legacy checks."""
 
     def chatting(message: str, *answer: Turn | Callable[[], Turn]) -> None:
         chat_and_run(fake_model, say, steps, message, *answer)
@@ -264,12 +269,11 @@ def ad_made_with_needs(
         chat_and_run(fake_model, say, steps, message, *answer)
 
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", BOTH_WAYS)
     fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
     chatting(
         f"Make an ad for {product_page_url}",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", plan_for_scenes(BOTH_WAYS))]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="Here's your script. Shall I make it?"),
@@ -400,7 +404,7 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
     job = Job.objects.get()
     (ad,) = job.produced.filter(kind="finished_ad")
     assert [cut["scene"] for cut in ad.cuts] == [1, 2, 3]
-    # The ad ends on its end card, from the plan and the product's link, after its last scene.
+    # The fallback card uses the shared Product name, link and photo after the last scene.
     last = ad.cuts[-1]["end"]
     photo = job.photos.get(position=1).file
     assert ad.end_card == {
@@ -411,8 +415,6 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
             {
                 PartKind.PHOTO: {"file": photo},
                 PartKind.HEADLINE: {"text": "Stoneware Mug"},
-                PartKind.PRICE: {"text": "$24.00"},
-                PartKind.SMALL_LINE: {"text": "Hand-thrown, holds 350 ml, dishwasher safe."},
                 PartKind.SHOP_LINE: {"text": website_of(product_page_url)},
             }
         ).record(),
@@ -422,8 +424,6 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
     layout = assembly.end_card_layout(CardParts.model_validate(ad.end_card["card"]))
     assert [words.text for words in layout.words] == [
         "Stoneware Mug",
-        "$24.00",
-        "Hand-thrown, holds 350 ml, dishwasher safe.",
         website_of(product_page_url),
     ]
     assert ad.seconds == last + END_CARD_SECONDS
@@ -457,12 +457,11 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
     stops the next message going on; no sentence of its instructions names this redirect
     (Julian's to word)."""
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", BROLL_PLAN)
 
     producer.told(
         f"{product_page_url} Show me the plan before you make anything.",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("plan_ad", {}),
+        ("write_plan", plan_for_scenes(BROLL_PLAN)),
         lambda: turn(says="Here's the plan:\n" + "\n".join(lines())),
     )
 
@@ -507,7 +506,7 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # The oldest calls folded to one line each, kept on the row: the page read and the plan
     # among them.
     folded = {call.tool for call in ToolCall.objects.exclude(fold_line="")}
-    assert {"read_page", "plan_ad"} <= folded
+    assert {"read_page", "write_plan"} <= folded
     (read_page,) = ToolCall.objects.filter(tool="read_page")
     assert read_page.fold_line.startswith("read_page: made") and "\n" not in read_page.fold_line
     # Nothing is deleted: the row keeps its whole answer.
@@ -516,10 +515,10 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     given = {
         each["tool"]: each["result"]
         for each in given_to_the_producer(producer_turns())
-        if each.get("tool") in {"read_page", "plan_ad"}
+        if each.get("tool") in {"read_page", "write_plan"}
     }
     assert given["read_page"] == read_page.result
-    assert given["plan_ad"].startswith(ToolCall.objects.get(tool="plan_ad").fold_line)
+    assert given["write_plan"].startswith(ToolCall.objects.get(tool="write_plan").fold_line)
     last = handoffs("produce")[-1]
     assert last["snapshot"].startswith(AD_AS_IT_STANDS)
     # It fits: the turn after the fold is under the fold point.
@@ -576,13 +575,12 @@ def test_one_product_link_starts_all_scene_agents_together_and_finishes_with_a_t
 
     plan = h3_plan()
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", plan)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     script_scene_agents(fake_model, scenes=3)
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("plan_ad", {}),
+        ("write_plan", plan_for_scenes(plan)),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "light upbeat lo-fi"}),

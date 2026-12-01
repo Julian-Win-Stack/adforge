@@ -12,7 +12,15 @@ from gateway.models import ModelCall
 from gateway.types import Turn
 from jobs.models import Scene
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, facts_ok, handoffs, results_of
+from .conftest import (
+    FACTS_OK,
+    NO_CHOICES,
+    HeldSteps,
+    facts_ok,
+    handoffs,
+    plan_for_scenes,
+    results_of,
+)
 from .test_h3_planning import h3_plan
 from .test_producer_broll import calling, run
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
@@ -26,8 +34,7 @@ def talking_ready(
     fake_model: FakeModel,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond("plan_ad", h3_plan())
-    calling(fake_model, say, ("plan_ad", {}))
+    calling(fake_model, say, ("write_plan", plan_for_scenes(h3_plan())))
     fake_model.respond("fact_check", FACTS_OK)
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
 
@@ -150,12 +157,13 @@ def test_a_busy_talking_scene_reads_the_owners_checked_note_in_its_same_chat(
     assert "new note" in str(results_of("give_up")).lower()
 
 
-def test_changing_kind_can_reuse_another_scenes_action_without_giving_a_why(
+def test_a_legacy_scene_can_reuse_another_scenes_action_without_giving_a_why(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    Scene.objects.update(on_screen="")
     fields = {
         "line": h3_plan()["plan"]["scenes"][2]["line"],
         "shows": h3_plan()["plan"]["scenes"][1]["shows"],
@@ -209,12 +217,13 @@ def test_changing_kind_can_reuse_another_scenes_action_without_giving_a_why(
     assert "scene kind: talking" in str(handoffs("scene_agent")[-1])
 
 
-def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
+def test_a_legacy_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     talking_ready: None,
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    Scene.objects.update(on_screen="")
     fake_model.respond("fact_check", facts_ok(1))
 
     def after_change() -> Turn:

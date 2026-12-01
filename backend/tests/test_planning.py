@@ -197,7 +197,6 @@ def test_the_hooks_problem_and_her_opinion_need_no_source() -> None:
 
 
 def test_legacy_planning_and_rewrites_keep_the_shared_spoken_style() -> None:
-    from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
     from jobs.checks import SHORTEN_LINE_INSTRUCTIONS
     from jobs.planning import LINE_SELLS, SPOKEN_LINE_RULE
 
@@ -207,7 +206,6 @@ def test_legacy_planning_and_rewrites_keep_the_shared_spoken_style() -> None:
     for instructions in (
         PLAN_INSTRUCTIONS,
         SHORTEN_LINE_INSTRUCTIONS,
-        PRODUCER_INSTRUCTIONS,
     ):
         assert SPOKEN_LINE_RULE in instructions
 
@@ -216,14 +214,12 @@ def test_every_scene_kind_is_told_the_shared_contents_rule() -> None:
     # #653: contents coming out or finished, in every scene kind and rewrite.
     assert CONTENTS_RULE in PLAN_INSTRUCTIONS
     # Every scene kind, everywhere a scene can change (Julian, Nov 10 2026 00:13).
-    from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
     from jobs.scene_rules import Place, rules_for
 
     for told in (
         rules_for([Place(1, broll=False)], 3),
         rules_for([Place(3, broll=False)], 3),
         rules_for([Place(2, broll=True)], 3),
-        PRODUCER_INSTRUCTIONS,
     ):
         assert told.count(CONTENTS_RULE) == 1
     # A middle talking scene "talking while doing it" is that talking scene: its looks (drawn
@@ -963,16 +959,13 @@ def test_a_plan_breaking_several_told_rules_names_every_one_once() -> None:
 def test_legacy_planning_keeps_the_last_lines_after_then_ask() -> None:
     # Creatify's passing ads end on her talking: how it feels now, answering her hook, then a
     # friend's casual ask. The legacy planning and rewriting steps keep both beats.
-    from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
     from jobs.planning import KEEPS_THE_LAST_SCENE, LAST_SCENE_FREE_HAND, LAST_SCENE_LINE
     from jobs.scene_rules import Place, rules_for
 
     for told in (LAST_SCENE_LINE, LAST_SCENE_FREE_HAND):
         assert told in PLAN_INSTRUCTIONS
     # The other steps get it with the last scene's rules (tests/test_scene_rules_sent.py).
-    for told in (rules_for([Place(3, broll=False)], 3), PRODUCER_INSTRUCTIONS):
-        assert KEEPS_THE_LAST_SCENE in told
-    assert LAST_SCENE_FREE_HAND in PRODUCER_INSTRUCTIONS
+    assert KEEPS_THE_LAST_SCENE in rules_for([Place(3, broll=False)], 3)
 
 
 def test_a_plan_can_end_on_broll() -> None:

@@ -267,6 +267,8 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
+    # Retired tools may settle unfinished calls from turns that originally offered them.
+    resume_tools: Sequence[type[Tool]] = ()
 
     @property
     def turn_enders(self) -> set[str]:
@@ -660,6 +662,7 @@ def settle(
     # A restart settles that same answer without running the tool or applying a newer pause.
     committed = restarted and call.answer == "made" and bool(call.result)
     boundary_refusal = None if committed else execution_boundary.before_tool(agent, call)
+    tool = None if committed else _checkpoint_tool(agent, call, restarted=restarted and not new)
     blocked = None
     with tracing.tool(call.tool, call.arguments, why=call.why) as traced:
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
@@ -682,11 +685,11 @@ def settle(
             )
         elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
             answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
-        elif _held_by_the_pause(agent, call):
+        elif _held_by_the_pause(agent, call, tool):
             answer = ToolAnswer.cant(f"{REFUSED} {PAUSED} Nothing was done.")
         else:
             try:
-                answer = _run(agent, call)
+                answer = _run(agent, call, tool)
             except RequiredStepBlocked as error:
                 blocked = error
                 answer = ToolAnswer.cant(f"{FAILED} {why_it_failed(error.error, 'the tool')}")
@@ -770,12 +773,33 @@ def _level(result: str) -> dict[str, str]:
     return {}
 
 
-def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
+def _checkpoint_tool(agent: Agent, call: ToolCall, *, restarted: bool) -> type[Tool] | None:
+    tool = next((tool for tool in agent.tools if tool.name == call.tool), None)
+    if tool is not None or not restarted or call.finished or call.agent != agent.name:
+        return tool
+    retired = next((tool for tool in agent.resume_tools if tool.name == call.tool), None)
+    # A model can request an unoffered tool before a worker stops. The paid turn must
+    # say that the tool was offered as well as that it requested this checkpoint.
+    if (
+        retired is not None
+        and ModelCall.objects.filter(
+            session_id=call.session_id,
+            purpose=agent.purpose,
+            outcome=ModelCall.Outcome.SUCCEEDED,
+            created_at__lte=call.created_at,
+            handoff__tools__contains=[call.tool],
+            output__calls__contains=[{"call_id": call.call_id, "tool": call.tool}],
+        ).exists()
+    ):
+        return retired
+    return None
+
+
+def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
     """What the tool answers: what it made, why it refused or failed, or its one question.
     A tool that fails hands the reason back, so the agent can tell the user or try something
     else. A required step's exhausted safety block ends the run instead. A picture no model
     can read fails the tool here, rather than the agent's next turn."""
-    tool = next((tool for tool in agent.tools if tool.name == call.tool), None)
     try:
         if tool is None:
             if agent.name == "producer" and call.tool == "look":
@@ -1173,14 +1197,12 @@ def paused(session: Session) -> bool:
     return Session.objects.filter(pk=session.pk, paused_at__isnull=False).exists()
 
 
-def _held_by_the_pause(agent: Agent, call: ToolCall) -> bool:
+def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> bool:
     """Whether the shop owner's pause holds `call`: the agent can be paused, the tool isn't
     one that runs while paused, and the session is paused."""
-    if not agent.pausable:
-        return False
-    tool = {tool.name: tool for tool in agent.tools}.get(call.tool)
-    # A tool it hasn't got is refused by the run, saying so.
-    return tool is not None and not tool.runs_while_paused and paused(call.session)
+    return (
+        agent.pausable and tool is not None and not tool.runs_while_paused and paused(call.session)
+    )
 
 
 def _held_since_the_user_spoke(session: Session) -> str | None:

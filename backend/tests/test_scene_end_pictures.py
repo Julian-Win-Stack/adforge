@@ -24,6 +24,7 @@ from .test_scene_pictures import (  # noqa: F401
     PICTURE_FORM,
     PICTURE_PASSES,
     picture_checked,
+    sage_green_plan,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -131,7 +132,7 @@ def test_end_picture_is_checked_beside_its_start_and_sent_to_h3(
 
 def test_end_picture_check_keeps_the_edited_starting_pictures_evidence(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    sage_green_plan: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],

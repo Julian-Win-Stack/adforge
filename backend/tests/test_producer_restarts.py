@@ -14,9 +14,12 @@ from django.db.models.signals import ModelSignal, post_save, pre_save
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import execution_boundary, tasks
 from agents.models import ToolCall
+from agents.producer import PRODUCER
 from agents.tasks import restart_dead_producers
-from chat.models import Session
+from chat import messages
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, ProductPhoto, Scene
@@ -27,12 +30,14 @@ from .conftest import (
     MUG_FRONT,
     MUG_SIDE,
     NO_CHOICES,
+    PLAN,
     READABLE,
     a_producer_last_beat,
     chat,
     given_to_the_producer,
     handoffs,
     labelled_by_the_call,
+    plan_for_scenes,
     producer_turns,
     recorded,
     results_of,
@@ -83,6 +88,69 @@ def the_producer_died(session_id: str) -> None:
 def times_paid_for(purpose: str) -> int:
     """How many calls for `purpose` were paid for, over every producer that ran."""
     return ModelCall.objects.filter(purpose=purpose, outcome=ModelCall.Outcome.SUCCEEDED).count()
+
+
+@pytest.mark.usefixtures("historical_planning_tools")
+def test_a_saved_legacy_planner_checkpoint_reuses_its_paid_answer(
+    fake_model: FakeModel,
+    page_read: str,
+    say: Callable[..., None],
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_model.respond("produce", turn(calls=[("plan_ad", {})]))
+    fake_model.respond("plan_ad", PLAN)
+    with (
+        the_worker_stops(
+            post_save, ModelCall, when=lambda call: call.purpose == "plan_ad" and call.output
+        ),
+        pytest.raises(WorkerStopped),
+    ):
+        say("Plan the ad.")
+    checkpoint = ToolCall.objects.get(tool="plan_ad")
+    assert checkpoint.finished_at is None
+    assert not Job.objects.get().scenes.exists()
+    assert times_paid_for("plan_ad") == 1
+
+    messages.add(
+        checkpoint.session, role=Message.Role.USER, text="Tell me when the saved plan is ready."
+    )
+    monkeypatch.setattr(tasks, "PRODUCER", PRODUCER)
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="The saved plan is ready."))
+    restart_dead_producers()
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished and checkpoint.result.startswith("Planned 3 scenes.")
+    assert Job.objects.get().scenes.count() == 3
+    assert times_paid_for("plan_ad") == 1
+    assert "plan_ad" not in {tool.name for tool in fake_model.turns_taken[-1].tools}
+
+
+def test_an_unoffered_legacy_call_cannot_run_after_a_restart(
+    fake_model: FakeModel,
+    page_read: str,
+    say: Callable[..., None],
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stopped(*args: Any) -> None:
+        raise WorkerStopped()
+
+    fake_model.respond("produce", turn(calls=[("plan_ad", {})]))
+    with monkeypatch.context() as during_call, pytest.raises(WorkerStopped):
+        during_call.setattr(execution_boundary, "before_tool", stopped)
+        say("Plan the ad.")
+    checkpoint = ToolCall.objects.get(tool="plan_ad")
+    assert checkpoint.finished_at is None
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="I'll use the checked plan form."))
+    restart_dead_producers()
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished and checkpoint.answer == "cant"
+    assert not Job.objects.get().scenes.exists()
+    assert times_paid_for("plan_ad") == 0
 
 
 def test_a_producer_that_replied_then_died_is_started_again_takes_no_turn_and_stops(
@@ -293,11 +361,10 @@ def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
     problem = "The price is wrong."
     fake_model.respond(
         "produce",
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("write_plan", plan_for_scenes(plan))]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
     )
-    fake_model.respond("plan_ad", plan)
     fake_model.respond("fact_check", failing(3, problem, passing=(1, 2)))
     with (
         the_worker_stops(

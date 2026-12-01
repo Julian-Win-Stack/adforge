@@ -25,6 +25,7 @@ from django.conf import settings
 from django.db.models import Sum
 from pytest_django import Settings as SettingsWrapper
 from pytest_httpserver import HTTPServer
+from rest_framework.test import APIClient
 
 from adforge import settings as app_settings
 from agents import asked_changes
@@ -32,6 +33,7 @@ from agents.loop import STOPPED
 from agents.models import SystemNote, ToolCall
 from agents.scene_agent import PENDING_NOTE_DELIVERED, current_run
 from chat.models import Message, Session
+from evals.regression.runner import _answer_the_card
 from evals.repeated_asks.cases import Case, OwnerMessage, Shop, load_cases
 from evals.repeated_asks.runner import Session as EvalSession
 from evals.repeated_asks.runner import save_attempt
@@ -52,6 +54,7 @@ from .conftest import (
     facts_ok,
     keep_film_if_ready,
     picture,
+    plan_for_scenes,
 )
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
@@ -140,7 +143,7 @@ def serve_shop(httpserver: HTTPServer, shop: Shop) -> str:
 
 
 def shop_plan(shop: Shop, *, scene_count: int = 3) -> dict[str, Any]:
-    """The planner's answer for the shop: talking, B-roll, and a closing talking shot."""
+    """The Producer's form for the shop: talking, B-roll, and a closing talking shot."""
     scenes = [
         {
             "line": shop.lines[0],
@@ -178,16 +181,10 @@ def shop_plan(shop: Shop, *, scene_count: int = 3) -> dict[str, Any]:
                 "shows_to_lens": True,
             },
         )
-    return a_plan_with(
-        scenes=scenes,
-        product_name=shop.product,
-        product_colour=shop.colour,
-        real_size=shop.real_size,
-        person_looks=shop.person,
-        product_behaviour=shop.behaviour,
-        brand=shop.brand,
-        end_card_line=shop.page_text,
-        end_card_price=f"${shop.price}",
+    return plan_for_scenes(
+        a_plan_with(scenes=scenes, person_looks=shop.person),
+        product_colour=None,
+        product_photos=[1],
     )
 
 
@@ -262,11 +259,36 @@ def make_the_ad(
     scene_count: int = 3,
 ) -> None:
     """The finished ad the owner's messages are about, every model faked."""
-    fake_model.respond("plan_ad", shop_plan(shop, scene_count=scene_count))
+    plan = shop_plan(shop, scene_count=scene_count)
+    seconds = round(sum(scene["seconds"] for scene in plan["scenes"]))
+    card = {
+        "opening": "Here are three ways to show your product.",
+        "buy": "A practical purchase for everyday use.",
+        "ideas": [
+            {
+                "kind": kind,
+                "seconds": seconds,
+                "title": title,
+                "built_on": shop.page_text,
+                "opens": opening,
+                "why": "It shows what the product does.",
+            }
+            for kind, title, opening in (
+                ("Demonstration", "See it work", "Open on using the product."),
+                ("Routine", "An everyday routine", "Open on where the product is used."),
+                ("Details", "A closer look", "Open on the product in close-up."),
+            )
+        ],
+        "ideas_pick": 1,
+        "pick_why": "Show the product in use.",
+        "questions": [],
+        "option_named": "",
+    }
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        turn(calls=[("show_plan_card", card)]),
+        turn(calls=[("write_plan", plan)]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(calls=[("create_music", {"mood": "light upbeat"})]),
@@ -284,6 +306,7 @@ def make_the_ad(
         turn(says="Here is your finished ad."),
     )
     say(f"Make an ad for {link}")
+    assert _answer_the_card(APIClient(), str(Session.objects.get().pk), None)
     steps.run_held()
     job = Job.objects.get()
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists(), "no finished ad"

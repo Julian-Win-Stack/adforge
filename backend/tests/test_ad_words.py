@@ -16,7 +16,7 @@ from jobs import assembly, words_page
 from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
 
-from .conftest import MUG_FRONT, ScriptedProducer, paid_for, results_of
+from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, results_of
 from .test_assembly import clip, music
 from .test_mixed_assembly import _finished_clip
 from .test_scene_step_lines import _line
@@ -347,9 +347,9 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
     producer.told(
         "Give these ads different words. Show me ad two as it stands, too.",
-        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>"}),
+        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>", "end_card_seconds": 3}),
         ("assemble_ad", {"ad": 2}),
-        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>"}),
+        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>", "end_card_seconds": 4}),
         "The ads have separate words.",
     )
 
@@ -359,6 +359,9 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert first.words_page["html"] == "<p>Ad one</p>"
     assert second.words_page["html"] == "<p>Ad two</p>"
     assert second.words_page["layer"] != first.words_page["layer"]
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    assert "Ad 1's words page: saved, 3-second end card, needs a new join." in snapshot
+    assert "Ad 2's words page: saved, 4-second end card, needs a new join." in snapshot
     [legacy] = commands
     assert any(arg.endswith("end-card.png") for arg in legacy)
     assert all("overlay=" not in arg for arg in legacy)
