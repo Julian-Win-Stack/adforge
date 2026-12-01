@@ -8,6 +8,7 @@ from pytest_httpserver import HTTPServer
 
 from adforge.file_store import read
 from agents import playbooks
+from agents.models import ToolCall
 from agents.scene_forms import NO_CLIP_SPEECH
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -27,9 +28,10 @@ from .conftest import (
     results_of,
 )
 from .test_assembly import clip
+from .test_scene_face_swap import FACE_PASSES
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-from .test_write_plan import plan
+from .test_write_plan import MIXED_SCENES, plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -96,6 +98,9 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     # A provider can return a clip with a sound track even for a silent request.
     fake_model.clips["video-1"] = clip(tmp_path, "provider", seconds=7).read_bytes()
     person: list[tuple[str, dict[str, Any]]] = [("create_person", {})] if saved_person else []
+    place: list[tuple[str, dict[str, Any]]] = (
+        [] if saved_person else [("set_place", {"scene": 1, "new_place": "A hallway by a window."})]
+    )
     producer.told(
         shop_link,
         ("read_page", {"link": shop_link, "target_seconds": None}),
@@ -112,6 +117,7 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
         ),
         ("run_planning_checks", NO_CHOICES),
         *person,
+        *place,
         ("create_music", {"mood": "Warm guitar"}),
         (
             "start_scene_agent",
@@ -126,13 +132,16 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     (filmed,) = fake_model.broll_clips_asked
     assert filmed["seconds"] == 7
     assert NO_CLIP_SPEECH in filmed["prompt"]
-    assert "<d>" not in filmed["prompt"] and "After the last word" not in filmed["prompt"]
+    assert form["after_last_word"] not in filmed["prompt"]
     assert "transcribe_line" not in paid_for()
     assert "check_clip_product" in paid_for()
     assert "check_clip_pass_through" in paid_for()
 
     job = Job.objects.get()
-    assert job.scenes.get().status == Scene.Status.FINISHED
+    finished = job.scenes.get()
+    assert finished.status == Scene.Status.FINISHED
+    if not saved_person:
+        assert finished.place is not None and finished.place.kind == ProducedItem.Kind.SCENE_ROOM
     first_request = next(call for call in fake_model.turns_taken if call.purpose == "scene_agent")
     assert playbooks.read("people") in first_request.instructions
     assert playbooks.read("talking-scene") not in first_request.instructions
@@ -162,3 +171,99 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     )
     producer.told("Show the ad again.", ("assemble_ad", {}), "Here it is again.")
     assert job.produced.get(kind=ProducedItem.Kind.FINISHED_AD) == ad
+
+
+def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_own_face(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    shop_link: str,
+) -> None:
+    line = "I wear this jade pendant with the silver chain on my way to work."
+    voice = "An unhurried, bright voice."
+    spoken = {**MIXED_SCENES[0], "line": line, "shows": "The presenter holds the pendant."}
+    wearing = {
+        **MIXED_SCENES[1],
+        "on_screen": "using",
+        "sound": "music",
+        "line": None,
+        "seconds": 6.5,
+        "shows": "A gray-haired shopper fastens the pendant.",
+    }
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("fact_check", facts_ok(1, 2))
+    fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
+    fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    picture = {
+        **PICTURE_FORM,
+        "picks": [{"item": 1, "take": "Keep the pendant's shape."}],
+    }
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", picture)]),
+        turn(calls=[("film", FILM)]),
+        turn(calls=[("draw_starting_picture", picture)]),
+        turn(calls=[("film", FILM)]),
+    )
+    fake_model.respond("transcribe_line", {"text": line})
+    producer.told(
+        shop_link,
+        ("read_page", {"link": shop_link, "target_seconds": None}),
+        (
+            "write_plan",
+            plan(
+                scenes=[spoken, wearing],
+                person={"looks": "Brown hair", "gender": "woman"},
+                voice="Warm and quiet.",
+                product_option=None,
+                product_colour=None,
+                product_photos=[1, 2],
+            ),
+        ),
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {}),
+        ("create_music", {"mood": "Warm guitar"}),
+        (
+            "start_scene_agent",
+            {"scene": 2, "instruction": "Film the shopper.", "quotes": [shop_link]},
+        ),
+        "I'll film the shopper first.",
+    )
+    producer.woken("The shopper's clip is ready.")
+
+    job = Job.objects.get()
+    music_scene = job.scenes.get(number=2)
+    music_clip = music_scene.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
+    extra = job.library.get(number=2).file
+    (drawing,) = handoffs("draw_scene_picture")
+    assert extra in drawing["pictures"]
+    assert "swap_face" not in paid_for()
+
+    ask = "Film the first scene now."
+    producer.told(
+        ask,
+        ("start_scene_agent", {"scene": 1, "instruction": "Film the presenter.", "quotes": [ask]}),
+        "I'll film the presenter.",
+    )
+    producer.woken("Both clips are ready.")
+    assert job.scenes.filter(status=Scene.Status.FINISHED).count() == 2
+
+    proposal = {"remake": "voice", "voice": voice}
+    producer.told(
+        "Can the voice sound brighter?", ("remake_person", proposal), "Here is the quote."
+    )
+    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
+    assert "scene 1" in quote.result
+    assert "$0.4752" in quote.result
+    confirmation = "Yes, use the brighter voice."
+    producer.told(
+        confirmation,
+        ("remake_person", {**proposal, "cost_quote": quote.pk, "confirmation": confirmation}),
+        "I'll refilm the spoken scene.",
+    )
+    assert job.scenes.get(number=1).status == Scene.Status.PLANNED
+    music_scene.refresh_from_db()
+    assert music_scene.status == Scene.Status.FINISHED
+    assert music_scene.produced.get(kind=ProducedItem.Kind.CLIP) == music_clip
+    assert len(fake_model.broll_clips_asked) == 2
