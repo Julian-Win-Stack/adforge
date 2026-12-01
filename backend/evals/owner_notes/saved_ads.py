@@ -136,22 +136,22 @@ def _scene(folder: Path) -> SavedScene:
     return SavedScene(number=number, folder=folder, **values)
 
 
-def as_planned(scene: SavedScene, photo_count: int) -> dict[str, Any]:
-    """`scene` as the planner plans a scene. A need's photo numbers the page read again
-    doesn't have are left out, and a need left with none is dropped."""
+def as_plan_scene(scene: SavedScene) -> dict[str, Any]:
+    """Put a saved scene's speech and action on the checked plan form."""
+    from jobs.pace import h3_clip_seconds
+
     if scene.talking:
-        return {"line": scene.line}
-    needs = []
-    for need in scene.needs:
-        photos = [number for number in need["photos"] if 1 <= number <= photo_count]
-        if photos:
-            needs.append({"what": need["what"], "photos": photos})
+        on_screen = "talking"
+        sound = "speaking"
+    else:
+        on_screen = "using"
+        sound = "voice_over" if scene.line else "music"
     return {
-        "line": scene.line,
-        "shows": scene.shows,
-        "broll_kind": scene.broll_kind,
-        "person_shown": scene.person_shown,
-        "usage": scene.usage or None,
-        "result": scene.result or None,
-        "needs": needs,
+        "on_screen": on_screen,
+        "starts_from": "drawn",
+        "sound": sound,
+        "seconds": h3_clip_seconds(len(scene.line.split())),
+        "shows": scene.shows or "The presenter talks to the camera.",
+        "saved_person_in_shot": scene.talking or scene.person_shown == "has face",
+        "line": scene.line or None,
     }

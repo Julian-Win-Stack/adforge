@@ -8,6 +8,7 @@ from typing import ClassVar, Literal
 
 from pydantic import Field
 
+from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
 from agents.scene_forms import (
@@ -382,6 +383,7 @@ class FilmSilent(Tool):
                 seconds=seconds,
                 voice_words=voice,
             )
+            execution_boundary.before_film(call, fixing, picture, None)
             row = submit_try(fixing, call, window, picture, prompt, sent)
         # Read the sound from the submitted try, including when recovering a paid render.
         window = render_try(fixing, row, transcribe=(row.sent or {}).get("voice_words") is not None)

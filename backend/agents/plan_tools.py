@@ -9,6 +9,7 @@ from chat.models import Message
 from jobs import colours, notices, plan_edits, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, Scene, SceneStep
+from jobs.owner_direction import is_saved_speech
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
 from jobs.plan_form import PlanForm, ScenePlan
@@ -251,12 +252,18 @@ class WritePlan(AdTool, PlanForm):
         return result
 
     def _exact_owner_lines(self, call: ToolCall) -> set[str]:
-        """Keep a spoken line the owner supplied verbatim."""
-        return checked_owner_lines(
+        """Keep a saved replay line or a line the owner supplied verbatim."""
+        exact = checked_owner_lines(
             call.session,
             (scene.line for scene in self.scenes if scene.line),
             through=call.read_up_to,
         )
+        exact.update(
+            scene.line
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.line and is_saved_speech(call.session_id, number, scene.line)
+        )
+        return exact
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

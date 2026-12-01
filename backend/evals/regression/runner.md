@@ -20,22 +20,19 @@ seconds made. Every scenario runs the real chat in its own fresh, migrated Postg
 quality checks on. All paid services are real; this command installs no fake.
 `--parallel N` controls concurrent scenarios (default six).
 
-Plans mode runs the app's real planning checks before any presenter, owner-part
-picture or scene agent is made. Ordinary check failures are handed back to the
-real producer to repair. The planner's shown questions take the app's approved
-defaults immediately through its normal timeout path. A question without a
-default uses that scenario's saved answer; otherwise the scenario stops and
-names the question. It never invents an owner reply.
+Plans mode answers the Ideas card, then lets the Producer save its checked plan
+with `write_plan`. The app's ordinary factual checks run before any presenter or
+scene media is made. Ordinary findings go back to the Producer to repair.
+Questions outside the Ideas card are saved with the result.
 Every result records `owner_questions`: each asking owner notice and each producer
 message containing a question, with its text. The run summary prints their total,
 including stopped or failed scenarios. Replayed prefixes are not counted again. The runner never invents an answer
 to a producer or scene question.
 
 Pictures mode runs the real picture checks and their redraws, then each scene
-stops at the checked picture it would film, before video
-submission. Full mode makes a finished ad for every scenario. Scene steps of a scenario
+stops at the checked picture it would film, before video submission. Full mode
+also films the clips and writes the words page for the finished ad. Scene steps
 run concurrently with separate database connections and their normal retry caps.
-Invented owner parts are drawn and checked without waiting for owner approval.
 
 Fixing a finished ad from an owner note is tested by note runs, not by `run`:
 see "Note runs" in the [README](README.md).
@@ -97,6 +94,12 @@ isolated eval databases (and `max_connections` well above the default 100: at
 and a Celery worker are not used. The runner's process-only page source,
 execution boundary and paid-attempt observer have no setting or environment
 variable that activates them in the app.
+
+Full runs also need sandboxed Chromium to render the words page. From `backend/`,
+run `uv run playwright install chromium`, or set `WORDS_PAGE_CHROMIUM` to an installed
+Chromium executable. The executable needs its runtime libraries and a working Chromium
+sandbox. Before any paid work, a full run starts Chromium and draws a small offline frame
+with the app's renderer. Plans and pictures runs skip this check.
 
 
 ## Start from a baseline

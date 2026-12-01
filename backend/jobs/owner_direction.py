@@ -1,5 +1,10 @@
 """Keep the owner's checked words and facts separate from presentation defaults."""
 
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from uuid import UUID
+
 from agents.owner_quotes import QuoteNotFound, check_session_quotes
 from chat.models import Message
 
@@ -27,6 +32,25 @@ OWNER_CHANGE_QUESTION = (
     "If the owner's change needs a choice you cannot make from their request, ask one short "
     "question with 2 or 3 concrete options. Wait for the answer before starting that change."
 )
+
+_SAVED_SPEECH: ContextVar[tuple[UUID, frozenset[tuple[int, str]]] | None] = ContextVar(
+    "saved_speech", default=None
+)
+
+
+@contextmanager
+def replaying_saved_speech(session_id: UUID, lines: Iterable[tuple[int, str]]) -> Iterator[None]:
+    """Keep the exact scene lines from a finished ad during its local eval replay."""
+    token = _SAVED_SPEECH.set((session_id, frozenset(lines)))
+    try:
+        yield
+    finally:
+        _SAVED_SPEECH.reset(token)
+
+
+def is_saved_speech(session_id: UUID | None, scene: int, line: str) -> bool:
+    saved = _SAVED_SPEECH.get()
+    return saved is not None and session_id == saved[0] and (scene, line) in saved[1]
 
 
 def words_to_keep(scene: Scene, *, through: int | None = None) -> list[str]:
@@ -98,5 +122,6 @@ def is_owner_line(scene: Scene, line: str, *, through: int | None = None) -> boo
 
 
 def keeps_exact_line(scene: Scene, line: str | None = None) -> bool:
-    """An owner's checked exact script keeps its words at any length."""
-    return is_owner_line(scene, scene.line if line is None else line)
+    """Keep archived speech during replay and the owner's checked exact script."""
+    said = scene.line if line is None else line
+    return is_saved_speech(scene.job.session_id, scene.number, said) or is_owner_line(scene, said)

@@ -8,6 +8,7 @@ producer when it finishes, as on the real server, until none is left."""
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 from django.db.models import Sum
 from rest_framework.test import APIClient
@@ -17,6 +18,9 @@ from agents.models import ToolCall
 from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, ReferencePhoto, SceneStep
+from jobs.owner_direction import replaying_saved_speech
+
+from .saved_ads import SavedAd
 
 # The shop owner's answer when the producer waits on them and they have nothing else to say,
 # while the first version is made.
@@ -100,21 +104,22 @@ def speak_at(chat: Chat, words_per_second: float) -> None:
     ).update(words_per_second=words_per_second)
 
 
-def make_first_version(chat: Chat, link: str, answers: list[str], most_rounds: int = 20) -> None:
+def make_first_version(chat: Chat, ad: SavedAd, most_rounds: int = 20) -> None:
     """The shop owner sends the product's link and answers the producer, as round 4's owner
     did, until the ad is shown: the plan card with the agent's picks, each question with the
-    next of `answers`, and anything else with GO_AHEAD."""
-    left = list(answers)
-    text = link
-    for _ in range(most_rounds):
-        seq = chat.last_seq()
-        chat.say(text)
-        while chat.answer_the_card():
-            pass
-        if chat.finished_ads():
-            return
-        said = " ".join(m.text for m in chat.said_since(seq) if m.role == Message.Role.AGENT)
-        text = left.pop(0) if "?" in said and left else GO_AHEAD
+    next of the saved answers, and anything else with GO_AHEAD."""
+    left = list(ad.answers)
+    text = ad.url
+    with replaying_saved_speech(UUID(chat.session_id), ((s.number, s.line) for s in ad.scenes)):
+        for _ in range(most_rounds):
+            seq = chat.last_seq()
+            chat.say(text)
+            while chat.answer_the_card():
+                pass
+            if chat.finished_ads():
+                return
+            said = " ".join(m.text for m in chat.said_since(seq) if m.role == Message.Role.AGENT)
+            text = left.pop(0) if "?" in said and left else GO_AHEAD
     raise RuntimeError(f"no ad was shown after {most_rounds} messages")
 
 

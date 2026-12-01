@@ -36,6 +36,15 @@ from adforge.paid_runs import missing_keys
 print(json.dumps(missing_keys(sys.argv[1])))
 """
 
+_WORDS_PAGE_CHECK = """
+import django
+django.setup()
+from jobs.words_page import draw_words_frame
+
+frame = draw_words_frame('<p>Ready</p>', seconds=2, at=0, time_limit=15)
+raise SystemExit(0 if frame.value is not None else 1)
+"""
+
 
 def missing_keys(stage: KeyStage) -> list[str]:
     """`paid_runs.missing_keys`, asked in a short-lived process when this one hasn't set up
@@ -71,6 +80,29 @@ def database_problem() -> str | None:
             return None
     except (ValueError, psycopg.Error) as error:
         return f"the eval database server can't be reached: {type(error).__name__}"
+
+
+def words_page_problem() -> str | None:
+    """Try the app's offline words renderer in a process with the real Chromium sandbox."""
+    environment = {**os.environ}
+    environment.setdefault("DJANGO_SETTINGS_MODULE", "adforge.settings")
+    problem = (
+        "the words page renderer could not draw with sandboxed Chromium. "
+        "Run `uv run playwright install chromium` or set WORDS_PAGE_CHROMIUM to an "
+        "installed executable, and ensure Chromium's runtime libraries and sandbox work."
+    )
+    try:
+        finished = subprocess.run(
+            [sys.executable, "-c", _WORDS_PAGE_CHECK],
+            capture_output=True,
+            env=environment,
+            cwd=Path(__file__).resolve().parents[2],
+            check=False,
+            timeout=20,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return problem
+    return None if finished.returncode == 0 else problem
 
 
 def refuse(problems: Iterable[str]) -> bool:

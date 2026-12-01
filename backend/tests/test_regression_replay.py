@@ -18,9 +18,12 @@ from gateway.types import ToolUse, Turn, TurnRequest
 
 from .conftest import READABLE, facts_ok, keep_film_if_ready
 from .test_clip_judge import product
-from .test_h3_planning import h3_plan
-from .test_regression_full_runner import script_render
-from .test_regression_runner import saved_scenario  # noqa: F401
+from .test_regression_full_runner import finishing, script_render
+from .test_regression_runner import (
+    CARD,
+    eval_plan,
+    saved_scenario,  # noqa: F401
+)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM
 
@@ -37,7 +40,6 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
 ) -> None:
     store, scenario = saved_scenario
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", h3_plan())
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     # The page checkpoint also contains these unstarted same-turn future calls.
     fake_model.respond(
@@ -45,10 +47,10 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
         turn(
             calls=[
                 ("read_page", {"link": scenario.link, "target_seconds": None}),
-                ("plan_ad", {}),
-                ("create_person", {}),
+                ("show_plan_card", CARD),
             ]
         ),
+        turn(calls=[("write_plan", eval_plan()), ("create_person", {})]),
     )
     baseline = run_scenario(
         store,
@@ -70,13 +72,14 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
 
     monkeypatch.setattr(httpx, "stream", offline)
     monkeypatch.setattr(httpx, "post", offline)
-    changed = h3_plan()
-    changed["plan"]["scenes"][0]["line"] = changed["plan"]["scenes"][0]["line"].replace(
-        "Meet", "Try"
-    )
-    fake_model.respond("plan_ad", changed)
+    changed = eval_plan()
+    changed["scenes"][0]["line"] = changed["scenes"][0]["line"].replace("Meet", "Try")
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    fake_model.respond("produce", turn(calls=[("plan_ad", {}), ("create_person", {})]))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("show_plan_card", CARD)]),
+        turn(calls=[("write_plan", changed), ("create_person", {})]),
+    )
 
     assert (
         run(
@@ -115,6 +118,8 @@ def repair_turn(request: TurnRequest) -> Turn:
     if (choice := keep_film_if_ready(request, retry_failure=True)) is not None:
         return choice
     calls = [event for event in request.handoff.conversation if isinstance(event, ToolUse)]
+    if calls and calls[-1].tool == "film":
+        assert calls[-1].result.startswith("Try "), calls[-1].result
     last_draw = max(
         (number for number, call in enumerate(calls) if call.tool == "draw_starting_picture"),
         default=-1,
@@ -173,7 +178,7 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
     monkeypatch.setattr(httpx, "post", offline)
     if new_failure:
         fake_model.respond("check_clip_product", product("fail", "The handle floats."))
-    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), turn(says="New ad."))
+    fake_model.respond("produce", finishing(), turn(says="New ad."))
     assert (
         run(
             store,
@@ -192,7 +197,7 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
     assert sum(call["purpose"] == "draw_scene_picture" for call in calls) == int(new_failure)
     assert not any(
         call["purpose"]
-        in {"plan_ad", "draw_person", "make_person_in_room", "make_room_alone", "make_music"}
+        in {"fact_check", "draw_person", "make_person_in_room", "make_room_alone", "make_music"}
         for call in calls
     )
     new_kept = read_json(store.scenario_dir("new-clips", scenario.key) / "kept-pictures.json")
@@ -277,7 +282,7 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
             ]
         ),
         turn(says="Making scenes."),
-        turn(calls=[("assemble_ad", {})]),
+        finishing(),
         turn(says="Done."),
     )
     assert (
@@ -299,7 +304,7 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     assert not any(
         row["purpose"]
         in {
-            "plan_ad",
+            "fact_check",
             "draw_person",
             "make_person_in_room",
             "make_room_alone",
@@ -466,7 +471,7 @@ def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
     )
     store.write_baselines({scenario.key: "baseline"})
     if full_baseline:
-        fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), turn(says="Done."))
+        fake_model.respond("produce", finishing(), turn(says="Done."))
     assert (
         run(
             store,

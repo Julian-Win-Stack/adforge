@@ -110,7 +110,7 @@ def test_a_fix_of_the_right_scene_passes_every_code_answer_and_a_rerun_skips_it(
     calls = read_json(store.run_dir("notes-1") / "spend.json")["calls"].values()
     assert {row["scenario"] for row in calls} == {case.id}
     assert sum(row["purpose"] == "make_broll_clip" for row in calls) == 1
-    assert not any(row["purpose"] in {"plan_ad", "check_page", "make_music"} for row in calls)
+    assert not any(row["purpose"] in {"check_page", "make_music"} for row in calls)
     saved = read_json(store.scenario_dir("notes-1", case.id) / "case.json")
     assert saved["note"] == case.note and saved["scenes"] == [2]
     source_session = read_json(store.scenario_dir(SOURCE, scenario.key) / "scenario.json")

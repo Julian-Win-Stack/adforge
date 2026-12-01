@@ -8,22 +8,34 @@ from pathlib import Path
 import pytest
 
 from adforge.file_store import read
+from agents.models import ToolCall
 from chat.models import Message, Session
-from evals.owner_notes.chat import SAY_YES, Chat, Notes, send_notes, since
+from evals.owner_notes.chat import SAY_YES, Chat, Notes, make_first_version, send_notes, since
 from evals.owner_notes.provider import OwnerNotesProvider
 from evals.owner_notes.record import record
 from evals.owner_notes.saved_ads import SavedAd, SavedScene
 from gateway.fake import COLOURS, FakeModel, turn
 from gateway.gateway import use_model
+from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem
 
-from .conftest import HeldSteps, colour_at, handoffs, picture
+from .conftest import (
+    NO_CHOICES,
+    READABLE,
+    HeldSteps,
+    a_video,
+    checked_plan,
+    colour_at,
+    handoffs,
+    picture,
+)
 from .scene_script import script_scene_agents
 from .test_producer_broll import (
     assemble_through_the_chat,
     checked,  # noqa: F401 (a fixture)
 )
 from .test_producer_picture_then_clip import assembled  # noqa: F401 (a fixture)
+from .test_regression_runner import CARD
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -178,3 +190,61 @@ def test_the_first_version_is_made_from_round_4s_pictures_and_clips(
     assert read(made.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == ad.scene(2).picture
     # The fake's own clips for the talking scenes are red and lime.
     assert colour_at(read(made.get(kind=ProducedItem.Kind.CLIP).file), 1.0) == "yellow"
+
+
+def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
+    fake_model: FakeModel, shampoo_page_url: str, steps: HeldSteps, tmp_path: Path
+) -> None:
+    line = "Rings again?"
+    saved = SavedScene(1, line, folder=tmp_path)
+    (tmp_path / "start-picture.png").write_bytes(picture(720, 1280, (223, 22, 99)))
+    (tmp_path / "clip.mp4").write_bytes(a_video(160, 284, sound=True, seconds=5))
+    ad = SavedAd("8", tmp_path, "Round 4 product", shampoo_page_url, [], [saved])
+    submitted = checked_plan(
+        scenes=[
+            {
+                "on_screen": "product",
+                "starts_from": "drawn",
+                "sound": "music",
+                "seconds": 5,
+                "shows": "The product on the counter.",
+            }
+        ],
+        person=None,
+        voice=None,
+        product_colour=None,
+        product_photos=[1],
+    )
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": ad.url, "target_seconds": None})]),
+        turn(calls=[("show_plan_card", CARD)]),
+        turn(calls=[("write_plan", submitted)]),
+        turn(calls=[("create_person", {})]),
+        turn(calls=[("run_planning_checks", NO_CHOICES)]),
+        turn(calls=[("create_music", {"mood": "Light acoustic guitar"})]),
+        turn(
+            calls=[
+                ("start_scene_agent", {"scene": 1, "instruction": "Film it.", "quotes": [ad.url]})
+            ]
+        ),
+        turn(says="I'm making the scene."),
+        turn(calls=[("assemble_ad", {})]),
+        turn(says="Here is your ad."),
+    )
+    script_scene_agents(fake_model)
+    with use_model(OwnerNotesProvider(ad, real=fake_model, fake=fake_model)):
+        make_first_version(Chat(), ad, most_rounds=3)
+
+    assert ToolCall.objects.get(tool="write_plan").answer == "made"
+    job = Job.objects.get()
+    assert job.scenes.get().line == line
+    assert job.person_looks and job.person_voice
+    assert read(job.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == saved.picture
+    assert read(job.produced.get(kind=ProducedItem.Kind.CLIP).file) == saved.clip
+    filmed = job.model_calls.get(purpose="make_broll_clip")
+    assert filmed.outcome == ModelCall.Outcome.SUCCEEDED
+    assert filmed.output == {"video_id": "round4-1"}
+    assert filmed.tool_call is not None and filmed.tool_call.tool == "film"
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
