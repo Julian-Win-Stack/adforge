@@ -109,7 +109,9 @@ def started(step: SceneStep) -> AgentFix:
                 "quotes": [
                     {"text": quote.text, "message_id": quote.message.pk}
                     for quote in check_session_quotes(
-                        step.tool_call.session, step.tool_call.arguments.get("quotes", [])
+                        step.tool_call.session,
+                        step.tool_call.arguments.get("quotes", []),
+                        through=step.tool_call.read_up_to,
                     )
                 ],
             },

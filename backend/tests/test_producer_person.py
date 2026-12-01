@@ -36,7 +36,7 @@ def test_the_owners_photo_becomes_the_first_presenter_picture(
 
     job = Job.objects.get()
     assert job.session is not None
-    (owner_photo,) = messages.owner_photos(job.session)
+    (owner_photo,) = messages.owner_photos(job.session).values()
     portrait = job.produced.get(kind="portrait")
     assert (portrait.version, portrait.file) == (1, owner_photo.file)
     assert file_store.read(portrait.file) == MUG_FRONT
@@ -68,7 +68,7 @@ def test_only_the_named_ad_gets_the_owners_photo(
     )
     say("Use it in ad 2.")
 
-    (owner_photo,) = messages.owner_photos(first_ad.session)
+    (owner_photo,) = messages.owner_photos(first_ad.session).values()
     assert other_ad.produced.get(kind="portrait").file == owner_photo.file
     assert first_ad.produced.get(kind="portrait") == first_portrait
     assert "draw_person" not in paid_for()

@@ -298,9 +298,14 @@ def traced_ad(session: Session, job: Job | None = None) -> tracing.Ad:
     return tracing.Ad(session.name, job.product_name, site, first_said=named_from)
 
 
-def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> int:
-    """Let `agent` work in `session` until it replies. Gives the number of the last message
-    its last turn was given, so the caller can tell whether anything was said since.
+@dataclass(frozen=True)
+class WorkEnd:
+    read_up_to: int
+    withdrawn_wake: bool = False
+
+
+def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> WorkEnd:
+    """Let `agent` work until it replies, or report that its only wake was withdrawn.
     `woken_by` names the scene steps whose finishing started it, for its trace."""
     message = session.messages.filter(role=Message.Role.USER).last()
     with tracing.message_work(
@@ -317,21 +322,23 @@ def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> int:
             message.trace_id = traced.ids()[0]
             message.save(update_fields=["trace_id"])
         before = session.messages.order_by("seq").values_list("seq", flat=True).last() or 0
-        read_up_to = _work(agent, session)
+        end = _work(agent, session)
         if traced.recording():
             # The work may have read the page or planned the ad: its names are known now.
             session.refresh_from_db(fields=["name"])
             traced.name_after(traced_ad(session), session_id=str(session.pk))
             said = session.messages.filter(role=Message.Role.AGENT, seq__gt=before)
             tracing.said(traced, [text for text in said.values_list("text", flat=True) if text])
-        return read_up_to
+        return end
 
 
-def _work(agent: Agent, session: Session) -> int:
+def _work(agent: Agent, session: Session) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
-    for call in session.tool_calls.filter(agent=agent.name, finished_at__isnull=True):
+    interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
+    for call in interrupted:
         settle(agent, call, restarted=True)
+    worked = bool(interrupted)
     while True:
         with transaction.atomic() if agent.keeps_read_mark else nullcontext():
             locked = (
@@ -340,10 +347,17 @@ def _work(agent: Agent, session: Session) -> int:
                 else None
             )
             conversation, read_up_to, steps, notes = _conversation(agent, session)
+            withdrawn_wake = (
+                locked is not None
+                and not worked
+                and _only_withdrawn(locked, agent, conversation, steps, notes)
+            )
             # Message writes take the same lock, so the mark and conversation agree.
             if locked is not None and read_up_to > locked.producer_read_up_to:
                 locked.producer_read_up_to = read_up_to
                 locked.save(update_fields=["producer_read_up_to"])
+            if withdrawn_wake:
+                return WorkEnd(read_up_to, withdrawn_wake=True)
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
@@ -355,7 +369,8 @@ def _work(agent: Agent, session: Session) -> int:
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # Its last turn was given all of them, before a worker stopped past its reply.
             _read(steps, notes)
-            return read_up_to
+            return WorkEnd(read_up_to)
+        worked = True
         # The turn is traced with the tools it asked for inside it.
         job = session.jobs.first()
         words = presenter_words(job.person_gender if job else "")
@@ -393,7 +408,7 @@ def _work(agent: Agent, session: Session) -> int:
                         STOPPED,
                         f"The {agent.name} hit its limit of {_limit()} tool calls for one message.",
                     )
-                    return read_up_to
+                    return WorkEnd(read_up_to)
                 calls = [
                     ToolCall.objects.create(
                         session=session,
@@ -408,7 +423,7 @@ def _work(agent: Agent, session: Session) -> int:
             if not calls:
                 if agent.holds_the_turn is not None and agent.holds_the_turn(session):
                     continue
-                return read_up_to
+                return WorkEnd(read_up_to)
             for call in calls:
                 # Read before each call, so a pause pressed meanwhile reaches the agent
                 # between its calls rather than after the whole turn.
@@ -885,6 +900,34 @@ def _what_is_wrong(invalid: ValidationError) -> str:
         why = str(error["ctx"]["error"]) if error["type"] == "value_error" else error["msg"]
         wrong.append(f"{'.'.join(str(part) for part in error['loc'])}: {why}")
     return "; ".join(wrong)
+
+
+def _only_withdrawn(
+    session: Session,
+    agent: Agent,
+    conversation: list[Happened],
+    steps: list[SceneStep],
+    notes: list[SystemNote],
+) -> bool:
+    """A message may have woken this worker and then disappeared before it took a turn."""
+    if any(step.producer_read_at is None for step in steps) or any(
+        note.read_at is None for note in notes
+    ):
+        return False
+    pending = session.messages.filter(seq__gt=session.producer_read_up_to)
+    if (
+        not pending.filter(role=Message.Role.WITHDRAWN).exists()
+        or pending.filter(role=Message.Role.USER).exists()
+    ):
+        return False
+    given = last_turn_given(session, agent.purpose)
+    return (
+        not conversation
+        or _nothing_to_answer_since_its_last_turn(agent, session, conversation)
+        or given is not None
+        and len(conversation) == len(given)
+        and all(_the_same(now, before) for now, before in zip(conversation, given, strict=True))
+    )
 
 
 def _nothing_to_answer_since_its_last_turn(
