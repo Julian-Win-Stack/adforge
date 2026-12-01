@@ -5024,7 +5024,7 @@ def assemble_ad(
                 Message.Level.PROBLEM,
             )
         drawn: list[assembly.Caption] = []
-        clip_sound, music_volume = False, product_shots.MUSIC_ALONE_VOLUME
+        clip_sound = False
         for clip, _ in scenes:
             assert clip.scene is not None
             wanted = product_shots.planned_seconds(clip.scene)
@@ -5038,7 +5038,7 @@ def assemble_ad(
                 )
     else:
         planned, drawn = _cuts_and_captions(job, scenes)
-        clip_sound, music_volume = True, assembly.MUSIC_VOLUME
+        clip_sound = True
     card = end_card_of(job, planned)
     photo = end_card_photo(job)
     # ffmpeg reads and writes files on this machine, and the clips are in the file store.
@@ -5075,8 +5075,8 @@ def assemble_ad(
             drawn=drawn,
             end_card=card,
             photo=on_the_card,
+            heard=[transcript.words if transcript is not None else [] for _, transcript in scenes],
             clip_sound=clip_sound,
-            music_volume=music_volume,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))

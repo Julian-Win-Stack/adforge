@@ -563,12 +563,14 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
         raise AssertionError("a product-shots ad plays the music only")
 
     monkeypatch.setattr(assembly, "has_sound", clips_are_not_listened_to)
-    volumes = []
+    spoken = []
     fit_the_music = assembly.music_filters
 
-    def music_filters(music_seconds: float, ad_seconds: float, volume: float) -> str:
-        volumes.append(volume)
-        return fit_the_music(music_seconds, ad_seconds, volume)
+    def music_filters(
+        music_seconds: float, ad_seconds: float, speech: list[tuple[float, float]]
+    ) -> str:
+        spoken.append(list(speech))
+        return fit_the_music(music_seconds, ad_seconds, speech)
 
     monkeypatch.setattr(assembly, "music_filters", music_filters)
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad!")
@@ -583,7 +585,9 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
         (9.0, 13.0, ""),
     ]
     assert ad.captions == []
-    assert volumes == [product_shots.MUSIC_ALONE_VOLUME]
+    # No one talks, so the music plays at its level alone all through.
+    assert spoken == [[]]
+    assert assembly.music_level([]) == str(product_shots.MUSIC_ALONE_VOLUME)
     told = results_of("assemble_ad")[-1]
     assert "the music alone" in told
     assert "captions" not in told and "voice" not in told
