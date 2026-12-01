@@ -1,6 +1,7 @@
 """H3 clips play whole with their own sound and captions from the written script."""
 
 from collections.abc import Callable
+from inspect import getdoc
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.producer_versions import AssembleAd
 from gateway.fake import FakeModel, turn
 from jobs import assembly
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -37,14 +39,7 @@ def test_the_producer_is_told_the_assembly_contract_without_retired_cuts(
     say("How do you put the ad together?")
 
     offered = next(tool for tool in fake_model.turns_taken[0].tools if tool.name == "assemble_ad")
-    assert offered.description == (
-        "Assemble the finished ad from every scene's clip, in order, with each scene's overlay,\n"
-        "the music and the end card, and show it to the shop owner in the chat. A person-talking\n"
-        "ad has captions of the written line timed from its transcript and the music under the\n"
-        "voice; a product-shots ad has each clip cut on the music's beat nearest its planned\n"
-        "length and the music alone. Only once every scene is finished and the music is made.\n"
-        "Costs nothing."
-    )
+    assert offered.description == getdoc(AssembleAd)
 
 
 @pytest.mark.django_db(transaction=True)

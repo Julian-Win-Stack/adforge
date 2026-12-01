@@ -13,7 +13,6 @@ from jobs import (
     assembly,
     notices,
     owner_answers,
-    product_shots,
     stale,
     work,
 )
@@ -38,7 +37,7 @@ from jobs.work import (
     kept_before_it_failed,
     latest,
     music_mood,
-    music_prompt,
+    music_prompts_for,
     music_seconds,
     stale_clip_reason,
     tries_shown,
@@ -56,17 +55,16 @@ from .producer_common import _a_planned_scene, _listed, _photos_in_use, _scenes,
 
 
 class CreateMusic(Tool):
-    """Create the ad's background music, in the mood you give, as long as the person's voice
-    takes to say the script with a few seconds to spare. It is always instrumental. It isn't
-    shown to the shop owner: they hear it in the finished ad. Only once the planning checks
-    have passed."""
+    """Create instrumental background music for the plan and its end card. Use the ad's
+    planned mood unless you want to change it. Only once the planning checks have passed."""
 
     name = "create_music"
 
-    mood: str = Field(
+    mood: str | None = Field(
+        default=None,
         min_length=1,
-        description='What the music should feel like, in a few words, such as "light upbeat '
-        'lo-fi". Only the mood: it is always instrumental.',
+        description="Leave empty to use the plan's mood. Give a mood to change it, or when "
+        "the plan doesn't have one.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -76,29 +74,33 @@ class CreateMusic(Tool):
         not_passed = why_the_checks_havent_passed(job)
         if not_passed is not None:
             raise Refused(not_passed)
-        mood = music_mood(self.mood)
-        prompt, seconds = music_prompt(mood), music_seconds(job)
-        if product_shots.is_product_shots(job):
-            prompt, seconds = product_shots.music_prompt(mood), product_shots.music_seconds(job)
-        made = job.produced.filter(kind=ProducedItem.Kind.MUSIC, text=prompt, seconds=seconds)
+        mood = music_mood(self.mood if self.mood is not None else job.music_mood)
+        if not mood:
+            raise Refused("give the music a mood for this plan.")
+        seconds = music_seconds(job)
+        made = job.produced.filter(
+            kind=ProducedItem.Kind.MUSIC, text__in=music_prompts_for(mood), seconds__gte=seconds
+        )
         music = made.order_by("version").last()
-        cost = dollars(_spent_on_music(job, prompt, seconds))
-        if music is not None and music == latest(job, ProducedItem.Kind.MUSIC):
-            return (
-                "The music was already made in this mood for this script (version "
-                f"{music.version}, {seconds} seconds), so nothing was made or paid for again. "
-                f"Making it cost {cost}."
-            )
         if music is not None:
+            assert music.seconds is not None
+            cost = dollars(_spent_on_music(job, music.text, round(music.seconds)))
+            if music == latest(job, ProducedItem.Kind.MUSIC):
+                return (
+                    "The music was already made in this mood for this script (version "
+                    f"{music.version}, {music.seconds:g} seconds), so nothing was made or paid "
+                    f"for again. Making it cost {cost}."
+                )
             again = use_music_again(job, music)
             return (
                 "The music was already made in this mood for this script (version "
                 f"{music.version}), so it is the ad's music again as version {again.version}, "
                 f"and nothing was made or paid for again. Making it cost {cost}."
             )
-        music = create_music(job, prompt, seconds)
+        music = create_music(job, mood, seconds)
+        assert music.seconds is not None
         return (
-            f"Made the music (version {music.version}, {seconds} seconds): {mood}, "
+            f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}, "
             "instrumental. It isn't shown to the shop owner: they hear it in the finished ad."
         )
 
@@ -120,11 +122,11 @@ def _clip_with_the_photos_in_use(
 
 class AssembleAd(Tool):
     """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
-    the music and the end card, and show it to the shop owner in the chat. A person-talking
-    ad has captions of the written line timed from its transcript and the music under the
-    voice; a product-shots ad has each clip cut on the music's beat nearest its planned
-    length and the music alone. Only once every scene is finished and the music is made.
-    Costs nothing."""
+    the music and the end card, and show it to the shop owner in the chat. Speaking and
+    voice-over clips keep their sound and have captions timed from the words. Music-only
+    clips play at their planned length with the music alone. If every cut is music-only,
+    the cuts follow the music's beats. Only once every scene is finished and the music is
+    made. Costs nothing."""
 
     name = "assemble_ad"
     runs_while_paused = True
@@ -148,14 +150,17 @@ class AssembleAd(Tool):
         plays += [f"scene {cut['scene']} from {cut['start']:g} to {cut['end']:g}" for cut in rest]
         if ad.end_card is not None:
             plays.append(f"the end card from {ad.end_card['start']:g} to {ad.end_card['end']:g}")
-        how = (
-            "each clip cut on the music's beat nearest its planned length with no sound of its "
-            "own, the music alone, "
-            if product_shots.is_product_shots(job)
-            else f"each clip with its own sound, up to {assembly.AFTER_LAST_WORD_SECONDS:g} "
-            "seconds after its last word, with captions of the written line, the music under "
-            "the voice, "
-        )
+        sounded = [cut["sounded"] for cut in ad.cuts]
+        if all(sounded):
+            how = (
+                f"each clip with its own sound, up to {assembly.AFTER_LAST_WORD_SECONDS:g} "
+                "seconds after its last word, with captions of the written line, the music under "
+                "the voice, "
+            )
+        elif any(sounded):
+            how = "speech and captions on the spoken cuts, the music alone on the other cuts, "
+        else:
+            how = "clips timed to the music's beats where possible, with the music alone, "
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
             f"{how}each scene's overlay and the end card, and showed "
@@ -438,44 +443,17 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
             "music, then assemble the ad."
         )
     scene_clips = [_clip_and_transcript(scene) for scene in scenes]
-    # An ad made from the same clips, overlays, music and end card would be this one again:
-    # anything on the card, its accent colour included, makes a new one (spec #783). One
-    # made before end cards were parts has none to compare, so it is made again.
-    made_from = [
-        (clip.pk, scene.overlay) for scene, (clip, _) in zip(scenes, scene_clips, strict=True)
-    ]
-    # Only compared here: what the card's photo is is said when the ad is joined.
-    card = end_card_parts(job, say=False).record()
-    # One made before clips were cut after their last word (#442) keeps that silence, so it
-    # is made again.
-    beats = product_shots.music_beats(music) if product_shots.is_product_shots(job) else None
-    kept_to = (
-        [
-            cut.clip_end
-            for cut in product_shots.cuts([clip for clip, _ in scene_clips], beats.times)[0]
-        ]
-        if beats is not None
-        else [
-            assembly.closing_silence_end(
-                assembly.last_word_end(transcript.words if transcript is not None else []),
-                clip.seconds or 0.0,
-            )
-            for clip, transcript in scene_clips
-        ]
-    )
-    for ad in job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("-version"):
-        was_made_from = [(cut["clip"], cut.get("overlay")) for cut in ad.cuts]
-        if (
-            was_made_from == made_from
-            and [cut["clip_end"] for cut in ad.cuts] == kept_to
-            and ad.made_from_id == music.pk
-            and ad.end_card is not None
-            and ad.end_card.get("card") == card
-        ):
-            _show(session, ad, made_for)
-            return ad, True
     try:
-        ad = assemble_ad(job, scene_clips, music, beats)
+        timeline = work.ad_timeline(scene_clips, music)
+        # Only compared here. The card's photo is described when the ad is joined.
+        card = end_card_parts(job, say=False).record()
+        for ad in job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, made_from=music).order_by(
+            "-version"
+        ):
+            if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
+                _show(session, ad, made_for)
+                return ad, True
+        ad = assemble_ad(job, scene_clips, music, timeline)
     except AssemblyFailed as failed:
         post_notice(
             job,

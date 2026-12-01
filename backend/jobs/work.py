@@ -84,6 +84,7 @@ from . import (
     selling_facts,
     side_photos,
 )
+from .beats import on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind
 from .checks import (
     DEFAULT_AD_SECONDS,
@@ -194,8 +195,6 @@ from .threads import closing_its_connection as _closing_its_connection
 
 if TYPE_CHECKING:
     from agents.models import ToolCall
-
-    from .product_shots import Beats
 
 CHECK_INSTRUCTIONS = """\
 You check whether a product page was read properly. It may have been read in a real \
@@ -2569,8 +2568,8 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
         )
     from . import product_shots
 
-    if product_shots.is_product_shots(job):
-        # Silent scenes have no line to fit; their lengths were checked when planned.
+    if product_shots.is_product_shots(job) or not job.scenes.filter(on_screen="").exists():
+        # These plans entered their scene lengths directly and checked them on save.
         return None
     words_per_second = FIXED_WORDS_PER_SECOND
     to_fit = _a_line_to_fit(job, words_per_second)
@@ -2603,13 +2602,21 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
     return None
 
 
-# The music is made before the clips, so how long the ad will be is only known roughly: this
-# much more is made than the voice takes to say the script, so the music doesn't run out.
-
-# The producer gives only the mood: the music always leaves room for the voice.
 MUSIC_PROMPT = (
-    "{mood}. Background music for a short video ad, played under a person speaking. "
-    "Instrumental only, no vocals, no singing."
+    "{mood}. Instrumental background music for a short video ad, with a clear beat. "
+    "No vocals or spoken words."
+)
+# A music-only ad can land on a beat just after its planned end. Keep the room
+# previously used for product shots when asking for a new track.
+MUSIC_BEAT_ROOM_SECONDS = 3
+
+# Recognize already paid-for music made before the two prompts became one.
+_EARLIER_MUSIC_REQUESTS = (
+    "Background music for a short video ad, played under a person speaking. "
+    "Instrumental only, no vocals, no singing.",
+    "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
+    "steady, clear beat from the first second. Instrumental only, no vocals, no singing, no "
+    "spoken words.",
 )
 
 
@@ -2625,11 +2632,23 @@ def music_prompt(mood: str) -> str:
     return MUSIC_PROMPT.format(mood=mood)
 
 
+def music_prompts_for(mood: str) -> tuple[str, ...]:
+    """The prompt to send, then old requests that can supply already paid-for music."""
+    return (music_prompt(mood), *(f"{mood}. {request}" for request in _EARLIER_MUSIC_REQUESTS))
+
+
 def music_seconds(job: Job) -> int:
-    """Music for an H3 ad's whole clips and the end card after them, predicting unmade clips
-    from the fixed pace."""
+    """Cover the plan and end card. Old spoken plans used the clip or its estimated length."""
+    from . import product_shots
+
     seconds = float(END_CARD_SECONDS)
     for scene in job.scenes.all():
+        if scene.seconds is not None:
+            seconds += scene.seconds
+            continue
+        if product_shots.is_silent(scene):
+            seconds += product_shots.planned_seconds(scene)
+            continue
         clip = (
             scene.produced.filter(
                 kind=ProducedItem.Kind.CLIP,
@@ -2647,26 +2666,36 @@ def music_seconds(job: Job) -> int:
     return math.ceil(seconds)
 
 
-def create_music(job: Job, prompt: str, seconds: int) -> ProducedItem:
-    """Make `seconds` of music as `prompt` asks, kept as the job's next version of its music.
+def _keeps_clip_sound(scene: Scene) -> bool:
+    # Legacy silent scenes used their filming path for the sound choice.
+    return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
+
+
+def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
+    """Make at least `seconds` of music in this mood as the job's next version of its music.
 
     Music paid for before a worker stopped, but not kept, is kept rather than paid for
     again."""
     kept = set(job.produced.values_list("file", flat=True))
-    paid_for = [
-        output["file"]
-        for output in job.model_calls.filter(
+    prompts = music_prompts_for(mood)
+    paid_for = (
+        job.model_calls.filter(
             purpose="make_music",
             outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff=MusicHandoff(prompt=prompt, seconds=seconds).model_dump(),
-        ).values_list("output", flat=True)
-        if output is not None and output["file"] not in kept
-    ]
-    file = (
-        paid_for[-1]
-        if paid_for
-        else make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
+            handoff__prompt__in=prompts,
+            handoff__seconds__gte=seconds,
+        )
+        .order_by("-id")
+        .values_list("handoff", "output")
     )
+    for handoff, output in paid_for:
+        if output is not None and output["file"] not in kept:
+            request = MusicHandoff.model_validate(handoff)
+            return _keep_music(job, output["file"], request.prompt, request.seconds)
+    if not any(_keeps_clip_sound(scene) for scene in job.scenes.all()):
+        seconds += MUSIC_BEAT_ROOM_SECONDS
+    prompt = prompts[0]
+    file = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
     return _keep_music(job, file, prompt, seconds)
 
 
@@ -5072,133 +5101,165 @@ def timed_caption_words(transcript: ProducedItem | None, *, line: str) -> list[d
     return assembly.timed_script(line, words) if words else []
 
 
+@dataclass(frozen=True)
+class AdTimeline:
+    cuts: list[assembly.Cut]
+    captions: list[assembly.Caption]
+    heard: list[list[dict[str, Any]]]
+    notices: list[tuple[notices.Kind, str]]
+
+    def matches(self, saved: list[dict[str, Any]]) -> bool:
+        # Earlier cuts recorded their voice window, but had no explicit sound flag.
+        return [
+            {"sounded": cut.get("voice_clip_end", 0) > cut.get("voice_clip_start", 0), **cut}
+            for cut in saved
+        ] == [asdict(cut) for cut in self.cuts]
+
+
+def ad_timeline(
+    scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem
+) -> AdTimeline:
+    """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
+
+    Only those cuts use word times. The other clips use their planned lengths, up to what
+    was filmed. When no cut has sound, fit the cuts to the music's beats near those lengths.
+    Report the fallbacks with the timeline, so an ad assembled again from the same cuts
+    need not record them twice.
+    """
+    from . import product_shots
+
+    measured: list[tuple[Scene, int, float]] = []
+    sounded = []
+    lengths = []
+    heard = []
+    timed = []
+    last_words: list[float | None] = []
+    warnings: list[tuple[notices.Kind, str]] = []
+    for clip, transcript in scenes:
+        scene, held = clip.scene, clip.seconds
+        assert scene is not None and held is not None, "a clip is a scene's, measured"
+        measured.append((scene, clip.pk, held))
+        sound = _keeps_clip_sound(scene)
+        sounded.append(sound)
+        if sound:
+            lengths.append(held)
+            words = transcript.words if transcript is not None else []
+            last_word = assembly.last_word_end(words)
+            if words and not assembly.usable_last_word(last_word, held):
+                warnings.append(
+                    (
+                        notices.CLOSING_SILENCE_NOT_CUT,
+                        f"Scene {scene.number}'s clip plays to its end: its transcript's last word "
+                        f"has no usable time ({words[-1].get('end')!r} in a {held:g} s clip), so "
+                        "any silence after the line is kept.",
+                    )
+                )
+            timed.append(timed_caption_words(transcript, line=scene.line))
+        else:
+            wanted = product_shots.planned_seconds(scene)
+            lengths.append(min(wanted, held))
+            if held < wanted:
+                warnings.append(
+                    (
+                        notices.CLIP_SHORTER_THAN_PLANNED,
+                        f"Scene {scene.number}'s clip lasts {held:g} seconds, shorter than "
+                        f"the {wanted:g} seconds planned, so the ad is that much shorter.",
+                    )
+                )
+            words, last_word = [], None
+            timed.append([])
+        heard.append(words)
+        last_words.append(last_word)
+
+    if not any(sounded):
+        found = product_shots.music_beats(music)
+        if found.times is None:
+            warnings.append(
+                (
+                    notices.BEATS_NOT_FOUND,
+                    f"{found.missing.capitalize()}, so the ad is cut at the planned scene lengths.",
+                )
+            )
+        else:
+            lengths, off_beat = on_the_beat(lengths, [row[2] for row in measured], found.times)
+            if off_beat:
+                numbers = ", ".join(str(measured[position][0].number) for position in off_beat)
+                warnings.append(
+                    (
+                        notices.BEATS_NOT_FOUND,
+                        f"No beat of the music fell within scene {numbers}'s clip after the cut "
+                        "before, so it is cut at its planned length, off the beat.",
+                    )
+                )
+    # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
+    first_word = timed[0][0]["start"] if timed and timed[0] else None
+    placed = assembly.planned_cuts(
+        [
+            (scene.number, clip, length, scene.overlay)
+            for (scene, clip, _), length in zip(measured, lengths, strict=True)
+        ],
+        opening_cut=assembly.opening_silence(first_word, lengths[0]),
+        last_words=last_words,
+        sounded=sounded,
+    )
+    return AdTimeline(placed, assembly.captions(placed, timed), heard, warnings)
+
+
 def assemble_ad(
     job: Job,
     scenes: list[tuple[ProducedItem, ProducedItem | None]],
     music: ProducedItem,
-    beats: Beats | None = None,
+    timeline: AdTimeline,
 ) -> ProducedItem:
-    """Join the clips, their sound, written captions and overlays with music underneath.
-
-    Every retained and new clip plays with its own sound, except the silence before the
-    first clip's first word, cut to leave the ad opening on it, and any silence over
-    assembly.AFTER_LAST_WORD_SECONDS after a clip's last word (#442). Captions use each
-    clip's transcript, including historical audio-backed transcripts, when available. Keep
-    the result as the next ad version, with no model call. A product-shots ad has no voice:
-    its clips are cut on the music's beats nearest their planned lengths, with no captions and
-    none of their own sound, the music alone under them (jobs.product_shots, jobs.beats).
-    """
-    from . import product_shots
-
-    if product_shots.is_product_shots(job):
-        found = beats if beats is not None else product_shots.music_beats(music)
-        if found.times is None:
-            post_notice(
-                job,
-                notices.BEATS_NOT_FOUND,
-                f"{found.missing.capitalize()}, so the product-shots ad is cut at the planned "
-                "scene lengths.",
-                Message.Level.PROBLEM,
-            )
-        planned, off_beat = product_shots.cuts([clip for clip, _ in scenes], found.times)
-        if off_beat:
-            post_notice(
-                job,
-                notices.BEATS_NOT_FOUND,
-                f"No beat of the music fell within scene {', '.join(map(str, off_beat))}'s clip "
-                "after the cut before, so it is cut at its planned length, off the beat.",
-                Message.Level.PROBLEM,
-            )
-        drawn: list[assembly.Caption] = []
-        clip_sound = False
-        for clip, _ in scenes:
-            assert clip.scene is not None
-            wanted = product_shots.planned_seconds(clip.scene)
-            if (clip.seconds or 0.0) < wanted:
-                post_notice(
-                    job,
-                    notices.CLIP_SHORTER_THAN_PLANNED,
-                    f"Scene {clip.scene.number}'s clip lasts {clip.seconds:g} seconds, shorter "
-                    f"than the {wanted:g} seconds planned, so the ad is that much shorter.",
-                    Message.Level.PROBLEM,
-                )
-    else:
-        planned, drawn = _cuts_and_captions(job, scenes)
-        clip_sound = True
+    """Render the ad's cuts, captions, overlays, music and end card as its next version."""
+    for kind, text in timeline.notices:
+        post_notice(job, kind, text, Message.Level.PROBLEM)
     card = end_card_parts(job)
     # ffmpeg reads and writes files on this machine, and the clips are in the file store.
     with tempfile.TemporaryDirectory() as folder:
         parts = []
-        for (clip, _), cut in zip(scenes, planned, strict=True):
+        for (clip, _), cut in zip(scenes, timeline.cuts, strict=True):
             path = Path(folder) / f"scene-{cut.scene}.mp4"
             path.write_bytes(file_store.read(clip.file))
             parts.append((path, cut))
         under = Path(folder) / "music"
         under.write_bytes(file_store.read(music.file))
         drawable, pictures = _end_card_pictures(job, card)
-        end_card = assembly.end_card_after(planned, END_CARD_SECONDS, drawable)
+        end_card = assembly.end_card_after(timeline.cuts, END_CARD_SECONDS, drawable)
         on_the_card = Path(folder) / "end-card.png"
         on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
         ad = Path(folder) / "ad.mp4"
-        assembly.join(
+        repeated_from = assembly.join(
             parts,
             ad,
             music=under,
-            drawn=drawn,
-            heard=[transcript.words if transcript is not None else [] for _, transcript in scenes],
+            drawn=timeline.captions,
+            heard=timeline.heard,
             end_card=end_card,
             card_picture=on_the_card,
-            clip_sound=clip_sound,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
+    made = ProducedItem.objects.create(
         job=job,
         kind=ProducedItem.Kind.FINISHED_AD,
         version=(last["last"] or 0) + 1,
         file=file,
         made_from=music,
         seconds=end_card.end,
-        cuts=[asdict(cut) for cut in planned],
-        captions=[asdict(caption) for caption in drawn],
+        cuts=[asdict(cut) for cut in timeline.cuts],
+        captions=[asdict(caption) for caption in timeline.captions],
         end_card=end_card_record(end_card, card),
     )
-
-
-def _cuts_and_captions(
-    job: Job, scenes: list[tuple[ProducedItem, ProducedItem | None]]
-) -> tuple[list[assembly.Cut], list[assembly.Caption]]:
-    """A person-talking ad's cuts, each clip played from its first word to soon after its
-    last, and the captions written from its transcripts."""
-    whole = []
-    timed = []
-    last_words: list[float | None] = []
-    for clip, transcript in scenes:
-        assert clip.scene is not None and clip.seconds is not None, "a clip is a scene's, measured"
-        words = transcript.words if transcript is not None else []
-        last_word = assembly.last_word_end(words)
-        if words and not assembly.usable_last_word(last_word, clip.seconds):
-            post_notice(
-                job,
-                notices.CLOSING_SILENCE_NOT_CUT,
-                f"Scene {clip.scene.number}'s clip plays to its end: its transcript's last word "
-                f"has no usable time ({words[-1].get('end')!r} in a {clip.seconds:g} s clip), so "
-                "any silence after the line is kept.",
-                Message.Level.PROBLEM,
-            )
-        last_words.append(last_word)
-        whole.append((clip.scene.number, clip.pk, clip.seconds, clip.scene.overlay))
-        timed.append(timed_caption_words(transcript, line=clip.scene.line))
-    # The ad opens on its hook's first word, not on the silence H3 left before it.
-    first_word = timed[0][0]["start"] if timed and timed[0] else None
-    # And moves on from each clip soon after its last word, not after a silent stall.
-    planned = assembly.planned_cuts(
-        whole,
-        opening_cut=assembly.opening_silence(first_word, whole[0][2]) if whole else 0.0,
-        last_words=last_words,
-    )
-    drawn = assembly.captions(planned, timed)
-    return planned, drawn
+    if repeated_from is not None:
+        post_notice(
+            job,
+            notices.MUSIC_REPEATED_FOR_AD,
+            f"The saved music lasts {repeated_from:g} seconds. It was repeated to cover "
+            f"all {end_card.end:g} seconds through the end card.",
+            Message.Level.PROBLEM,
+        )
+    return made
 
 
 def end_card_parts(job: Job, *, say: bool = True) -> CardParts:
