@@ -7,11 +7,11 @@ import pytest
 
 from agents.scene_agent.picture_check import (
     END_PICTURE_FROM_PASSED_START,
-    STARTING_PICTURE_QUESTIONS,
+    STARTING_PICTURE_CONTEXT,
 )
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ClipFailed, ToolUse
-from jobs.models import ProducedItem
+from jobs.models import ProducedItem, Scene
 
 from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
 from .test_clip_judge import product
@@ -200,7 +200,7 @@ def test_end_picture_check_keeps_the_edited_starting_pictures_evidence(
         "Image 1: Copy the shape." + PAGE_SAYS,
         f"Image 2: Copy the handle's curve. (The page photo shows: {FRONT}, side: front; sent "
         "recoloured to sage-green.)",
-        "Image 3 shows the room alone; keep the same look and light.",
+        "Image 3 shows the room alone.",
     ]
 
 
@@ -404,7 +404,7 @@ def test_an_end_picture_that_cant_be_checked_is_recorded_with_its_scene(
     ) in recorded(api, session_id)
 
 
-def test_an_end_picture_is_not_asked_the_starting_picture_questions(
+def test_only_the_starting_picture_check_asks_if_the_product_is_ready_for_the_action(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -412,7 +412,7 @@ def test_an_end_picture_is_not_asked_the_starting_picture_questions(
 ) -> None:
     from .test_scene_pictures import END_PICTURE_PASSES, PICTURE_PASSES
 
-    # Answers that would fail a starting picture: an end picture is judged on the two only.
+    # Readiness belongs to the first frame, so an end picture ignores that finding.
     would_fail = {
         **END_PICTURE_PASSES,
         "product_ready": {"passes": False, "says": "The pack is sealed."},
@@ -434,10 +434,11 @@ def test_an_end_picture_is_not_asked_the_starting_picture_questions(
     run(fake_model, steps)
 
     starting, end = [r for r in fake_model.asked if r.purpose == "check_scene_picture"]
-    assert "scene_kind" in starting.handoff.model_dump()
+    assert starting.handoff.model_dump()["scene_action"] == Scene.objects.get(number=2).shows
     assert "scene_kind" not in end.handoff.model_dump()
-    assert STARTING_PICTURE_QUESTIONS in starting.instructions
-    assert STARTING_PICTURE_QUESTIONS not in end.instructions
+    assert STARTING_PICTURE_CONTEXT in starting.instructions
+    assert STARTING_PICTURE_CONTEXT not in end.instructions
+    assert set(starting.output.model_fields) == {"product_same", "physics", "product_ready"}
     assert set(end.output.model_fields) == {"product_same", "physics"}
     made = ProducedItem.objects.get(kind="end_picture")
     assert made.ruling == {"status": "passed", "answers": END_PICTURE_PASSES}

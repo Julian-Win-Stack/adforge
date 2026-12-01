@@ -663,14 +663,30 @@ def test_her_talking_in_an_edited_place_is_drawn_from_the_edited_picture_of_her(
     assert job.produced.get(kind="room_alone").file not in drawn_from
 
 
+@pytest.mark.parametrize("saved_prompt", ["current", "legacy"])
 def test_a_new_person_is_drawn_again_in_each_place_never_the_ads_newest(
-    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
+    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say, saved_prompt: str
 ) -> None:
     owner_says(
         fake_model, say, "Garden for scene 2.", ("set_place", {"scene": 2, "new_place": PLACES[2]})
     )
     job = Job.objects.get()
-    own_room = Scene.objects.get(number=2).produced.get(kind="scene_room")
+    scene = Scene.objects.get(number=2)
+    own_room = scene.produced.get(kind="scene_room")
+    if saved_prompt == "legacy":
+        own_place = scene.produced.get(kind="scene_person_in_room")
+        assert own_place.made_from is None and own_room.made_from == own_place
+        own_place.text = (
+            "An upright 9:16 photo of a real, everyday customer: the person in this picture, "
+            "in the room described below. Take only their face and hair from the picture, "
+            "not its background, light, pose or clothes. The person: A woman. Whatever "
+            "setting that names, draw them in the room below, in the clothes it describes. "
+            f"The room: {PLACES[2]} It is a lived-in room, lit only by its own lights: no "
+            "ring light, no studio light, no beauty filter and no background blur. The person "
+            "stands in the room in a relaxed, natural pose, and nothing else happens. Add no "
+            "text, captions or logos."
+        )
+        own_place.save(update_fields=["text"])
     owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
     new = job.produced.filter(kind="portrait").order_by("version").last()
     assert new is not None and new.version == 2
