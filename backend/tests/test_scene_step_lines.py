@@ -8,15 +8,15 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.scene_agent.instructions import STEP_LINE
-from chat.models import StepLine
+from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, Turn
-from jobs.models import AgentFixTry
+from jobs.models import AgentFixTry, Job
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, recorded
+from .conftest import CLIP_PRODUCT_OK, FACTS_OK, NO_CHOICES, HeldSteps, handoffs, recorded
 from .test_pause import pause
 from .test_producer_auto_fix import failing
-from .test_producer_broll import calling, run
+from .test_producer_broll import BROLL_PLAN, calling, run
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
@@ -178,6 +178,69 @@ def test_the_scene_agent_explains_its_next_try_in_the_waiting_bubble(
     for purpose in ("produce", "scene_agent", "check_scene_picture", "check_clip_product"):
         given = str(handoffs(purpose))
         assert all(line not in given for line in (drawing, first, second))
+
+
+def test_the_scene_agents_two_ad_progress_names_the_ad_and_keeps_the_full_explanation(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    first_ad = session.jobs.get()
+    second_ad = Job.start(session)
+    fake_model.respond("plan_ad", BROLL_PLAN)
+    fake_model.respond("fact_check", FACTS_OK)
+    calling(
+        fake_model,
+        say,
+        ("plan_ad", {"ad": 2}),
+        ("create_person", {"ad": 2}),
+        ("run_planning_checks", {**NO_CHOICES, "ad": 2}),
+    )
+    drawing = "The mug fits the shot. I’ll draw the starting picture."
+    filming = (
+        "The mug handle is hidden behind the hand, so I will film the same pour from farther "
+        "to the left to keep the handle and the rim visible."
+    )
+    seen: list[str | None] = []
+
+    def during_work() -> dict[str, Any]:
+        seen.append(_line(api, session_id))
+        return {}
+
+    fake_model.respond("draw_scene_picture", during_work)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("make_clip", during_work)
+    fake_model.respond("check_clip_product", CLIP_PRODUCT_OK)
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "step_line": drawing})]),
+        turn(calls=[("film", {**FILM, "step_line": filming})]),
+        turn(calls=[("give_up", {"reason": "Done."})]),
+    )
+    calling(
+        fake_model,
+        say,
+        (
+            "start_scene_agent",
+            {"ad": 2, "scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]},
+        ),
+    )
+    run(fake_model, steps)
+
+    assert seen == [
+        "Ad 2 · scene 2: The mug fits the shot. I’ll draw the starting picture.",
+        "Ad 2 · scene 2: The mug handle is hidden behind the hand, so I will film the same "
+        "pour from farther to the left to keep…",
+    ]
+    kept = AgentFixTry.objects.select_related("tool_call").get(clip__job=second_ad)
+    assert kept.tool_call.why == filming
+    assert "step_line" not in kept.tool_call.arguments
+    assert not first_ad.scenes.get(number=2).steps.exists()
+    assert _line(api, session_id) is None
 
 
 def test_an_unrecordable_scene_explanation_keeps_the_clip_call_and_fixed_step_line(
