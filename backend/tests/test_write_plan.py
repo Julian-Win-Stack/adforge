@@ -173,7 +173,6 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     assert job.scenes.get().kind == Scene.Kind.SILENT
 
 
-@pytest.mark.plan_card
 @pytest.mark.parametrize(("pick", "kept", "usable"), [(0, "Jade", [1, 3]), (2, "all", [1, 2, 3])])
 def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
     producer: ScriptedProducer,
@@ -206,7 +205,7 @@ def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
     )
 
     answered = _answer(
-        api, producer.session_id, card["id"], choices={"product_option": pick, "plan": 0}
+        api, producer.session_id, card["id"], choices={"question_1": pick, "plan": 0}
     )
     assert answered.status_code == 201, answered.json()
 
