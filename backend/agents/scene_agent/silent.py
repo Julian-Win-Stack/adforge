@@ -197,7 +197,8 @@ class UseRealPhoto(Tool):
                     scene=scene.number,
                 )
                 raise Refused(
-                    f"Library item {number}'s original pixels couldn't be pasted back because {error}."
+                    f"Library item {number}'s original pixels couldn't be pasted back "
+                    f"because {error}."
                 ) from error
         photos = [
             SelectedPhoto(
