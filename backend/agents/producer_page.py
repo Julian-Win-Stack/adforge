@@ -17,7 +17,7 @@ from jobs import (
     product_options,
 )
 from jobs.library_items import add_kept_photos
-from jobs.models import Job
+from jobs.models import Job, ProducedItem
 from jobs.notices import post_notice
 from jobs.page_source import SavedPageMissing
 from jobs.product_videos import save_videos
@@ -301,7 +301,7 @@ class PhotoShows(BaseModel):
     )
     shows: Literal["the product", "something else"] = Field(
         description='"the product" when it shows the product the ad sells; "something else" '
-        "when they said it shows their own thing for the ad, such as their toilet or their "
+        "when they said it shows their presenter or something else for the ad, such as their "
         "kitchen. If their words don't say, look at the photo, take the likeliest reading, "
         "and tell them what you chose."
     )
@@ -359,7 +359,16 @@ class UsePhotos(Tool):
         count = job.photos.filter(from_video=None).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
         kept_before = [number for number in others if attached_photos[number - 1].file in kept]
-        others = [number for number in others if number not in kept_before]
+        presenter_files = ProducedItem.objects.filter(
+            job__session=call.session, kind=ProducedItem.Kind.PORTRAIT
+        ).values_list("file", flat=True)
+        saved_presenters = set(presenter_files)
+        others = [
+            number
+            for number in others
+            if number not in kept_before
+            and attached_photos[number - 1].file not in saved_presenters
+        ]
         if kept_before:
             told += (
                 f" Owner photo{'s' if len(kept_before) > 1 else ''} "
@@ -368,8 +377,7 @@ class UsePhotos(Tool):
                 "the shop owner so."
             )
         if others:
-            # Before the plan every photo is a product photo, so one of their own thing would
-            # be planned as the product (Julian 17:55; test C9).
+            # Keep unrelated photos from being planned as the product (test C9).
             told += (
                 f" Owner photo{'s' if len(others) > 1 else ''} {listed_numbers(others)} "
                 f"show{'' if len(others) > 1 else 's'} something else than the product, so "
