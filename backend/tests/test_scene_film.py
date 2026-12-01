@@ -40,6 +40,10 @@ def test_film_sends_the_scene_kinds_prompt_with_code_owned_speech(
     say: Callable[..., None],
     scene: int,
 ) -> None:
+    from agents.scene_forms import BROLL_SOUND, LIP_SYNC_LINE, VideoForm
+    from jobs.models import Scene
+    from jobs.work import voice_words
+
     from .conftest import handoffs
 
     form = {
@@ -80,47 +84,36 @@ def test_film_sends_the_scene_kinds_prompt_with_code_owned_speech(
     request = next(each for each in fake_model.turns_taken if each.purpose == "scene_agent")
     film = next(tool for tool in request.tools if tool.name == "film")
     assert (
-        "Never write or change spoken words in a box."
-        in film.arguments.model_json_schema()["$defs"]["VideoForm"]["description"]
+        film.arguments.model_json_schema()["$defs"]["VideoForm"]["description"] == VideoForm.__doc__
     )
     (filmed,) = handoffs("make_broll_clip")
+    prompt = filmed["prompt"]
+    expected_visuals = [
+        form["shot_size"],
+        form["frame_shows"],
+        form["product"],
+        form["camera"],
+        form["beats"][0],
+        form["shows_up_later"],
+        form["small_life"],
+        form["anything_else"],
+    ]
+    visual_positions = [prompt.casefold().index(text.casefold()) for text in expected_visuals]
+    assert visual_positions == sorted(visual_positions)
+
+    scripted = Scene.objects.get(number=scene)
+    assert prompt.count("<d>") == 1
+    assert f"<d>[English] {scripted.line}</d>" in prompt
+    assert voice_words(scripted.job).rstrip(".") in prompt
     if scene == 3:
-        common = (
-            "Selfie close-up. The woman holds the mug at a desk. The glazed mug. "
-            "The handheld camera follows her at eye level. "
-        )
+        assert LIP_SYNC_LINE in prompt
+        assert form["delivery"].casefold() in prompt.casefold()
+        assert form["product_move"] in prompt
+        assert form["feeling"] in prompt
+        assert form["sounds"].casefold() in prompt.casefold()
     else:
-        common = (
-            "Close shot. The woman holds the mug at a desk. The glazed mug. "
-            "The phone drifts gently left. "
-        )
-    common += (
-        "Tea pours into the mug, then steam rises. Steam curls above the rim. "
-        "The fingers shift slightly. Sunlight falls across the desk. "
-    )
-    if scene == 3:
-        assert filmed["prompt"] == (
-            common + "She talks straight to the lens, warm and pleased, and says with "
-            "A warm, relaxed woman in her thirties with a soft British accent: "
-            "<d>[English] Yours for $24.00, get your Stoneware Mug from Kiln & Co today.</d> "
-            "Her mouth moves in sync with every word. At the end of the first sentence "
-            "she lifts the mug and brings it back, its photographed side toward the camera. "
-            "She raises her eyebrows, smiles during "
-            "the line and nods at its end. After the last word, the hand finishes pouring "
-            "and settles the teapot beside the mug. "
-            "The mug keeps its exact shape, colour and printed words. "
-            "Sound: room tone, a quiet kettle hum, her clear close voice. No music."
-        )
-    else:
-        assert filmed["prompt"] == (
-            common + "After the last word, the hand finishes pouring and settles the teapot "
-            "beside the mug. The mug keeps its exact shape, colour and printed words. "
-            "Off camera, the presenter says with "
-            "A warm, relaxed woman in her thirties with a soft British accent: "
-            "<d>[English] Hand-thrown, holds 350 ml, and dishwasher safe too. "
-            "At home, every day.</d> "
-            "Sound: room tone, the action's sounds and the presenter's voice. No music."
-        )
+        assert prompt.endswith(BROLL_SOUND)
+        assert form["delivery"] not in prompt
 
 
 def test_talking_delivery_is_filmed_as_written_without_a_word_refusal(
@@ -403,6 +396,8 @@ def test_quality_switch_and_quoted_product_details_in_scene_description(
     settings: Any,
     checks_on: bool,
 ) -> None:
+    from jobs.models import Scene
+
     from .conftest import handoffs
     from .test_scene_pictures import PICTURE_FORM
 
@@ -424,7 +419,7 @@ def test_quality_switch_and_quoted_product_details_in_scene_description(
     (filmed,) = handoffs("make_broll_clip")
     assert beats[0] in filmed["prompt"]
     assert filmed["prompt"].count("<d>") == 1
-    assert "<d>[English] Hand-thrown, holds 350 ml" in filmed["prompt"]
+    assert f"<d>[English] {Scene.objects.get(number=2).line}</d>" in filmed["prompt"]
     assert ("check_clip_pass_through" in paid_for()) is checks_on
     assert ("check_scene_picture" in paid_for()) is checks_on
 

@@ -10,7 +10,7 @@ import pytest
 
 from adforge import file_store
 from agents import playbooks
-from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA
+from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA, StillShot
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ClipFailed
@@ -40,7 +40,15 @@ def _opened(key: str) -> PIL.Image.Image:
         return opened.convert("RGB")
 
 
-@pytest.mark.parametrize("still_shot", [PULL_BACK, PUSH_IN], ids=["pull", "push"])
+@pytest.mark.parametrize(
+    ("still_shot", "direction"),
+    [
+        pytest.param("pull back", PULL_BACK, id="pull"),
+        pytest.param("push in", PUSH_IN, id="push"),
+        pytest.param("where it fits: pull back", PULL_BACK, id="saved-pull"),
+        pytest.param("how it looks: push in", PUSH_IN, id="saved-push"),
+    ],
+)
 def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
@@ -48,6 +56,7 @@ def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
     steps: HeldSteps,
     say: Callable[..., None],
     still_shot: str,
+    direction: StillShot,
 ) -> None:
     still: dict[str, Any] = {**FILM, "still_shot": still_shot, "crop_x": 30, "crop_y": 60}
     fake_model.respond(
@@ -61,12 +70,12 @@ def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
 
     (clip,) = handoffs("make_broll_clip")
     # Code says only the camera moves, after the agent's camera box; never "handheld".
-    camera = STILL_SHOT_CAMERA[still_shot]  # type: ignore[index]
+    camera = STILL_SHOT_CAMERA[direction]
     assert f"{FILM['form']['camera']}. {camera}" in clip["prompt"]
     # A pull back starts on the crop; a push in ends on it. The other end is the picture.
     picture = Job.objects.get().produced.filter(kind="starting_picture").latest("id").file
     first, last = clip["starting_picture"], clip["end_picture"]
-    crop, whole = (first, last) if still_shot == PULL_BACK else (last, first)
+    crop, whole = (first, last) if direction == PULL_BACK else (last, first)
     assert whole == picture
     assert crop != picture
     assert _opened(crop).size == _opened(picture).size
@@ -152,15 +161,17 @@ def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
     assert clip.get("end_picture") is None
 
 
+@pytest.mark.parametrize("direction", ["push in", "how it looks: push in"])
 def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_move(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
+    direction: str,
 ) -> None:
     fake_model.respond("make_clip", ClipFailed("The render did not finish."), {})
-    still = {**FILM, "still_shot": PUSH_IN}
+    still = {**FILM, "still_shot": direction}
     fake_model.respond(
         "scene_agent",
         turn(calls=[("film", still)]),

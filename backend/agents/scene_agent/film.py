@@ -1,12 +1,12 @@
 """Film a scene picture and return the clip judge's answer."""
 
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
@@ -46,7 +46,7 @@ class Film(Tool):
         default=None,
         description="Starting picture ID from this scene; omit to use the current working picture.",
     )
-    still_shot: stills.StillShot = Field(
+    still_shot: Annotated[stills.StillShot, BeforeValidator(stills.normalize_direction)] = Field(
         default=stills.NOT_STILL,
         description="Only for a planned B-roll still shot. Choose the direction of the camera "
         "move. Code films it as a small camera move between the "

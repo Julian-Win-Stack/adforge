@@ -207,8 +207,8 @@ def test_failed_picture_can_be_edited_then_checked_with_same_picks(
     assert draws[1]["pictures"][0] == pictures[0].file
     assert pictures[1].sent is not None
     assert draws[1]["pictures"][1:] == [p["file"] for p in pictures[1].sent["photos"]]
-    assert "Edit image 1. Keep the room; the hand exactly the same." in draws[1]["prompt"]
-    assert "Change only this: Make the rim round." in draws[1]["prompt"]
+    assert all(part in draws[1]["prompt"] for part in edit["keep"])
+    assert edit["change"] in draws[1]["prompt"]
     no_picture, empty_change, _ = results_of("edit_starting_picture")
     assert "There is no starting picture yet" in no_picture
     assert "Write the one change to the picture" in empty_change

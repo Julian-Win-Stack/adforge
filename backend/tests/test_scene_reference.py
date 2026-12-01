@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
+from agents.scene_forms import REFERENCE_END, REFERENCE_START
 from gateway.fake import FakeModel, turn
 from jobs.models import Job
 
@@ -168,7 +169,7 @@ def test_page_video_scene_sends_its_starting_picture_and_the_piece_only(
     assert sent["starting_picture"] is None
     assert len(sent["example_pictures"]) == 1
     assert len(sent["reference_videos"]) == 1
-    assert "The clip starts exactly like Image 1." in sent["prompt"]
+    assert REFERENCE_START in sent["prompt"]
     assert "Copy the pump pressing movement" in sent["prompt"]
     assert sent["prompt_enhancement"] is False
     assert "black" in handoffs("draw_scene_picture")[-1]["prompt"]
@@ -225,8 +226,7 @@ def test_page_video_scene_sends_its_end_picture_as_image_two(
     assert sent["starting_picture"] is None
     assert "end_picture" not in sent
     assert len(sent["reference_videos"]) == 1
-    assert "Image 1 is the first frame" in sent["prompt"]
-    assert "Image 2 is the last frame" in sent["prompt"]
+    assert REFERENCE_END in sent["prompt"]
     if refused:
         assert "H3 refused" in results_of("film")[-1]
         assert any("H3 refused" in text for _, text in recorded(api, session_id))
@@ -305,7 +305,7 @@ def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
     assert sent["starting_picture"] is None
     assert len(sent["example_pictures"]) == 1
     assert len(sent["reference_videos"]) == 1
-    assert "The clip starts exactly like Image 1." in sent["prompt"]
+    assert REFERENCE_START in sent["prompt"]
 
 
 @pytest.mark.parametrize("video_scene_ready", ["colours"], indirect=True)

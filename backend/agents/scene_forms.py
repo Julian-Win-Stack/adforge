@@ -10,17 +10,6 @@ from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.presenter_words import presenter_words
 
 PRODUCT_DESIGN_LINE = "Do not alter the product design."
-# Starting pictures only: H3 has no product photos from which to recover a cropped part.
-# Split by size, Julian Nov 18 (#716, hands-test-1/2): shrinking a sheet on a bed to fit the
-# frame stretched the arms. The agent judges size from the scene; the plan's size field
-# calls bedding handheld.
-WHOLE_PRODUCT_RULE = (
-    "A product small enough to show whole up close (a bottle, a wallet, a shoe, a gadget): "
-    "every starting picture shows the whole product from one side, its whole outline "
-    "inside the frame: the frame edge never cuts any part off. A big product spread out "
-    "in the scene (a sheet on a bed, a rug on a floor): the frame may cut it, and the clip "
-    "never moves into the cut-off part. A hand may cover part with a natural grip."
-)
 HOOK_PART = "part: hook"
 LAST_PART = "part: call to action, the last scene"
 LIP_SYNC_LINE = "Her mouth moves in sync with every word."
@@ -30,10 +19,10 @@ BROLL_SOUND = "Sound: room tone, the action's sounds and the presenter's voice. 
 
 # A planned still shot is filmed as a small camera move between the starting picture and a
 # crop of it (agents/scene_agent/still_shot.py). Code's line says only the camera moves.
-StillShot = Literal["not a still shot", "where it fits: pull back", "how it looks: push in"]
+StillShot = Literal["not a still shot", "pull back", "push in"]
 NOT_STILL: StillShot = "not a still shot"
-PULL_BACK: StillShot = "where it fits: pull back"
-PUSH_IN: StillShot = "how it looks: push in"
+PULL_BACK: StillShot = "pull back"
+PUSH_IN: StillShot = "push in"
 _NOTHING_ELSE_MOVES = (
     "The product and everything around it are part of the fixed scene and stay exactly where "
     "they are; nothing opens, slides, turns or lifts."
@@ -230,7 +219,6 @@ def video_prompt(
         delivery = _box(form.delivery).rstrip(".")
         delivery = delivery[:1].lower() + delivery[1:]
         sounds = _box(form.sounds).rstrip(".")
-        sounds = re.sub(r"^room tone\b[\s,.;:]*", "", sounds, flags=re.IGNORECASE)
         sounds = sounds[:1].lower() + sounds[1:]
         talking = [
             f"{words.subject.capitalize()} talks straight to the lens"
@@ -327,6 +315,8 @@ class SilentVideoForm(BaseModel):
 
 
 SILENT_SOUND = "Sound: none. No speech, no voices, no music."
+SPEED_LINE = "Film this in real-time speed."
+FIRST_FRAME_LINE = "Movement starts from the very first frame, never a still opening."
 _CAMERA_FOR_SAVED_CALL = {
     "push in": "Track smoothly from the whole product to the detail in the last frame.",
     "pull back": "Track smoothly from the detail to the whole product in the last frame.",

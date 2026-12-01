@@ -55,7 +55,12 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
     view = file_store.save("marked-side.png", photo(7))
     job.library.filter(number=2).update(file=view)
     fake_model.respond(PURPOSE, FOUND)
-    fake_model.respond("scene_agent", DRAW, STOP)
+    # An agent can use the same words as the silent picture's old fixed ending.
+    draw_form = {
+        **PICTURE_FORM,
+        "anything_else": "Do not alter the product design. The counter tiles are blue.",
+    }
+    fake_model.respond("scene_agent", turn(calls=[("draw_starting_picture", draw_form)]), STOP)
     start_scene(fake_model, say)
     run(fake_model, steps)
 

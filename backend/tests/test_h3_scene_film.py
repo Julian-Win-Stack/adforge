@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from agents.scene_forms import BROLL_SOUND, LIP_SYNC_LINE
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
@@ -97,8 +98,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert sent[0]["prompt_enhancement"] is False
     assert f"<d>[English] {line}</d>" in sent[0]["prompt"]
     assert h3_agent_ready.person_voice.rstrip(".") in sent[0]["prompt"]
-    speech = "She talks straight to the lens" if talking else "Off camera, the presenter says"
-    assert speech in sent[0]["prompt"]
+    assert (LIP_SYNC_LINE if talking else BROLL_SOUND) in sent[0]["prompt"]
     assert not {"design_voice", "speak_line", "measure_voice"} & set(paid_for())
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.LINE_AUDIO).exists()
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
