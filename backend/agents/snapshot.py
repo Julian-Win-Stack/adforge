@@ -12,6 +12,7 @@ from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
+from chat.messages import chat_pictures
 from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
@@ -31,12 +32,13 @@ AD_AS_IT_STANDS = (
 )
 
 
-def ad_as_it_stands(session: Session) -> str:
-    """Today's date, the ad's state and the advice for its current stage."""
+def ad_as_it_stands(session: Session, read_up_to: int) -> str:
+    """Today's date, the ad's state and numbered chat pictures the Producer has read."""
     today = f"Today's date: {timezone.localdate().isoformat()}."
+    pictures = _chat_picture_list(session, read_up_to)
     job = session.jobs.first()
     if job is None:
-        return today
+        return "\n\n".join(section for section in (today, pictures) if section)
     scenes = list(job.scenes.order_by("number"))
     # The first tool answer that shows the page starts planning. Its full result stays
     # on the row after folding, so advice travels with later planning turns too.
@@ -51,7 +53,7 @@ def ad_as_it_stands(session: Session) -> str:
         else ()
     )
     if not scenes:
-        return "\n\n".join((today, *planning))
+        return "\n\n".join(section for section in (today, *planning, pictures) if section)
     style = job.get_ad_style_display().lower()
     lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes."]
     lines += [_planned(scene) for scene in scenes]
@@ -63,7 +65,26 @@ def ad_as_it_stands(session: Session) -> str:
         f"tell the shop owner the total, write {TOTAL_COST}."
     )
     edit = (playbooks.read("edit"),) if _edit_pending(session, job, versions) else ()
-    return "\n\n".join(("\n".join(lines), *planning, *edit))
+    sections = ("\n".join(lines), *planning, *edit, pictures)
+    return "\n\n".join(section for section in sections if section)
+
+
+def _chat_picture_list(session: Session, read_up_to: int) -> str:
+    """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
+    owner_number = 0
+    lines = []
+    for number, picture in enumerate(chat_pictures(session, through=read_up_to), start=1):
+        if picture.message.role == Message.Role.USER:
+            owner_number += 1
+            origin = f"owner photo {owner_number}"
+        elif picture.scene is not None:
+            origin = f"scene {picture.scene}"
+            if picture.version:
+                origin += f", {picture.version}"
+        else:
+            origin = "posted by the app"
+        lines.append(f"Chat picture {number}: {origin}, message {picture.message.seq}.")
+    return "\n".join(["From the app, pictures available as references:", *lines]) if lines else ""
 
 
 def _edit_pending(

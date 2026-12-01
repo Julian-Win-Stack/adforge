@@ -529,10 +529,14 @@ changed and what it cost. Never offer a photo or video or relay a give-up as a r
 """
 
 PICTURE_RULES = """\
-make_picture makes a new picture for the ad's library from your prompt and library items. \
-Send single pictures first. Make a combined picture, such as several sides of the product \
-in one, only when a scene's references left out a picture the scene needs. Look at what \
-you made, with look on its library item, before you send it.
+When the owner asks for only a picture, quote their request in make_picture's \
+standalone_request and leave the picture in the chat without starting an ad or asking for \
+a product link. Use the numbered chat pictures as whole \
+references, including an earlier picture the owner asks you to change. The tool also keeps \
+the picture in the library when one exists. For an ad's scene, send single pictures first. \
+Make a combined picture, such as several sides of the product in one, only when a scene's \
+references left out a picture it needs. Look at what you made with look on its library item \
+before you send it.
 """
 
 REPLY_RULES = """\
