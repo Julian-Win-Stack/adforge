@@ -79,6 +79,16 @@ class Job(models.Model):
         "page about it, each found on the page, then the product data the page declares for "
         "search engines. Model calls read this.",
     )
+    page_reviews = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Buyers' reviews and questions matched back to the product page.",
+    )
+    selling_facts = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Stock, rating and sale dates from the shop record or the page's declared data.",
+    )
     photo_worry = models.TextField(
         blank=True,
         help_text="Why the page's photos are doubtful, handed to the planner to ask with its "

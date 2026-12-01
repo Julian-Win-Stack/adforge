@@ -28,7 +28,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job
 from jobs.page import DECLARED_DATA_HEADING
-from jobs.page_text import PRICES_HEADING
+from jobs.page_text import MAX_REVIEW_CHARS, MAX_REVIEWS, PRICES_HEADING
 from jobs.work import NO_FIRECRAWL, keep_photo
 
 from .conftest import (
@@ -36,6 +36,7 @@ from .conftest import (
     LABELLED,
     MUG_FRONT,
     MUG_SIDE,
+    NO_CHOICES,
     NO_FACE,
     PLAN,
     PRODUCT_PAGE,
@@ -46,6 +47,7 @@ from .conftest import (
     SHAMPOO_RECORD_PHOTO_PATH,
     FakeDns,
     FakeFirecrawl,
+    facts_ok,
     handoffs,
     labelled_by_the_call,
     openai_answer,
@@ -79,6 +81,140 @@ def read_page_result() -> str:
 
 
 # --- What is kept from the page ---------------------------------------------------------------
+
+
+def _serve_mug(httpserver: HTTPServer, html: str) -> str:
+    httpserver.expect_request("/products/selling-facts").respond_with_data(
+        html, content_type="text/html; charset=utf-8"
+    )
+    httpserver.expect_request("/cdn/mug-front.png").respond_with_data(
+        MUG_FRONT, content_type="image/png"
+    )
+    httpserver.expect_request("/cdn/mug-side.png").respond_with_data(
+        MUG_SIDE, content_type="image/png"
+    )
+    return httpserver.url_for("/products/selling-facts")
+
+
+def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach_the_check(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    bundle = "Buy 2 get 1 free, $79.98"
+    guarantee = "60-day money-back guarantee"
+    review = "I've used mine every morning since July."
+    question = "Can you stack two mugs on a shelf?"
+    answer = "I stack mine in pairs."
+    invention = "Mine never breaks no matter how far it falls."
+    other_product = "Frequently bought together: Mug and Saucer Kit, $45."
+    copy = {
+        "product": "Stoneware Mug",
+        "passages": [
+            "Hand-thrown, holds 350 ml, dishwasher safe.",
+            "A mug costs $24 today.",
+            review,
+        ],
+        "offers": [bundle, guarantee, "Free delivery in two hours."],
+        "reviews": [review, f"{question} {answer}", invention],
+    }
+    html = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace(
+        "</body>",
+        f"<p>A mug costs $24 today.</p><p>{bundle}</p><p>{guarantee}</p>"
+        f"<p>{other_product}</p><p>{review}</p><p>{question}</p><p>{answer}</p></body>",
+    )
+    html = html.replace(
+        '"offers": {"@type": "Offer", "price": "24.00", "priceCurrency": "USD",\n'
+        '                  "availability": "https://schema.org/InStock"}',
+        '"offers": [{"@type": "Offer", "name": "Sage",'
+        ' "availability": "https://schema.org/OutOfStock", "price": "24.00",'
+        ' "priceCurrency": "USD", "priceValidUntil": "2027-01-03"},'
+        ' {"@type": "Offer", "name": "Cream", "price": "24.00", "priceCurrency": "USD",'
+        ' "availability": "https://schema.org/InStock"}],'
+        ' "aggregateRating": {"ratingValue": "4.8", "reviewCount": 239},'
+        ' "review": [{"@type": "Review", "reviewBody": "The handle feels lovely."}]',
+    )
+    link = _serve_mug(httpserver, html)
+    reading(
+        fake_model,
+        link,
+        ("plan_ad", {}),
+        ("create_person", {}),
+        ("run_planning_checks", NO_CHOICES),
+    )
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("copy_page_text", copy)
+    fake_model.respond("plan_ad", PLAN)
+    fake_model.respond("fact_check", facts_ok(1, 2, 3))
+
+    say(f"Make an ad for {link}")
+
+    given = ToolCall.objects.get(tool="read_page").result
+    assert f"Offers (the shop's own words):\n{bundle}\n{guarantee}" in given
+    assert "A mug costs $24 today." in given
+    assert "Stock:\nSage: out of stock\nCream: in stock" in given
+    assert "Rating:\n4.8; 239 reviews" in given
+    assert "Sale price ends:\nSage: 2027-01-03" in given
+    assert f"Reviews (buyers' words, separate from the shop's claims):\n{review}" in given
+    assert f"{question} {answer}" in given
+    for discarded in (other_product, invention, "Free delivery in two hours."):
+        assert discarded not in given
+
+    (facts,) = handoffs("fact_check")
+    for offer in (bundle, guarantee):
+        assert offer in facts["page_text"]
+    for buyers_words in (review, question, invention, "The handle feels lovely."):
+        assert buyers_words not in facts["page_text"]
+    assert paid_for().count("copy_page_text") == 1
+
+
+def test_a_page_with_no_selling_facts_shows_they_are_missing(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    html = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace(
+        '"priceCurrency": "USD",\n                  "availability": "https://schema.org/InStock"',
+        '"priceCurrency": "USD"',
+    )
+    link = _serve_mug(httpserver, html)
+    reading(fake_model, link)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("copy_page_text", COPIED)
+
+    say(f"Make an ad for {link}")
+
+    given = ToolCall.objects.get(tool="read_page").result
+    for heading in ("Stock", "Rating", "Sale price ends"):
+        assert f"{heading}:\nnot on the page" in given
+    assert "Hand-thrown, holds 350 ml, dishwasher safe." in given
+    assert "Prices in the shop's own record of the product:\n24.00 USD" in given
+
+
+def test_the_reviews_the_producer_gets_are_capped_after_matching_with_a_developer_notice(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    say: Callable[..., None],
+) -> None:
+    long_review = ("I use this mug every morning. " * (MAX_REVIEW_CHARS // 20)).strip()
+    reviews = [long_review, *(f"I bought order number {n}." for n in range(MAX_REVIEWS))]
+    extra_html = "".join(f"<p>{review}</p>" for review in reviews)
+    html = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace("</body>", extra_html + "</body>")
+    link = _serve_mug(httpserver, html)
+    reading(fake_model, link)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("copy_page_text", {**COPIED, "reviews": ["An invented review.", *reviews]})
+
+    say(f"Make an ad for {link}")
+
+    given = ToolCall.objects.get(tool="read_page").result
+    buyers_words = given.split("Reviews (buyers' words, separate from the shop's claims):\n")[1]
+    kept = buyers_words.splitlines()[:MAX_REVIEWS]
+    assert MAX_REVIEW_CHARS - 8 <= len(kept[0]) <= MAX_REVIEW_CHARS
+    assert long_review.startswith(kept[0] + " ")
+    assert kept[1:] == reviews[1:-1]
+    assert long_review not in given and reviews[-1] not in given
+    warning = "Of the matched review entries, the page limits omitted 1 and shortened 1."
+    assert any(warning in text for _, text in recorded(api, session_id))
+    assert all(warning not in text for _, text in notices(api, session_id))
 
 
 def test_the_page_text_and_the_html_exactly_as_served_are_kept(
@@ -684,6 +820,8 @@ def test_a_record_with_no_price_takes_the_one_price_the_page_declares(
     # one price, written as a range from it to itself.
     for variant in firecrawl.product["data"]["product"]["variants"]:
         del variant["price"]
+    full_size = firecrawl.product["data"]["product"]["variants"][0]
+    full_size["availability"] = {"inStock": False, "text": "Out of stock"}
     html = firecrawl.page_read["data"]["rawHtml"]
     single = (
         '"offers": {"@type": "AggregateOffer", "lowPrice": 24.99, "highPrice": "24.99", '
@@ -695,6 +833,8 @@ def test_a_record_with_no_price_takes_the_one_price_the_page_declares(
 
     say(f"Make an ad for {shampoo_page_url}")
 
+    given = ToolCall.objects.get(tool="read_page").result
+    assert "Stock:\nFull Size (10 fl oz): out of stock\nTravel Size (3 fl oz): in stock" in given
     words, heading, declared = Job.objects.get().page_text.partition(DECLARED_DATA_HEADING)
     # Under the record's prices heading, where the planner reads a price from, once.
     assert words.endswith(f"{PRICES_HEADING}24.99 USD")
@@ -843,6 +983,8 @@ def test_a_page_read_again_doesnt_pay_for_the_copy_or_the_picker_twice(
     fake_model.respond("copy_page_text", SHAMPOO_COPIED, SHAMPOO_COPIED)
     say(f"Make an ad for {link}")
 
+    # A saved answer from before the output schema gained offers and reviews.
+    ModelCall.objects.filter(purpose="copy_page_text").update(output=SHAMPOO_COPIED)
     say("Try it again")
 
     assert len(results_of("read_page")) == 2

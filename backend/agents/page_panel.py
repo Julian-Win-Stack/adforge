@@ -24,7 +24,7 @@ from jobs import notices, page, photos
 from jobs.library_items import add_kept_photos
 from jobs.models import Job, ProductPhoto
 from jobs.notices import post_notice
-from jobs.work import check_page, copy_page_text, keep_page, note_face
+from jobs.work import PageCopy, check_page, copy_page_text, keep_page, note_face
 
 from .models import SystemNote
 from .producer import FEWEST_SURE_PHOTOS, listed_numbers
@@ -53,7 +53,7 @@ class _Kept:
 
     download: page.Download
     product_page: page.ProductPage
-    text: str
+    text: PageCopy
     # Each new photo's attachment, with its Face note: a copy of one before it is left out.
     photos: list[tuple[Attachment, bool]]
 
