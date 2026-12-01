@@ -3,7 +3,7 @@
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from agents import loop
@@ -103,22 +103,33 @@ def _calls(fixing: AgentFix) -> QuerySet[ToolCall]:
 
 
 def _turns(fixing: AgentFix, window: SceneAgentRun) -> ToolCall:
-    run = window if window.asked_filing_id is not None else None
     label = f"{AGENT}-{fixing.pk}-turns"
     call, _ = ToolCall.objects.get_or_create(
         session=fixing.step.tool_call.session,
-        call_id=f"{label}-{run.pk}" if run is not None else label,
+        call_id=f"{label}-{window.pk}",
         defaults={
             "job": fixing.step.scene.job,
             "agent": AGENT,
             "agent_fix": fixing,
-            "scene_run": run,
+            "scene_run": window,
             "tool": TURNS,
             "arguments": {},
             "finished_at": timezone.now(),
         },
     )
     return call
+
+
+def _paid_turns(window: SceneAgentRun, turns: ToolCall) -> QuerySet[ModelCall]:
+    """Successful answers for this run, including its slice of any older shared checkpoint."""
+    scoped = Q(tool_call=turns)
+    if window.asked_filing_id is None:
+        scoped |= Q(
+            session_id=turns.session_id,
+            tool_call__call_id=f"{AGENT}-{window.agent_fix_id}-turns",
+            created_at__gte=window.created_at,
+        )
+    return ModelCall.objects.filter(scoped, purpose=AGENT, outcome=ModelCall.Outcome.SUCCEEDED)
 
 
 def _ended(fixing: AgentFix) -> bool:

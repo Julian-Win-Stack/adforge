@@ -16,7 +16,6 @@ from agents.owner_quotes import check_session_quotes
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
-from gateway.models import ModelCall
 from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
 from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -181,12 +180,13 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
         )
 
 
-def _conversation(fixing: AgentFix) -> list[Happened]:
+def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happened]:
     step = fixing.step
     scene = step.scene
     scene.refresh_from_db()
     job = scene.job
-    product_card.ensure(job)
+    if ensure_card:
+        product_card.ensure(job)
     scenes = list(job.scenes.order_by("number"))
     silent = is_silent(scene)
     if silent and not scene.on_screen:
@@ -423,31 +423,44 @@ def run(step: SceneStep) -> ProducedItem | None:
             break
         window = current_run(fixing)
         turns = lifecycle._turns(fixing, window)
-        if (
-            turns.model_calls.filter(purpose=PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED).count()
-            >= settings.MAX_TOOL_CALLS_PER_MESSAGE
-        ):
-            finish(fixing, "The scene agent reached its work limit.", expected=window)
-            continue
-        # change_scene saves its own copy of the scene: the rules follow its kind and place now.
+        paid = lifecycle._paid_turns(window, turns)
+        # change_scene saves its own copy: the rules follow the scene's current kind and place.
         step.scene.refresh_from_db()
-        still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
-        with charged_to(turns):
-            turn = loop.take_a_turn(
-                session=step.tool_call.session,
-                job=step.scene.job,
-                purpose=PURPOSE,
-                instructions=instructions_for(
-                    step.scene, still_shot=still_shot, owner_remake=lifecycle.owner_asked(window)
-                ),
-                conversation=_conversation(fixing),
-                tools=[
-                    presenter_words(step.scene.job.person_gender).tool(_tool_spec(tool))
-                    for tool in _tools_for(step.scene)
-                ],
-                since=fixing.created_at,
-                done=f"scene {step.scene.number}'s agent carried on",
+        tools = [
+            presenter_words(step.scene.job.person_gender).tool(_tool_spec(tool))
+            for tool in _tools_for(step.scene)
+        ]
+        if paid.count() >= settings.MAX_TOOL_CALLS_PER_MESSAGE:
+            last = paid.last()
+            turn = (
+                loop.replay_paid_turn(
+                    step.tool_call.session, last, _conversation(fixing, ensure_card=False), tools
+                )
+                if last is not None
+                else None
             )
+            if turn is None:
+                finish(fixing, "The scene agent reached its work limit.", expected=window)
+                continue
+        else:
+            still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(
+                fixing, window
+            )
+            with charged_to(turns):
+                turn = loop.take_a_turn(
+                    session=step.tool_call.session,
+                    job=step.scene.job,
+                    purpose=PURPOSE,
+                    instructions=instructions_for(
+                        step.scene,
+                        still_shot=still_shot,
+                        owner_remake=lifecycle.owner_asked(window),
+                    ),
+                    conversation=_conversation(fixing),
+                    tools=tools,
+                    since=fixing.created_at,
+                    done=f"scene {step.scene.number}'s agent carried on",
+                )
         with transaction.atomic():
             if turn.says or not turn.calls:
                 fixing.said = [

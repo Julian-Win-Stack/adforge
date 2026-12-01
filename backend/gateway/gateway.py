@@ -277,17 +277,7 @@ def take_turn(
     whose conversations start afresh passes when this one started (`since`): a turn taken in
     an earlier one, handed the same words, isn't this one's to take again. A `snapshot` of
     what the agent works on is given after its conversation."""
-    handoff = TurnHandoff(
-        conversation=list(conversation), tools=[tool.name for tool in tools], snapshot=snapshot
-    )
-    # Validate again here rather than trusting the caller built the handoff properly.
-    handoff = TurnHandoff.model_validate(handoff.model_dump())
-    shown = [
-        Image(label=picture.label, key=picture.key)
-        for each in handoff.conversation
-        if isinstance(each, (ToolUse, StepFinished))
-        for picture in each.pictures
-    ]
+    handoff, shown = _turn_input(conversation, tools, snapshot=snapshot)
     request = TurnRequest(
         purpose=purpose,
         model=catalog.MODEL_FOR_PURPOSE[purpose],
@@ -337,6 +327,31 @@ def take_turn(
         session=session,
         told=_Told(instructions, tuple(tools)),
     )
+
+
+def replay_turn(
+    record: ModelCall, conversation: Sequence[Happened], tools: Sequence[ToolSpec]
+) -> Turn | None:
+    """Read this paid turn only if its conversation, tools and pictures still match."""
+    handoff, shown = _turn_input(conversation, tools)
+    answered = _answered_before(handoff, purpose=record.purpose, images=_shown(shown), pk=record.pk)
+    return _turn_from(answered) if answered is not None else None
+
+
+def _turn_input(
+    conversation: Sequence[Happened], tools: Sequence[ToolSpec], *, snapshot: str = ""
+) -> tuple[TurnHandoff, list[Image]]:
+    handoff = TurnHandoff(
+        conversation=list(conversation), tools=[tool.name for tool in tools], snapshot=snapshot
+    )
+    # Validate again here rather than trusting the caller built the handoff properly.
+    handoff = TurnHandoff.model_validate(handoff.model_dump())
+    return handoff, [
+        Image(label=picture.label, key=picture.key)
+        for each in handoff.conversation
+        if isinstance(each, (ToolUse, StepFinished))
+        for picture in each.pictures
+    ]
 
 
 def last_turn_given(session: Session, purpose: str) -> list[Happened] | None:
@@ -1465,6 +1480,7 @@ def _answered_before(
     images: list[dict[str, str]] | None = None,
     images_may_move: bool = False,
     since: datetime | None = None,
+    pk: int | None = None,
 ) -> dict[str, Any] | None:
     """What a call for `purpose` answered when handed exactly `handoff` (an agent's turn: its
     conversation and tools, whatever its snapshot) and shown exactly
@@ -1473,6 +1489,8 @@ def _answered_before(
     rather than paid for again."""
     dumped = handoff.model_dump(mode="json")
     calls = ModelCall.objects.filter(purpose=purpose, outcome=ModelCall.Outcome.SUCCEEDED)
+    if pk is not None:
+        calls = calls.filter(pk=pk)
     if isinstance(handoff, TurnHandoff):
         # A turn's snapshot is the state as it was built, which work running in the
         # background changes meanwhile: the turn is the one taken with the same conversation
