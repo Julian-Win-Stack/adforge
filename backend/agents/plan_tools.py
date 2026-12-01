@@ -5,12 +5,14 @@ from django.db import transaction
 from jobs import colours
 from jobs.library import library_of
 from jobs.models import Job, Scene
+from jobs.owner_direction import owner_steering
 from jobs.plan_checks import check_plan
 from jobs.plan_form import PlanForm, ScenePlan
 from jobs.scene_paths import ScenePath
 
 from .loop import Refused, Tool
 from .models import ToolCall
+from .owner_quotes import QuoteNotFound, check_quotes
 from .producer_common import _with_its_page
 
 
@@ -31,6 +33,9 @@ class WritePlan(Tool, PlanForm):
                 library_of(job),
                 listed_options=job.product_options,
                 owner_option=(job.chosen_plan or {}).get("product_option"),
+                listed_colours=job.colours,
+                target_seconds=job.target_seconds,
+                exact_owner_lines=self._exact_owner_lines(call, job),
             )
             if checked.problems:
                 raise Refused("the plan has problems:\n- " + "\n- ".join(checked.problems))
@@ -71,6 +76,23 @@ class WritePlan(Tool, PlanForm):
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
         return result
+
+    def _exact_owner_lines(self, call: ToolCall, job: Job) -> set[str]:
+        """Keep a spoken line the owner supplied verbatim after the first ad."""
+        if not owner_steering(job, owner_asked=True):
+            return set()
+        seen = call.session.messages.order_by("seq")
+        if call.read_up_to is not None:
+            seen = seen.filter(seq__lte=call.read_up_to)
+        messages = list(seen)
+        exact = set()
+        for line in {scene.line for scene in self.scenes if scene.line}:
+            try:
+                check_quotes(messages, [line])
+            except QuoteNotFound:
+                continue
+            exact.add(line)
+        return exact
 
 
 def _scene_row(job: Job, number: int, scene: ScenePlan, path: ScenePath) -> Scene:

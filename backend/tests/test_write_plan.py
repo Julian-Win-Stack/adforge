@@ -29,7 +29,7 @@ MIXED_SCENES = [
         "seconds": 6,
         "shows": "The presenter lifts the mug to the window light.",
         "saved_person_in_shot": True,
-        "line": "I reach for this mug every morning.",
+        "line": "I reach for this mug every morning, even when the house is quiet.",
         "start_photo": None,
     },
     {
@@ -39,7 +39,7 @@ MIXED_SCENES = [
         "seconds": 5,
         "shows": "The whole mug sits beside the window, with steam rising.",
         "saved_person_in_shot": False,
-        "line": "Look how the morning light moves across the glaze.",
+        "line": "Look how the morning light moves across the glaze as steam rises.",
         "start_photo": None,
     },
     {
@@ -62,7 +62,7 @@ def plan(**changes: Any) -> dict[str, Any]:
         "voice": "Warm, quiet and unhurried",
         "music_mood": "Soft acoustic guitar",
         "product_option": "350 ml",
-        "product_colour": "cream",
+        "product_colour": "green",
         "product_photos": [1, 2],
         **changes,
     }
@@ -73,11 +73,13 @@ def write_through_chat(
     fake_model: FakeModel,
     link: str,
     arguments: dict[str, Any],
+    *,
+    target_seconds: int | None = None,
 ) -> None:
     fake_model.respond("check_page", READABLE)
     producer.told(
         f"Plan an ad for {link}",
-        ("read_page", {"link": link, "target_seconds": None}),
+        ("read_page", {"link": link, "target_seconds": target_seconds}),
         ("write_plan", arguments),
         "Here is the plan.",
     )
@@ -97,7 +99,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert job.person_voice == "Warm, quiet and unhurried"
     assert job.music_mood == "Soft acoustic guitar"
     assert job.product_option == "350 ml"
-    assert job.product_colour == "cream"
+    assert job.product_colour == "green"
     assert job.product_photos == [1, 2]
     assert job.end_card == {}
 
@@ -154,6 +156,37 @@ def test_the_producer_gets_all_plan_problems_without_saving_any_of_the_plan(
     assert not job.music_mood
     assert not job.product_option
     assert job.product_photos == []
+
+
+def test_the_producer_gets_speech_timing_and_library_problems_in_one_plan_reply(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    talking = MIXED_SCENES[0]
+    too_long = {**MIXED_SCENES[1], "line": " ".join(["word"] * 40)}
+    too_short = {**talking, "line": "Here it is."}
+    too_fast = {
+        **talking,
+        "seconds": 2,
+        "line": "I reach for this mug every morning, even when the house is quiet.",
+    }
+    wrong_picture = {**MIXED_SCENES[2], "start_photo": 90}
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        plan(scenes=[too_long, too_short, too_fast, wrong_picture]),
+        target_seconds=10,
+    )
+
+    (result,) = results_of("write_plan")
+    assert "Scene 1: The line takes more than 14 seconds to say." in result
+    assert "Scene 2: The line needs at least 12 words" in result
+    assert "Scene 3: The spoken line cannot fit in 2 seconds" in result
+    assert "Scene 4: The library has no picture 90." in result
+    assert "The scenes and end card total 19.5 seconds" in result
+    assert "10-second target" in result
+    assert Job.objects.get().status == Job.Status.PAGE_READ
+    assert not Scene.objects.exists()
 
 
 def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(

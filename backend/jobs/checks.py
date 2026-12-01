@@ -13,14 +13,15 @@ from gateway.types import Handoff, Judgement
 
 from .owner_direction import OWNER_FACTS_RULE
 from .pace import (
+    END_CARD_SECONDS,
     FIXED_WORDS_PER_SECOND,
     SECONDS_AFTER_THE_LINE,
     SHORTEST_BROLL_LINE_SECONDS,
     fewest_words_in_a_broll_line,
     h3_clip_seconds,
 )
+from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
 from .planning import (
-    END_CARD_SECONDS,
     MOST_OVERLAY_CHARACTERS,
     NOT_A_CLAIM,
     SPOKEN_LINE_RULE,
@@ -31,10 +32,6 @@ from .planning import (
     overlay_of_a_few_words,
 )
 
-# A script fits its target when its whole clips and the end card run no more than this much
-# over it. Shorter always fits. 3 seconds, so three scenes of the shortest clips (5 s each)
-# and the 3-second end card still fit a 15-second target, as they did with a 2-second card.
-LENGTH_ALLOWANCE_SECONDS = 3
 DEFAULT_AD_SECONDS = 30
 DEFAULT_AD_MAX_SECONDS = 35
 # Maximum fact rewrites or script shortenings before a producer handback or a longer ad.
@@ -127,7 +124,9 @@ price, a number or a size from a photo or a moment.
 Some scenes have an "overlay": words drawn on screen while the scene plays. The last \
 scene also has the end card's line and price, drawn on the card that plays after it. \
 Check an overlay and the end card like the scene's line: a wrong one is a wrong line.
-Check every price, number, product name and claim in each line. A line is "ok" only if \
+Check every price, number, product name and claim in each line. A stated offer or reason \
+to act now needs a source. Flag prices the owner asked to leave out. When the product \
+describes a fictional story or world, flag any line presenting it as real. A line is "ok" only if \
 the page or the shop owner's own words state everything it claims. """
     + NOT_A_CLAIM
     + """ The producer's \
