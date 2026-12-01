@@ -1,5 +1,6 @@
 """The scene agent owns every scene and its H3 voice."""
 
+from agents import playbooks
 from agents.hard_limits import hard_limits
 from agents.scene_agent.lifecycle import LADDER_STEPS
 from agents.scene_forms import CODE_LINES, WHOLE_PRODUCT_RULE
@@ -13,7 +14,10 @@ from jobs.planning import (
     SPOKEN_LINE_RULE,
 )
 from jobs.presenter_words import presenter_words
+from jobs.product_shots import is_silent
 from jobs.scene_rules import scene_rules_of
+
+from .silent import SILENT_INSTRUCTIONS
 
 NO_REVEAL_RULE = (
     "H3 gets the starting picture, never the product photos, and invents what that picture "
@@ -180,10 +184,21 @@ INSTRUCTIONS = (
 )
 
 
-def instructions_for(scene: Scene) -> str:
-    """The scene agent's instructions for `scene`: its rules by its place in the ad as it
-    stands, kept whenever it changes the scene (jobs.scene_rules). The proven B-roll rule and
-    lens first or last are already said above in their own words."""
+def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
+    """The scene agent's instructions and advice for the kind of scene it owns."""
+    checking = playbooks.read("checking")
+    if is_silent(scene):
+        return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
     rules = scene_rules_of(scene.job, [scene], leave_out=(BROLL_SELLS_RULE, LENS_FIRST_OR_LAST))
     words = presenter_words(scene.job.person_gender)
-    return f"{words.render(INSTRUCTIONS)}\n{hard_limits()}\nWhen you change your scene: {rules}"
+    instructions = "\n".join(
+        (words.render(INSTRUCTIONS), hard_limits(), f"When you change your scene: {rules}")
+    )
+    advice: tuple[str, ...]
+    if scene.kind == Scene.Kind.TALKING:
+        advice = (playbooks.read("talking-scene"), playbooks.read("people"))
+    elif still_shot:
+        advice = (playbooks.read("product-shot"),)
+    else:
+        advice = (playbooks.read("people"),)
+    return "\n\n".join((instructions, *advice, checking))

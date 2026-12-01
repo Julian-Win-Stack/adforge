@@ -6,18 +6,21 @@ reads any part in full with its read_ad tool (`scene_in_full`).
 Built from the rows each time; a turn paid for before a worker stopped is matched without
 it (gateway._answered_before), as work running meanwhile may have changed it."""
 
+from collections.abc import Sequence
 from decimal import Decimal
 
 from django.db.models import Q
 
-from chat.models import Session
+from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
-from jobs.models import Job, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.product_shots import is_silent
 
+from . import playbooks
 from .loop import TOTAL_COST
 from .money import cost_of, dollars
+from .page_for_producer import PAGE_HEADING
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -28,21 +31,66 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session) -> str:
-    """The snapshot of the session's ad; blank while it has none planned."""
+    """The ad's state and the advice for its current stage."""
     job = session.jobs.first()
-    if job is None or not job.scenes.exists():
+    if job is None:
         return ""
     scenes = list(job.scenes.order_by("number"))
+    # The first tool answer that shows the page starts planning. Its full result stays
+    # on the row after folding, so advice travels with later planning turns too.
+    planning = (
+        (playbooks.read("planning"), playbooks.read("starting-guide"))
+        if (not scenes or job.status == Job.Status.PLANNED)
+        and session.tool_calls.filter(
+            job=job,
+            tool__in=("read_page", "see_page", "use_photos"),
+            result__contains=f"\n\n{PAGE_HEADING}",
+        ).exists()
+        else ()
+    )
+    if not scenes:
+        return "\n\n".join(planning)
     style = job.get_ad_style_display().lower()
     lines = [AD_AS_IT_STANDS, f"The plan ({style}): {len(scenes)} scenes."]
     lines += [_planned(scene) for scene in scenes]
-    for scene in scenes:
-        lines.append(f"Scene {scene.number}: {_versions(scene)} It cost {dollars(_cost(scene))}.")
+    versions = [(scene, work.versions(scene)) for scene in scenes]
+    for scene, found in versions:
+        lines.append(f"Scene {scene.number}: {_versions(found)} It cost {dollars(_cost(scene))}.")
     lines.append(
         f"Spent in this chat so far, your own turns included: {dollars(_spent(session))}. To "
         f"tell the shop owner the total, write {TOTAL_COST}."
     )
-    return "\n".join(lines)
+    edit = (playbooks.read("edit"),) if _edit_pending(session, job, versions) else ()
+    return "\n\n".join(("\n".join(lines), *planning, *edit))
+
+
+def _edit_pending(
+    session: Session, job: Job, versions: Sequence[tuple[Scene, list[work.Version]]]
+) -> bool:
+    """All clips are ready and their edit is still to be delivered."""
+    cuts = []
+    for scene, found in versions:
+        if scene.status != Scene.Status.FINISHED:
+            return False
+        clip = next((version.clip for version in reversed(found) if version.clip), None)
+        if clip is None:
+            return False
+        cuts.append((clip.pk, scene.overlay))
+
+    ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
+    if (
+        ad is None
+        or not Attachment.objects.filter(
+            message__session=session, message__role=Message.Role.AGENT, file=ad.file
+        ).exists()
+    ):
+        return True
+    if cuts != [(cut["clip"], cut.get("overlay") or "") for cut in ad.cuts]:
+        return True
+    music = work.latest(job, ProducedItem.Kind.MUSIC)
+    if music is not None and ad.made_from_id != music.pk:
+        return True
+    return bool(job.end_card and (ad.end_card or {}).get("card") != job.end_card)
 
 
 def scene_in_full(scene: Scene) -> str:
@@ -78,8 +126,7 @@ def _planned(scene: Scene) -> str:
     )
 
 
-def _versions(scene: Scene) -> str:
-    found = work.versions(scene)
+def _versions(found: Sequence[work.Version]) -> str:
     if not found:
         return "no version yet."
     return (

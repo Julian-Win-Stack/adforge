@@ -12,6 +12,7 @@ from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
+from agents import playbooks
 from agents.loop import SHOWN_AGAIN_LATER
 from agents.models import ToolCall
 from agents.page_for_producer import page_view
@@ -25,6 +26,7 @@ from .conftest import (
     READABLE,
     ScriptedProducer,
     given_to_the_producer,
+    handoffs,
     photo,
     producer_turns,
     recorded,
@@ -175,6 +177,9 @@ def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(
     (seen,) = given_tool("see_page")
     assert "Hand-thrown in our studio from speckled stoneware." in seen["result"]
     assert shown(seen) == items(1)
+    before, after = handoffs("produce")[-2:]
+    assert playbooks.read("planning") not in before.get("snapshot", "")
+    assert playbooks.read("planning") in after["snapshot"]
 
 
 def test_see_page_before_any_page_is_read_is_refused(producer: ScriptedProducer) -> None:

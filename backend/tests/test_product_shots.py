@@ -11,10 +11,12 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge.file_store import read
+from agents import playbooks
 from agents.models import ToolCall
 from agents.scene_forms import SILENT_PICTURE_OPENING, SilentVideoForm, silent_video_prompt
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed
 from jobs import assembly, product_shots, real_photo
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -198,6 +200,36 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     (music,) = handoffs("make_music")
     assert music["prompt"].endswith(product_shots.MUSIC_FOR_THE_STYLE)
     assert music["seconds"] >= 4 + 5 + 4 + 2
+
+    prompts = ModelCall.objects.filter(purpose="scene_agent").select_related("system_prompt")
+    for call in prompts:
+        assert call.system_prompt is not None
+        words = call.system_prompt.instructions
+        assert playbooks.read("product-shot") in words
+        assert playbooks.read("checking") in words
+        assert playbooks.read("people") not in words
+        assert playbooks.read("talking-scene") not in words
+
+    before, page, *later = handoffs("produce")
+    planning = playbooks.read("planning")
+    starting = playbooks.read("starting-guide")
+    edit = playbooks.read("edit")
+    assert planning not in before.get("snapshot", "")
+    assert planning in page["snapshot"]
+    assert starting in page["snapshot"]
+    assert edit not in page["snapshot"]
+    assert edit not in later[-2]["snapshot"]
+    assert edit in later[-1]["snapshot"]
+    assert planning not in later[-1]["snapshot"]
+    assert starting not in later[-1]["snapshot"]
+    for words in (
+        ModelCall.objects.filter(purpose="produce")
+        .values_list("system_prompt__instructions", flat=True)
+        .distinct()
+    ):
+        assert words is not None
+        assert planning not in words
+        assert edit not in words
 
 
 def test_no_person_is_created_for_a_product_shots_ad(
@@ -602,6 +634,10 @@ def test_a_changed_overlay_makes_a_new_version_without_filming_again(
 ) -> None:
     filmed_product_shots(producer, fake_model, product_page_url)
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad!")
+    edit = playbooks.read("edit")
+    before_assembly, delivered = handoffs("produce")[-2:]
+    assert edit in before_assembly["snapshot"]
+    assert edit not in delivered["snapshot"]
     fake_model.respond("fact_check", facts_ok(1))
 
     producer.told(
@@ -618,6 +654,11 @@ def test_a_changed_overlay_makes_a_new_version_without_filming_again(
     assert [ad.version for ad in ads] == [1, 2]
     assert ads[-1].cuts[0]["overlay"] == "Made by hand"
     assert paid_for().count("make_broll_clip") == 3
+    before_change, after_change, after_check, delivered = handoffs("produce")[-4:]
+    assert edit not in before_change["snapshot"]
+    assert edit in after_change["snapshot"]
+    assert edit in after_check["snapshot"]
+    assert edit not in delivered["snapshot"]
 
 
 def test_an_ad_put_together_again_from_the_same_scenes_is_not_made_twice(

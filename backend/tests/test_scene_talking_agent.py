@@ -4,8 +4,10 @@ from collections.abc import Callable
 
 import pytest
 
+from agents import playbooks
 from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import Turn
 
 from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, facts_ok, handoffs, results_of
@@ -62,6 +64,19 @@ def test_both_kinds_draw_from_their_shared_picture_through_the_chat(
     # Once drawing is chosen, the next turn sees the shared picture.
     assert "Shared person and room" in str(agents[1])
     assert "Shared room alone" in str(agents[2])
+    prompts = list(
+        ModelCall.objects.filter(purpose="scene_agent")
+        .order_by("id")
+        .values_list("system_prompt__instructions", flat=True)
+    )
+    talking, people = prompts[0], prompts[2]
+    assert talking is not None and people is not None
+    for words in (talking, people):
+        assert playbooks.read("people") in words
+        assert playbooks.read("checking") in words
+        assert playbooks.read("product-shot") not in words
+    assert playbooks.read("talking-scene") in talking
+    assert playbooks.read("talking-scene") not in people
     draws = handoffs("draw_scene_picture")
     # Her talking is drawn from her portrait and the room alone, not the shared picture's camera.
     assert PORTRAIT_JOB in draws[0]["prompt"]

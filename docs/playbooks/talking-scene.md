@@ -1,0 +1,17 @@
+# Talking-scene playbook
+
+This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
+
+- Printed letters tend to garble at a distance, so when a scene shows the product to the lens bring it in close while keeping it whole in frame. A product in use has no lens size rule.
+- Showing the product to the lens counts as the action in a talking scene, but only the first or the last scene may just show the product to the lens, except as the last fallback for a failing talking clip.
+- The video model tends to make announcer-style delivery stiff and a slow description too slow, so give it a few casual words and a conversational pace. Use the same voice words, gender first, to keep a person sounding the same across clips.
+- The video model tends to add stray words, voices or music, so ask for lips in sync with the spoken line, one or two concrete room sounds, and no other voices or music. After the last word, end on an action or the end picture's pose.
+- The video model tends to overact hooks, so try one small, relaxed cue, such as a slight smile, laugh or tilt.
+- The video model tends to freeze people when told to stay still, so give the face, head and free hand natural beats and describe the product hand's move in its own box.
+- Quoted words tend to get spoken or spelled oddly, so tie a small lift, shake or tilt to the sentence. Keep the photographed side facing the camera and let the product settle back.
+- A selfie takes a free hand, so use a propped phone when the last scene needs one hand for the product and the other to show the result.
+- The picture model tends to copy the shared pose, so draw a talking start from the portrait's face and hair and the empty room. Open the prompt with the chosen talking style, camera setup and product state.
+- The video model tends to misread “the presenter,” so refer to the person in the shot plainly, as “the woman” when that describes her.
+- The video model tends to add shake, so say “Live-action vertical phone footage, UGC, filmed on a steady phone” and “The phone stays perfectly steady the whole time: no sway, no shake.” A small push-in can keep the phone steady.
+- A pasted portrait tends to look artificial, so draw the person in their room, in its light, relaxed and recognisable from their portrait.
+- The model tends to invent limbs when a pose mismatches product scale, so hold a tiny item between thumb and finger, hold a handheld object beside the face at chest height, or set a big item on the floor with a hand on it.

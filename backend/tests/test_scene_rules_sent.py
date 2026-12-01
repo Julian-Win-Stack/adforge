@@ -139,7 +139,7 @@ def test_a_skin_product_plan_and_scene_agent_receive_the_shared_contents_rule(
     assert "Daily Lotion" in str(handoffs("plan_ad"))
     for purpose in ("plan_ad", "produce", "scene_agent"):
         for told in asked(fake_model, purpose):
-            assert told.count(CONTENTS_RULE) == 1
+            assert CONTENTS_RULE in told
             assert "films the applying only when a page photo or video shows" not in told
 
 

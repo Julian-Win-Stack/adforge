@@ -9,6 +9,7 @@ from django.utils import timezone
 from agents import asked_changes, loop
 from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
+from agents.scene_forms import PULL_BACK, PUSH_IN
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
@@ -31,7 +32,6 @@ from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
 from .silent import (
-    SILENT_INSTRUCTIONS,
     DrawSilentPicture,
     FilmSilent,
     UseRealPhoto,
@@ -372,14 +372,13 @@ def run(step: SceneStep) -> ProducedItem | None:
         window = current_run(fixing)
         # change_scene saves its own copy of the scene: the rules follow its kind and place now.
         step.scene.refresh_from_db(fields=["kind", "number"])
+        still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
         with charged_to(lifecycle._turns(fixing, window)):
             turn = loop.take_a_turn(
                 session=step.tool_call.session,
                 job=step.scene.job,
                 purpose=PURPOSE,
-                instructions=SILENT_INSTRUCTIONS
-                if is_silent(step.scene)
-                else instructions_for(step.scene),
+                instructions=instructions_for(step.scene, still_shot=still_shot),
                 conversation=_conversation(fixing),
                 tools=[
                     presenter_words(step.scene.job.person_gender).tool(tool.spec())
@@ -422,6 +421,23 @@ def run(step: SceneStep) -> ProducedItem | None:
                 _settle_checkpoint(fixing, call)
     fixing.refresh_from_db()
     return fixing.passed or fixing.kept
+
+
+def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
+    """A legacy B-roll plan leaves a worn showcase and a product-alone shot ambiguous."""
+    # A submitted try records both the filming choice and the actual scene as filmed.
+    # A refusal or a preview of a change leaves that evidence in place.
+    last = (
+        fixing.tries.filter(tool_call__tool=Film.name, sent__scene_run=window.pk)
+        .select_related("tool_call")
+        .order_by("number")
+        .last()
+    )
+    return (
+        last is not None
+        and last.tool_call.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+        and last.scene_row == lifecycle._row(fixing.step.scene)
+    )
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:

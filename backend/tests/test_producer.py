@@ -15,6 +15,7 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import playbooks
 from agents.models import ToolCall
 from agents.producer import PASTE_IN_THE_PANEL
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
@@ -344,6 +345,10 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
             "arguments": json.dumps(sent),
         },
         {"type": "function_call_output", "call_id": "call_a1", "output": ANY},
+        {
+            "role": "developer",
+            "content": "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide"))),
+        },
     ]
     # The tool's words, then the product photos as pictures (ADR 0016).
     output = second["input"][3]["output"]

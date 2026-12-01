@@ -9,9 +9,11 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from agents import playbooks
 from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.types import ClipFailed
 from jobs import notices
 from jobs.models import Job
 
@@ -148,3 +150,40 @@ def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
     (clip,) = handoffs("make_broll_clip")
     assert all(STILL_SHOT_CAMERA[shot] not in clip["prompt"] for shot in (PULL_BACK, PUSH_IN))
     assert clip.get("end_picture") is None
+
+
+def test_a_still_shot_retry_gets_product_shot_advice_once_the_agent_chooses_its_move(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("make_clip", ClipFailed("The render did not finish."), {})
+    still = {**FILM, "still_shot": PUSH_IN}
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("film", still)]),
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", still)]),
+        turn(calls=[("film", {**still, "crop_x": 60})]),
+        GIVE_UP,
+    )
+
+    started(fake_model, say, 2)
+    run(fake_model, steps)
+
+    prompts = list(
+        ModelCall.objects.filter(purpose="scene_agent")
+        .order_by("id")
+        .values_list("system_prompt__instructions", flat=True)
+    )
+    _, after_refusal, first_shot, retry, *_ = prompts
+    assert after_refusal is not None and first_shot is not None and retry is not None
+    for words in (after_refusal, first_shot):
+        assert playbooks.read("people") in words
+        assert playbooks.read("product-shot") not in words
+    assert playbooks.read("product-shot") in retry
+    assert playbooks.read("checking") in retry
+    assert playbooks.read("people") not in retry
+    assert playbooks.read("talking-scene") not in retry
