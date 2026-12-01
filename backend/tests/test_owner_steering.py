@@ -263,7 +263,7 @@ def test_an_owner_reorder_records_waived_defaults_for_the_developer(
     assert not any(detail in text for _, text in chat(api, session_id))
 
 
-def test_an_exact_owner_line_omitted_by_target_shortening_is_explained(
+def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
@@ -271,19 +271,12 @@ def test_an_exact_owner_line_omitted_by_target_shortening_is_explained(
     api: Any,
     session_id: str,
 ) -> None:
-    from .conftest import NO_CHOICES, chat, facts_ok
+    from .conftest import NO_CHOICES, facts_ok
     from .test_h3_planning import script_plan
     from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 
-    unchanged = {
-        "lines": [
-            {"scene": number, "line": scene["line"]}
-            for number, scene in enumerate(BROLL_PLAN["plan"]["scenes"], 1)
-        ]
-    }
     script_plan(fake_model, product_page_url, BROLL_PLAN, target=12, checks=True)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    fake_model.respond("shorten_script", unchanged, unchanged)
     say(f"Make a 12 second ad for {product_page_url}")
     owner_says(fake_model, say, "Make the presenter.", ("create_person", {}))
     assemble_through_the_chat(fake_model, steps, say)
@@ -299,19 +292,19 @@ def test_an_exact_owner_line_omitted_by_target_shortening_is_explained(
         ("edit_scene", {"scene": 2, "line": original, "owner_asked": True}),
     )
     fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond("shorten_script", {"lines": [unchanged["lines"][0], unchanged["lines"][2]]})
     owner_says(fake_model, say, "Go on.", ("run_planning_checks", NO_CHOICES))
-    visible = " ".join(text for _, text in chat(api, session_id))
-    assert f'I left out "{original}"' in visible
-    assert "12-second target length" in visible
-    # Paid history stays with its original scene; the closing scene keeps its identity.
-    assert Scene.with_removed.get(pk=removed.pk).removed_at is not None
+
+    assert "12-second target" in answer_of("run_planning_checks")
+    assert "shorten_script" not in paid_for()
+    assert Scene.objects.get(number=2).line == original
+    assert Scene.objects.get(number=2).pk == removed.pk
+    assert Scene.objects.get(number=3).pk == kept_last.pk
     old_clip.refresh_from_db()
-    assert old_clip.scene_id == removed.pk
-    assert Scene.objects.get(number=2).pk == kept_last.pk
     last_clip.refresh_from_db()
+    assert old_clip.scene_id == removed.pk
     assert last_clip.scene_id == kept_last.pk
+
     from chat.models import Attachment
 
-    assert Attachment.objects.get(file=old_clip.file).scene is None
-    assert Attachment.objects.get(file=last_clip.file).scene == 2
+    assert Attachment.objects.get(file=old_clip.file).scene == 2
+    assert Attachment.objects.get(file=last_clip.file).scene == 3

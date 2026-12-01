@@ -32,36 +32,24 @@ def plan_length(lines: list[str], target: int | None) -> Answer:
     from jobs import checks
 
     try:
-        fit = (
-            checks.default_length_fit(lines)
-            if target is None
-            else checks.target_length_fit(lines, target)
-        )
+        seconds = checks.h3_script_seconds(lines)
     except ValueError as error:
         return counted(False, str(error), "plan")
-    limit = (
-        checks.DEFAULT_AD_MAX_SECONDS
-        if target is None
-        else target + checks.LENGTH_ALLOWANCE_SECONDS
-    )
-    return counted(
-        fit.fits, f"The script is estimated at {fit.seconds:g} s; limit {limit:g} s.", "plan"
-    )
+    return _length_answer(seconds, target, "The script is estimated at", "plan")
 
 
 def finished_length(seconds: float, target: int | None) -> Answer:
-    from jobs import checks
+    return _length_answer(seconds, target, "The finished file measures", "ad")
 
-    limit = (
-        checks.DEFAULT_AD_MAX_SECONDS
-        if target is None
-        else target + checks.LENGTH_ALLOWANCE_SECONDS
-    )
-    return counted(
-        math.isfinite(seconds) and 0 < seconds <= limit,
-        f"The finished file measures {seconds:g} s; limit {limit:g} s.",
-        "ad",
-    )
+
+def _length_answer(seconds: float, target: int | None, detail: str, item: str) -> Answer:
+    from jobs.pace import LENGTH_ALLOWANCE_SECONDS
+
+    valid = math.isfinite(seconds) and seconds > 0
+    if target is None:
+        return counted(valid, f"{detail} {seconds:g} s; no target was set.", item)
+    limit = target + LENGTH_ALLOWANCE_SECONDS
+    return counted(valid and seconds <= limit, f"{detail} {seconds:g} s; limit {limit:g} s.", item)
 
 
 def combine(items: Sequence[AnswerItem], empty_reason: str = "No items to check.") -> Answer:

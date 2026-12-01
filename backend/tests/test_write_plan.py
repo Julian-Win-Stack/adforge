@@ -142,6 +142,50 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert all(not scene.overlay for scene in scenes)
 
 
+def test_a_valid_mixed_plan_over_target_is_saved_with_its_duration_finding(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan(), target_seconds=11)
+    (saved,) = results_of("write_plan")
+    assert saved.startswith("Saved 3 scenes")
+    assert "17.5 seconds" in saved and "6.5 seconds over the 11-second target" in saved
+    scenes = list(Job.objects.get().scenes.order_by("number"))
+    assert [scene.line for scene in scenes] == [each["line"] or "" for each in MIXED_SCENES]
+    assert [scene.seconds for scene in scenes] == [6, 5, 3.5]
+
+    fake_model.respond("fact_check", FACTS_OK)
+    producer.told("Check that plan.", ("run_planning_checks", NO_CHOICES), "I checked the plan.")
+    (checked,) = results_of("run_planning_checks")
+    assert "6.5 seconds over the 11-second target" in checked
+    assert "on screen: product" in checked and "sound: voice over" in checked
+    assert "on screen: using" in checked and "sound: music" in checked
+    assert not {"shorten_script", "shorten_line", "lengthen_line"} & {
+        request.purpose for request in fake_model.asked
+    }
+
+
+def test_a_short_spoken_line_does_not_block_music_or_a_silent_shot(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan())
+    # A stored plan can contain a short line from before the checked plan form.
+    Scene.objects.filter(number=1).update(line="For you.")
+    fake_model.respond("fact_check", FACTS_OK)
+    request = "Check the ad and start its silent shot."
+
+    producer.told(
+        request,
+        ("run_planning_checks", NO_CHOICES),
+        ("create_music", {}),
+        ("start_scene_agent", {"scene": 3, "instruction": "Make the shot.", "quotes": [request]}),
+        "The silent shot is on its way.",
+    )
+
+    assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
+    assert results_of("create_music")[-1].startswith("Made the music")
+    assert results_of("start_scene_agent")[-1].startswith("Started scene 3")
+
+
 @pytest.mark.parametrize("was_wrong", [False, True])
 def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, was_wrong: bool

@@ -18,7 +18,7 @@ from .conftest import chat
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
 # The #272 owner table, plus #345's approved warning when an original real face
-# can reach the ad, #392's over-target notice and #550's exact-script change explanation.
+# can reach the ad and #550's exact-script change explanation.
 # #621 adds the actionable refusal of an owner's presenter photo.
 # #628 tells the owner to try another product after required work stays safety blocked.
 # #664 shows drawn parts as information.
@@ -48,7 +48,6 @@ FOR_THE_OWNER = {
     "ad_waiting_after_filter",
     "face_swap_failed",
     "no_presenter_to_swap",
-    "target_length_kept",
     "plan_card_replaced",
     "product_option_without_photo",
 }

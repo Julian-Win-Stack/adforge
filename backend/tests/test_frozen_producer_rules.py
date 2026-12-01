@@ -10,8 +10,9 @@ from agents.producer import INSTRUCTIONS as PRODUCER_INSTRUCTIONS
 FIRST_MESSAGE_PATH = [
     pytest.param(
         "The usual order is: read the page, talk through the Ideas card and wait for the go, "
-        "plan the ad, create the person, run the planning checks, create the music, and call "
-        "start_scene_agent for every scene once its presenter and line exist. Start "
+        "plan the ad, run the planning checks, and tell the owner the planned length with "
+        "the end card. Then create the person, create the music, and call start_scene_agent "
+        "for every scene once its presenter and line exist. Start "
         "all ready scenes together in one turn, "
         "without waiting for one to finish before starting another. Give each scene your own "
         "instruction and exact chunks of the owner's messages in quotes. Code checks those "

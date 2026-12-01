@@ -123,10 +123,10 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 
 - **What H3 does:** A clip is 5 to 15 whole seconds, at least as long as its line. Spare time gets an invented action, and she speaks slower to fill it (round 11: 1.93 to 2.10 words a second). Slow voice words slow her more. A clip can open on silence.
 - **How we get around it:**
-  - Lines are planned at 2.8 words a second wherever length is counted (`jobs/pace.py:FIXED_WORDS_PER_SECOND`, `jobs/checks.py:most_words_in_clips`).
+  - Lines are planned at 2.8 words a second wherever length is counted (`jobs/pace.py:FIXED_WORDS_PER_SECOND`).
   - Length is words ÷ 2.8 + 0.6 s, rounded up, 5 to 15 s (`jobs/pace.py:h3_clip_seconds`). A line over 14 s is refused before filming, never cut (`agents/scene_agent/lifecycle.py:_validate_line`).
   - A drawn scene of someone using or wearing the product with music alone films without speech, at the planned length rounded up to whole seconds within 5 to 15 s. Assembly cuts to the planned length, mutes the clip's audio and plays the music (`agents/scene_agent/film.py:Film.run`, `jobs/work.py:assemble_ad`, #832).
-  - A checked exact line the owner supplies stays short in either scene kind. The planning lengthener, live-speech check and default script shortener all keep it. It films at the same 5-second minimum. App-written lines keep the 12-word speech minimum (`jobs/owner_direction.py:keeps_exact_line`, `jobs/work.py:_fit_for`, `jobs/checks.py:shortened_script_for`, #550). Mocked chat tests cover this exception.
+  - Planning checks report short lines and plans over the owner's target. They leave the words and scene order alone. A checked exact line from the owner can stay short and film at the same 5-second minimum (`jobs/owner_direction.py:keeps_exact_line`, `jobs/work.py:run_checks`, #550). This exception is covered by mocked chat tests.
   - Voice words never ask for a slow pace (`jobs/planning.py:NEVER_SLOW`).
   - Real pace is measured per clip and posted as a `pace` developer notice; it never fails a clip (`jobs/clip_words.py:record_pace`).
   - Assembly cuts silence over 0.3 s before the first word and keeps at most 0.5 s after each clip's last word (`jobs/assembly.py:opening_silence`, `closing_silence_end`).

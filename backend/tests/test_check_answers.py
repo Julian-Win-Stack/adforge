@@ -1,59 +1,14 @@
-"""What the planning checks' models may answer: a shortened script, a fact check's verdicts
-and a rewritten scene, read against the job they are for. Plain checks of the answers;
-tests/test_producer_checks.py keeps one case of each through the chat."""
+"""Validate the fact check's answer against the scenes it received."""
 
 from typing import Any
 
 import pydantic
 import pytest
 
-from jobs.checks import LineToCheck, fact_check_for, shortened_script_for
+from jobs.checks import fact_check_for
 
 from .conftest import FACTS_OK, facts_ok
-from .test_producer_checks import POUR, SAID_OVER, shows_wrong
-
-# The mug's script with scene 2 showing the pour.
-SCRIPT = [
-    LineToCheck(scene=1, line="Meet the Stoneware Mug from Kiln & Co."),
-    LineToCheck(scene=2, line=SAID_OVER, shows=POUR),
-    LineToCheck(scene=3, line="Yours for $24.00."),
-]
-
-
-def shortened(*kept: int) -> dict[str, Any]:
-    return {"lines": [{"scene": scene, "line": "Short."} for scene in kept]}
-
-
-def test_a_shortened_script_that_keeps_the_rules_is_read() -> None:
-    assert shortened_script_for(SCRIPT).model_validate(shortened(1, 3)).lines
-
-
-def test_a_script_of_scenes_that_all_show_the_product_can_be_shortened() -> None:
-    # After the producer made every scene B-roll (spec #247 point 5), no line is said to
-    # camera: the shortened script opens on the first scene all the same.
-    all_broll = [LineToCheck(scene=scene.scene, line=scene.line, shows=POUR) for scene in SCRIPT]
-
-    assert shortened_script_for(all_broll).model_validate(shortened(1, 3)).lines
-
-
-@pytest.mark.parametrize(
-    ("kept", "broken_rule"),
-    [
-        pytest.param(
-            [2, 3],
-            "Keep the first scene, the hook: never drop it.",
-            id="the first scene dropped",
-        ),
-        pytest.param([1, 3, 2], "Give the lines in the order they play", id="out of order"),
-        pytest.param([1, 1], "Give the lines in the order they play", id="a scene twice"),
-        pytest.param([1, 4], "There's no scene 4: the script has 3.", id="a scene not sent"),
-    ],
-)
-def test_a_shortened_script_that_breaks_the_rules_cant_be_read(
-    kept: list[int], broken_rule: str
-) -> None:
-    with pytest.raises(pydantic.ValidationError, match=broken_rule):
-        shortened_script_for(SCRIPT).model_validate(shortened(*kept))
+from .test_producer_checks import shows_wrong
 
 
 def test_a_fact_check_cannot_return_an_unclear_decision() -> None:

@@ -99,6 +99,14 @@ class Failed(Exception):
     did before it failed, as a notice shown to the shop owner, stays."""
 
 
+class PartialFailure(Exception):
+    """A tool has independent findings to return alongside an expected external failure."""
+
+    def __init__(self, error: Exception, findings: str) -> None:
+        self.error = error
+        super().__init__(findings)
+
+
 class RequiredStepBlocked(Exception):
     """Required ad work exhausted its safety-filter handling: end this run, without
     retrying the producer's turn or running any of its remaining tools."""
@@ -792,6 +800,10 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
     except Failed as failed:
         return ToolAnswer.cant(f"{FAILED} {failed}")
     except Exception as error:
+        findings = ""
+        if isinstance(error, PartialFailure):
+            findings = f"\n{error}"
+            error = error.error
         if (
             isinstance(error, BlockedBySafetyFilter)
             and tool is not None
@@ -810,7 +822,7 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
             _say_it_broke_a_rule_again(call, error)
         else:
             _say_the_tool_failed(call, error)
-        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}")
+        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}{findings}")
 
 
 def _stop_only_its_ad(call: ToolCall, tool: type[Tool], error: BlockedBySafetyFilter) -> Job | None:

@@ -8,12 +8,10 @@ from typing import Any
 from . import colours, product_options
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
 from .pace import (
-    END_CARD_SECONDS,
-    FIXED_WORDS_PER_SECOND,
-    LENGTH_ALLOWANCE_SECONDS,
     LONGEST_CLIP_SECONDS,
-    h3_clip_seconds,
+    ad_seconds,
     h3_line_problem,
+    target_length_finding,
 )
 from .plan_form import PlanForm, ScenePlan
 from .scene_paths import ScenePath, path_for
@@ -25,6 +23,7 @@ class CheckedPlan:
     problems: list[str]
     product_option: str
     needs_product_photo: bool
+    length_finding: str
 
 
 def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
@@ -56,8 +55,6 @@ def check_plan(
     by_number = {item.number: item for item in library}
     paths: list[ScenePath] = []
     problems = _ad_problems(plan)
-    if target_seconds is not None and (problem := _target_problem(plan, target_seconds)):
-        problems.append(problem)
     chosen = _option_name(owner_option, listed_options)
     requested = _option_name(plan.product_option, listed_options)
     if plan.product_option and not requested:
@@ -122,7 +119,10 @@ def check_plan(
         else:
             paths.append(path)
         problems.extend(f"Scene {number}: {problem}" for problem in scene_problems)
-    return CheckedPlan(paths, problems, selected, needs_product_photo)
+    length_finding = target_length_finding(
+        ad_seconds([scene.seconds for scene in plan.scenes]), target_seconds
+    )
+    return CheckedPlan(paths, problems, selected, needs_product_photo, length_finding)
 
 
 def _option_name(said: object, listed_options: Sequence[str]) -> str:
@@ -202,42 +202,9 @@ def _scene_problems(
     return problems
 
 
-def _target_problem(plan: PlanForm, target_seconds: int) -> str:
-    lengths = [scene.seconds for scene in plan.scenes if scene.seconds is not None]
-    if len(lengths) != len(plan.scenes) or not all(
-        math.isfinite(seconds) and 0 < seconds <= LONGEST_CLIP_SECONDS for seconds in lengths
-    ):
-        return ""
-    total = math.fsum(lengths) + END_CARD_SECONDS
-    if total <= target_seconds + LENGTH_ALLOWANCE_SECONDS:
-        return ""
-    return (
-        f"The scenes and end card total {total:g} seconds, more than the "
-        f"{target_seconds}-second target plus {LENGTH_ALLOWANCE_SECONDS} seconds. "
-        "Shorten the scenes or revise the target."
-    )
-
-
 def speech_problem(line: str, seconds: float | None, *, owner_exact: bool) -> str:
     """Check a spoken line against the model's clip limit and the scene's planned length."""
-    words = len(line.split())
-    if problem := h3_line_problem(words, owner_exact=owner_exact):
-        return problem
-    if seconds is None or not 0 < seconds <= LONGEST_CLIP_SECONDS:
-        return ""
-    speech = words / FIXED_WORDS_PER_SECOND
-    if speech > seconds:
-        return (
-            f"The spoken line cannot fit in {seconds:g} seconds. "
-            f"It takes about {speech:.2f} seconds to say."
-        )
-    filmed = h3_clip_seconds(words)
-    if seconds > filmed:
-        return (
-            f"This line makes a {filmed}-second clip. "
-            "Shorten the planned cut or give the scene a longer line."
-        )
-    return ""
+    return h3_line_problem(len(line.split()), owner_exact=owner_exact, cut_seconds=seconds)
 
 
 def _photo_problems(

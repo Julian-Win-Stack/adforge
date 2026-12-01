@@ -414,7 +414,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
     fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
     producer.told(
         "Move the cut and check the page which plays there now.",
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
@@ -453,6 +453,9 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
         for line in checked_scene.handoff.lines
     )
     assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
+    assert (
+        "Planned length with the end card: 18.5 seconds." in results_of("run_planning_checks")[-1]
+    )
     assert job.scenes.get(number=1).line == original
     assert "rewrite_line" not in paid_for()
 
