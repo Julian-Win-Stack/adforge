@@ -134,6 +134,7 @@ PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept")
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
 # without seeing that one.
 PRODUCER_PHOTO_NOT_LOADED = _developer("producer_photo_not_loaded")
+PRODUCER_LIBRARY_NOT_ALL_SHOWN = _developer("producer_library_not_all_shown")
 PHOTO_PICKER = _developer("photo_picker")
 # A kept page photo still tiny after asking the shop for its full size.
 TINY_PAGE_PHOTO = _developer("tiny_page_photo")

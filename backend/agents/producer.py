@@ -42,6 +42,7 @@ from jobs import stale as stale
 from jobs import work as work
 from jobs.assembly import AssemblyFailed as AssemblyFailed
 from jobs.assembly import AssemblyTimedOut as AssemblyTimedOut
+from jobs.clip_judge import MOST_PICTURES
 from jobs.library import library_of as library_of
 from jobs.library_items import add_kept_photos as add_kept_photos
 from jobs.library_items import library_line as library_line
@@ -392,6 +393,11 @@ length, show a new card in its place, and a message that only asks something lea
 """
 )
 
+PAGE_VIEW_RULES = """\
+The page answer shows the numbered product library and video moments. Call see_page
+when the library has changed or you need its sheets again.
+"""
+
 PLAN_CHOICE_RULES = """\
 Before the first plan, call plan_ad. It picks the main-looking size or pack and its
 price, uses the clear product photos it has, draws any missing part and plans ordinary
@@ -569,6 +575,7 @@ INSTRUCTIONS = (
     + SCENE_WORK_RULES
     + PAUSE_RULES
     + PLAN_CARD_RULES
+    + PAGE_VIEW_RULES
     + PLAN_CHOICE_RULES
     + FACT_RULES
     + UNREADABLE_PAGE_RULES
@@ -636,6 +643,7 @@ PRODUCER = Agent(
     pausable=True,
     folds=True,
     shows_each_picture_once=True,
+    most_pictures=MOST_PICTURES,
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,

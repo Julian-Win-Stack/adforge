@@ -119,9 +119,11 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
 
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"].startswith(folded.fold_line)
+    assert read["result"] == folded.result
+    assert len(read["pictures"]) == 1
     assert playbooks.read("planning") not in snapshot_given(producer_turns())
-    assert "pictures" not in read
+    (plan,) = [each for each in given if each.get("tool") == "plan_ad"]
+    assert plan["result"].startswith(call("plan_ad").fold_line)
     (person,) = [each for each in given if each.get("tool") == "create_person"]
     assert person["result"] == call("create_person").result
     # The turn after the fold fits, so nothing more is folded.
@@ -210,9 +212,11 @@ def test_a_turn_paid_for_past_the_fold_point_before_the_worker_stopped_isnt_paid
     assert list(
         ToolCall.objects.exclude(fold_line="").order_by("id").values_list("tool", flat=True)
     ) == ["read_page", "plan_ad"]
-    # Folded with the turn kept, so the turn after it was given them folded.
-    (read,) = [each for each in given_to_the_producer(turns + 2) if each.get("tool") == "read_page"]
-    assert read["result"].startswith(call("read_page").fold_line)
+    given = given_to_the_producer(turns + 2)
+    (read,) = [each for each in given if each.get("tool") == "read_page"]
+    assert read["result"] == call("read_page").result
+    (plan,) = [each for each in given if each.get("tool") == "plan_ad"]
+    assert plan["result"].startswith(call("plan_ad").fold_line)
 
 
 def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_changed_the_ad(
@@ -307,23 +311,23 @@ def test_a_folded_calls_whole_answer_is_read_again_by_its_call_id(
 ) -> None:
     fake_model.respond("produce", turn(says="The script is checked and ready."))
     say("How is it going?")
-    folded = call("read_page")
+    folded = call("plan_ad")
     fake_model.respond(
         "produce",
         turn(calls=[("read_earlier_call", {"call_id": folded.call_id})]),
-        turn(says="Your page had 2 photos."),
+        turn(says="I have the original plan."),
     )
-    say("How many photos did the page have?")
+    say("What was the original plan?")
 
     # The turn after the fold is given it folded, with how to read it again.
     (read,) = [
         each
         for each in given_to_the_producer(producer_turns() - 1)
-        if each.get("tool") == "read_page"
+        if each.get("tool") == "plan_ad"
     ]
     assert folded.call_id in read["result"]
     assert ToolCall.objects.get(tool="read_earlier_call").result == (
-        f"Your read_page call answered:\n{folded.result}"
+        f"Your plan_ad call answered:\n{folded.result}"
     )
 
 

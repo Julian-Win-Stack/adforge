@@ -124,7 +124,7 @@ class ReadPage(Tool):
         job = _the_job(call)
         if job is None or not _page_read(job):
             return told
-        # The producer reads the page and sees its photos itself (ADR 0016).
+        # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
     def _read(self, call: ToolCall) -> str:
@@ -385,17 +385,27 @@ class UsePhotos(Tool):
 
 
 class SeePage(Tool):
-    """Read the product page's text and see its product photos again, as they stand now:
-    after the shop owner pasted the page in the page panel, or whenever you need them back."""
+    """Read the product page and see the current library on numbered sheets, including
+    pictures added or made since the page was read. Call after a pasted page or when you
+    need the library back."""
 
     name = "see_page"
     runs_while_paused = True
+    from_library_number: int | None = Field(
+        default=None,
+        description="The first library number to show, inclusive, or null to start at 1.",
+    )
 
     def run(self, call: ToolCall) -> ToolResult:
         job = _the_job(call)
         if job is None or not _page_read(job):
             raise Refused("no product page has been read yet, so there is nothing to see.")
-        return page_for_producer.with_the_page(job, "The product page as it stands:")
+        first = 1 if self.from_library_number is None else self.from_library_number
+        if first < 1:
+            raise Refused("the first library number must be at least 1.")
+        return page_for_producer.with_the_page(
+            job, "The product page as it stands:", from_library_number=first
+        )
 
 
 def _not_downloaded(skipped: list[SkippedPhoto]) -> str:

@@ -519,13 +519,14 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # Nothing is deleted: the row keeps its whole answer.
     assert len(read_page.result) > len(read_page.fold_line)
     assert ToolCall.objects.get(tool="cost_so_far").fold_line == ""
-    # The producer's next turn was given the folded line, and the ad as it stands, last.
-    (given,) = [
-        each["result"]
+    # The latest library stays visible. The plan still folds, and the snapshot comes last.
+    given = {
+        each["tool"]: each["result"]
         for each in given_to_the_producer(producer_turns())
-        if each.get("tool") == "read_page"
-    ]
-    assert given.startswith(read_page.fold_line)
+        if each.get("tool") in {"read_page", "plan_ad"}
+    }
+    assert given["read_page"] == read_page.result
+    assert given["plan_ad"].startswith(ToolCall.objects.get(tool="plan_ad").fold_line)
     last = handoffs("produce")[-1]
     assert last["snapshot"].startswith(AD_AS_IT_STANDS)
     # It fits: the turn after the fold is under the fold point.

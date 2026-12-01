@@ -13,6 +13,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+import PIL.Image
 from django.conf import settings
 
 from adforge import file_store
@@ -85,6 +86,33 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
     (jobs.library_items.shown_to_pick), usable for the chosen product option
     (jobs.product_options)."""
     library = shown_to_pick(product_options.usable(job, library_of(job)))
+    return _sheets_of(job, library, drawn=drawn, how_to=how_to)
+
+
+def sheets_for_producer(job: Job, *, from_library_number: int) -> tuple[Sheets, int | None]:
+    """A range of numbered sheets and the first number beyond that range, if any."""
+    library = [item for item in library_of(job) if item.number >= from_library_number]
+    sheets = _sheets_of(job, library, skip_unreadable=True)
+    next_number = library[-sheets.not_shown].number if sheets.not_shown else None
+    if next_number is not None:
+        _tell_once(
+            job,
+            notices.PRODUCER_LIBRARY_NOT_ALL_SHOWN,
+            f"The Producer's library sheets starting at {from_library_number} have room for "
+            f"{sheets.library_pictures - sheets.not_shown} pictures. A further "
+            f"{sheets.not_shown} are available starting at library number {next_number}.",
+        )
+    return sheets, next_number
+
+
+def _sheets_of(
+    job: Job,
+    library: list[LibraryEntry],
+    *,
+    drawn: bool = True,
+    how_to: bool = False,
+    skip_unreadable: bool = False,
+) -> Sheets:
     every_how_to = how_to_photos(library) if how_to else []
     whole = every_how_to[: MOST_PICTURES // 2]
     if drawn and len(whole) < len(every_how_to):
@@ -97,9 +125,28 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
     shown = library[: (MOST_PICTURES - len(whole)) * per_sheet()]
     images: list[Image] = []
     numbers: dict[Image, list[int]] = {}
-    for start in range(0, len(shown) if drawn else 0, per_sheet()):
-        on_it = shown[start : start + per_sheet()]
-        image = _sheet(job, on_it, across=settings.LIBRARY_SHEET_ACROSS)
+    entries = {item.number: item for item in shown}
+    across: int = settings.LIBRARY_SHEET_ACROSS
+    capacity = per_sheet()
+    for start in range(0, len(shown) if drawn else 0, capacity):
+        on_it = shown[start : start + capacity]
+        try:
+            image = _sheet(job, on_it, across=across)
+        except OSError, PIL.Image.DecompressionBombError:
+            if not skip_unreadable:
+                raise
+            readable = []
+            for item in on_it:
+                if _can_show(job, item):
+                    readable.append(item)
+                else:
+                    entries.pop(item.number)
+            if len(readable) == len(on_it):
+                raise
+            if not readable:
+                continue
+            on_it = readable
+            image = _sheet(job, on_it, across=across)
         images.append(image)
         numbers[image] = [item.number for item in on_it]
     shown_whole: set[Image] = set()
@@ -116,15 +163,34 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
         numbers=numbers,
         library_pictures=len(library),
         not_shown=len(library) - len(shown),
-        entries={item.number: item for item in shown},
+        entries=entries,
         whole=frozenset(shown_whole),
     )
 
 
-def _tell_once(job: Job, kind: notices.Kind, text: str) -> None:
+def _can_show(job: Job, item: LibraryEntry) -> bool:
+    try:
+        if file_store.whole_picture(file_store.read(item.file)):
+            return True
+        reason = "the file isn't a complete picture"
+    except OSError as error:
+        reason = str(error)
+    _tell_once(
+        job,
+        notices.PRODUCER_PHOTO_NOT_LOADED,
+        f"Library item {item.number} couldn't be shown to the producer ({reason}). The Producer "
+        "can carry on without it.",
+        level=Message.Level.PROBLEM,
+    )
+    return False
+
+
+def _tell_once(
+    job: Job, kind: notices.Kind, text: str, *, level: Message.Level = Message.Level.INFO
+) -> None:
     """Post `text` for the developer, once for the same words."""
     if all(warning["text"] != text for warning in job.warnings):
-        post_notice(job, kind, text, Message.Level.INFO)
+        post_notice(job, kind, text, level)
 
 
 def how_to_photos(library: list[LibraryEntry]) -> list[LibraryEntry]:
@@ -204,14 +270,16 @@ def _sheet(job: Job, items: list[LibraryEntry], *, across: int) -> Image:
     """`items` on one sheet, `across` to a row, kept in the file store under a name made from
     what is on it, so the same sheet asked for again is made once."""
     first, last = items[0].number, items[-1].number
-    return Image(
-        label=(
-            f"Library pictures {first} to {last} (each numbered and labelled under it)"
-            if first != last
-            else f"Library picture {first} (numbered and labelled under it)"
-        ),
-        key=_kept_sheet(job, items, across),
-    )
+    if first == last:
+        label = f"Library picture {first} (numbered and labelled under it)"
+    else:
+        which = (
+            f"{first} to {last}"
+            if last - first + 1 == len(items)
+            else ", ".join(str(item.number) for item in items)
+        )
+        label = f"Library pictures {which} (each numbered and labelled under it)"
+    return Image(label=label, key=_kept_sheet(job, items, across))
 
 
 def _kept_sheet(job: Job, items: list[LibraryEntry], across: int) -> str:
@@ -225,7 +293,7 @@ def _kept_sheet(job: Job, items: list[LibraryEntry], across: int) -> str:
             SHEET_TILE,
             label_under=True,
         ),
-        whole=bool,
+        whole=file_store.whole_picture,
     )
 
 
