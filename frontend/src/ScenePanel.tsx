@@ -17,8 +17,8 @@ const EMPTY: CardVersion[] = [];
 
 /** Every scene of the ad so far, one card each, while the ad or a scene is being made: the
  * clip in the ad, every other clip it was shown to watch and swap in, or its starting
- * picture until the clip is made, and what is being made for it now. Built from the messages
- * the chat already has, so it shows nothing until a scene has something. Each card's note can
+ * picture until the clip is made, and what is being made for it now. Built from the chat's
+ * messages and the clips the server has saved so far. Each card's note can
  * carry photos or videos, sent with the notes, each with its scene. The notes and clips are
  * the chat's `work`, shared with the scene list under the finished ad. */
 export function ScenePanel({
@@ -198,10 +198,14 @@ export function SceneCardView({
     work.setSwap(then && { scene: card.scene, ...then });
   const [using, setUsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const onShow = requested ? (watchedVersion ?? null) : versionOnShow(versions, previewing);
+  const onShow = requested
+    ? (watchedVersion ?? null)
+    : (versionOnShow(versions, previewing) ?? (card.busy ? versions.at(-1) : null) ?? null);
   const inAd = versions.find((one) => one.in_ad) ?? null;
   const preview = onShow !== null && !onShow.in_ad && onShow.number === previewing ? onShow : null;
   const latest = waitingForClip ? null : (card.clips.at(-1) ?? null);
+  const inFlight = onShow?.status === "checking" || onShow?.status === "redoing";
+  const justKept = onShow?.status === "kept" && !card.beingRemade;
   // The chat's newest clip until the server has said which is in the ad.
   const clip = onShow
     ? { url: onShow.url, poster: onShow.picture }
@@ -299,7 +303,7 @@ export function SceneCardView({
           ) : (
             <div className="scene-empty" />
           )}
-          {status && !preview && (
+          {status && !preview && !inFlight && !justKept && (
             <span className={`scene-status${tone}`}>
               {card.busy && <i className="pulse" />}
               {status}
@@ -315,16 +319,22 @@ export function SceneCardView({
           )}
         </div>
       )}
-      {versions.length > 1 && (
+      {(versions.length > 1 || versions.some((one) => one.status !== undefined)) && (
         <ol className="scene-strip" aria-label={`${name}'s clips`}>
           {versions.map((one) => (
-            <li key={one.number}>
+            <li key={one.number} className={one.status === undefined ? undefined : "scene-try"}>
               <VersionThumb
                 version={one}
                 current={inAd}
                 previewing={preview?.number === one.number}
                 onPick={() => pick(one.in_ad ? null : one.number)}
               />
+              {one.status && <span className="scene-try-state">{CLIP_STATES[one.status]}</span>}
+              {one.status === "redoing" && one.problem && (
+                <span className="scene-try-problem" title={one.problem}>
+                  {one.problem}
+                </span>
+              )}
             </li>
           ))}
         </ol>
@@ -463,6 +473,8 @@ const CHECK_WORDS = {
   not_checked: "not checked",
 } as const;
 
+const CLIP_STATES = { checking: "Checking", redoing: "Redoing", kept: "Kept" } as const;
+
 /** What the check said of a previewed clip, cut short where the card is narrow: a tap shows
  * it whole. */
 function CheckLine({ version }: { version: CardVersion }) {
@@ -483,6 +495,7 @@ function CheckLine({ version }: { version: CardVersion }) {
 
 /** What the clip judge said of a clip, in a line: "Failed the check: the mug floats". */
 function checkSaid(version: CardVersion) {
+  if (version.status === "checking") return "Checking…";
   const said = CHECK_WORDS[version.verdict];
   const line = `${said[0].toUpperCase()}${said.slice(1)}`;
   return version.problem ? `${line}: ${version.problem}` : `${line}.`;
@@ -504,9 +517,12 @@ function VersionThumb({
   const old = !version.in_ad && !version.free;
   const line = version.line !== current?.line ? version.line : null;
   const shows = version.shows !== current?.shows ? version.shows : null;
+  const label = version.status === undefined ? `v${version.number}` : `Clip ${version.number}`;
   const state = [
-    CHECK_WORDS[version.verdict],
-    version.in_ad ? "in the ad" : old ? "needs refilming" : null,
+    version.status ? CLIP_STATES[version.status] : null,
+    version.status !== "checking" ? CHECK_WORDS[version.verdict] : null,
+    version.status === "redoing" ? version.problem : null,
+    version.in_ad && version.status !== "kept" ? "in the ad" : old ? "needs refilming" : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -515,7 +531,7 @@ function VersionThumb({
       type="button"
       className={`scene-thumb${version.in_ad ? " in-ad" : ""}${old ? " old" : ""}`}
       aria-pressed={previewing}
-      aria-label={`v${version.number}, ${state}`}
+      aria-label={`${label}, ${state}`}
       title={`${version.label}: ${state}`}
       onClick={onPick}
     >
@@ -534,7 +550,7 @@ function VersionThumb({
         )}
       </span>
       <span className="scene-thumb-number">
-        v{version.number}
+        {label}
         {old && <small>Needs refilm</small>}
       </span>
       {(line || shows) && (

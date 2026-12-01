@@ -354,6 +354,8 @@ export type CardVersion = {
   url: string;
   picture: string | null;
   verdict: "pass" | "fail" | "unsure" | "not_checked";
+  /** The clip's progress while the scene runs, or whether the scene uses it now. */
+  status?: "checking" | "redoing" | "kept" | null;
   /** What the judge saw wrong, when it failed the clip; blank otherwise. */
   problem: string;
   in_ad: boolean;

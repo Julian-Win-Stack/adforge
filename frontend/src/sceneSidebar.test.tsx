@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ScenePanel } from "./ScenePanel";
@@ -111,6 +111,61 @@ test("each clip has a dedicated fullscreen button even in a narrow sidebar", asy
   await userEvent.click(within(card).getByRole("button", { name: "View scene 2 fullscreen" }));
 
   expect(request).toHaveBeenCalledOnce();
+});
+
+test("scene clips appear while checking and stay visible for a redo without another message", async () => {
+  vi.useFakeTimers();
+  try {
+    const started = {
+      ...said([]),
+      step: { scene: 1, kind: "clip", state: "started" } as const,
+    };
+    const first: CardVersion = {
+      number: 1,
+      label: "v1 first version",
+      url: "/first.mp4",
+      picture: "/p1.png",
+      verdict: "not_checked",
+      status: "checking",
+      problem: "",
+      in_ad: false,
+      free: false,
+    };
+    const second = { ...first, number: 2, label: "v2 new version", url: "/second.mp4" };
+    let versions: CardVersion[] = [];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([{ scene: 1, versions }])));
+    await act(async () => render(<Panel sessionId="one" messages={[started]} />));
+    const card = within(screen.getByRole("article", { name: "Scene 1" }));
+    expect(card.queryByLabelText("Scene 1's clip")).toBeNull();
+
+    versions = [first];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Checking")).toBeTruthy();
+    expect(card.getByText("Clip 1")).toBeTruthy();
+    expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/first.mp4");
+
+    versions = [
+      { ...first, verdict: "fail", status: "redoing", problem: "The mug floats." },
+      second,
+    ];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Redoing")).toBeTruthy();
+    expect(card.getByText("The mug floats.")).toBeTruthy();
+    expect(card.getByText("Checking")).toBeTruthy();
+    expect(card.getByText("Clip 2")).toBeTruthy();
+    expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/second.mp4");
+
+    versions = [
+      { ...first, verdict: "fail", status: null, problem: "The mug floats." },
+      { ...second, verdict: "pass", status: "kept", in_ad: true },
+    ];
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(card.getByText("Kept")).toBeTruthy();
+    expect(card.getByText("Clip 1")).toBeTruthy();
+    expect(card.queryByText("Checking")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the sidebar carries each version's own timed captions when the owner previews another clip", async () => {

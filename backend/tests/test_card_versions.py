@@ -78,6 +78,7 @@ def test_the_card_shows_every_try_in_one_numbering_with_the_judges_verdict_and_t
             "verdict": "fail",
             "owner_check": None,
             "problem": problem,
+            "status": "kept" if clip == try_2 else None,
             "in_ad": clip == try_2,
             "free": clip != try_2,
             "line": clip.step.line if clip.step else "",

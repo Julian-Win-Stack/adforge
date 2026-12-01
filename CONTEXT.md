@@ -403,7 +403,7 @@ The scene agent's own next try after the picture check or clip judge fails its w
 _Avoid_: Retry, redo (a redo is made for a fix), round (a round is one batch of owner notes)
 
 **Clip version picker**:
-A scene card's strip of every clip the scene was shown, each badged with its check result, the one in the ad outlined. "Use this in the ad" swaps it in for free. The one place the owner picks a clip.
+A scene card's strip of saved clips. Each clip has its version number and check result, and the clip in the ad is outlined. A new clip appears while its check runs. "Use this in the ad" swaps it in for free. The one place the owner picks a clip.
 _Avoid_: Previous/Latest, "Use this one"
 
 **Try**:

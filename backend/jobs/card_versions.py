@@ -7,12 +7,16 @@ made, judged or paid for: no producer step."""
 from dataclasses import dataclass
 from typing import Literal
 
+from django.conf import settings
+from django.db.models import Q
+
 from . import assembly, owner_answers, work
-from .models import ProducedItem, Scene
+from .models import AgentFixTry, ProducedItem, Scene, SceneStep
 
 # What the clip checks said, as the card badges it. Old talking clips, and clips made with
 # checks off, remain "not_checked".
 Verdict = Literal["pass", "fail", "unsure", "not_checked"]
+ClipStatus = Literal["checking", "redoing", "kept"]
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,7 @@ class CardVersion:
     line: str = ""
     shows: str = ""
     refilm: str = ""
+    status: ClipStatus | None = None
 
 
 class CantUse(Exception):
@@ -65,11 +70,13 @@ def captions(version: CardVersion) -> list[assembly.Caption]:
     return assembly.captions([cut], [words])
 
 
-def shown(scene: Scene) -> list[CardVersion]:
+def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardVersion]:
     """The scene's clips as its card shows them, oldest first. A clip brought back by going
     back is the version it was brought back from, shown once: going back to v2 and back again
     leaves the card with the versions it had."""
-    made = work.versions(scene)
+    if made is None:
+        made = work.versions(scene)
+    working, unselected = _tries_in_progress(scene)
     # Each version with a clip, as the version the card shows it as: a clip brought back is
     # the one it was brought back from.
     shown_as: dict[int, int] = {}
@@ -79,7 +86,7 @@ def shown(scene: Scene) -> list[CardVersion]:
         back = made[version.back_to - 1] if version.back_to else None
         copied = back is not None and back.clip is not None and back.clip.file == version.clip.file
         shown_as[version.number] = shown_as[back.number] if copied and back else version.number
-    in_ad = _in_the_ad(scene, made, shown_as)
+    in_ad = _in_the_ad(scene, made, shown_as, unselected)
     found: list[CardVersion] = []
     for version in made:
         clip = version.clip
@@ -102,6 +109,7 @@ def shown(scene: Scene) -> list[CardVersion]:
                 refilm=work.version_refilm_offer(scene, version)
                 if work.version_refilm_reason(scene, clip)
                 else "",
+                status=_status(here, verdict, working=clip.step_id in working),
             )
         )
     return found
@@ -135,11 +143,60 @@ def use(scene: Scene, number: int) -> work.GoneBack:
     return gone
 
 
-def _in_the_ad(scene: Scene, made: list[work.Version], shown_as: dict[int, int]) -> int | None:
+def _tries_in_progress(scene: Scene) -> tuple[set[int], set[int]]:
+    """The active try steps, and the steps whose clips have not been chosen for the scene.
+
+    A try's clip step counts as finished for visibility even before the check starts.
+    Its parent scene step is the one that is still running. A stopped step can also
+    leave behind a saved clip whose judge never got to a result.
+    """
+    tries = AgentFixTry.objects.filter(
+        agent_fix__step__scene=scene, agent_fix__is_scene_agent=True, step__isnull=False
+    ).filter(Q(agent_fix__step__status=SceneStep.Status.RUNNING) | Q(clip__isnull=True))
+    working = set()
+    unselected = set()
+    for step, parent_status, clip, first, passed, kept in tries.values_list(
+        "step_id",
+        "agent_fix__step__status",
+        "clip_id",
+        "agent_fix__first_clip_id",
+        "agent_fix__passed_id",
+        "agent_fix__kept_id",
+    ):
+        if parent_status == SceneStep.Status.RUNNING:
+            working.add(step)
+        if clip is None or clip not in (first, passed, kept):
+            unselected.add(step)
+    return working, unselected
+
+
+def _status(here: bool, verdict: Verdict, *, working: bool) -> ClipStatus | None:
+    if here:
+        return "kept"
+    if working and verdict == "fail":
+        return "redoing"
+    if working and verdict == "not_checked" and settings.QUALITY_CHECKS:
+        return "checking"
+    return None
+
+
+def _in_the_ad(
+    scene: Scene, made: list[work.Version], shown_as: dict[int, int], unselected: set[int]
+) -> int | None:
     """The version the card shows the ad's clip for the scene as: its newest clip, while that
     still says the scene's line as it stands. None when the line changed since, as the scene
     waits for a clip of its new line."""
-    newest = next((version for version in reversed(made) if version.clip), None)
+    newest = next(
+        (
+            version
+            for version in reversed(made)
+            if version.clip is not None
+            # A version that copies a clip is an explicit selection even when its
+            # original filming step stopped before the check finished.
+            and (version.back_to is not None or version.clip.step_id not in unselected)
+        ),
+        None,
+    )
     if newest is None or newest.clip is None:
         return None
     if not work.says_the_line_as_it_stands(scene, newest.clip):

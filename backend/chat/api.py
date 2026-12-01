@@ -611,8 +611,8 @@ def copy_session(request: Request, session_id: str) -> Response:
 def scenes(request: Request, session_id: str) -> Response:
     """Each scene's clips as its card shows them, to watch and swap one into the ad: every
     clip it was shown, tries included, in one numbering, with the clip judge's verdict, the
-    one in the ad, and whether each can go in the ad for nothing (jobs/card_versions.py). As
-    it stands now: the chat asks again as its messages change."""
+    one in the ad, and whether each can go in the ad for nothing (jobs/card_versions.py).
+    While a scene runs, its latest saved clips and checks can change between messages."""
     found = get_object_or_404(Session, pk=session_id)
     job = found.jobs.first()
     shown = job.scenes.order_by("number") if job is not None else []
@@ -620,7 +620,9 @@ def scenes(request: Request, session_id: str) -> Response:
         [
             {
                 "scene": scene.number,
-                "versions": [_card_version(each) for each in card_versions.shown(scene)],
+                "versions": [
+                    _card_version(each) for each in card_versions.shown(scene, made=versions)
+                ],
                 **(
                     {"picture": file_store.url(versions[-1].picture.file)}
                     if (versions[-1].picture is not None)
@@ -650,6 +652,7 @@ def _card_version(version: card_versions.CardVersion) -> dict[str, object]:
         ),
         "owner_check": owner_checks.choice(version.clip),
         "problem": version.problem,
+        "status": version.status,
         "in_ad": version.in_ad,
         "free": version.free,
         "line": version.line,
