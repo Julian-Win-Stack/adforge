@@ -25,10 +25,10 @@ Its tool modules under `backend/agents/` are `producer_page.py`, `producer_perso
 - **Look.** For an individual picture, clip or version, the Producer asks one question and a sub-call answers in words (`backend/agents/look.py`).
 - **User's notes.** The producer passes a note to the scene agent as its own instruction plus the user's exact words, which code checks against the user's messages (`backend/agents/owner_quotes.py`). An accepted note can open a new run while the agent is working. A photo sent with a note reaches that scene's agent (`backend/agents/note_photos.py`). On-screen words are changed with an overlay, for free, without filming again.
 - **Messages during work.** The chat saves a message sent while work is running. A busy Producer reads it at its next model call after the current turn's tools return. If only scene agents are working, the message starts the Producer while they continue. The chat marks the message as waiting until the Producer gathers it for its turn. Its Interrupts instructions tell it to answer questions right away, let an affected clip finish before deciding if it still needs a remake, and use the clip the owner names. [Message intake](../backend/chat/api.py) · [Producer loop](../backend/agents/loop.py) · [Interrupts instructions](../backend/agents/producer.py)
-- **Presenter.** Made up from the page and the user's wishes, or drawn from a photo the user sends in the chat (`producer_person.py:RemakePerson`). Changing her voice films every scene again, so the producer quotes the cost and waits for a yes.
-- **Versions.** Every try is kept. The producer or the user can put any version back. A version whose voice or presenter changed since quotes its refilm cost first (`backend/agents/version_refilms.py`).
+- **Presenter.** Made up from the page and the user's wishes, or drawn from a photo the user sends in the chat (`producer_person.py:RemakePerson`). Changing her voice films every scene again, so the producer asks for approval first.
+- **Versions.** Every try is kept. The producer or the user can put any version back. If the voice or presenter has changed, the producer asks before refilming the old version (`backend/agents/version_refilms.py`).
 - **Make a copy.** A chat with nothing being made can be copied whole, rows and history included, so notes can be tried on the copy while the original stays as it was. Files are shared, not duplicated (`backend/chat/session_copy.py`).
-- **Money and control.** The Ideas card gives the owner a go before first ad-making. A voice change or a refilm waits for the user's yes to a quoted cost. The producer acts, then says what it cost. The pause button cancels steps not started yet; running ones finish, and a scene agent parks and later picks up where it stopped (`backend/agents/pause.py`).
+- **Approval and pause.** Voice changes and refilms wait for the user's approval in chat. Production amounts are recorded for developers. The pause button cancels steps that haven't started. Running steps finish, and a scene agent parks and later picks up where it stopped (`backend/agents/pause.py`).
 - **Waiting bubble.** The chat says which scene is making or checking a picture, filming a numbered clip or checking it. Each poll can show the newest running step even without a new message (`backend/jobs/step_lines.py`, `backend/chat/api.py:session_messages`). When that step ends, the bubble shows any older step still running, then returns to its usual progress text if there is more work.
 - **What the app can't do.** The producer is told the app's limits (`docs/limitations.md`) and the video model's hard limits (`docs/h3-limits.md`), so it says "can't, because" and offers what can be done before any paid call.
 - **Hard list.** Code refuses another product's page mid-ad, a page's how-to photo sent to the picture model, and the video API's limits (`backend/agents/hard_list.py`). A drawn part is checked and filmed without waiting for the user's approval.
@@ -53,9 +53,9 @@ count, even if it moves to a different position in the ad.
   same message. Filming another try after a counted run needs another owner request.
   [`counted`](../backend/agents/asked_changes.py) · [`StartSceneAgent.run`](../backend/agents/scene_tools.py)
 - **Before a repeat films.** The first repeat filing with tries left returns the earlier
-  instructions, results and costs. The producer sends a clearly different action, or resends the
+  instructions and results. The producer sends a clearly different action, or resends the
   note as it is if the action already differs. If a try failed and tries remain, the producer
-  explains what's still wrong, what it tried and the cost.
+  explains what's still wrong and what it tried.
   [`_brief_repeat` and `run_ended`](../backend/agents/asked_changes.py)
 - **After three tries by default.** The result of the last try tells the producer the change
   is closed on that scene. If the owner still wants it, the producer says plainly that it

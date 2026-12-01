@@ -15,7 +15,6 @@ from django.db.models import Sum
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
-from agents.money import dollars
 from chat import messages
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
@@ -97,9 +96,9 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
         ),
     )
 
-    # A voice change quotes the re-filming cost before changing the presenter.
+    # Changing the voice asks for approval before changing the presenter.
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    assert "estimated" in quote.result.lower()
+    assert "$" not in quote.result
     assert len(paid_for()) == paid_before
     owner_says(
         fake_model,
@@ -113,7 +112,7 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
                 "looks": LOOKS,
                 "voice": VOICE,
                 "instruction": ASKED,
-                "cost_quote": quote.pk,
+                "approval": quote.pk,
                 "confirmation": "Yes, change the voice",
             },
         ),
@@ -179,21 +178,21 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
     fake_model.respond(
         "produce",
         turn(calls=[("remake_person", proposal)]),
-        turn(says="Please confirm the refilm cost."),
+        turn(says="Please confirm you want me to refilm it."),
     )
     say("Make the presenter look like this and give her a lower voice.", ("person.png", MUG_FRONT))
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    assert "estimated clip cost" in quote.result
+    assert "$" not in quote.result
     assert len(paid_for()) == paid_before
     assert Job.objects.get().produced.filter(kind="portrait").latest("version") == old_portrait
 
     owner_says(
         fake_model,
         say,
-        "Yes, I agree to the cost.",
+        "Yes, please refilm it.",
         (
             "remake_person",
-            {**proposal, "cost_quote": quote.pk, "confirmation": "Yes, I agree to the cost."},
+            {**proposal, "approval": quote.pk, "confirmation": "Yes, please refilm it."},
         ),
     )
     job = Job.objects.get()
@@ -227,7 +226,7 @@ def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_po
     fake_model.respond(
         "produce",
         turn(calls=[("remake_person", {"remake": "look", "photo": 1})]),
-        turn(says="The scenes with the presenter need refilming; I will quote the cost first."),
+        turn(says="The scenes with the presenter need refilming. Shall I go ahead?"),
     )
     say("Make her look like this person.", ("person.png", MUG_FRONT))
     job = Job.objects.get()
@@ -599,7 +598,8 @@ def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_
     spent = ModelCall.objects.filter(
         created_at__gt=five_shown.created_at, created_at__lt=ad.created_at
     ).aggregate(cost=Sum("cost_usd"))["cost"]
-    assert f"The changes since ad version 1 cost {dollars(spent)}" in answer_of("assemble_ad")
+    assert spent > 0
+    assert "cost" not in answer_of("assemble_ad").lower()
 
 
 def test_a_small_edit_of_a_scenes_place_edits_the_picture_it_has_now(

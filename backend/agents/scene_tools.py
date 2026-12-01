@@ -87,7 +87,7 @@ class StartSceneAgent(Tool):
             )
         return (
             f"Started scene {scene.number}'s agent in the background; "
-            "you will be told how it ended and what it cost."
+            "you will be told how it ended."
         )
 
 

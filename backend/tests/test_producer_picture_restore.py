@@ -74,6 +74,6 @@ def test_the_producer_brings_back_a_picture_on_a_scene_with_a_clip_for_nothing(
         turn(says="On it."),
     )
     say("Use scene 3's first version")
-    assert "nothing was made or paid for" in results_of("use_version")[-1]
+    assert "without making it again" in results_of("use_version")[-1]
     assert version("clip", 4).file == version("clip", 1).file
     assert status(SCENE) == "finished"

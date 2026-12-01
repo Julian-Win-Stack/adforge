@@ -55,7 +55,6 @@ from . import (
 )
 from .loop import Refused, Tool
 from .models import AskedChangeFiling, ToolCall
-from .money import dollars
 from .producer_common import (
     _a_checked_scene,
     _a_planned_job,
@@ -64,7 +63,6 @@ from .producer_common import (
     _no_clip_being_made,
     _photos_in_use,
     _scenes,
-    _spent,
     _the_job,
     _with_its_page,
     listed_numbers,
@@ -94,8 +92,7 @@ class PlanAd(Tool):
             if planned is None:
                 raise Refused("the ad already has a plan. Read it with read_ad.")
             return (
-                "The ad was already planned, so nothing was planned or paid for again. "
-                f"Planning it cost {dollars(_spent(job, self.name))}.\n"
+                "The ad was already planned.\n"
                 f"{_the_plan(job, planned.reason)}"
                 + _tell_plan_choices(job, str((planned.output or {}).get("choices", "")))
             )
@@ -761,9 +758,9 @@ def _references_words(scene: Scene) -> str:
 class ReadAd(Tool):
     """Read a part of the ad in full, as it stands now: one scene, with its plan, each of its
     versions, what each clip was sent (every picture with its tier, every piece of a page
-    video, what was left out, the recolours and the prompt) and what its work cost; or, with
+    video, what was left out, the recolours and the prompt); or, with
     no scene, the whole plan and every scene so. The ad as it stands, given to you last on
-    every turn, is the short form of it. Costs nothing."""
+    every turn, is the short form of it."""
 
     name = "read_ad"
     # Reads what is kept; spends nothing.

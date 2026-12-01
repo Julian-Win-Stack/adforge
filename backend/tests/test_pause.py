@@ -237,15 +237,15 @@ def test_a_pause_pressed_while_the_producer_decides_holds_even_a_free_call_until
         "produce",
         meanwhile(
             lambda: pause(api, session_id),
-            turn(calls=[("cost_so_far", {"why": "The shop owner asked."})]),
+            turn(calls=[("read_ad", {"scene": None, "why": "The shop owner asked."})]),
         ),
         turn(says="Paused. What should change?"),
     )
 
-    say("What has it cost so far?")
+    say("What are the scenes?")
 
     # Refused unrun, as a can't, and ended: never run again later.
-    [held] = ToolCall.objects.filter(tool="cost_so_far")
+    [held] = ToolCall.objects.filter(tool="read_ad")
     assert held.result.startswith("Refused: paused")
     assert (held.answer, held.finished_at is not None) == ("cant", True)
 
@@ -422,7 +422,7 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
             calls=[
                 ("create_music", {"mood": "calm"}),
                 ("plan_ad", {}),
-                ("cost_so_far", {}),
+                ("read_ad", {"scene": None}),
             ]
         ),
     )
@@ -430,7 +430,7 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
 
     assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
     assert [result.split(".")[0] for result in results_of("plan_ad")[-1:]] == ["Refused: paused"]
-    assert not results_of("cost_so_far")[-1].startswith("Refused")
+    assert not results_of("read_ad")[-1].startswith("Refused")
     assert "make_music" not in paid_for()
     assert paid_for().count("plan_ad") == 1
 
@@ -567,7 +567,6 @@ def test_while_paused_the_tools_that_spend_nothing_still_run(
         ("use_version", {"scene": 1, "version": 1}),
         ("keep_try", {"scene": 1, "try_number": 0}),
         ("assemble_ad", {}),
-        ("cost_so_far", {}),
         ("read_ad", {"scene": None}),
         ("read_earlier_call", {"call_id": "call_none"}),
         # Not a tool it has: refused as such, not as paused.

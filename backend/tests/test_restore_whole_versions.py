@@ -118,7 +118,7 @@ def test_swapping_restores_the_clip_and_scene_without_paying_again(
         assert paid_for() == paid
 
 
-def test_old_voice_version_quotes_refilm_before_restoring_anything(
+def test_old_voice_version_asks_to_refilm_before_restoring_anything(
     shown: object,  # noqa: F811
     fake_model: FakeModel,
     say: Callable[..., None],
@@ -137,7 +137,7 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
         "Yes, change the voice",
         (
             "remake_person",
-            {**proposal, "cost_quote": quote.pk, "confirmation": "Yes, change the voice"},
+            {**proposal, "approval": quote.pk, "confirmation": "Yes, change the voice"},
         ),
     )
     before = current_clip(2)
@@ -147,13 +147,13 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
     assert current_clip(2) == before
     version = cards(api, session_id)[2][0]
     assert not version["free"]
-    assert "old voice" in version["refilm"] and "$" in version["refilm"]
+    assert "old voice" in version["refilm"] and "$" not in version["refilm"]
     notices = list(
         Message.objects.filter(role="agent", text__contains="old voice").values_list(
             "text", flat=True
         )
     )
-    assert any("$" in notice and "refilm" in notice for notice in notices)
+    assert any("$" not in notice and "refilm" in notice for notice in notices)
     refilm_quote = ToolCall.objects.filter(tool="use_version").latest("pk")
     owner_says(
         fake_model,
@@ -164,7 +164,7 @@ def test_old_voice_version_quotes_refilm_before_restoring_anything(
             {
                 "scene": 2,
                 "version": 1,
-                "cost_quote": refilm_quote.pk,
+                "approval": refilm_quote.pk,
                 "confirmation": "Yes, refilm that version",
             },
         ),
@@ -220,7 +220,7 @@ def test_a_talking_version_stays_free_until_its_presenter_changes(
     )
     version = cards(api, session_id)[1][0]
     assert not version["free"]
-    assert "old presenter" in version["refilm"] and "$" in version["refilm"]
+    assert "old presenter" in version["refilm"] and "$" not in version["refilm"]
     assert current_clip(1) == before
     assert paid_for() == paid
 

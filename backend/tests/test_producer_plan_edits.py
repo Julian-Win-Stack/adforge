@@ -7,6 +7,7 @@ faked at the gateway; the clips are real tiny videos."""
 
 from collections.abc import Callable
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -15,7 +16,6 @@ from django.utils import timezone
 
 from agents import tasks
 from agents.models import ToolCall
-from agents.money import dollars
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -170,11 +170,12 @@ def test_a_broll_scene_given_a_new_action_marks_only_its_clip_stale_and_makes_a_
     ad = ProducedItem.objects.filter(kind="finished_ad").order_by("version").last()
     assert ad is not None and ad.version == 2
     assert [cut["clip"] for cut in ad.cuts][2] == shown.cuts[2]["clip"]
-    # The producer is told what the change cost, for its one line to the shop owner.
+    # The refilm is recorded for accounting but its amount stays out of the chat handoff.
     spent = ModelCall.objects.filter(
         created_at__gt=shown.created_at, created_at__lt=ad.created_at
     ).aggregate(cost=Sum("cost_usd"))["cost"]
-    assert f"The changes since ad version 1 cost {dollars(spent)}" in answer_of("assemble_ad")
+    assert spent == Decimal("0.536268")
+    assert "cost" not in answer_of("assemble_ad").lower()
     # The shop owner is shown the new ad.
     assert Attachment.objects.filter(file=ad.file).exists()
 
@@ -283,7 +284,7 @@ def test_make_it_shorter_by_removing_a_scene_pays_for_nothing(
     ad = ProducedItem.objects.get(kind="finished_ad", version=2)
     assert [cut["clip"] for cut in ad.cuts] == [shown.cuts[0]["clip"], shown.cuts[2]["clip"]]
     assert paid_for()[paid_before:] == []
-    assert "The changes since ad version 1 cost $" in answer_of("assemble_ad")
+    assert "Assembled the ad" in answer_of("assemble_ad")
 
 
 @pytest.mark.parametrize(
@@ -730,10 +731,10 @@ def test_new_music_once_the_ad_is_shown_is_put_in_when_the_ad_is_assembled_again
     assert answer_of("create_music").startswith(f"Made the music (version {music.version}")
     ad = job.produced.filter(kind="finished_ad").latest("version")
     assert (ad.version, ad.made_from) == (shown.version + 1, music)
-    assert f"The changes since ad version {shown.version} cost $" in answer_of("assemble_ad")
+    assert "Assembled the ad" in answer_of("assemble_ad")
 
 
-def test_the_cost_line_counts_from_the_ad_just_before_not_the_first(
+def test_two_music_changes_make_new_ads_without_disclosing_the_work_amounts(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
@@ -752,8 +753,9 @@ def test_the_cost_line_counts_from_the_ad_just_before_not_the_first(
         created_at__gt=second.created_at, created_at__lt=third.created_at
     ).aggregate(cost=Sum("cost_usd"))["cost"]
     first, *_, last = ToolCall.objects.filter(tool="assemble_ad").order_by("id")
-    assert f"The changes since ad version {second.version} cost {dollars(spent)}:" in last.result
-    # The first ad has no ad before it to count from.
+    assert spent > 0
+    assert "cost" not in last.result.lower()
+    # The first ad also omits work amounts.
     assert "The changes since" not in first.result
 
 

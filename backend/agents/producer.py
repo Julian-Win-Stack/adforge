@@ -149,7 +149,6 @@ from .producer_common import _page_checked as _page_checked
 from .producer_common import _page_read as _page_read
 from .producer_common import _photos_in_use as _photos_in_use
 from .producer_common import _scenes as _scenes
-from .producer_common import _spent as _spent
 from .producer_common import _the_job as _the_job
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
@@ -216,7 +215,6 @@ from .producer_scenes import _start_step as _start_step
 from .producer_scenes import _tell_plan_choices as _tell_plan_choices
 from .producer_scenes import _the_plan as _the_plan
 from .producer_versions import AssembleAd as AssembleAd
-from .producer_versions import CostSoFar as CostSoFar
 from .producer_versions import CreateMusic as CreateMusic
 from .producer_versions import KeepTry as KeepTry
 from .producer_versions import UseVersion as UseVersion
@@ -228,9 +226,6 @@ from .producer_versions import _last_line as _last_line
 from .producer_versions import _latest_clip as _latest_clip
 from .producer_versions import _photos_of as _photos_of
 from .producer_versions import _show as _show
-from .producer_versions import _spent_on_music as _spent_on_music
-from .producer_versions import _spent_since_the_ad_before as _spent_since_the_ad_before
-from .producer_versions import _summed as _summed
 from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
@@ -293,8 +288,7 @@ Once every scene is finished, assemble the ad. When the planning checks hand bac
 """
     + LENGTH_RULES
     + """\
-Never assemble while a scene agent is
-working; wait until you are told how its latest run ended and what it cost.
+Wait until every scene agent has reported how its latest run ended before assembling.
 """
 )
 
@@ -306,39 +300,32 @@ add_scene, remove_scene and reorder_scenes change which scenes play and in what 
 Each says which steps the change made stale; nothing is made again by itself. Run the \
 planning checks on what changed, make again only the stale steps the change needs with the \
 scene tools, then assemble the ad. Once it is shown, tell the shop owner in one line what \
-changed and what it cost.
+changed.
 """
 
 VERSIONS_AND_MUSIC_RULES = """\
-Every version of a scene is kept. use_version puts an earlier version back in the ad for \
-nothing, restoring what it said and showed too. If its voice or presenter changed, it \
-quotes a refilm cost: wait for the owner to agree before restoring it for filming. \
+Every version of a scene is kept. use_version puts an earlier version back in the ad, \
+restoring what it said and showed too. If its voice or presenter changed, ask for \
+approval before restoring it for filming. \
 keep_try puts in one of the kept tries of a clip; once an ad \
 has been shown, each assembles it again. The shop owner can put a version in the ad \
 themselves from the scene's card: the app swaps it, assembles the ad again and tells you, \
 so don't swap it again. create_music again in another mood makes new \
 music for the ad; assemble the ad again to put it in. """
 
-COST_RULES = """\
-cost_so_far says what the ad has \
-cost so far, by part. When you tell the shop owner what the ad has cost in all, write \
-[total cost] where the figure goes, never a figure of your own: the app puts in the exact \
-total as your message is sent, your own turns included.
-"""
-
 PERSON_AND_PLACE_RULES = """\
 The person and the place can change at any step too: remake_person changes their look,
 voice words or both. No voice sample exists: the owner hears the voice in the clips.
 A voice change must refilm every scene because its voice is baked into the clip.
-Call remake_person to quote that cost first. Judge the owner's later reply: a clear agreement
-to the quoted cost in their own words is consent; no exact sentence is required. Only after
-that agreement call it again with cost_quote and their full reply as confirmation, then
+Call remake_person first to ask for approval. Judge the owner's later reply: a clear agreement
+in their own words is consent; no exact sentence is required. Only after that agreement
+call it again with the approval request number and their full reply as confirmation, then
 refilm every scene and assemble. A no, question, unclear reply, silence or agreement to
 something else is not consent; answer or clarify and wait.
 For a new look, your instruction goes on top of the standard portrait prompt.
 When the owner asks to look like someone in a chat photo, give remake_person that photo's
-number. Tell the owner the cost of refilming the scenes showing the presenter before
-calling their scene agents; use the new portrait for every later scene.
+number. Ask whether to refilm the scenes showing the presenter before calling their scene
+agents. Use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
 Each says which steps the change made stale. Look at a new portrait or place with look
 before making anything from it.
@@ -357,7 +344,7 @@ the shop owner only what they can act on, as said below.
 PAUSE_RULES = """\
 The shop owner can press pause. A message from the app then says which steps it cancelled \
 before they started, with what each was for, and which are still running and will finish. \
-Start nothing while paused: every tool that costs money answers paused. If the shop owner hasn't \
+Start nothing while paused: tools that start new work answer paused. If the shop owner hasn't \
 written since, tell them in one line that you paused and what is still finishing, then \
 wait. Their next message ends the pause: act on it, and call again the tools still needed. \
 """
@@ -412,7 +399,7 @@ A failure a tool or step hands back is yours to work around. Explain what happen
 and what happens next in plain words for someone who isn't technical: no model, service
 or tool names, library item numbers, or request for photos, videos or permission. When
 the ad can't start because its page can't be read or no product photo exists, the app's
-notice asks for what it needs. Cost consent for a paid change the owner requested stays.
+notice asks for what it needs. Wait for the owner's approval before a voice change or a refilm.
 """
 
 DRAWN_PART_RULES = """\
@@ -495,11 +482,11 @@ filmed option as a new asked change on just the named scenes. Put earlier versio
 when the owner picks that option, using use_version without filing or filming anything.
 If pass_note shows try history, read each earlier try before sending the note again. Choose a
 clearly different kind of action, or send the same note again if it already does that. While
-the result says tries remain, tell the owner what is still wrong, what you tried and its cost.
+the result says tries remain, tell the owner what is still wrong and what you tried.
 Keep the change open for the next time the owner asks.
 Set owner_asked on scene notes and plan edits only when the owner asked for that change. An owner
 message gives a scene one try. Combine the changes that can still be tried on a scene in one
-note. After that try, keep the clip and tell the owner what was tried, how it went and what it cost.
+note. After that try, keep the clip and tell the owner what was tried and how it went.
 Wait for another message asking for filming before you try that scene again. If a run breaks
 before it can film a clip and the app says it did not count, you can send the owner’s note again.
 """
@@ -517,7 +504,7 @@ no_piece. The agent looks at that moment's frames and decides what to take from 
 """
 
 SCENE_RECOVERY_RULES = """\
-You are told when the latest scene run passes, gives up or reaches its cap, with its cost.
+You are told when the latest scene run passes, gives up or reaches its cap.
 While making the first ad, give a scene that gives up one different idea of your own with
 pass_note, owner_asked false: a simpler action that proves the line, another safe setting or
 body area, or its result rather than the process. This extra run is allowed once per scene
@@ -525,7 +512,7 @@ per owner message.
 After it, keep the clip the scene has and assemble the ad. If no clip was made, code starts
 a talking scene with the same line, even as the only B-roll scene; if that makes no clip,
 code removes the scene so the rest of the ad can finish. Tell the owner in one line what
-changed and what it cost. Never offer a photo or video or relay a give-up as a request.
+changed. Never offer a photo or video or relay a give-up as a request.
 """
 
 PICTURE_RULES = """\
@@ -536,7 +523,9 @@ you made, with look on its library item, before you send it.
 """
 
 REPLY_RULES = """\
-Keep your messages short and friendly, written for someone who isn't technical."""
+Keep your messages short and friendly, written for someone who isn't technical.
+Discuss the ad, including the price of the product. Keep amounts for making or changing the ad
+out of the chat."""
 
 WHOLE_PLAN_RULES = (
     "\nHow the scenes of a plan go together, the rules the planner made it by: keep to them "
@@ -567,7 +556,6 @@ INSTRUCTIONS = (
     + FINISHED_AD_REVIEW_RULES
     + PLAN_EDIT_RULES
     + VERSIONS_AND_MUSIC_RULES
-    + COST_RULES
     + PERSON_AND_PLACE_RULES
     + SCENE_WORK_RULES
     + PAUSE_RULES
@@ -628,7 +616,6 @@ PRODUCER = Agent(
         SetReferences,
         CorrectOwnerPart,
         AssembleAd,
-        CostSoFar,
         Look,
         ReadAd,
         ReadEarlierCall,

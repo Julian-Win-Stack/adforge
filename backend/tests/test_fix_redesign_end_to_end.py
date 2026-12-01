@@ -84,7 +84,7 @@ def test_a_clip_note_is_fixed_by_the_producer_then_gone_back_for_nothing(
     assert fixing.passed is not None and clip(2) == fixing.passed
     assert len(ads()) == 2
     assert [cut["clip"] for cut in ads()[-1].cuts if cut["scene"] == 2] == [fixing.passed.pk]
-    assert results_of("assemble_ad")[-1].count("what it cost") == 1
+    assert "cost" not in results_of("assemble_ad")[-1].lower()
     paid = paid_for()
     fake_model.respond(
         "produce",

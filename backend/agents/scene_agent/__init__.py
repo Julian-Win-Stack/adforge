@@ -449,8 +449,6 @@ def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
-    from agents.tasks import _cost
-
     fixing = AgentFix.objects.get(step=step)
     run = current_run(fixing)
     if fixing.finished_at is not None and run.created_at > fixing.finished_at:
@@ -490,7 +488,4 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         else ""
     )
     asked = asked_changes.run_ended(step, run)
-    return (
-        f"Background step finished: scene {step.scene.number}'s agent {end}."
-        f"{asked or _cost(step)}{unchecked}"
-    )
+    return f"Background step finished: scene {step.scene.number}'s agent {end}.{asked}{unchecked}"

@@ -328,7 +328,7 @@ def test_a_turn_the_filter_stops_is_taken_again_without_the_photos_for_that_turn
     (told,) = developer_told(api, session_id, "given again on the next turn")
     assert "Library pictures 1 to 2" in told
     # ...and the next turn is given them again.
-    producer.told("And now?", ("cost_so_far", {}), "A few cents.")
+    producer.told("And now?", "I can see the product.")
     (again,) = given_tool("read_page")
     assert sheet_labels(again) == ["Library pictures 1 to 2 (each numbered and labelled under it)"]
 

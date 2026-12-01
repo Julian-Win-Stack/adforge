@@ -205,8 +205,8 @@ class AddToLibrary(Tool):
 
 class CantUseOwnerFiles(Tool):
     """Tell the shop owner plainly why named photos or videos can't be used, and settle
-    those files. Use a vague note in its likeliest reading. This costs nothing, runs while
-    paused, and leaves the turn open for other work.
+    those files. Use a vague note in its likeliest reading. This runs while paused and leaves
+    the turn open for other work.
     """
 
     name = "cant_use_owner_files"
@@ -253,7 +253,7 @@ class CantUseOwnerFiles(Tool):
             )
         return (
             "Told the shop owner why those files can't be used and settled them. "
-            "Nothing was made or paid for. Carry on with the rest of the work."
+            "Carry on with the rest of the work."
         )
 
 

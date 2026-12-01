@@ -1,6 +1,6 @@
 # AdForge
 
-A chat app that turns a product page link into a finished short UGC video ad. The user talks to the producer in one box; it reads the page, plans the ad, creates a presenter, makes each scene and assembles the video, choosing ordinary uses and missing parts itself and telling the owner what it chose. It asks only when the page cannot be read or no product photo is available, and keeps cost consent for paid changes the owner requests.
+A chat app that turns a product page link into a finished short UGC video ad. The user talks to the producer in one box; it reads the page, plans the ad, creates a presenter, makes each scene and assembles the video, choosing ordinary uses and missing parts itself and telling the owner what it chose. It asks when it needs the owner's help with the page or photos, and requests approval before changing the voice or refilming.
 
 ## Language
 
@@ -49,7 +49,7 @@ A run opened for an owner-asked note on one scene of an asked change. It counts 
 An asked change that has used every try on a scene. Filming for that change on that scene ends for the rest of the session.
 
 **Try history**:
-What code tells the producer when the owner repeats an asked change. It includes what each earlier try did, how it ended and what it cost.
+What code tells the producer when the owner repeats an asked change. It includes what each earlier try did and how it ended.
 
 **Ways out**:
 The three choices the producer offers when a scene of a change spanning several scenes closes.
@@ -72,7 +72,7 @@ A model in a loop that chooses which tool to call next: the producer, and one sc
 _Avoid_: Bot, assistant
 
 **Producer**:
-The one agent the user talks to for the whole session. Reads the page (its text, and its product photos as real pictures), chooses and plans, creates the person and music, starts scene agents and passes them later notes, assembles the ad and tells the owner what changed and cost.
+The one agent the user talks to for the whole session. Reads the page (its text, and its product photos as real pictures), chooses and plans, creates the person and music, starts scene agents and passes them later notes, assembles the ad and tells the owner what changed.
 _Avoid_: Orchestrator, main agent, "the agent"
 
 **Scene agent**:

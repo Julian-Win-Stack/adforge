@@ -353,8 +353,7 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     assert len(ads_shown(api, session_id)) == 1
     assert results_of("assemble_ad")[-1] == (
         "The ad was already assembled from these clips, overlays, this music and end card "
-        "(version 1, 18 seconds) and shown to the shop owner, so nothing was made again. "
-        "Assembling costs nothing."
+        "(version 1, 18 seconds) and shown to the shop owner, so nothing was made again."
     )
 
 

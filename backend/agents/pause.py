@@ -94,11 +94,11 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     """The producer's note of a pause: each step cancelled, its scene and what it was for (the
     call that started it, with its instruction and its why), and each step kept running."""
     parts = [
-        "The shop owner pressed pause. Every tool that costs money answers paused until they write."
+        "The shop owner pressed pause. Tools that start new work answer paused until they write."
     ]
     if cancelled:
         parts.append(
-            "Cancelled before a worker took them, so nothing was made or paid for: "
+            "Cancelled before a worker took them: "
             + "; ".join(_what_it_was_for(step, running=False) for step in cancelled)
             + "."
         )

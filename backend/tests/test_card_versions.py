@@ -133,7 +133,7 @@ def test_a_version_swapped_in_from_the_card_is_in_the_ad_for_nothing_and_the_ad_
     assert note.read_at is not None
     assert note.text.startswith(
         "The shop owner put scene 2's v2 in the ad from the scene's card, so it is the scene's "
-        "clip now, as v4 back to v2: nothing was made, judged or paid for. It is done: don't "
+        "clip now, as v4 back to v2. No new clip was made or judged. It is done. Don't "
         "swap it again. The ad was assembled again with it (version 2,"
     )
     produced = [each for each in fake_model.turns_taken if each.purpose == "produce"]
@@ -357,7 +357,7 @@ def test_a_swap_while_the_producer_calls_a_tool_is_put_in_the_ad_before_it_is_to
 
     fake_model.respond(
         "produce",
-        meanwhile(swap, turn(calls=[("cost_so_far", {})])),
+        meanwhile(swap, turn(calls=[("read_ad", {"scene": None})])),
         turn(says="It's looking good."),
         turn(says="v2 is in the ad now."),
     )
@@ -420,7 +420,7 @@ def test_a_swap_the_ad_cant_be_assembled_with_is_a_stated_failure_and_the_chat_k
     assert note.text.endswith(
         " The ad couldn't be assembled again with it: the clips and music couldn't be put "
         "together into the ad, as ffmpeg failed: Failed to configure output pad on "
-        "Parsed_concat_8. No clip or music was paid for again, and every clip and the music "
+        "Parsed_concat_8. Every clip and the music "
         "are kept. "
         "Assembling the same clips again fails the same way."
     )

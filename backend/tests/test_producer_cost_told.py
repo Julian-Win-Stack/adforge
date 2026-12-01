@@ -1,73 +1,66 @@
-"""The total the producer tells the shop owner is what the chat has cost, its own turn that
-tells it included (round 7 unlisted, item 6). Driven through the chat, with the producer's
-model faked at the gateway."""
-
-from collections.abc import Callable
-from decimal import Decimal
+"""Production amounts remain in the accounting records rather than the Producer's chat."""
 
 import pytest
-from django.db.models import Sum
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from chat.models import Session
-from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
+from agents.models import ToolCall
+from gateway.fake import FakeModel
 
-from .conftest import chat
+from .conftest import PLAN, READABLE, ScriptedProducer, chat, handoffs, results_of
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
 
-def spent(session_id: str) -> Decimal:
-    calls = ModelCall.objects.filter(session_id=session_id)
-    return calls.aggregate(cost=Sum("cost_usd"))["cost"] or Decimal(0)
-
-
-def test_the_total_told_is_what_the_chat_cost_with_the_turn_that_tells_it(
+def test_the_plan_choice_still_tells_the_shop_owner_the_selected_product_price(
     api: APIClient,
     fake_model: FakeModel,
-    checked: None,
+    producer: ScriptedProducer,
+    product_page_url: str,
     session_id: str,
-    say: Callable[..., None],
 ) -> None:
-    # Another chat's spending isn't this ad's.
-    other = Session.objects.create(name="Another ad")
-    ModelCall.objects.create(
-        session=other,
-        purpose="produce",
-        provider="fake",
-        model="fake",
-        attempt=1,
-        handoff={},
-        outcome=ModelCall.Outcome.SUCCEEDED,
-        cost_usd=Decimal("5"),
-        duration_ms=1,
-    )
-    before = spent(session_id)
-    fake_model.respond("produce", turn(says="Your ad has cost [total cost] so far."))
+    choice = "I picked the 350 ml Stoneware Mug at $24.00."
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("plan_ad", {**PLAN, "choices": choice})
 
-    say("What has it cost?")
-
-    assert spent(session_id) > before
-    assert chat(api, session_id)[-1] == (
-        "agent",
-        f"Your ad has cost ${spent(session_id).quantize(Decimal('0.01'))} so far.",
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("plan_ad", {}),
+        "Your plan is ready.",
     )
 
+    assert choice in [text for _, text in chat(api, session_id)]
+    assert choice in results_of("plan_ad")[-1]
 
-def test_a_reply_can_repeat_the_total_without_a_stand_in(
-    api: APIClient,
-    fake_model: FakeModel,
-    checked: None,
-    session_id: str,
-    say: Callable[..., None],
+
+def test_old_tool_answers_keep_the_product_price_when_the_producer_reads_them_again(
+    producer: ScriptedProducer, session_id: str
 ) -> None:
-    fake_model.respond(
-        "produce",
-        turn(says="It has cost [total cost]. Your total is [total cost]."),
+    old_answer = (
+        "The ad was already planned, so nothing was planned or paid for again. "
+        "Planning it cost $0.003.\nI picked the 350 ml mug at $24.00."
+    )
+    earlier = ToolCall.objects.create(
+        session_id=session_id,
+        agent="producer",
+        tool="plan_ad",
+        call_id="old-plan",
+        arguments={},
+        result=old_answer,
+        answer="made",
+        fold_line="plan_ad: made (The ad was already planned); cost $0.003.",
+        finished_at=timezone.now(),
     )
 
-    say("Go on")
+    producer.told(
+        "What did you choose?",
+        ("read_earlier_call", {"call_id": earlier.call_id}),
+        "I picked the 350 ml mug at $24.00.",
+    )
 
-    total = spent(session_id).quantize(Decimal("0.01"))
-    assert chat(api, session_id)[-1] == ("agent", f"It has cost ${total}. Your total is ${total}.")
+    history = handoffs("produce")[-1]["conversation"]
+    assert "$0.003" not in str(history)
+    assert "I picked the 350 ml mug at $24.00." in results_of("read_earlier_call")[0]
+    earlier.refresh_from_db()
+    assert earlier.result == old_answer and "$0.003" in earlier.fold_line

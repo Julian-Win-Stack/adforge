@@ -2,11 +2,9 @@
 owner steers an ad already shown in words, and the producer, faked and scripted per row
 (the `producer` fixture), makes the tool calls the row needs. Each row checks what the
 tools were told and answered, what the shop owner saw in the chat, what the fake video API
-was sent, and the cost line. Every model is faked at the gateway; the clips are real tiny
-videos."""
+was sent, and the reply describing the change. Every model is faked at the gateway; the
+clips are real tiny videos."""
 
-import re
-from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -18,11 +16,10 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from agents.money import dollars
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, Turn
+from gateway.types import BlockedBySafetyFilter
 from jobs import stale
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
 from jobs.models import Job, ProducedItem, Scene
@@ -109,18 +106,6 @@ def spent_since(ad: ProducedItem, until: ProducedItem) -> Decimal:
     return spent
 
 
-def with_its_cost(what: str) -> Callable[[], Turn]:
-    """The producer's one line to the shop owner after a change: `what` changed, and what it
-    cost, as assemble_ad's answer told it."""
-
-    def said() -> Turn:
-        cost = re.search(r"cost (\$[0-9.]+):", answer_of("assemble_ad"))
-        assert cost is not None, answer_of("assemble_ad")
-        return turn(says=f"{what} It cost {cost.group(1)}.")
-
-    return said
-
-
 class Watched:
     """What a row is checked against: the chat, the fake video API and the money, as they
     stood when the shop owner started steering."""
@@ -165,16 +150,9 @@ class Watched:
         assert Attachment.objects.filter(file=ad.file).exists()
         return ad
 
-    def told_its_cost(self, what: str, ad: ProducedItem) -> None:
-        """The shop owner saw the producer's one line on the change, with what it cost."""
-        spent = dollars(spent_since(self.ad, ad))
-        assert ("agent", f"{what} It cost {spent}.") in self.owner_saw()
-
-    def cost_line(self, ad: ProducedItem) -> str:
-        """The line assemble_ad hands the producer for the shop owner: what the changes since
-        the ad before cost, every model call counted."""
-        spent = dollars(spent_since(self.ad, ad))
-        return f"The changes since ad version {self.ad.version} cost {spent}"
+    def told_the_change(self, what: str, ad: ProducedItem) -> None:
+        assert ("agent", what) in self.owner_saw()
+        assert spent_since(self.ad, ad) > 0
 
 
 @pytest.fixture
@@ -288,7 +266,7 @@ def test_a_boring_scene_gets_a_new_action_and_one_new_clip(
             },
         ),
     )
-    producer.woken(("assemble_ad", {}), with_its_cost("Scene 2 has a livelier action now."))
+    producer.woken(("assemble_ad", {}), "Scene 2 has a livelier action now.")
 
     # One new clip, the scene's alone, sent its new action through the first-send writer.
     (asked,) = watched.broll_sent()
@@ -305,8 +283,8 @@ def test_a_boring_scene_gets_a_new_action_and_one_new_clip(
         clip.pk,
         watched.ad.cuts[2]["clip"],
     ]
-    assert watched.cost_line(ad) in answer_of("assemble_ad")
-    watched.told_its_cost("Scene 2 has a livelier action now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watched.told_the_change("Scene 2 has a livelier action now.", ad)
 
 
 # --- "Make it shorter" -------------------------------------------------------------------------
@@ -336,7 +314,7 @@ def test_make_it_shorter_refilms_only_where_the_line_changed(
             {"scene": 3, "instruction": "Use the shorter line.", "quotes": ["Make it shorter."]},
         ),
     )
-    producer.woken(("assemble_ad", {}), with_its_cost("The last line is shorter now."))
+    producer.woken(("assemble_ad", {}), "The last line is shorter now.")
     assert watched.paid_for().count("make_broll_clip") == 1
     assert watched.paid_for().count("transcribe_line") == 1
     assert "speak_line" not in watched.paid_for()
@@ -346,8 +324,8 @@ def test_make_it_shorter_refilms_only_where_the_line_changed(
     assert ad.cuts[2]["clip"] == newest_clip(3).pk
     assert ad.seconds is not None and watched.ad.seconds is not None
     assert SHORT_3 in sent_of(newest_clip(3))["prompt"]
-    assert watched.cost_line(ad) in answer_of("assemble_ad")
-    watched.told_its_cost("The last line is shorter now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watched.told_the_change("The last line is shorter now.", ad)
 
 
 # --- "Slower" ----------------------------------------------------------------------------------
@@ -452,9 +430,7 @@ def test_the_photo_with_the_lid_off_is_used_and_an_excluded_side_never(
         ),
     )
     assert "owner exclusions" in answer_of("set_references")
-    producer.woken(
-        ("assemble_ad", {}), with_its_cost("Scene 2 shows the mug with its lid off now.")
-    )
+    producer.woken(("assemble_ad", {}), "Scene 2 shows the mug with its lid off now.")
     clip = newest_clip(2)
     assert clip.picture is not None and clip.sent is not None
     # The agent's picks are tier 2; the page views code added beside them are tier 4 (#520).
@@ -471,8 +447,8 @@ def test_the_photo_with_the_lid_off_is_used_and_an_excluded_side_never(
     assert not any("left out" in text for _, text in watched.owner_saw())
     ad = watched.new_ad()
     assert ad.cuts[1]["clip"] == clip.pk
-    assert watched.cost_line(ad) in answer_of("assemble_ad")
-    watched.told_its_cost("Scene 2 shows the mug with its lid off now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watched.told_the_change("Scene 2 shows the mug with its lid off now.", ad)
 
 
 # --- make_picture, then set_references ---------------------------------------------------------
@@ -526,7 +502,7 @@ def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
     assert made.label == MADE_LABEL
     front, other = (Job.objects.get().library.get(number=n).file for n in (1, 2))
     assert handoffs("make_picture")[-1] == {"prompt": MADE_PROMPT, "pictures": [front, other]}
-    producer.woken(("assemble_ad", {}), with_its_cost("Scene 2 ends on the mug full of tea now."))
+    producer.woken(("assemble_ad", {}), "Scene 2 ends on the mug full of tea now.")
 
     clip = newest_clip(2)
     assert clip.sent is not None and clip.picture is not None
@@ -540,8 +516,8 @@ def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
     assert watched.paid_for()[:3] == ["make_picture", "check_made_picture", "label_photo"]
     ad = watched.new_ad()
     assert ad.cuts[1]["clip"] == clip.pk
-    assert watched.cost_line(ad) in answer_of("assemble_ad")
-    watched.told_its_cost("Scene 2 ends on the mug full of tea now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watched.told_the_change("Scene 2 ends on the mug full of tea now.", ad)
 
 
 # --- "Go back to the first version of scene 2" -------------------------------------------------
@@ -582,14 +558,14 @@ def test_going_back_to_the_first_version_of_scene_2_reassembles_and_pays_nothing
     producer.told(
         "Go back to the first version of scene 2.",
         ("use_version", {"scene": 2, "version": 1}),
-        "Scene 2 is back to its first version; it cost nothing.",
+        "Scene 2 is back to its first version.",
     )
 
     assert told("use_version") == [{"scene": 2, "version": 1}]
     answer = answer_of("use_version")
     assert answer.startswith("Scene 2 uses v1")
-    assert "nothing was made or paid for" in answer
-    assert answer.endswith("it cost nothing.")
+    assert "without making it again" in answer
+    assert answer.endswith("Tell them in one line what changed.")
     # Nothing made, sent or paid for; the ad assembled again with the first clip.
     assert len(paid_for()) == paid
     assert (len(fake_model.broll_clips_asked), len(fake_model.clips_asked)) == (broll, talking)
@@ -598,9 +574,7 @@ def test_going_back_to_the_first_version_of_scene_2_reassembles_and_pays_nothing
     assert ad.version == second_ad.version + 1
     assert Attachment.objects.filter(file=ad.file).exists()
     assert ProducedItem.objects.get(pk=ad.cuts[1]["clip"]).file == first.file
-    assert ("agent", "Scene 2 is back to its first version; it cost nothing.") in (
-        watched.owner_saw()
-    )
+    assert ("agent", "Scene 2 is back to its first version.") in (watched.owner_saw())
 
 
 # --- "Show her in five different rooms" --------------------------------------------------------
@@ -639,7 +613,7 @@ def test_five_different_rooms(
         assert "starting picture and clip are stale now" in call.result
     for _ in ROOMS[:-1]:
         producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), with_its_cost("She's in five different rooms now."))
+    producer.woken(("assemble_ad", {}), "She's in five different rooms now.")
 
     # Five rooms and five pictures of her in them, each shown; five B-roll clips, each
     # sent the presenter in its own scene's room.
@@ -664,8 +638,8 @@ def test_five_different_rooms(
     assert watching.talking_sent() == []
     ad = watching.new_ad()
     assert ad.cuts[0] == five_shown.cuts[0]
-    assert watching.cost_line(ad) in answer_of("assemble_ad")
-    watching.told_its_cost("She's in five different rooms now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watching.told_the_change("She's in five different rooms now.", ad)
 
 
 # --- An owner attachment: a photo and a small video ---------------------------------------------
@@ -801,7 +775,7 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
         in answer
     )
     assert "Video moment: video 1, moment 1" in answer_of("set_references")
-    producer.woken(("assemble_ad", {}), with_its_cost("Scene 2 uses your photo and video now."))
+    producer.woken(("assemble_ad", {}), "Scene 2 uses your photo and video now.")
 
     # The clip was sent the photo in tier 2 and the piece from the video's moment.
     clip = newest_clip(2)
@@ -818,8 +792,8 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     assert ("notice", "Thanks, I have your 1 photo and 1 video.") in saw
     ad = watched.new_ad()
     assert ad.cuts[1]["clip"] == clip.pk
-    assert watched.cost_line(ad) in answer_of("assemble_ad")
-    watched.told_its_cost("Scene 2 uses your photo and video now.", ad)
+    assert "cost" not in answer_of("assemble_ad").lower()
+    watched.told_the_change("Scene 2 uses your photo and video now.", ad)
 
 
 def test_an_attachment_named_wrongly_is_refused_and_nothing_is_added(
