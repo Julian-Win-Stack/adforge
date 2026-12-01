@@ -2,10 +2,13 @@
 
 import json
 import logging
+import re
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import Literal
 
 from django.db import transaction
 from pydantic import BaseModel, field_validator
@@ -27,7 +30,14 @@ READY = "ready"
 FAILED = "failed"
 NO_KNOWN_SIZE = "The Product card couldn't be written. Scenes will be drawn without a known size."
 _SCREENSHOT_LABEL = "Checked page screenshot"
-_FACT_FIELDS = ("product_name", "brand", "real_size", "real_size_estimated", "product_behaviour")
+CardLine = Literal["name", "brand", "real_size", "behaviour"]
+_LINE_FIELDS: dict[CardLine, tuple[str, int | None]] = {
+    "name": ("product_name", 200),
+    "brand": ("brand", 200),
+    "real_size": ("real_size", 300),
+    "behaviour": ("product_behaviour", None),
+}
+_FACT_FIELDS = (*(field for field, _ in _LINE_FIELDS.values()), "real_size_estimated")
 INSTRUCTIONS = """Write four short facts about the product this shop page offers: its name,
 its brand, its real size, and how it behaves in ordinary use. Use the page text and the
 product shown in the screenshot when there is one. Use measurements given on the page when
@@ -75,18 +85,76 @@ def card_of(source: Job | Product) -> ProductCard:
 
 def for_producer(product: Product) -> str:
     """Give the Producer the current accepted card, or the reason its size is absent."""
-    if product.product_card_status == FAILED:
-        return NO_KNOWN_SIZE
     card = card_of(product)
+    failure = NO_KNOWN_SIZE if product.product_card_status == FAILED and not card.real_size else ""
     if not card.has_facts:
-        return ""
+        return failure
     facts = (
         ("Name", card.name),
         ("Brand", card.brand),
         ("Real size", card.size_words),
         ("Physical behaviour", card.behaviour),
     )
-    return "\n".join(("Product card:", *(f"{label}: {value}" for label, value in facts if value)))
+    lines = ["Product card:", *(f"{label}: {value}" for label, value in facts if value)]
+    if failure:
+        lines.append(failure)
+    return "\n".join(lines)
+
+
+class CorrectionError(ValueError):
+    """The correction cannot be applied to the current line."""
+
+
+def literal_fragments(text: str, fragment: str) -> Iterator[re.Match[str]]:
+    """Match a whole fragment, preserving characters such as decimal points and inch marks."""
+    if not fragment:
+        return iter(())
+    return re.finditer(
+        rf"(?<!\w)(?<!\d[.,]){re.escape(fragment)}(?!\w|[.,]\d|(?<=\d)[\"″'′°%])", text
+    )
+
+
+def correct(
+    product: Product, line: CardLine, value: str, *, replaces: str | None = None
+) -> Product | None:
+    """Keep one corrected line on the checked product even if its page read is pending."""
+    with transaction.atomic():
+        kept = (
+            Product.objects.select_for_update()
+            .filter(pk=product.pk, product_url=product.product_url)
+            .exclude(page_html_key="")
+            .first()
+        )
+        if kept is None:
+            return None
+        field, limit = _LINE_FIELDS[line]
+        retained_size_estimate = False
+        if replaces is not None:
+            current = getattr(card_of(kept), line)
+            matches = list(literal_fragments(current, replaces))
+            if len(matches) != 1:
+                raise CorrectionError(
+                    "give the exact words to replace, appearing once on that line."
+                )
+            match = matches[0]
+            value = current[: match.start()] + value + current[match.end() :]
+            retained_size_estimate = kept.real_size_estimated and replaces != current
+        if limit is not None and len(value) > limit:
+            raise CorrectionError("shorten the corrected line using the shop owner's words.")
+        fields = ["product_card_corrected_lines"]
+        if not kept.product_card_status and _finished(kept):
+            # Older ads already have facts from the planner, with no page card status.
+            kept.product_card_status = READY
+            fields.append("product_card_status")
+        setattr(kept, field, value)
+        fields.append(field)
+        if line == "real_size":
+            kept.real_size_estimated = retained_size_estimate
+            fields.append("real_size_estimated")
+        if line not in kept.product_card_corrected_lines:
+            kept.product_card_corrected_lines.append(line)
+        kept.save(update_fields=fields)
+        return kept
 
 
 class _PageHandoff(Handoff):
@@ -190,7 +258,13 @@ def clear(product: Product) -> list[str]:
     product.real_size_estimated = False
     product.product_card_status = ""
     product.product_card_screenshot = ""
-    return ["product_card_status", "product_card_screenshot", *_FACT_FIELDS]
+    product.product_card_corrected_lines = []
+    return [
+        "product_card_status",
+        "product_card_screenshot",
+        "product_card_corrected_lines",
+        *_FACT_FIELDS,
+    ]
 
 
 def _write(job: Job, source: _Source) -> None:
@@ -211,7 +285,9 @@ def _write(job: Job, source: _Source) -> None:
 
 
 def _finished(product: Product) -> bool:
-    return product.product_card_status in (READY, FAILED) or card_of(product).has_facts
+    return product.product_card_status in (READY, FAILED) or (
+        not product.product_card_corrected_lines and card_of(product).has_facts
+    )
 
 
 def _read(job: Job, product: Product, source: _Source) -> ProductCard:
@@ -265,14 +341,23 @@ def _adopt(job: Job, source: _Source, read: ProductCard | Exception) -> None:
         if isinstance(read, Exception):
             kept.product_card_status = FAILED
             kept.save(update_fields=["product_card_status"])
+            detail = (
+                "The checked page couldn't fill the remaining Product card lines."
+                if kept.real_size
+                else NO_KNOWN_SIZE
+            )
             notices.post_notice(
-                kept, notices.PRODUCT_CARD_FAILED, f"{NO_KNOWN_SIZE} {read}", Message.Level.PROBLEM
+                kept, notices.PRODUCT_CARD_FAILED, f"{detail} {read}", Message.Level.PROBLEM
             )
             return
-        kept.product_name = read.name[:200]
-        kept.brand = read.brand[:200]
-        kept.real_size = read.real_size[:300]
-        kept.real_size_estimated = bool(read.real_size and read.estimated)
-        kept.product_behaviour = read.behaviour
+        corrected = kept.product_card_corrected_lines
+        fields = ["product_card_status"]
+        for line, (field, limit) in _LINE_FIELDS.items():
+            if line not in corrected:
+                setattr(kept, field, getattr(read, line)[:limit])
+                fields.append(field)
+        if "real_size" not in corrected:
+            kept.real_size_estimated = bool(read.real_size and read.estimated)
+            fields.append("real_size_estimated")
         kept.product_card_status = READY
-        kept.save(update_fields=["product_card_status", *_FACT_FIELDS])
+        kept.save(update_fields=fields)
