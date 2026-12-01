@@ -44,11 +44,10 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     a_plan_with,
-    checked_plan,
     recorded,
     scripted_turns,
 )
-from .legacy_ads import archived_broll_checked  # noqa: F401
+from .legacy_ads import archived_broll_checked, archived_planned  # noqa: F401
 from .legacy_records import historical_snapshot, seed_legacy_clip, seed_legacy_fix
 from .scene_script import script_scene_agents
 from .test_producer_auto_fix import legacy_clip_of_scene_2 as clip_of_scene_2
@@ -489,9 +488,8 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
 # --- A page read again only adds photos -----------------------------------------------------
 
 
-@pytest.mark.parametrize("the_plan", [checked_plan(product_photos=[1])], indirect=True)
 def test_a_page_read_again_after_the_plan_keeps_every_photo_and_its_colour_mark(
-    planned: None,
+    archived_planned: None,  # noqa: F811
 ) -> None:
     job = Job.objects.get()
     before = list(job.photos.order_by("position").values_list("pk", "position", "source_url"))
@@ -790,7 +788,7 @@ def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     assert ProducedItem.objects.filter(kind="finished_ad").exists(), last_result("assemble_ad")
 
 
-ON_SALE = "Yours today for just $19.00 from Kiln & Co, on sale."
+ON_SALE = "Yours today for just $19.00 from Kiln & Co, now on sale."
 
 
 def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_part_named(
@@ -820,9 +818,9 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     refused = last_result("read_page")
     assert refused.startswith("Refused:") and "start a new ad for that" in refused
     assert ToolCall.objects.filter(tool="read_page").latest("id").answer == "cant"
-    assert Scene.objects.get(number=3).line == ON_SALE
     edited = ToolCall.objects.get(tool="edit_scene")
-    assert edited.answer == "made"
+    assert edited.answer == "made", edited.result
+    assert Scene.objects.get(number=3).line == ON_SALE
     # The new line isn't checked by the edit: it waits for the producer's planning checks
     # (#254: the checks run again on changed lines; code never reruns on its own).
     assert "Run the planning checks to review the claims in scene 3" in edited.result
