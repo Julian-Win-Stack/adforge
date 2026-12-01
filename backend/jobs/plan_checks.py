@@ -3,6 +3,7 @@
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from . import colours, product_options
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
@@ -24,6 +25,21 @@ class CheckedPlan:
     problems: list[str]
     product_option: str
     needs_product_photo: bool
+
+
+def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
+    """The scene row fields shared by writing and editing a checked plan."""
+    return {
+        **scene.model_dump(),
+        "line": scene.line or "",
+        "kind": path.kind,
+        "person_shown": path.person_shown,
+        "silent": (
+            {"start": path.silent_start, "photo": scene.start_photo, "seconds": scene.seconds}
+            if path.silent_start is not None
+            else None
+        ),
+    }
 
 
 def check_plan(

@@ -111,29 +111,41 @@ def test_product_shot_voice_over_must_fit_in_a_single_clip(
     assert not Scene.objects.exists()
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["checked form", "legacy scene"])
 def test_the_producer_can_edit_a_product_shots_spoken_line(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, legacy: bool
 ) -> None:
     shot = MIXED_SCENES[1]
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[shot], person=None))
-    Scene.objects.update(fact_checked=True)
+    on_screen = "" if legacy else "product"
+    Scene.objects.update(fact_checked=True, on_screen=on_screen)
+
+    def edit(line: str, reason: str = "") -> tuple[str, dict[str, object]]:
+        return (
+            "edit_scene",
+            {
+                "scene": 1,
+                "line_change_reason": reason,
+                **({"line": line} if legacy else {"scene_plan": {**shot, "line": line}}),
+            },
+        )
 
     producer.told(
-        "Use this voice-over instead.",
-        ("edit_scene", {"scene": 1, "line": LINE}),
+        "Use a voice-over about the light instead.",
+        edit(LINE, "The shop owner asked to describe the light."),
         "I updated the line.",
     )
 
     scene = Scene.objects.get()
     assert scene.line == LINE
     assert not scene.fact_checked
-    assert (scene.on_screen, scene.starts_from, scene.sound) == ("product", "drawn", "voice_over")
+    assert (scene.on_screen, scene.starts_from, scene.sound) == (on_screen, "drawn", "voice_over")
     assert scene.kind == Scene.Kind.SILENT
     assert "make_broll_clip" not in paid_for()
 
     producer.told(
         "Try a longer line.",
-        ("edit_scene", {"scene": 1, "line": " ".join(["word"] * 40)}),
+        edit(" ".join(["word"] * 40)),
         "The line is too long.",
     )
 
