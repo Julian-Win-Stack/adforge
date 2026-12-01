@@ -143,29 +143,26 @@ def test_owner_answer_run_restores_photo_and_video_choices_after_an_action_gives
     say: Callable[..., None],
 ) -> None:
     from .conftest import picture
-    from .legacy_records import LOOKED
     from .test_broll_sent_list_end_to_end import LINE
 
     def inspect_references() -> list[str]:
         # The question-only run creates no room; an existing photo still exposes
-        # the scene's reference metadata through the producer's public look tool.
-        fake_model.respond("look", LOOKED)
+        # the scene's reference metadata through the Producer's see tool.
         calling(
             fake_model,
             say,
             (
-                "look",
+                "see",
                 {
                     "scene": 2,
                     "what": "library_item",
                     "number": 1,
-                    "question": "Which picture and video references does this scene keep?",
                 },
             ),
         )
         return [
             line
-            for line in handoffs("look")[-1]["scene"].splitlines()
+            for line in results_of("see")[-1].splitlines()
             if line.startswith(("Its pictures:", "Its video piece:"))
         ]
 

@@ -529,7 +529,7 @@ def test_an_order_that_misses_a_scene_is_refused_and_changes_nothing(
     assert list(Scene.objects.order_by("number").values_list("number", flat=True)) == [1, 2, 3]
 
 
-def test_an_added_scene_is_checked_then_made_and_the_others_move_later(
+def test_an_added_scene_can_start_before_its_facts_are_checked(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     steps: HeldSteps,
@@ -569,14 +569,15 @@ def test_an_added_scene_is_checked_then_made_and_the_others_move_later(
         "start_scene_agent",
         {"scene": 2, "instruction": "Film its planned action.", "quotes": ["Go on"]},
     )
+    script_scene_agents(fake_model)
     owner_says(fake_model, say, "Go on", start)
-    assert answer_of("start_scene_agent").startswith("Refused:")
-    assert not steps.held
+    assert answer_of("start_scene_agent").startswith("Started scene 2")
+    assert steps.held
+    added.refresh_from_db()
+    assert not added.fact_checked
 
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Go on", ("run_planning_checks", NO_CHOICES))
-    script_scene_agents(fake_model)
-    owner_says(fake_model, say, "Go on", start)
     run(fake_model, steps)
     owner_says(fake_model, say, "Go on", ("assemble_ad", {}))
 

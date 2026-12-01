@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 
 from adforge import file_store
 from agents.models import ToolCall
-from agents.scene_forms import PRODUCT_DESIGN_LINE
 from chat.models import Message
 from gateway.gateway import call_model
 from gateway.models import ModelCall
@@ -86,17 +85,17 @@ class LogoSent(BaseModel):
     source_file: str | None = None
     crop_file: str | None = None
 
-    def add_to(self, prompt: str, pictures: list[str]) -> str:
-        """Put the logo's words just before the final product-design line and its crop last."""
+    def add_to(self, prompt: str, pictures: list[str], *, ending: str = "") -> str:
+        """Add the logo's words and its crop, preserving a silent picture's fixed ending."""
         if not self.sentence:
             return prompt
         lines = [self.sentence]
         if self.crop_file is not None:
             pictures.append(self.crop_file)
             lines.append(CROP_LINE.format(number=len(pictures)))
-        before, ending, after = prompt.rpartition(PRODUCT_DESIGN_LINE)
-        assert ending
-        return before + " ".join([*lines, ending]) + after
+        if ending and prompt.endswith(ending):
+            return " ".join([prompt.removesuffix(ending).rstrip(), *lines, ending])
+        return " ".join(filter(None, [prompt, *lines]))
 
 
 def describe(

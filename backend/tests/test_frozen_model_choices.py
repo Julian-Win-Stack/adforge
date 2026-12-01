@@ -12,7 +12,6 @@ from gateway.catalog import (
 # (Oct 29 2026 19:12 every gpt-5.6-sol job had moved to gpt-6.1-sol the same way).
 MOVED_TO_6_2_SOL = (
     "produce",
-    "look",
     "eval_judge_P1",
     "eval_judge_P4",
     "eval_judge_A11",

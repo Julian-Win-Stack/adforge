@@ -242,7 +242,7 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     from .test_producer_plan_edits import answer_of
 
     original = " ".join(["Our mug holds your tea"] * 12) + "."
-    replacement = "This mug costs nineteen dollars and holds your favourite morning tea."
+    replacement = "This mug costs nineteen dollars and holds your favourite tea every morning."
     reason = "your script is longer than the video model can speak in one 15-second clip."
     owner_says(
         fake_model,

@@ -239,6 +239,16 @@ test(
   },
 );
 
+test("joining the ad keeps the waiting bubble visible after the agent replies", async () => {
+  await session(
+    [said("user", "Join it"), said("agent", "I'll join the clips.")],
+    () => "Joining the ad",
+  );
+
+  const working = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(working).getByText("Joining the ad")).toBeTruthy();
+});
+
 test("while pictures are made, the agent's bubble counts the scenes done", async () => {
   await session([
     said("user", "https://shop.example/shoes"),
