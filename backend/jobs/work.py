@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import PIL.Image
 from django.conf import settings
@@ -87,7 +87,7 @@ from . import (
     step_lines,
 )
 from .beats import on_the_beat
-from .card_parts import PICTURES, CardParts, PartKind
+from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     DEFAULT_AD_SECONDS,
     FACT_CHECK_INSTRUCTIONS,
@@ -95,7 +95,7 @@ from .checks import (
     LENGTHEN_LINE_INSTRUCTIONS,
     MOST_BROLL_SHORTENINGS,
     MOST_LENGTHENINGS,
-    MOST_REWRITES,
+    MOST_SCRIPT_SHORTENINGS,
     PLAN_FORM_FACT_RULES,
     SHORTEN_INSTRUCTIONS,
     SHORTEN_LINE_INSTRUCTIONS,
@@ -103,19 +103,14 @@ from .checks import (
     FactCheckHandoff,
     LengthenLineHandoff,
     LineToCheck,
-    Problem,
-    RewriteHandoff,
-    RewrittenScene,
     ShortenHandoff,
     ShortenLineHandoff,
-    Wrong,
     count_words,
     default_length_fit,
     fact_check_for,
     line_seconds,
     most_words_in_clips,
     rewritten_line_for,
-    rewritten_scene_for,
     shortened_script_for,
     target_length_fit,
 )
@@ -125,7 +120,6 @@ from .models import (
     BROLL_FIELDS,
     CLIP_ONLY_INPUTS,
     PLANNED_FOR_THE_ACTION,
-    QUALITY_FIELDS,
     STEP_BROLL_FIELDS,
     AgentFix,
     AgentFixTry,
@@ -163,19 +157,13 @@ from .picture_check import (
     StartingPictureVerdict,
 )
 from .planning import (
-    BROLL_ONE_ACTION_INSTRUCTIONS,
     END_CARD_SECONDS,
-    HOW_TO_METHOD,
-    NO_FACE_RULE,
-    NOT_A_CLAIM,
     PLAN_INSTRUCTIONS,
-    SPOKEN_LINE_RULE,
     ChatMessage,
     Need,
     PlanHandoff,
     ProducerDecision,
     brand_missing,
-    end_card_words_problem,
     producer_decision_for,
     rules_not_kept,
 )
@@ -1728,7 +1716,7 @@ def _paid_calls(
 
 @dataclass(frozen=True)
 class PlanningProblem:
-    """A planning check the producer must fix with its scene tools before rendering."""
+    """A finding from a planning check to give to the Producer."""
 
     about: Literal["line", "line_length", "owner_line_length"]
     detail: str
@@ -1737,70 +1725,117 @@ class PlanningProblem:
     scene: Scene | None = None
 
 
-def run_checks(job: Job) -> PlanningProblem | None:
-    """Check the script before anything is rendered: every line, and what each scene shows,
-    against the page; then each line against how long its clip can last, and the whole
-    script against the target length. Fix what the checks can and hand any remaining
-    scene problem to the producer. None once every check has passed.
-
-    Run again after a restart or a scene edit: lines already checked stay checked."""
+def run_checks(job: Job) -> list[PlanningProblem]:
+    """Review facts and fit legacy timing independently, then report their findings."""
+    timing_is_already_checked = not job.scenes.filter(on_screen="").exists()
+    refused = None
+    findings: list[PlanningProblem] = []
     while True:
-        if job.scenes.filter(fact_checked=False).exists():
-            problem = _fact_check(job)
-        else:
-            fit = _fit_length(job)
-            if fit is True:
-                job.status = Job.Status.READY_TO_RENDER
-                job.save(update_fields=["status"])
-                return None
-            problem = fit if isinstance(fit, PlanningProblem) else None
-        if problem is not None:
-            return problem
+        if refused is None:
+            try:
+                findings = fact_findings(job)
+            except BlockedBySafetyFilter as error:
+                refused = error
+        fit = True if timing_is_already_checked else _fit_length(job)
+        if fit is False:
+            continue
+        if fit is True:
+            job.status = Job.Status.READY_TO_RENDER
+            job.save(update_fields=["status"])
+        if refused is not None:
+            raise refused
+        return findings if fit is True else [*findings, fit]
 
 
-def _fact_check(job: Job) -> PlanningProblem | None:
-    unchecked = list(job.scenes.filter(fact_checked=False))
+def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
+    """Check current unreviewed work and return all outstanding factual findings."""
     conversation = _conversation(job)
-    # A line whose failure was stored before a restart is fixed from that failure, rather
-    # than checked, and paid for, again.
-    scenes = [scene for scene in unchecked if not _needs_fixing(scene)]
-    if scenes:
-        _checked(job, scenes, conversation)
-    for scene in unchecked:
-        if not _needs_fixing(scene):
-            continue
-        if len(scene.fact_problems) > MOST_REWRITES:
-            return _about_line(scene)
-        _rewrite_scene(job, scene, conversation)
-    return None
-
-
-def _needs_fixing(scene: Scene) -> bool:
-    """Whether the scene's line failed its last fact check and hasn't been rewritten since."""
-    return bool(scene.fact_problems) and not scene.fact_problems[-1]["rewritten"]
-
-
-def _checked(job: Job, scenes: list[Scene], conversation: list[ChatMessage]) -> None:
-    """Fact-check the scenes' lines and what they show, storing why each failed."""
-    check = _ask_fact_check(job, [_to_check(scene) for scene in scenes], conversation)
-    verdicts = {verdict.scene: verdict for verdict in check.lines}
+    owner_words = json.dumps([message.text for message in conversation if message.by == "user"])
+    evidence = hashlib.sha256(owner_words.encode()).hexdigest()
+    scenes = list(job.scenes.order_by("number"))
+    pending: dict[int, tuple[LineToCheck, str]] = {}
     for scene in scenes:
-        verdict = verdicts[scene.number]
-        if verdict.verdict == "ok":
-            scene.fact_checked = True
-            scene.save(update_fields=["fact_checked"])
+        given = _to_check(scene, overlays_only=overlays_only)
+        signature = _fact_input_hash(given)
+        if not _fact_review_is_current(scene, given, signature, evidence):
+            pending[scene.pk] = (given, signature)
+
+    lines = [
+        given
+        for given, _ in pending.values()
+        if not overlays_only or given.overlay or given.end_card_line is not None
+    ]
+    check = _ask_fact_check(job, lines, conversation, pay_once=True) if lines else None
+    verdicts = {verdict.scene: verdict for verdict in check.lines} if check is not None else {}
+    if pending:
+        # Keep the paid receipt outside this transaction. If saving stops halfway, the same
+        # full batch is still pending and replays that receipt. A concurrent edit is left alone.
+        with transaction.atomic():
+            current = Job.objects.select_for_update().get(pk=job.pk)
+            scenes = list(current.scenes.select_for_update().order_by("number"))
+            for scene in scenes:
+                asked = pending.get(scene.pk)
+                if asked is None:
+                    continue
+                given, signature = asked
+                if signature != _fact_input_hash(_to_check(scene, overlays_only=overlays_only)):
+                    continue
+                verdict = verdicts.get(given.scene)
+                scene.fact_checked = verdict is None or verdict.verdict == "ok"
+                scene.fact_check_input = signature
+                if not scene.fact_checked and verdict is not None:
+                    scene.fact_problems.append(
+                        {
+                            "wrong": verdict.wrong,
+                            "problem": verdict.problem,
+                            "page_says": verdict.page_says,
+                            "owner_evidence": evidence,
+                        }
+                    )
+                scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
+
+    findings = []
+    for scene in scenes:
+        given = _to_check(scene, overlays_only=overlays_only)
+        if not _fact_review_is_current(scene, given, _fact_input_hash(given), evidence):
             continue
-        assert verdict.wrong is not None
-        assert verdict.problem is not None and verdict.page_says is not None
-        scene.fact_problems.append(
-            {
-                "wrong": verdict.wrong,
-                "problem": verdict.problem,
-                "page_says": verdict.page_says,
-                "rewritten": False,
-            }
-        )
-        scene.save(update_fields=["fact_problems"])
+        problem = _last_fact_problem(scene, evidence)
+        if problem is not None:
+            findings.append(
+                PlanningProblem(
+                    about="line",
+                    detail=f"Scene {scene.number}: {problem['problem']}",
+                    reason=f"The page says: {problem['page_says']}",
+                    scene=scene,
+                )
+            )
+    return findings
+
+
+def _fact_input_hash(given: LineToCheck) -> str:
+    # Renumbering doesn't change the review, but moving the end card to a different scene does.
+    return hashlib.sha256(given.model_dump_json(exclude={"scene"}).encode()).hexdigest()
+
+
+def _fact_review_is_current(
+    scene: Scene, given: LineToCheck, signature: str, evidence: str
+) -> bool:
+    if scene.fact_check_input:
+        if scene.fact_check_input != signature:
+            return False
+    elif scene.job.end_card and given.end_card_line is not None:
+        # Before these receipts, a verdict on the last scene might cover only the planned text.
+        return False
+    return scene.fact_checked or _last_fact_problem(scene, evidence) is not None
+
+
+def _last_fact_problem(scene: Scene, evidence: str) -> dict[str, Any] | None:
+    """Reuse a saved finding until the scene or the owner's evidence changes."""
+    if not scene.fact_checked and scene.fact_problems:
+        last = scene.fact_problems[-1]
+        # A pre-upgrade row can already have received a rewrite and need a fresh check.
+        if not last.get("rewritten", False) and last.get("owner_evidence", evidence) == evidence:
+            return cast(dict[str, Any], last)
     return None
 
 
@@ -1881,20 +1916,43 @@ def _ask_fact_check(
     return checked
 
 
-def _to_check(scene: Scene) -> LineToCheck:
-    """The scene as the fact check reads it: its line, what it shows, its overlay and, for
-    the last scene, the end card that plays after it."""
-    last = _is_last(scene)
+def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
+    """The scene as the fact check reads it, with the end card on the last scene."""
+    end_line, end_price = _end_card_words(scene.job) if _is_last(scene) else (None, None)
     return LineToCheck(
         scene=scene.number,
-        line=scene.line,
-        shows=scene.shows or None,
-        usage=scene.usage or None,
-        result=scene.result or None,
+        line="" if overlays_only else scene.line,
+        shows=None if overlays_only else scene.shows or None,
+        usage=None if overlays_only else scene.usage or None,
+        result=None if overlays_only else scene.result or None,
         overlay=scene.overlay or None,
-        end_card_line=scene.job.end_card_line if last else None,
-        end_card_price=scene.job.end_card_price if last else None,
+        end_card_line=end_line,
+        end_card_price=end_price,
     )
+
+
+def _end_card_words(job: Job) -> tuple[str, str]:
+    """The words the viewer sees on a stored card, or the legacy planned line and price."""
+    if not job.end_card:
+        return job.end_card_line, job.end_card_price
+    parts = CardParts.model_validate(job.end_card).drawn()
+    words: list[str] = []
+    price = ""
+    for part in parts:
+        if part.kind in PICTURES:
+            continue
+        if part.kind == PartKind.PRICE:
+            price = part.text
+            words.extend(
+                value
+                for value in (part.old_price, f"{part.percent}% off" if part.percent else "")
+                if value
+            )
+        elif part.kind == PartKind.SALE_END and part.ends:
+            words.append(sale_end_words(part.ends))
+        else:
+            words.append(part.text)
+    return "\n".join(words), price
 
 
 def _is_last(scene: Scene) -> bool:
@@ -1914,225 +1972,6 @@ def brand_to_keep(job: Job, scene: Scene) -> str:
 def _kept_brand(job: Job, last_line: str) -> str:
     brand = product_card.card_of(job).brand
     return brand if brand_missing(last_line, brand) is None else ""
-
-
-# What a fix-up may change, by what the fact check last found wrong (Julian, Nov 8 2026,
-# thread "Stop rule drift after planning", part 1): code keeps the rest as it was.
-_KEEPS_ITS_JOB = (
-    "A changed line keeps its job in the ad: its ask, price and brand, and about its length. "
-)
-_ONLY_WHAT_FAILED: dict[Wrong, str] = {
-    "line": (
-        "Only its line failed: change only the words the problem names, in its line, its "
-        "overlay or the end card, and give back its action and details exactly as they are. "
-        + _KEEPS_ITS_JOB
-    ),
-    "shows": (
-        "Only its action failed: give back its line word for word, and change only what the "
-        "problem names in the action and its details. "
-    ),
-    "both": "Its line and its action both failed: change only what the problems name. "
-    + _KEEPS_ITS_JOB,
-}
-
-
-def _what_was_wrong(problem: dict[str, Any]) -> Wrong:
-    """What a stored fact-check failure found wrong. Failures stored before scenes could show
-    something were of the line."""
-    wrong: Wrong = problem.get("wrong", "line")
-    return wrong
-
-
-def _rewrite_scene(job: Job, scene: Scene, conversation: list[ChatMessage]) -> None:
-    """Have the scene rewritten, changing only what the fact check last found wrong: its
-    line, what it shows and its B-roll details, or both. A scene that shows something is
-    rewritten seeing the library's sheets, as the planner does, to say what it needs."""
-    old_line = scene.line
-    remember_line(scene)
-    owner_words = words_to_keep(scene)
-    wrong = _what_was_wrong(scene.fact_problems[-1])
-    last = _is_last(scene)
-    # A scene where the person talks is rewritten on text alone: no sheet is drawn for it.
-    sheets = library_sheets.sheets_of(job, drawn=bool(scene.shows), how_to=True)
-    photos_of = _photos_of_pictures(job)
-    marked = set(job.photos.filter(shows_product_colour=True).values_list("position", flat=True))
-    colour_photos = photos_of.colour_numbers(marked)
-    if scene.shows:
-        library_sheets.tell_not_shown(job, sheets)
-
-    def ask(images: list[Image]) -> RewrittenScene:
-        return call_model(
-            job=job,
-            purpose="rewrite_line",
-            instructions=presenter_words(job.person_gender).render(
-                "Rewrite the failed scene so every claim in its line, overlay, end card and "
-                "action is supported by "
-                "the page, the shop owner's words, or for looks only the product photos. Keep "
-                "its place in the whole script and its kind. When its line says what kind of "
-                "thing the product is, or tells the page's story as the product's story, the "
-                "new line still does. Both kinds have an action: never "
-                "give null shows. A talking scene speaks while showing, using or showing a "
-                "result with the product. "
-                + NO_FACE_RULE
-                + " Keep its kind's why and all its B-roll details. Give back its line and action "
-                "and their details, its overlay, and for the last scene the end card. Never "
-                "invent a price, number, name or claim. "
-                + _ONLY_WHAT_FAILED[wrong]
-                + SPOKEN_LINE_RULE
-                + NOT_A_CLAIM
-                + " "
-                + BROLL_ONE_ACTION_INSTRUCTIONS
-                + "\n"
-                + HOW_TO_METHOD
-                + "\n"
-                + scene_rules_of(
-                    job, [scene], leave_out=(BROLL_ONE_ACTION_INSTRUCTIONS.strip(), HOW_TO_METHOD)
-                )
-            ),
-            handoff=RewriteHandoff(
-                owner_words=owner_words,
-                page_text=page.for_model(job.page_text),
-                conversation=conversation,
-                product_colour=job.product_colour,
-                library_pictures=sheets.library_pictures,
-                pictures_not_shown=sheets.not_shown,
-                colour_photos=colour_photos,
-                script=[_to_check(each) for each in job.scenes.all()],
-                scene=scene.number,
-                problems=[
-                    Problem(
-                        wrong=_what_was_wrong(problem),
-                        problem=problem["problem"],
-                        page_says=problem["page_says"],
-                    )
-                    for problem in scene.fact_problems
-                ],
-            ),
-            output=presenter_words(job.person_gender).form(
-                rewritten_scene_for(
-                    scene.number,
-                    shows_something=bool(scene.shows),
-                    library=_library_numbers(job),
-                    kind="talking" if scene.kind == Scene.Kind.TALKING else "broll",
-                    kind_why=scene.kind_why,
-                    brand=brand_to_keep(job, scene),
-                    last=last,
-                )
-            ),
-            images=images,
-        )
-
-    if scene.shows:
-        # As the planner does: only the pictures the safety filter refuses are left out.
-        rewrite, left_out = library_sheets.past_the_filter(job, sheets, ask)
-        if left_out:
-            post_left_out_by_the_filter(
-                job, library_sheets.named(left_out), "the line was rewritten"
-            )
-    else:
-        rewrite = ask([])
-    scene.fact_problems[-1]["rewritten"] = True
-    if wrong != "shows":
-        # The overlay and the end card are checked with the line, and rewritten with it. A
-        # part given as null stays as it was; empty is none.
-        if rewrite.overlay is not None:
-            scene.overlay = " ".join(rewrite.overlay.split())
-        if last:
-            _rewrite_end_card(job, rewrite)
-    if wrong == "line":
-        # Only the line failed: the action and its B-roll and quality fields stay as planned.
-        scene.change_line(rewrite.line)
-    else:
-        # Only the action failed: the line stays word for word, whatever the rewrite says.
-        scene.change_line(
-            scene.line if wrong == "shows" else rewrite.line,
-            rewrite.shows or "",
-            broll={**rewrite.broll_details(), "needs": photos_of.needs(rewrite.needs)},
-        )
-        # A field the rewrite leaves empty keeps the scene's; whether it only shows the
-        # product to the lens follows the rewritten action.
-        for name, value in rewrite.quality_fields().items():
-            if value not in ("", None) or name == "shows_to_lens":
-                setattr(scene, name, value)
-    tell_line_change(
-        scene,
-        old_line,
-        scene.line,
-        "the fact check found a problem: " + scene.fact_problems[-1]["problem"],
-        owner_words,
-    )
-    photos_of.tell(job)
-    with transaction.atomic():
-        if rewrite.shows is None:
-            # A talking scene shows no second state, and the scene after it no longer follows
-            # the first state it was made from.
-            scene.second_state = False
-            job.scenes.filter(number=scene.number + 1).update(second_state=False)
-        if last:
-            job.save(update_fields=["end_card_line", "end_card_price"])
-        scene.save(
-            update_fields=[
-                "line",
-                "shortened_from",
-                "owner_words",
-                "shows",
-                "overlay",
-                *BROLL_FIELDS,
-                *PLANNED_FOR_THE_ACTION,
-                *QUALITY_FIELDS,
-                "status",
-                "fact_problems",
-                "second_state",
-            ]
-        )
-
-
-def _rewrite_end_card(job: Job, rewrite: RewrittenScene) -> None:
-    """Take the end card a rewrite of the last scene gave back, telling the developer when
-    it left the price off or breaks the planner's end card rule, which a plan only notes."""
-    price_before = job.end_card_price
-    if rewrite.end_card_line is not None:
-        job.end_card_line = " ".join(rewrite.end_card_line.split())
-    if rewrite.end_card_price is not None:
-        job.end_card_price = rewrite.end_card_price.strip()
-    if price_before and not job.end_card_price:
-        post_notice(
-            job,
-            notices.END_CARD_PRICE_REMOVED,
-            f'A fact-check rewrite left the end card\'s price "{price_before}" off.',
-            Message.Level.PROBLEM,
-        )
-    broken = end_card_words_problem(job.end_card_line, job.end_card_price, job.page_text)
-    if broken is not None:
-        post_notice(
-            job,
-            notices.PLAN_RULE_NOT_KEPT,
-            f"A fact-check rewrite's end card breaks a rule the planner is told: {broken}",
-            Message.Level.PROBLEM,
-        )
-
-
-def _about_line(scene: Scene) -> PlanningProblem:
-    last = scene.fact_problems[-1]
-    return PlanningProblem(
-        about="line",
-        detail=(
-            f"Scene {scene.number}'s line still fails the fact check after "
-            f'{MOST_REWRITES} rewrites: "{scene.line}"{_while_its_said(scene)} '
-            f"{last['problem']} The page says: {last['page_says']}"
-        ),
-        reason=(
-            f"The line was rewritten {MOST_REWRITES} times and still failed the fact check, "
-            "so the producer must replace or remove the unsupported claim."
-        ),
-        scene=scene,
-    )
-
-
-def _while_its_said(scene: Scene) -> str:
-    """What a scene shows while its line is said, as the user is told it, or nothing when
-    the person says it to camera. The user is never told the kinds of scene apart."""
-    return f" While it's said, the ad shows: {scene.shows.rstrip('.')}." if scene.shows else ""
 
 
 def _length_script(job: Job) -> dict[str, Any]:
@@ -2198,7 +2037,7 @@ def _fit_length(job: Job) -> bool | PlanningProblem:
     target_fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), target)
     if target_fit.fits:
         return True
-    if _shortened_since_the_user_spoke(job) < MOST_REWRITES:
+    if _shortened_since_the_user_spoke(job) < MOST_SCRIPT_SHORTENINGS:
         _shorten(job)
         return False
     text = (
@@ -2385,6 +2224,7 @@ def _new_line(scene: Scene, line: str) -> None:
     remember_line(scene)
     scene.change_line(" ".join(line.split()))
     scene.fact_checked = False
+    scene.fact_check_input = ""
     scene.fact_problems = []
     scene.save(
         update_fields=[
@@ -2393,6 +2233,7 @@ def _new_line(scene: Scene, line: str) -> None:
             "owner_words",
             "status",
             "fact_checked",
+            "fact_check_input",
             "fact_problems",
         ]
     )
@@ -2516,7 +2357,7 @@ def _shorten(job: Job) -> None:
         # A line that passed the fact check word for word, showing the same, still has;
         # anything else is new.
         checked = {(scene.line, scene.shows) for scene in scenes if scene.fact_checked}
-        # Keep stored failures with unchanged lines as scenes move.
+        reviewed_inputs = {scene.number: scene.fact_check_input for scene in scenes}
         problems = {scene.number: scene.fact_problems for scene in scenes}
         # A second state stays one only while the first still plays just before it.
         second_states = {scene.number for scene in scenes if scene.second_state}
@@ -2555,6 +2396,7 @@ def _shorten(job: Job) -> None:
                 for field, value in broll.items():
                     setattr(scene, field, value)
                 scene.fact_checked = (kept.line, shows) in checked
+                scene.fact_check_input = reviewed_inputs[kept.scene] if scene.fact_checked else ""
                 scene.fact_problems = problems[kept.scene] if scene.fact_checked else []
                 scene.save(
                     update_fields=[
@@ -2571,6 +2413,7 @@ def _shorten(job: Job) -> None:
                         *PLANNED_FOR_THE_ACTION,
                         "status",
                         "fact_checked",
+                        "fact_check_input",
                         "fact_problems",
                     ]
                 )
@@ -2642,15 +2485,8 @@ def why_the_checks_passed(job: Job) -> str:
 
 def why_the_checks_havent_passed(job: Job) -> str | None:
     """Why the script can't go on to be rendered yet, or None once the planning checks have
-    passed: every line passed the fact check and fills its B-roll line limits at the fixed speed,
-    and the script fits the default clip cap, its target, or was kept longer after its
-    allowed shortenings."""
-    unchecked = job.scenes.filter(fact_checked=False).first()
-    if unchecked is not None:
-        return (
-            f"scene {unchecked.number}'s line hasn't passed the fact check, and nothing is made "
-            "until every line has. Run the planning checks first."
-        )
+    passed its legacy timing policy: each line fits one clip and the script fits its
+    target or was accepted longer. The plan form validates its own timings."""
     from . import product_shots
 
     if product_shots.is_product_shots(job):
@@ -3797,6 +3633,7 @@ def _as_the_last_try_filmed_it(scene: Scene, step: SceneStep) -> ProducedItem:
         # A try's new line, or what it shows, was fact checked before it was filmed.
         if (scene.line, scene.shows, scene.result) != was:
             scene.fact_checked = True
+            scene.fact_check_input = ""
             scene.fact_problems = []
     scene.save()
     if not finish_with_clip(scene, kept) or _newest_clip(scene) == kept:
@@ -4838,6 +4675,7 @@ def _bring_back(scene: Scene, number: int, *, show: bool) -> GoneBack:
         # This exact row and clip were checked together when filmed.
         if earlier.clip is not None:
             scene.fact_checked = True
+            scene.fact_check_input = ""
             scene.fact_problems = []
         scene.save()
         changed = before != (scene.line, scene.shows)

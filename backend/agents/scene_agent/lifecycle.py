@@ -60,7 +60,7 @@ ROW = (
     "excluded",
     "second_state",
 )
-KEPT = (*ROW, "status", "fact_checked", "fact_problems", "shortened_from")
+KEPT = (*ROW, "status", "fact_checked", "fact_check_input", "fact_problems", "shortened_from")
 
 
 CANT_BE_VOICED = "the new line can't be voiced right now, so keep the scene's line as it is."

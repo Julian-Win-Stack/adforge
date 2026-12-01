@@ -14,7 +14,6 @@ from adforge import file_store
 
 from . import assembly
 from .beats import find_beats
-from .checks import LineToCheck
 from .models import AdStyle, Job, ProducedItem, Scene, SceneStep
 from .planning import END_CARD_SECONDS
 
@@ -75,66 +74,21 @@ def edit_silent_scene(scene: Scene, changes: dict[str, str]) -> list[str]:
         for field in changed:
             setattr(scene, field, new[field])
         scene.fact_checked = False
-        scene.save(update_fields=[*changed, "fact_checked"])
+        scene.fact_check_input = ""
+        scene.fact_problems = []
+        scene.save(update_fields=[*changed, "fact_checked", "fact_check_input", "fact_problems"])
     return changed
 
 
 def check_overlays(job: Job) -> str | None:
-    """The planning fact check, run on the overlays of the scenes not yet checked, and on the
-    end card with the last scene, against the page and what the shop owner said. A silent
-    scene has no line, so nothing is rewritten: what failed is given back for the producer to
-    fix. None once every scene has passed."""
+    """Report findings from legacy product-shot overlays and the end card."""
     from . import work
 
-    scenes = list(job.scenes.order_by("number"))
-    last = scenes[-1]
-    to_check = [
-        scene for scene in scenes if not scene.fact_checked and (scene.overlay or scene is last)
-    ]
-    # A scene with no words on it, but the last, has nothing to check.
-    Scene.objects.filter(
-        pk__in=[scene.pk for scene in scenes if scene not in to_check], fact_checked=False
-    ).update(fact_checked=True)
-    if not to_check:
-        return None
-    lines = [
-        LineToCheck(
-            scene=scene.number,
-            line="",
-            overlay=scene.overlay or None,
-            end_card_line=job.end_card_line if scene is last else None,
-            end_card_price=job.end_card_price if scene is last else None,
-        )
-        for scene in to_check
-    ]
-    check = work._ask_fact_check(job, lines, work._conversation(job))
-    verdicts = {verdict.scene: verdict for verdict in check.lines}
-    failed = []
-    for scene in to_check:
-        verdict = verdicts[scene.number]
-        if verdict.verdict == "ok":
-            Scene.objects.filter(pk=scene.pk).update(fact_checked=True)
-            continue
-        scene.fact_problems.append(
-            {
-                "wrong": "overlay",
-                "problem": verdict.problem,
-                "page_says": verdict.page_says,
-                "rewritten": False,
-            }
-        )
-        scene.save(update_fields=["fact_problems"])
-        what = f'overlay "{scene.overlay}"' if scene.overlay else "end card"
-        if scene is last and scene.overlay:
-            what += " or the end card"
-        failed.append(
-            f"Scene {scene.number}'s {what} isn't supported: {verdict.problem} The page says: "
-            f"{verdict.page_says}"
-        )
-    if failed:
-        return " ".join(failed)
+    findings = work.fact_findings(job, overlays_only=True)
     job.status = Job.Status.READY_TO_RENDER
     job.save(update_fields=["status"])
+    if findings:
+        return " ".join(f"{finding.detail} {finding.reason}" for finding in findings)
     return None
 
 

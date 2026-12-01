@@ -30,7 +30,6 @@ from jobs.planning import HOW_TO_METHOD
 from jobs.work import keep_photo
 
 from .conftest import (
-    NO_CHOICES,
     PLAN,
     READABLE,
     SHAMPOO_PICKED,
@@ -38,13 +37,11 @@ from .conftest import (
     a_plan_with,
     a_video,
     broll,
-    facts_ok,
     picture,
     recorded,
     styled,
 )
 from .test_picker_labels import LABELS, labelled_page  # noqa: F401 (a fixture)
-from .test_producer_checks import failing
 from .test_producer_page import notices
 from .test_product_videos import picks_videos, player  # noqa: F401 (fixtures)
 
@@ -341,39 +338,5 @@ def test_the_planner_sees_each_how_to_photo_whole_after_the_sheets(
         "Library picture 3, a how-to photo, whole",
     ]
     assert call.images[1]["key"] == library_of(job)[2].file
-    assert call.system_prompt is not None
-    assert HOW_TO_METHOD in call.system_prompt.instructions
-
-
-def test_a_rewritten_scene_sees_the_how_to_photos_whole_and_plans_their_method(
-    fake_model: FakeModel, page_read: str, say: Say
-) -> None:
-    job = Job.objects.get()
-    add_a_how_to_guide(job)
-    fake_model.respond(
-        "produce",
-        turn(calls=[("plan_ad", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="Here's the plan."),
-    )
-    fake_model.respond("plan_ad", PLAN)
-    fake_model.respond(
-        "fact_check", failing(1, "The line claims too much.", passing=(2, 3)), facts_ok(1)
-    )
-    fake_model.respond(
-        "rewrite_line",
-        {
-            "line": "Meet the Stoneware Mug from Kiln & Co, made for your favourite tea at home.",
-            "shows": "The presenter lifts the mug beside her face",
-        },
-    )
-
-    say("Plan it")
-
-    (call,) = ModelCall.objects.filter(purpose="rewrite_line")
-    assert call.images[-1] == {
-        "label": "Library picture 3, a how-to photo, whole",
-        "key": library_of(job)[2].file,
-    }
     assert call.system_prompt is not None
     assert HOW_TO_METHOD in call.system_prompt.instructions

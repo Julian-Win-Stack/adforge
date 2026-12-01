@@ -57,7 +57,8 @@ _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 class CreateMusic(AdTool):
     """Create background music for the plan and its end card. Use the ad's planned music
-    description unless it needs to change. Only once the planning checks have passed."""
+    description unless it needs to change. For an older plan, fit its lines to the clips before
+    creating music."""
 
     name = "create_music"
 

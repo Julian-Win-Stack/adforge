@@ -17,7 +17,7 @@ from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs.models import Job, ProducedItem, Scene
+from jobs.models import Job, ProducedItem
 from jobs.work import music_prompt
 
 from .conftest import handoffs, paid_for, results_of
@@ -161,46 +161,25 @@ def test_an_owner_can_request_music_with_vocals(
     assert request["seconds"] == MUSIC_SECONDS
 
 
-@pytest.mark.parametrize(
-    ("setup", "reason"),
-    [
-        ("nothing", "the ad hasn't been planned yet, and the music is as long as its script."),
-        (
-            "planned",
-            "scene 1's line hasn't passed the fact check, and nothing is made until every "
-            "line has. Run the planning checks first.",
-        ),
-    ],
-)
-def test_music_is_refused_until_the_planning_checks_have_passed(
-    request: pytest.FixtureRequest,
-    fake_model: FakeModel,
-    session_id: str,
-    say: Callable[..., None],
-    setup: str,
-    reason: str,
+def test_music_is_refused_before_the_ad_has_a_plan(
+    fake_model: FakeModel, say: Callable[..., None]
 ) -> None:
-    if setup != "nothing":
-        request.getfixturevalue(setup)
-
     make_music(fake_model, say, "light upbeat lo-fi")
 
-    assert results_of("create_music") == [f"Refused: {reason} Nothing was done."]
+    assert results_of("create_music") == [
+        "Refused: the ad hasn't been planned yet, and the music is as long as its script. "
+        "Nothing was done."
+    ]
     assert "make_music" not in paid_for()
 
 
-@pytest.mark.parametrize("target_seconds", [None, 18])
-def test_music_uses_fixed_pace_even_before_a_presenter_is_drawn(
-    fake_model: FakeModel, planned: None, say: Callable[..., None], target_seconds: int | None
+def test_music_can_be_made_for_an_unchecked_plan(
+    fake_model: FakeModel, planned: None, say: Callable[..., None]
 ) -> None:
-    Job.objects.update(target_seconds=target_seconds)
-    Scene.objects.update(fact_checked=True)
-
     make_music(fake_model, say, "light upbeat lo-fi")
 
-    assert results_of("create_music")[0].startswith("Made the music")
-    assert handoffs("make_music")[0]["seconds"] == MUSIC_SECONDS
-    assert not Job.objects.get().produced.filter(kind="portrait").exists()
+    assert "make_music" in paid_for()
+    assert "fact_check" not in paid_for()
 
 
 def test_music_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_kept(

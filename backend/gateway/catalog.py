@@ -51,7 +51,6 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
     # 2026): text only, on the planner's model.
     "check_scene_cohesion": "gpt-6.2-sol",
-    "rewrite_line": "gpt-6.2-sol",
     "shorten_script": "gpt-6.2-sol",
     "shorten_line": "gpt-6.2-sol",
     "lengthen_line": "gpt-6.2-sol",

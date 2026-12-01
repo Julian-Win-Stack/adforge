@@ -235,4 +235,5 @@ def _fact_checked(scene: Scene) -> None:
                 f"the fact check failed it: {verdict.problem} The page says: {verdict.page_says}"
             )
     scene.fact_checked = True
+    scene.fact_check_input = ""
     scene.fact_problems = []
