@@ -11,11 +11,12 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents import producer_versions
+from agents.models import ToolCall
 from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
-from jobs import assembly, work
+from jobs import assembly, step_lines, work
 from jobs.card_parts import CardParts
-from jobs.models import Job
+from jobs.models import Job, SceneStep
 
 from .conftest import FACTS_OK, NO_CHOICES, HeldSteps
 from .test_producer_assemble import ads_shown, finish
@@ -123,6 +124,50 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
         "Joining the ad",
     ]
     assert len(ads_shown(api, session_id)) == 1
+    assert _line(api, session_id) is None
+
+
+def test_the_waiting_bubble_names_the_ad_for_each_operation(
+    api: APIClient, session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    first = Job.start(session)
+    second = Job.start(session)
+    scene = second.scenes.create(number=2)
+    call = ToolCall.objects.create(
+        session=session,
+        job=second,
+        agent="producer",
+        tool="start_scene_agent",
+        call_id="scene-two",
+        arguments={"ad": 2, "scene": 2},
+    )
+    step = scene.steps.create(
+        kind=SceneStep.Kind.SCENE_AGENT,
+        status=SceneStep.Status.RUNNING,
+        taken_at=timezone.now(),
+        tool_call=call,
+    )
+
+    with step_lines.showing(first, step_lines.JOINING_AD):
+        assert _line(api, session_id) == "Joining ad 1"
+        with step_lines.showing(second, "filming clip 1", scene_step=step):
+            assert _line(api, session_id) == "Ad 2 · scene 2: filming clip 1"
+        with step_lines.showing(
+            second, "The label was hidden. I’ll film it from the front.", scene_step=step
+        ):
+            assert _line(api, session_id) == (
+                "Ad 2 · scene 2: The label was hidden. I’ll film it from the front."
+            )
+        with step_lines.showing(second, step_lines.MAKING_PLACE, scene=scene):
+            assert _line(api, session_id) == "Ad 2 · scene 2: making the place"
+        with step_lines.showing(second, step_lines.MAKING_PERSON):
+            assert _line(api, session_id) == "Ad 2 · making the person"
+        with step_lines.showing(second, step_lines.MAKING_MUSIC):
+            assert _line(api, session_id) == "Ad 2 · making the music"
+        with step_lines.showing(session, step_lines.FETCHING_PAGE):
+            assert _line(api, session_id) == "Fetching the page"
+        assert _line(api, session_id) == "Joining ad 1"
     assert _line(api, session_id) is None
 
 

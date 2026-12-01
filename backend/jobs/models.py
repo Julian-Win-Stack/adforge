@@ -807,6 +807,11 @@ class Scene(models.Model):
         max_length=10, blank=True, help_text="Speaking, voice-over, or music, from the plan."
     )
     seconds = models.FloatField(null=True, blank=True, help_text="The scene's planned length.")
+    cut_window = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The exact clip row and the part selected for the ad: {clip, start, end}.",
+    )
     start_photo = models.PositiveIntegerField(
         null=True, blank=True, help_text="Library number of the planned starting shop photo."
     )

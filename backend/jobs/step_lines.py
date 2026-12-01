@@ -121,13 +121,27 @@ def current(session: Session) -> str | None:
             )
         )
         .order_by("-started_at", "-id")
-        .values_list("action", Coalesce("scene_step__scene__number", "scene__number"))
+        .values_list(
+            "action", Coalesce("scene_step__scene__number", "scene__number"), "job__number"
+        )
         .first()
     )
     if latest is None:
         return None
-    action, number = latest
-    text = f"Scene {number}: {action}" if number is not None else action[:1].upper() + action[1:]
+    action, scene_number, ad_number = latest
+    if ad_number is not None and session.jobs.exclude(number=ad_number).exists():
+        if scene_number is not None:
+            text = f"Ad {ad_number} · scene {scene_number}: {action}"
+        elif action == JOINING_AD:
+            text = f"Joining ad {ad_number}"
+        else:
+            text = f"Ad {ad_number} · {action[:1].lower()}{action[1:]}"
+    else:
+        text = (
+            f"Scene {scene_number}: {action}"
+            if scene_number is not None
+            else action[:1].upper() + action[1:]
+        )
     if len(text) > MAX_DISPLAY_LENGTH:
         return text[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
     return text

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getSceneVersions, putVersionInAd } from "./api";
-import type { CardStartingPicture, CardVersion, Message } from "./api";
+import type { CardStartingPicture, CardVersion, Message, SceneVersions } from "./api";
 import {
+  adsInHistory,
+  emptySceneCard,
+  messagesForAd,
   nonBlankNotes,
   notesMessage,
   sceneCards,
@@ -9,6 +12,7 @@ import {
   suggestedNotes,
   suggestionShown,
   type SceneCard,
+  type TypedNote,
 } from "./scenes";
 
 /** The photos the owner may send with one scene's note (Julian, Oct 15). */
@@ -20,12 +24,13 @@ const SCENE_POLL_MS = 2000;
 export type NoteAttachment = { file: File; scene: number };
 
 /** A chat notice asks for this exact clip to be opened; each tap is a new request. */
-export type WatchClip = { scene: number; clip: number; request: number };
+export type WatchClip = { ad: number; scene: number; clip: number; request: number };
 
 /** Everything the owner can do to the ad's scenes, wherever they do it: the scenes panel
  * beside the chat and the scene list under the finished ad share one of these, so a note
  * written in one shows in the other and goes once. */
 export type SceneWork = {
+  ad: number;
   cards: SceneCard[];
   /** Each scene's saved clips, including the ones whose checks are still running. */
   versions: ReadonlyMap<number, CardVersion[]>;
@@ -62,6 +67,28 @@ export type SceneWork = {
   send: () => Promise<void>;
 };
 
+type AdEdits = {
+  typed: ReadonlyMap<number, TypedNote>;
+  attachments: ReadonlyMap<number, File[]>;
+  opened: SceneWork["opened"];
+  swap: SceneWork["swap"];
+  sending: boolean;
+  error: string | null;
+};
+
+const NO_EDITS: AdEdits = {
+  typed: new Map(),
+  attachments: new Map(),
+  opened: null,
+  swap: null,
+  sending: false,
+  error: null,
+};
+
+function sceneKey({ ad = 1, scene }: Pick<SceneVersions, "ad" | "scene">) {
+  return `${ad}:${scene}`;
+}
+
 export function useSceneWork({
   sessionId,
   messages,
@@ -71,33 +98,50 @@ export function useSceneWork({
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
-  onSend: (text: string, attachments: NoteAttachment[]) => Promise<void>;
-}): SceneWork {
-  const cards = useMemo(() => sceneCards(messages), [messages]);
-  const [versions, setVersions] = useState<ReadonlyMap<number, CardVersion[]>>(new Map());
-  const [pictures, setPictures] = useState<ReadonlyMap<number, CardStartingPicture[]>>(new Map());
+  onSend: (text: string, attachments: NoteAttachment[], ad?: number) => Promise<void>;
+}): {
+  byAd: ReadonlyMap<number, SceneWork>;
+  cards: SceneCard[];
+  multiAd: boolean;
+  waitingOnNotes: boolean;
+} {
+  const history = useMemo(() => {
+    return new Map(
+      adsInHistory(messages).map((ad) => {
+        const scoped = messagesForAd(messages, ad);
+        return [ad, { cards: sceneCards(scoped), suggestions: suggestedNotes(scoped) }];
+      }),
+    );
+  }, [messages]);
+  const [saved, setSaved] = useState<SceneVersions[]>([]);
+  const [edits, setEdits] = useState<ReadonlyMap<number, AdEdits>>(new Map());
   const lastSeq = messages.at(-1)?.seq ?? 0;
-  const anyCard = cards.length > 0;
-  const working = cards.some((card) => card.busy);
-  // Counts what was asked of the server about the clips, so an answer to an older question,
-  // as a fetch a swap overtook, never undoes a newer one.
-  const asked = useRef(0);
+  const anyAd = history.size > 0;
+  const working = [...history.values()].some(({ cards }) => cards.some((card) => card.busy));
+  // A poll may include older versions of a just-swapped scene and new work for other scenes.
+  const swapRevision = useRef(0);
+  const lastSwap = useRef(new Map<string, number>());
   useEffect(() => {
-    if (sessionId === null || !anyCard) return;
+    if (sessionId === null || !anyAd) return;
     let current = true;
     let next: ReturnType<typeof setTimeout>;
     async function load(id: string) {
-      const question = ++asked.current;
+      const atStart = swapRevision.current;
       let looking = watch !== null;
       try {
         const found = await getSceneVersions(id);
-        if (current && question === asked.current) {
-          setVersions(new Map(found.map(({ scene, versions }) => [scene, versions])));
-          setPictures(new Map(found.map(({ scene, pictures }) => [scene, pictures ?? []])));
+        if (current) {
+          const swapped = new Set(
+            [...lastSwap.current].filter(([, revision]) => revision > atStart).map(([key]) => key),
+          );
+          setSaved((before) => [
+            ...found.filter((one) => one.scene > 0 && !swapped.has(sceneKey(one))),
+            ...before.filter((one) => swapped.has(sceneKey(one))),
+          ]);
           looking =
             watch !== null &&
             !found
-              .find((one) => one.scene === watch.scene)
+              .find((one) => (one.ad ?? 1) === watch.ad && one.scene === watch.scene)
               ?.versions.some((one) => one.clip === watch.clip);
         }
       } catch {
@@ -111,95 +155,129 @@ export function useSceneWork({
       current = false;
       clearTimeout(next);
     };
-  }, [sessionId, lastSeq, anyCard, watch, working]);
+  }, [sessionId, lastSeq, anyAd, watch, working]);
 
-  // A suggested note fills a scene's box until the owner types in it, clearing it included.
-  const [typed, setTyped] = useState<ReadonlyMap<number, { text: string; over: number | null }>>(
-    new Map(),
+  function updateAd(ad: number, change: (old: AdEdits) => Partial<AdEdits>) {
+    setEdits((all) => {
+      const had = all.get(ad) ?? NO_EDITS;
+      return new Map(all).set(ad, { ...had, ...change(had) });
+    });
+  }
+
+  const ads = [...new Set([...history.keys(), ...saved.map((one) => one.ad ?? 1)])].sort(
+    (a, b) => a - b,
   );
-  const suggestions = useMemo(() => suggestedNotes(messages), [messages]);
-  const notes = sceneNotes(suggestions, typed);
-  const [attachments, setAttachments] = useState<ReadonlyMap<number, File[]>>(new Map());
-  const [opened, setOpened] = useState<SceneWork["opened"]>(null);
-  const [swap, setSwap] = useState<SceneWork["swap"]>(null);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const multiAd = ads.length > 1 || ads.some((ad) => ad !== 1);
+  const byAd = new Map<number, SceneWork>();
+  for (const ad of ads) {
+    const group = history.get(ad);
+    const { typed, attachments, opened, swap, sending, error } = edits.get(ad) ?? NO_EDITS;
+    const suggestions = group?.suggestions ?? new Map();
+    const notes = sceneNotes(suggestions, typed);
+    const noted = nonBlankNotes(notes)
+      .map(([scene]) => scene)
+      .sort((a, b) => a - b);
+    // A file goes only with words saying what to take from it.
+    const wordless = [...attachments]
+      .filter(([scene, added]) => added.length > 0 && !notes.get(scene)?.trim())
+      .sort(([a], [b]) => a - b);
+    const sendable = noted.length > 0 && wordless.length === 0;
 
-  const noted = nonBlankNotes(notes)
-    .map(([scene]) => scene)
-    .sort((a, b) => a - b);
-  // A file goes only with words saying what to take from it.
-  const wordless = [...attachments]
-    .filter(([scene, added]) => added.length > 0 && !notes.get(scene)?.trim())
-    .sort(([a], [b]) => a - b);
-  const sendable = noted.length > 0 && wordless.length === 0;
-
-  return {
-    cards,
-    versions,
-    pictures,
-    async putInAd(scene, version) {
-      ++asked.current;
-      const after = await putVersionInAd(sessionId as string, scene, version);
-      ++asked.current;
-      setVersions((had) => new Map(had).set(after.scene, after.versions));
-    },
-    notes,
-    suggested: suggestionShown(suggestions, typed),
-    setNote(scene, note) {
-      setTyped((had) =>
-        new Map(had).set(scene, { text: note, over: suggestions.get(scene)?.seq ?? null }),
-      );
-    },
-    attachments,
-    addAttachments(scene, files) {
-      setAttachments((had) => {
-        const have = had.get(scene) ?? [];
-        // Every pasted screenshot is named alike, so only the very same file is one already in.
-        const fresh = [...new Set(files)].filter((file) => !have.includes(file));
-        let photoCount = have.filter((file) => !file.type.startsWith("video/")).length;
-        const accepted = fresh.filter(
-          (file) => file.type.startsWith("video/") || ++photoCount <= MOST_NOTE_PHOTOS,
-        );
-        return new Map(had).set(scene, [...have, ...accepted]);
-      });
-    },
-    removeAttachment(scene, index) {
-      setAttachments((had) =>
-        new Map(had).set(
-          scene,
-          (had.get(scene) ?? []).filter((_, i) => i !== index),
-        ),
-      );
-    },
-    opened,
-    open: (scene, request) => setOpened({ scene, request }),
-    swap,
-    setSwap,
-    noted,
-    wordless,
-    sendable,
-    sending,
-    error,
-    async send() {
-      if (sending || !sendable) return;
-      setSending(true);
-      setError(null);
-      try {
-        await onSend(
-          notesMessage(notes),
-          [...attachments]
-            .sort(([a], [b]) => a - b)
-            .flatMap(([scene, added]) => added.map((file) => ({ file, scene }))),
-        );
-        setTyped(new Map());
-        setAttachments(new Map());
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
-      } finally {
-        setSending(false);
+    const current = saved.filter((one) => (one.ad ?? 1) === ad);
+    const cards = new Map(group?.cards.map((card) => [card.scene, card]));
+    for (const { scene, picture } of current) {
+      if (!cards.has(scene)) {
+        const card = emptySceneCard(scene);
+        if (picture) card.picture = { position: 1, scene, kind: "picture", url: picture };
+        cards.set(scene, card);
       }
-    },
+    }
+    byAd.set(ad, {
+      ad,
+      cards: [...cards.values()].sort((a, b) => a.scene - b.scene),
+      versions: new Map(current.map(({ scene, versions }) => [scene, versions])),
+      pictures: new Map(current.map(({ scene, pictures }) => [scene, pictures ?? []])),
+      async putInAd(scene, version) {
+        const after = await putVersionInAd(
+          sessionId as string,
+          scene,
+          version,
+          multiAd ? ad : undefined,
+        );
+        const key = sceneKey({ ad, scene });
+        lastSwap.current.set(key, ++swapRevision.current);
+        setSaved((before) => [
+          ...before.filter((one) => sceneKey(one) !== key),
+          { ...before.find((one) => sceneKey(one) === key), ...after, ad },
+        ]);
+      },
+      notes,
+      suggested: suggestionShown(suggestions, typed),
+      setNote(scene, note) {
+        updateAd(ad, (had) => ({
+          typed: new Map(had.typed).set(scene, {
+            text: note,
+            over: suggestions.get(scene)?.seq ?? null,
+          }),
+        }));
+      },
+      attachments,
+      addAttachments(scene, files) {
+        updateAd(ad, (had) => {
+          const have = had.attachments.get(scene) ?? [];
+          // Every pasted screenshot is named alike, so only the very same file is one already in.
+          const fresh = [...new Set(files)].filter((file) => !have.includes(file));
+          let photoCount = have.filter((file) => !file.type.startsWith("video/")).length;
+          const accepted = fresh.filter(
+            (file) => file.type.startsWith("video/") || ++photoCount <= MOST_NOTE_PHOTOS,
+          );
+          return { attachments: new Map(had.attachments).set(scene, [...have, ...accepted]) };
+        });
+      },
+      removeAttachment(scene, index) {
+        updateAd(ad, (had) => ({
+          attachments: new Map(had.attachments).set(
+            scene,
+            (had.attachments.get(scene) ?? []).filter((_, i) => i !== index),
+          ),
+        }));
+      },
+      opened,
+      open: (scene, request) => updateAd(ad, () => ({ opened: { scene, request } })),
+      swap,
+      setSwap: (swap) => updateAd(ad, () => ({ swap })),
+      noted,
+      wordless,
+      sendable,
+      sending,
+      error,
+      async send() {
+        if (sending || !sendable) return;
+        updateAd(ad, () => ({ sending: true, error: null }));
+        try {
+          await onSend(
+            notesMessage(notes),
+            [...attachments]
+              .sort(([a], [b]) => a - b)
+              .flatMap(([scene, added]) => added.map((file) => ({ file, scene }))),
+            multiAd ? ad : undefined,
+          );
+          updateAd(ad, () => ({ typed: new Map(), attachments: new Map() }));
+        } catch (e) {
+          updateAd(ad, () => ({
+            error: e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.",
+          }));
+        } finally {
+          updateAd(ad, () => ({ sending: false }));
+        }
+      },
+    });
+  }
+  return {
+    byAd,
+    cards: [...byAd.values()].flatMap((work) => work.cards),
+    multiAd,
+    waitingOnNotes: [...history.values()].some(({ suggestions }) => suggestions.size > 0),
   };
 }
 

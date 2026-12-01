@@ -17,7 +17,7 @@ from chat.models import Message
 from gateway.gateway import charged_to
 from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
 from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, stale, work
-from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
@@ -135,6 +135,7 @@ def started(step: SceneStep) -> AgentFix:
 
 def finish(fixing: AgentFix, reason: str) -> None:
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
         if run.finished_at is not None:
             return
