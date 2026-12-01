@@ -452,10 +452,67 @@ def _summed(calls: QuerySet[ModelCall]) -> Decimal:
 
 def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[ProducedItem, bool]:
     """Assemble the finished ad from every scene's clip and the music, and show it in the
-    chat, unless it was already assembled from them: then it is shown if it isn't yet, and
-    nothing is made again. Gives the ad, and whether it was already assembled. Refuses,
+    chat. An earlier matching render can be kept as the ad again without rendering it again.
+    Gives the ad, and whether it was already assembled. Refuses,
     saying why, until every scene is finished and the music is made. Costs nothing. A fix
     plan's ad is shown labelled with what it was `made_for`, as "scene 2 v2 black toilet"."""
+    try:
+        with step_lines.showing(job, step_lines.JOINING_AD), transaction.atomic():
+            # Keep the choices, current version and message on the same job lock as
+            # cut-window edits and card swaps.
+            job = Job.objects.select_for_update().get(pk=job.pk)
+            scene_clips, music = assembly_inputs(job)
+            assert music is not None
+            timeline = work.ad_timeline(scene_clips, music)
+            # Only compared here. The card's photo is described when the ad is joined.
+            card = end_card_parts(job, say=False).record()
+            current = latest(job, ProducedItem.Kind.FINISHED_AD)
+            for ad in job.produced.filter(
+                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
+            ).order_by("-version"):
+                if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
+                    if current is not None and ad != current:
+                        ad = job.produced.create(
+                            kind=ProducedItem.Kind.FINISHED_AD,
+                            version=current.version + 1,
+                            file=ad.file,
+                            made_from=ad.made_from,
+                            seconds=ad.seconds,
+                            cuts=ad.cuts,
+                            captions=ad.captions,
+                            end_card=ad.end_card,
+                        )
+                    _show(session, ad, made_for)
+                    return ad, True
+            ad = assemble_ad(job, scene_clips, music, timeline)
+            _show(session, ad, made_for)
+            return ad, False
+    except AssemblyFailed as failed:
+        post_notice(
+            job,
+            notices.ASSEMBLY_FAILED,
+            f"ffmpeg couldn't put the ad together from scenes "
+            f"{', '.join(str(clip.scene.number) for clip, _ in scene_clips if clip.scene)}' "
+            "clips and the music, so no "
+            f"new ad was made and the producer was told it failed. ffmpeg said: {failed}",
+            Message.Level.PROBLEM,
+        )
+        raise Failed(
+            "the clips and music couldn't be put together into the ad, as ffmpeg failed: "
+            f"{_last_line(str(failed))} No clip or music was paid for again, and every clip "
+            "and the music are kept."
+            + (
+                ""
+                if isinstance(failed, AssemblyTimedOut)
+                else " Assembling the same clips again fails the same way."
+            )
+        ) from failed
+
+
+def assembly_inputs(
+    job: Job, *, music_required: bool = True
+) -> tuple[list[tuple[ProducedItem, ProducedItem | None]], ProducedItem | None]:
+    """The kept clips and music, after the checks shared by previewing cuts and joining."""
     scenes = list(job.scenes.all())
     being_made = [
         scene.number
@@ -486,45 +543,12 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
     if blockers:
         raise Refused(" ".join(blockers))
     music = latest(job, ProducedItem.Kind.MUSIC)
-    if music is None:
+    if music_required and music is None:
         raise Refused(
             "the music hasn't been made yet, and it plays through the ad. Create the "
             "music, then assemble the ad."
         )
-    scene_clips = [_clip_and_transcript(scene) for scene in scenes]
-    try:
-        with step_lines.showing(job, step_lines.JOINING_AD):
-            timeline = work.ad_timeline(scene_clips, music)
-            # Only compared here. The card's photo is described when the ad is joined.
-            card = end_card_parts(job, say=False).record()
-            for ad in job.produced.filter(
-                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
-            ).order_by("-version"):
-                if timeline.matches(ad.cuts) and (ad.end_card or {}).get("card") == card:
-                    _show(session, ad, made_for)
-                    return ad, True
-            ad = assemble_ad(job, scene_clips, music, timeline)
-    except AssemblyFailed as failed:
-        post_notice(
-            job,
-            notices.ASSEMBLY_FAILED,
-            f"ffmpeg couldn't put the ad together from scenes "
-            f"{', '.join(str(scene.number) for scene in scenes)}' clips and the music, so no "
-            f"new ad was made and the producer was told it failed. ffmpeg said: {failed}",
-            Message.Level.PROBLEM,
-        )
-        raise Failed(
-            "the clips and music couldn't be put together into the ad, as ffmpeg failed: "
-            f"{_last_line(str(failed))} No clip or music was paid for again, and every clip "
-            "and the music are kept."
-            + (
-                ""
-                if isinstance(failed, AssemblyTimedOut)
-                else " Assembling the same clips again fails the same way."
-            )
-        ) from failed
-    _show(session, ad, made_for)
-    return ad, False
+    return [_clip_and_transcript(scene) for scene in scenes], music
 
 
 def _last_line(said: str) -> str:
@@ -568,9 +592,20 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
 
 
 def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
-    """Show the finished ad in the chat, unless it already is, as after a restart: with
-    what it was made for, if given, so two of them can be told apart."""
-    if not Attachment.objects.filter(message__session=session, file=ad.file).exists():
+    """Show a finished ad when it differs from the last one shown for this job."""
+    files = ad.job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).values("file")
+    shown = (
+        Attachment.objects.filter(
+            message__session=session,
+            message__role=Message.Role.AGENT,
+            kind=Attachment.Kind.VIDEO,
+            file__in=files,
+        )
+        .order_by("-message__seq")
+        .values_list("file", flat=True)
+        .first()
+    )
+    if shown != ad.file:
         messages.add(
             session,
             role=Message.Role.AGENT,

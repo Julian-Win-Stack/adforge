@@ -99,7 +99,8 @@ def _edit_pending(
         clip = next((version.clip for version in reversed(found) if version.clip), None)
         if clip is None:
             return False
-        cuts.append((clip.pk, scene.overlay))
+        window = work.clip_window(scene, clip.pk)
+        cuts.append((clip.pk, scene.overlay, list(window) if window is not None else None))
 
     ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
     if (
@@ -109,7 +110,7 @@ def _edit_pending(
         ).exists()
     ):
         return True
-    if cuts != [(cut["clip"], cut.get("overlay") or "") for cut in ad.cuts]:
+    if cuts != [(cut["clip"], cut.get("overlay") or "", cut.get("window")) for cut in ad.cuts]:
         return True
     music = work.latest(job, ProducedItem.Kind.MUSIC)
     if music is not None and ad.made_from_id != music.pk:

@@ -136,6 +136,9 @@ _Avoid_: Objection, pain point
 One part of a job's ad and everything produced for it. A person-talking ad's scene is one spoken line, of kind talking or B-roll; a product-shots ad's scene is a **silent scene**.
 _Avoid_: Shot, beat, clip, segment
 
+**Cut window**:
+The part of a scene's saved clip that plays in the ad, measured by its start and length inside that clip. It belongs to the clip it was chosen for. Setting it changes the next join, and a newly filmed clip starts with its usual planned cut.
+
 **Silent scene**:
 A product-shots ad's scene: what it shows, the product photo it starts from, whether it starts on the **real photo** or an **AI scene**, a slow camera move, an optional overlay and its length in seconds. No presenter, no spoken line, no voice. A scene agent makes it like any scene.
 _Avoid_: Product shot, hero shot, B-roll

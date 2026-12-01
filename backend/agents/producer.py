@@ -152,6 +152,7 @@ from .producer_common import _spent as _spent
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
+from .producer_cuts import SetCutWindows
 from .producer_page import FEWEST_SURE_PHOTOS as FEWEST_SURE_PHOTOS
 from .producer_page import PAGE_NOT_OPENED as PAGE_NOT_OPENED
 from .producer_page import PAGE_TEXT_UNUSABLE as PAGE_TEXT_UNUSABLE
@@ -297,6 +298,12 @@ working; wait until you are told how its latest run ended and what it cost.
 )
 
 FINISHED_AD_REVIEW_RULES = ""
+
+CUT_WINDOW_RULES = """\
+set_cut_windows chooses where a saved clip starts playing and how long it plays. For \
+example, a broken first or last second can be left out with a window inside the clip. \
+The tool gives the resulting timeline and never films. Call assemble_ad to join the edit.\n
+"""
 
 PLAN_EDIT_RULES = """\
 The plan can change at any step: edit_scene changes any of a scene's fields, and \
@@ -574,6 +581,7 @@ INSTRUCTIONS = (
     "library are shared.\n"
     + WORK_ORDER_RULES
     + ASSEMBLY_RULES
+    + CUT_WINDOW_RULES
     + FINISHED_AD_REVIEW_RULES
     + PLAN_EDIT_RULES
     + VERSIONS_AND_MUSIC_RULES
@@ -637,6 +645,7 @@ PRODUCER = Agent(
         UseVersion,
         SetReferences,
         CorrectOwnerPart,
+        SetCutWindows,
         AssembleAd,
         CostSoFar,
         See,

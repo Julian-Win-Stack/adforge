@@ -600,6 +600,10 @@ class AssemblyTimedOut(AssemblyFailed):
     """ffmpeg or ffprobe took too long: a later try may finish."""
 
 
+class InvalidCutWindow(AssemblyFailed):
+    """The selected part of a saved clip has no picture the ad can draw."""
+
+
 # The ad's first word is said within this many seconds of its start: a longer silence at the
 # start of the first clip is cut, leaving OPENING_BREATH_SECONDS before the word (spec #401).
 FIRST_WORD_WITHIN_SECONDS = 0.3
@@ -649,26 +653,54 @@ def usable_last_word(end: float | None, clip_seconds: float) -> bool:
     )
 
 
+def whole_word_window(
+    start: float, end: float, words: Sequence[Mapping[str, Any]], *, clip_seconds: float
+) -> tuple[float, float]:
+    """Move an edge inside speech out to the gap before or after the whole word."""
+    spans = sorted(
+        (max(0.0, first), min(clip_seconds, past))
+        for word in words
+        for first, past in [(word.get("start"), word.get("end"))]
+        if isinstance(first, (int, float))
+        and isinstance(past, (int, float))
+        and math.isfinite(first)
+        and math.isfinite(past)
+        and first < past
+    )
+    for first, past in reversed(spans):
+        if first < start < past:
+            start = first
+    for first, past in spans:
+        if first < end < past:
+            end = past
+    return start, end
+
+
 def planned_cuts(
     scenes: Sequence[tuple[int, int, float, str]],
     *,
     opening_cut: float = 0.0,
     last_words: Sequence[float | None] = (),
     sounded: Sequence[bool] = (),
+    clip_starts: Sequence[float] = (),
 ) -> list[Cut]:
     """Each scene's number, clip, duration and overlay, played with its own sound one after
     another: the first clip from `opening_cut` seconds in, and each clip up to
     AFTER_LAST_WORD_SECONDS after its last word, from `last_words` (the end of each clip's
     last word, None when unknown), picture and sound alike. A clip with no word time plays to
     its end. For a music-only cut the duration is already fitted to its plan, and
-    `sounded` marks it for silence."""
+    `sounded` marks it for silence. `clip_starts` can move each cut into its saved clip;
+    durations and the opening trim are then measured from that point."""
     planned = []
     start = 0.0
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
         sound = sounded[number] if sounded else True
-        cut_from = opening_cut if sound and number == 0 else 0.0
+        begin = clip_starts[number] if clip_starts else 0.0
+        cut_from = begin + opening_cut if sound and number == 0 else begin
         last_word = last_words[number] if number < len(last_words) else None
-        cut_to = closing_silence_end(last_word, seconds) if sound else round(seconds, 3)
+        cut_to = (
+            closing_silence_end(last_word, begin + seconds) if sound else round(begin + seconds, 3)
+        )
         end = round(start + cut_to - cut_from, 3)
         planned.append(
             Cut(
@@ -963,6 +995,34 @@ def seconds_of(media: Path) -> float:
     return float(json.loads(probed)["format"]["duration"])
 
 
+def first_frame_at_or_after(media: Path, start: float) -> float | None:
+    """The first video frame at or after `start`, on the same clock as ffmpeg's trim."""
+    probed = json.loads(
+        _probe(
+            "-select_streams",
+            "v:0",
+            "-show_frames",
+            "-show_entries",
+            "format=start_time:frame=best_effort_timestamp_time",
+            "-of",
+            "json",
+            str(media),
+        )
+    )
+    # Without -copyts ffmpeg starts its inputs at zero, using the format's start time.
+    origin = float(probed["format"].get("start_time", "0"))
+    for frame in probed.get("frames", []):
+        timestamp = frame.get("best_effort_timestamp_time")
+        if timestamp is not None and (at := round(float(timestamp) - origin, 6)) >= start:
+            return at
+    return None
+
+
+def output_frames(start: float, end: float) -> int:
+    """The number of frames from start to end on the ad's frame grid."""
+    return round(end * FRAME_RATE) - round(start * FRAME_RATE)
+
+
 def _probe(*arguments: str) -> str:
     """What ffprobe says about a file, run with `arguments`. Raises AssemblyFailed, saying
     what ffprobe said, if it fails or takes over a minute."""
@@ -1085,6 +1145,7 @@ def join(
     heard: Sequence[Sequence[Mapping[str, Any]]] = (),
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
+    windowed: Sequence[bool] = (),
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -1105,13 +1166,20 @@ def join(
         # one size and rate the ad is made at. Each is cut to the frames between where it
         # starts and ends in the ad, counted from the ad's start, so the pictures never drift
         # from the voices, which are joined apart: its last frame is held for any it lacks.
-        frames = round(cut.end * FRAME_RATE) - round(cut.start * FRAME_RATE)
+        frames = output_frames(cut.start, cut.end)
         if frames > 0:
             held = max(0.0, cut.end - cut.start - (cut.clip_end - cut.clip_start))
+            # A window can contain just one frame of a slow source. Hold its last frame
+            # until the exact output count is reached, even when frames arrive far apart.
+            pad = (
+                "stop=-1"
+                if windowed and windowed[number]
+                else f"stop_duration={round(held + 2 / FRAME_RATE, 3)}"
+            )
             filters.append(
                 f"[{number}:v]trim=start={cut.clip_start}:end={cut.clip_end},"
                 f"setpts=PTS-STARTPTS,"
-                f"tpad=stop_mode=clone:stop_duration={round(held + 2 / FRAME_RATE, 3)},"
+                f"tpad=stop_mode=clone:{pad},"
                 # Pixels are made square after the scale: clips a few pixels apart in size
                 # would each be left a different hair off square, and concat refuses to join
                 # pictures whose pixel shapes differ (fix triage AC2).
@@ -1189,7 +1257,7 @@ def _end_card_picture(card: EndCard, input_number: int) -> str:
     """The filter that plays the end card's picture, ffmpeg's input `input_number`, for as
     long as the card shows, as [card]. Its words are drawn over it with the rest of the
     ad's text."""
-    frames = round(card.end * FRAME_RATE) - round(card.start * FRAME_RATE)
+    frames = output_frames(card.start, card.end)
     return (
         f"[{input_number}:v]scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE},"
         f"format=yuv420p,trim=end_frame={frames}[card]"
