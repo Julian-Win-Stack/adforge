@@ -21,6 +21,7 @@ from jobs import (
     library_items,
     library_sheets,
     notices,
+    product_card,
     product_options,
     scene_references,
 )
@@ -168,25 +169,30 @@ def _library_words(job: Job) -> str:
 
 
 def the_product(job: Job) -> str:
-    """The one product every scene draws, as the planner fixed it: its photos and its real
-    size, told at the top of every scene agent's context. Empty for a job planned before the
-    plan gave them."""
-    if not job.product_photos and not job.real_size:
+    """The shared Product card and this ad's product photos, at the top of a scene's context."""
+    card = product_card.card_of(job)
+    if not job.product_photos and not card.has_facts:
         return ""
-    words = ["The product, the same in every scene of the ad, as the planner fixed it:"]
+    words = ["The product, the same in every scene of the ad:"]
+    if card.name:
+        words.append(f"Name: {card.name}.")
+    if card.brand:
+        words.append(f"Brand: {card.brand}.")
     if job.product_photos:
         words.append(
             f"its photos are {items(job.product_photos)}. Draw the product from these photos: "
             "every starting picture picks at least one of them."
         )
-    if job.real_size:
-        words.append(f"Its real size: {real_size(job)}. Draw it this size.")
+    if card.real_size:
+        words.append(f"Its real size: {card.size_words}. Draw it this size.")
+    if card.behaviour:
+        words.append(f"How this product behaves: {card.behaviour}")
     return " ".join(words)
 
 
 def real_size(job: Job) -> str:
-    """The plan's real size, marked when it is an estimate."""
-    return job.real_size + (" (an estimate from the photos)" if job.real_size_estimated else "")
+    """The Product card's real size, marked when it is an estimate."""
+    return product_card.card_of(job).size_words
 
 
 def items(numbers: list[int]) -> str:

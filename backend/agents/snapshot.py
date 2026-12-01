@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from chat.messages import chat_pictures
 from chat.models import Attachment, Message, Session
-from jobs import work
+from jobs import product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.product_shots import is_silent
@@ -39,6 +39,9 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     job = session.jobs.first()
     if job is None:
         return "\n\n".join(section for section in (today, pictures) if section)
+    card_warning = (
+        (product_card.NO_KNOWN_SIZE,) if job.product_card_status == product_card.FAILED else ()
+    )
     scenes = list(job.scenes.order_by("number"))
     # The first tool answer that shows the page starts planning. Its full result stays
     # on the row after folding, so advice travels with later planning turns too.
@@ -53,9 +56,9 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         else ()
     )
     if not scenes:
-        return "\n\n".join(section for section in (today, *planning, pictures) if section)
+        return "\n\n".join(section for section in (today, *card_warning, *planning, pictures) if section)
     style = job.get_ad_style_display().lower()
-    lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes."]
+    lines = [AD_AS_IT_STANDS, today, f"The plan ({style}): {len(scenes)} scenes.", *card_warning]
     lines += [_planned(scene) for scene in scenes]
     versions = [(scene, work.versions(scene)) for scene in scenes]
     for scene, found in versions:

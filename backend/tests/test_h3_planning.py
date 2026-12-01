@@ -152,7 +152,7 @@ def test_repeated_claims_go_straight_from_planning_to_the_planning_checks(
     job = Job.objects.get()
     shown = api.get(f"/api/jobs/{job.pk}/").json()
     assert [scene["line"] for scene in shown["scenes"]] == lines
-    assert paid_for() == [
+    assert paid_for(including_card=False) == [
         "check_page",
         "copy_page_text",
         "note_face",

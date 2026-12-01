@@ -214,7 +214,6 @@ class PlanProductShots(Tool):
                 "built_on": self.built_on.strip(),
                 "music_mood": self.music_mood.strip(),
             }
-            job.product_name = self.product_name.strip()
             job.product_colour = (self.product_colour.strip().lower().split() or ["none"])[0]
             job.product_photos = list(dict.fromkeys(scene.photo for scene in self.scenes))
             job.end_card_line = " ".join(self.end_card_line.split())
@@ -223,7 +222,6 @@ class PlanProductShots(Tool):
             job.save(
                 update_fields=[
                     "shots_plan",
-                    "product_name",
                     "product_colour",
                     "product_photos",
                     "end_card_line",

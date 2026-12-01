@@ -52,12 +52,8 @@ def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
     run(fake_model, steps)
 
     intro = handoffs("scene_agent")[0]["conversation"][0]["text"]
-    assert (
-        "The product, the same in every scene of the ad, as the planner fixed it: its photos "
-        "are library item 1. Draw the product from these photos: every starting picture picks "
-        "at least one of them. Its real size: 8 fl oz bottle (an estimate from the photos). "
-        "Draw it this size."
-    ) in intro
+    assert "its photos are library item 1" in intro
+    assert "8 fl oz bottle (an estimate from the photos)" in intro
     assert result_of(1).startswith(
         "Refused: Pick at least one of the product photos, library item 1:"
     )

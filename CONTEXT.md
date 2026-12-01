@@ -266,6 +266,9 @@ Buyers' reviews and shoppers' questions and answers about the product. Their wor
 **Selling facts**:
 The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available.
 
+**Product card**:
+The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat.
+
 **Product photo**:
 A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.
 _Avoid_: Image, picture (for these), asset

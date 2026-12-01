@@ -33,6 +33,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "look": PRODUCER_MODEL,
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",
+    "write_product_card": "gpt-5-mini",
     # The copy test (docs/scraping-test/copy-test/results.md) kept 87% of the product's facts
     # and let no other product's sentence through at 0.2 cents a page.
     "copy_page_text": "gpt-6-luna",

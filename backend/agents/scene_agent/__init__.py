@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
 from gateway.types import Happened, Said, Shown, ToolUse
-from jobs import cut_and_send, notices, owner_checks, owner_parts, work
+from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, work
 from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
@@ -159,6 +159,7 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
     step = fixing.step
     step.scene.refresh_from_db()
     job = step.scene.job
+    product_card.ensure(job)
     scenes = list(job.scenes.order_by("number"))
     if is_silent(step.scene):
         return _silent_conversation(fixing, scenes)
@@ -172,7 +173,6 @@ def _conversation(fixing: AgentFix) -> list[Happened]:
             f"You own scene {step.scene.number}.",
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
-            f"How this product behaves, as the planner wrote it: {job.product_behaviour}",
             f"The whole plan:\n{plan}",
             f"Clip length: {clip_seconds} s. Describe the action without clock times.",
             f"The page's words:\n{job.page_text}",
@@ -288,6 +288,7 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
             f"The ad is for this product page: {job.product_url}",
             f"You own scene {scene.number}.",
             f"The ad's story: {story['story']} Built on: {story['built_on']}",
+            *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             "The whole plan:\n" + "\n".join(scene_facts(each) for each in scenes),
             f"The page's words:\n{job.page_text}",

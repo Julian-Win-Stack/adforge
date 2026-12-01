@@ -14,6 +14,7 @@ from gateway.types import UnusableReply
 from jobs import (
     notices,
     page,
+    product_card,
     product_options,
 )
 from jobs.library_items import add_kept_photos
@@ -151,6 +152,7 @@ class ReadPage(Tool):
         else:
             # The page before wasn't read successfully, so nothing has been made from it: the
             # ad is the same one, from this link, and has no page until this one is read.
+            discarded_card = product_card.clear(job) if job.product_url != self.link else []
             job.product_url = self.link
             job.target_seconds = self.target_seconds
             job.page_text = ""
@@ -169,6 +171,7 @@ class ReadPage(Tool):
                     "page_text_full",
                     "page_html_key",
                     "status",
+                    *discarded_card,
                 ]
             )
         try:
@@ -195,6 +198,7 @@ class ReadPage(Tool):
             raise Failed(
                 f"the page was read but can't be used: {check.reason} {PASTE_IN_THE_PANEL}"
             )
+        product_card.start(job, product_page.text)
         # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
         # The photos are picked while the text is copied.
         try:

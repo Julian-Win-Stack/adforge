@@ -236,6 +236,12 @@ class Job(models.Model):
         blank=True,
         help_text="The product's name as the ad says it, from the plan. At least one line says it.",
     )
+    product_card_status = models.CharField(
+        max_length=6,
+        blank=True,
+        db_default="",
+        help_text="Whether the Product card was recorded or its read failed. Blank before either.",
+    )
     end_card = models.JSONField(
         default=dict,
         blank=True,

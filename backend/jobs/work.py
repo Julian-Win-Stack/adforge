@@ -79,6 +79,7 @@ from . import (
     page_text,
     photos,
     picker_grids,
+    product_card,
     product_options,
     reference_photos,
     selling_facts,
@@ -1319,7 +1320,6 @@ def plan(job: Job) -> ProducerDecision:
             )
             for number, scene in enumerate(planned.scenes, start=1)
         )
-        job.product_name = planned.product_name
         job.product_colour = colours.entry(planned.product_colour)
         job.product_size = planned.product_size
         # A picture left out past the safety filter was never seen, so never marked.
@@ -1327,31 +1327,22 @@ def plan(job: Job) -> ProducerDecision:
         job.product_photos = [
             number for number in dict.fromkeys(planned.product_photos) if number not in unseen
         ]
-        job.real_size = " ".join(planned.real_size.split())
-        job.real_size_estimated = planned.real_size_estimated
-        job.product_behaviour = planned.product_behaviour
         job.person_gender = planned.person_gender
         job.person_looks = planned.person_looks
         job.person_voice = planned.person_voice
         job.script_format = planned.script_format or ""
-        job.brand = planned.brand.strip()
         job.end_card_line = " ".join(planned.end_card_line.split())
         job.end_card_price = planned.end_card_price.strip()
         job.status = Job.Status.PLANNED
         job.save(
             update_fields=[
-                "product_name",
                 "product_colour",
                 "product_size",
                 "product_photos",
-                "real_size",
-                "real_size_estimated",
-                "product_behaviour",
                 "person_gender",
                 "person_looks",
                 "person_voice",
                 "script_format",
-                "brand",
                 "end_card_line",
                 "end_card_price",
                 "status",
@@ -1867,7 +1858,8 @@ def brand_to_keep(job: Job, scene: Scene) -> str:
 
 
 def _kept_brand(job: Job, last_line: str) -> str:
-    return job.brand if brand_missing(last_line, job.brand) is None else ""
+    brand = product_card.card_of(job).brand
+    return brand if brand_missing(last_line, brand) is None else ""
 
 
 # What a fix-up may change, by what the fact check last found wrong (Julian, Nov 8 2026,
@@ -5273,7 +5265,7 @@ def end_card_parts(job: Job, *, say: bool = True) -> CardParts:
     return CardParts.of(
         {
             PartKind.PHOTO: {"file": photo.file if photo is not None else ""},
-            PartKind.HEADLINE: {"text": job.product_name},
+            PartKind.HEADLINE: {"text": product_card.card_of(job).name},
             PartKind.PRICE: {"text": job.end_card_price},
             PartKind.SMALL_LINE: {"text": job.end_card_line},
             PartKind.SHOP_LINE: {"text": assembly.website_of(job.product_url)},

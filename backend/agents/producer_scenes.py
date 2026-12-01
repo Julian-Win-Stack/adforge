@@ -12,6 +12,7 @@ from jobs import (
     owner_answers,
     owner_parts,
     plan_edits,
+    product_card,
     product_shots,
     scene_references,
     stale,
@@ -883,7 +884,7 @@ def _the_plan(job: Job, reason: str) -> str:
             f"Planned {job.scenes.count()} scenes. {reason}",
             _script(job),
             _overlays(job),
-            f"The product's name, said to camera: {job.product_name}",
+            f"The product's name, said to camera: {product_card.card_of(job).name}",
             f"The product's colour: {job.product_colour}, shown in "
             + (
                 f"photos {', '.join(str(number) for number in colour_photos)}."

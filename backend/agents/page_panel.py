@@ -20,7 +20,7 @@ from adforge.retry import OutsideServiceDown
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
-from jobs import notices, page, photos
+from jobs import notices, page, photos, product_card
 from jobs.library_items import add_kept_photos
 from jobs.models import Job, ProductPhoto
 from jobs.notices import post_notice
@@ -84,6 +84,7 @@ def _take(message: Message) -> None:
         if check.decision == "unreadable":
             _refuse(job, message, check.reason)
             return
+        product_card.start(job, product_page.text, pasted=True)
         text = copy_page_text(job, download, product_page, record=None)
         copies = photos.Copies()
         new = [each for each in attached if copies.is_new(each.file, file_store.read(each.file))]

@@ -20,6 +20,8 @@ PART_PICTURE_LOCK = 8
 FACE_SWAP_LOCK = 9
 # The side picker's one call per ad (jobs.side_photos): asked and kept once.
 SIDE_PHOTOS_LOCK = 10
+# The page's Product card, including the fallback when a scene needs it.
+PRODUCT_CARD_LOCK = 11
 
 
 @contextmanager
