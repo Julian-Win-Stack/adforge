@@ -29,7 +29,7 @@ from .test_producer_broll import checked  # noqa: F401 (a fixture)
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-from .test_write_plan import plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -42,12 +42,15 @@ def test_two_ads_require_a_number_to_write_edit_and_read_the_right_plan(
     Job.start(session)
 
     overlay = "A warm start to your morning"
+    new_action = "The presenter warms both hands around the mug."
+    edit = {"scene": 1, "scene_plan": {**MIXED_SCENES[0], "shows": new_action}, "overlay": overlay}
     producer.told(
-        f'Keep ad 1 as it is and give ad 2 scene 1 the words "{overlay}".',
+        "Keep ad 1 as it is. In ad 2 scene 1, show the presenter warming her hands and "
+        f'add the words "{overlay}".',
         ("see_page", {}),
         ("write_plan", {**plan(), "ad": 2}),
-        ("edit_scene", {"scene": 1, "overlay": overlay}),
-        ("edit_scene", {"ad": 2, "scene": 1, "overlay": overlay}),
+        ("edit_scene", edit),
+        ("edit_scene", {**edit, "ad": 2}),
         ("read_ad", {"ad": 1, "scene": 1}),
         ("read_ad", {"ad": 2, "scene": 1}),
         ("read_ad", {"ad": 9, "scene": 1}),
@@ -62,7 +65,9 @@ def test_two_ads_require_a_number_to_write_edit_and_read_the_right_plan(
     assert "Changed the plan" in edited
     ad_one, ad_two, absent = results_of("read_ad")
     assert overlay not in ad_one
+    assert new_action not in ad_one
     assert overlay in ad_two
+    assert new_action in ad_two
     assert "this chat has no ad 9" in absent
     assert results_of("see_page")[0].startswith("The product page as it stands:")
 

@@ -1,15 +1,13 @@
 """The ad as it stands (spec #247 point 15): a compact snapshot of the ad, given to the producer
 last on every turn, so it knows the ad's state however much of its conversation is folded:
-the plan, and per scene its versions, what each clip was sent and what it cost. The producer
+the plan, and per scene its versions and what each clip was sent. The producer
 reads any part in full with its read_ad tool (`scene_in_full`).
 
 Built from the rows each time; a turn paid for before a worker stopped is matched without
 it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 from collections.abc import Sequence
-from decimal import Decimal
 
-from django.db.models import Q
 from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
@@ -18,11 +16,9 @@ from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
-from jobs.scene_paths import describe_choices
+from jobs.scene_paths import describe_planned_scene
 
 from . import playbooks
-from .loop import TOTAL_COST
-from .money import cost_of, dollars
 from .page_for_producer import PAGE_HEADING, page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -79,16 +75,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         lines += [_planned(scene) for scene in scenes]
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:
-            lines.append(
-                f"Scene {scene.number}: {_versions(found)} It cost {dollars(_cost(scene))}."
-            )
+            lines.append(f"Scene {scene.number}: {_versions(found)}")
         if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
-    lines.append(
-        f"Spent in this chat so far, your own turns included: {dollars(_spent(session))}. To "
-        f"tell the shop owner the total, write {TOTAL_COST}."
-    )
     edit = (playbooks.read("edit"),) if edit_pending else ()
     sections = ("\n".join(lines), *planning, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
@@ -164,21 +154,12 @@ def scene_in_full(scene: Scene) -> str:
     running = scene.steps.filter(status=SceneStep.Status.RUNNING).values_list("kind", flat=True)
     if running:
         lines.append(f"Being made now: {', '.join(running)}.")
-    lines.append(f"Its finished work cost {dollars(_cost(scene))}.")
     return "\n".join(lines)
 
 
 def _planned(scene: Scene) -> str:
     if scene.on_screen:
-        length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
-        start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
-        person = "yes" if scene.saved_person_in_shot else "no"
-        return (
-            f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
-            f"Shows: {scene.shows}"
-            + (f' Line: "{scene.line}".' if scene.line else "")
-            + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
-        )
+        return describe_planned_scene(scene)
     if is_silent(scene):
         plan = scene.silent or {}
         return (
@@ -249,23 +230,6 @@ def _sent_in_full(sent: SentList) -> list[str]:
     ]
     lines.append(f"Its prompt: {sent.prompt}")
     return lines
-
-
-def _cost(scene: Scene) -> Decimal:
-    """What the scene's finished steps cost, the fixing agent's work on them included: each
-    model call once."""
-    return cost_of(
-        Q(tool_call__scene_steps__scene=scene, tool_call__scene_steps__finished_at__isnull=False)
-        | Q(
-            tool_call__agent_fix__step__scene=scene,
-            tool_call__agent_fix__step__finished_at__isnull=False,
-        )
-    )
-
-
-def _spent(session: Session) -> Decimal:
-    """Every model call paid for in the session so far, the agents' own turns included."""
-    return cost_of(Q(session=session))
 
 
 def ad_in_full(job: Job, plan: str) -> str:

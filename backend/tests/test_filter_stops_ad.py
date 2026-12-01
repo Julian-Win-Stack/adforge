@@ -36,7 +36,7 @@ def test_a_blocked_plan_stops_before_another_tool_or_turn_and_a_message_wakes_it
     settings: Settings,
 ) -> None:
     settings.PRODUCER_FILTER_RETRY_SECONDS = [0, 0]
-    fake_model.respond("produce", turn(calls=[("plan_ad", {}), ("cost_so_far", {})]))
+    fake_model.respond("produce", turn(calls=[("plan_ad", {}), ("read_ad", {"scene": None})]))
 
     def blocked(_: object) -> dict[str, Any]:
         raise BlockedBySafetyFilter("content_policy_violation")
@@ -47,13 +47,13 @@ def test_a_blocked_plan_stops_before_another_tool_or_turn_and_a_message_wakes_it
 
     assert chat(api, session_id)[-1] == ("notice", KIND_MESSAGE)
     # One producer turn, then planning with and without its library sheet. No retry of
-    # the producer and no cost tool from the same turn once the required step failed.
+    # the producer and the next tool is refused from the same turn once the required step failed.
     assert ModelCall.objects.count() == calls_before + 3
     session = Session.objects.get(pk=session_id)
-    cost = session.tool_calls.get(tool="cost_so_far")
-    assert cost.answer == "cant"
-    assert cost.result.startswith("Refused:")
-    assert cost.finished_at is not None
+    read = session.tool_calls.get(tool="read_ad")
+    assert read.answer == "cant"
+    assert read.result.startswith("Refused:")
+    assert read.finished_at is not None
     assert not session.tool_calls.filter(finished_at__isnull=True).exists()
     assert not session.producer_running
     assert not session.system_notes.filter(kind="nudge").exists()

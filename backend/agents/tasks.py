@@ -42,7 +42,6 @@ from .loop import (
     why_it_failed_plainly,
 )
 from .models import SystemNote
-from .money import dollars
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 
@@ -543,12 +542,6 @@ def another_session_is_busy(session: Session) -> bool:
     )
 
 
-def _cost(step: SceneStep) -> str:
-    """What the step's work cost, the fixing agent's work on it included, as a sentence to
-    follow another."""
-    return f" It cost {dollars(step.cost_usd())}."
-
-
 def _made_for_the_scene_before(number: int) -> str:
     """What the producer is told of a clip step's clip made for its scene as it was before a
     plan edit."""
@@ -773,6 +766,7 @@ def _finish(
         # The job, then the chat, as every writer of a plan locks them: a notice said
         # here locks the job after the chat's message, so the job is locked first.
         Job.objects.select_for_update().get(pk=step.scene.job_id)
+        step.scene.refresh_from_db(fields=["number"])
         # Failed as dead while it worked, as when its heartbeat stopped for a while: the
         # producer was told then, and its scene may be made again, so it is left failed.
         if not _still_running(step):
