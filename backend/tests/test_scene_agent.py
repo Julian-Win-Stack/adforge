@@ -5,6 +5,7 @@ from collections.abc import Callable
 import pytest
 from rest_framework.test import APIClient
 
+from agents import playbooks
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 from jobs.models import SceneStep
@@ -21,14 +22,13 @@ def scene_agent_ready(checked: None) -> None:  # noqa: F811
 
 
 @pytest.mark.parametrize("scene", [1, 2], ids=["talking", "broll"])
-def test_every_scene_gets_the_starting_picture_rules_and_form_notes(
+def test_every_scene_gets_its_playbooks_and_starting_picture_form_notes(
     fake_model: FakeModel,
     scene_agent_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
     scene: int,
 ) -> None:
-    from agents.scene_agent.instructions import CLOSE_VIEW_RULE, NO_REVEAL_RULE
     from agents.scene_forms import WHOLE_PRODUCT_RULE
 
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "No view fits."})]))
@@ -40,8 +40,10 @@ def test_every_scene_gets_the_starting_picture_rules_and_form_notes(
     run(fake_model, steps)
 
     [request] = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
-    for rule in (WHOLE_PRODUCT_RULE, NO_REVEAL_RULE, CLOSE_VIEW_RULE):
-        assert rule in request.instructions
+    assert playbooks.read("people") in request.instructions
+    assert playbooks.read("checking") in request.instructions
+    assert (playbooks.read("talking-scene") in request.instructions) == (scene == 1)
+    assert WHOLE_PRODUCT_RULE not in request.instructions
     tools = {each.name: each for each in request.tools}
     draw = tools["draw_starting_picture"].arguments.model_json_schema()
     assert WHOLE_PRODUCT_RULE in draw["properties"]["size"]["description"]

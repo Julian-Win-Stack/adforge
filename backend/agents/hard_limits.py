@@ -1,4 +1,4 @@
-"""The video model's documented hard limits, told to the producer and every scene agent."""
+"""The video model's documented hard limits, told to the producer."""
 
 from functools import cache
 from pathlib import Path
