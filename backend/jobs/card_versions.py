@@ -191,7 +191,7 @@ def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, 
         running = parent_status == SceneStep.Status.RUNNING
         if running:
             running_steps.add(step)
-        if clip is None or (running and clip not in (first, passed, kept)):
+        if clip is None or clip not in (first, passed, kept):
             unselected_steps.add(step)
         rulings[saved] = ruling
     return running_steps, unselected_steps, rulings

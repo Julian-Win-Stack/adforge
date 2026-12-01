@@ -81,7 +81,7 @@ def test_a_clip_with_no_fix_keeps_its_result_and_assembles_nothing(
     ):
         assert "fix" not in step.result
         if step.kind == "scene_agent":
-            assert "agent passed." in step.result
+            assert "agent kept try 1." in step.result
             assert "It cost $" not in step.result
         else:
             assert step.result.endswith("Tell the shop owner.")

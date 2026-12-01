@@ -202,8 +202,10 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
         "scene_agent",
         turn(calls=[("draw_starting_picture", picture)]),
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_starting_picture", picture)]),
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     fake_model.respond("transcribe_line", {"text": line})
     producer.told(

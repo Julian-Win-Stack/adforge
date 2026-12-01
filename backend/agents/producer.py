@@ -350,6 +350,8 @@ made. Tell the shop owner the work has started, then carry on or reply: don't ca
 again to see whether it has finished. You are told in a message from the system, not from \
 the shop owner, when a step fails, and once no step is still running, of every step that \
 finished meanwhile. Then tell the shop owner what was made. \
+When a scene agent keeps a clip with a problem, tell the owner what remains and offer what \
+they can do next. \
 When it failed, take a way on (make it again, or another way the message names) and tell \
 the shop owner only what they can act on, as said below.
 """
