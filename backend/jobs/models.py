@@ -268,12 +268,6 @@ class Job(models.Model):
     music_mood = models.TextField(
         blank=True, help_text="The mood of the ad's instrumental music, from its plan."
     )
-    product_behaviour = models.TextField(
-        blank=True,
-        help_text="How the product behaves, one short paragraph the planner writes from the "
-        "page text and the video moments, for the clip judge and the fixing agent. Blank "
-        "before the plan, and for an ad planned before it was asked for.",
-    )
     script_format = models.CharField(
         max_length=30,
         blank=True,
