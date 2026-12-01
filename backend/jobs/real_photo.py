@@ -53,13 +53,84 @@ class PixelsNotPasted(Exception):
     """The extended picture came back in a shape the photo's pixels can't be laid back on."""
 
 
+class OriginalNotReadable(Exception):
+    """The close frame cannot reuse the original photo's pixels."""
+
+
+FitMethod = Literal["cropped", "extended"]
+type Box = tuple[int, int, int, int]
+
+
 @dataclass(frozen=True)
 class Fitted:
     """The starting picture made from the photo, and how: "cropped" by code alone, or
     "extended" by the picture model with the photo's pixels pasted back."""
 
     file: str
-    how: Literal["cropped", "extended"]
+    how: FitMethod
+
+
+@dataclass(frozen=True)
+class DetailSource:
+    """The full-size photo and how it was placed in the starting frame."""
+
+    picture: PIL.Image.Image
+    how: FitMethod
+    focus_x: int
+    focus_y: int
+
+
+def detail_source(key: str, how: FitMethod, focus_x: int, focus_y: int) -> DetailSource | None:
+    """Use native pixels in the close frame when the source has more pixels than the frame."""
+    try:
+        original = _opened(key)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise OriginalNotReadable(str(error)) from error
+    if original.width * original.height <= FRAME_WIDTH * FRAME_HEIGHT:
+        return None
+    return DetailSource(original, how, focus_x, focus_y)
+
+
+def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
+    """Map the selected box in the fitted frame back to its original photo pixels.
+
+    For an extended photo, keep the pixels from the fitted frame in the drawn bands and
+    at their feathered seams. Only the strictly photographic area uses the sharper source.
+    """
+    picture = source.picture
+    left, top, right, bottom = box
+    if source.how == "cropped":
+        x, y, end_x, end_y = _crop_box(picture.size, source.focus_x, source.focus_y)
+        kept_width, kept_height = end_x - x, end_y - y
+        original_box = (
+            x + round(left * kept_width / FRAME_WIDTH),
+            y + round(top * kept_height / FRAME_HEIGHT),
+            x + round(right * kept_width / FRAME_WIDTH),
+            y + round(bottom * kept_height / FRAME_HEIGHT),
+        )
+        return picture.crop(original_box).resize(close.size, PIL.Image.Resampling.LANCZOS)
+
+    shown_height = _shown_height(picture)
+    shown_top = (FRAME_HEIGHT - shown_height) // 2
+    feather = feather_rows(shown_height)
+    photo_top = max(top, shown_top + feather)
+    photo_bottom = min(bottom, shown_top + shown_height - feather)
+    if photo_top >= photo_bottom:
+        return close
+
+    original_box = (
+        round(left * picture.width / FRAME_WIDTH),
+        round((photo_top - shown_top) * picture.height / shown_height),
+        round(right * picture.width / FRAME_WIDTH),
+        round((photo_bottom - shown_top) * picture.height / shown_height),
+    )
+    out_top = round((photo_top - top) * close.height / (bottom - top))
+    out_bottom = round((photo_bottom - top) * close.height / (bottom - top))
+    sharp = picture.crop(original_box).resize(
+        (close.width, out_bottom - out_top), PIL.Image.Resampling.LANCZOS
+    )
+    close.paste(sharp, (0, out_top))
+    return close
 
 
 def fit(
@@ -72,19 +143,18 @@ def fit(
     width, height = picture.size
     if width < SMALLEST_WIDTH:
         raise PhotoNotFitted(f"it is only {width} pixels wide, too small to fill a tall frame")
+    left, top, right, bottom = box = _crop_box(picture.size, focus_x, focus_y)
     if width / height <= TALL:
-        kept = round(width / TALL)
+        kept = bottom - top
         if kept < height * LEAST_HEIGHT_KEPT:
             raise PhotoNotFitted(
                 f"it is so tall that the frame would keep only {kept * 100 // height}% of it "
                 "and could cut the product off"
             )
-        top = _start(height, kept, focus_y)
-        return Fitted(_tall(picture.crop((0, top, width, top + kept))), "cropped")
-    kept = round(height * TALL)
+        return Fitted(_tall(picture.crop(box)), "cropped")
+    kept = right - left
     if kept >= width * LEAST_WIDTH_KEPT:
-        left = _start(width, kept, focus_x)
-        return Fitted(_tall(picture.crop((left, 0, left + kept, height))), "cropped")
+        return Fitted(_tall(picture.crop(box)), "cropped")
     return Fitted(_extended(job, picture, extended), "extended")
 
 
@@ -130,8 +200,11 @@ def feather_rows(height: int) -> int:
 
 
 def _across(picture: PIL.Image.Image) -> PIL.Image.Image:
-    height = round(picture.height * FRAME_WIDTH / picture.width)
-    return picture.resize((FRAME_WIDTH, height), PIL.Image.Resampling.LANCZOS)
+    return picture.resize((FRAME_WIDTH, _shown_height(picture)), PIL.Image.Resampling.LANCZOS)
+
+
+def _shown_height(picture: PIL.Image.Image) -> int:
+    return round(picture.height * FRAME_WIDTH / picture.width)
 
 
 def _tall(cut: PIL.Image.Image) -> str:
@@ -145,6 +218,17 @@ def _start(size: int, kept: int, centre: int) -> int:
     and kept inside the photo."""
     start = round(size * min(max(centre, 0), 100) / 100 - kept / 2)
     return min(max(start, 0), size - kept)
+
+
+def _crop_box(size: tuple[int, int], focus_x: int, focus_y: int) -> Box:
+    width, height = size
+    if width / height <= TALL:
+        kept = round(width / TALL)
+        top = _start(height, kept, focus_y)
+        return (0, top, width, top + kept)
+    kept = round(height * TALL)
+    left = _start(width, kept, focus_x)
+    return (left, 0, left + kept, height)
 
 
 def _opened(key: str) -> PIL.Image.Image:

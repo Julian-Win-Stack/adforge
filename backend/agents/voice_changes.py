@@ -11,35 +11,69 @@ from typing import Any
 
 from chat import messages
 from chat.models import Message
-from jobs.models import Job
-from jobs.pace import h3_clip_seconds
+from jobs.models import Job, Scene
+from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
 from .loop import Refused
 from .models import ToolCall
+from .producer_common import _scenes
 
 _QUOTE = "voice-change-quote:v1 "
 _APPLIED = "voice-change-applied:v1 "
 
 
-def _fingerprint(job: Job, proposal: dict[str, Any]) -> str:
+def affected_scenes(job: Job, *, look: bool, voice: bool) -> list[Scene]:
+    """Scenes that use a changed voice or show a changed saved person."""
+    return [
+        scene
+        for scene in job.scenes.order_by("number")
+        if (voice and scene.sound != "music")
+        or (look and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None))
+    ]
+
+
+def refilm_scope(job: Job, scenes: list[Scene]) -> str:
+    if len(scenes) == job.scenes.count():
+        return "every scene"
+    return _scenes([scene.number for scene in scenes])
+
+
+def _fingerprint(job: Job, proposal: dict[str, Any], scenes: list[Scene]) -> str:
+    scene_state = []
+    for scene in sorted(scenes, key=lambda scene: scene.pk):
+        kept: dict[str, Any] = {"pk": scene.pk, "line": scene.line, "kind": scene.kind}
+        if scene.on_screen:
+            kept.update(
+                sound=scene.sound,
+                seconds=scene.seconds,
+                saved_person_in_shot=scene.saved_person_in_shot,
+            )
+        scene_state.append(kept)
     state = {
         "proposal": proposal,
         "person": [job.person_gender, job.person_looks, job.person_voice],
-        "scenes": list(job.scenes.order_by("pk").values("pk", "line", "kind")),
+        "scenes": scene_state,
     }
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _request(job: Job, call: ToolCall, fingerprint: str, *, reason: str = "") -> str:
+def _request(
+    job: Job, call: ToolCall, scenes: list[Scene], fingerprint: str, *, reason: str = ""
+) -> str:
     try:
-        for scene in job.scenes.all():
-            h3_clip_seconds(len(scene.line.split()))
+        for scene in scenes:
+            if scene.sound == "music" and scene.seconds is not None:
+                h3_planned_clip_seconds(scene.seconds)
+            else:
+                h3_clip_seconds(len(scene.line.split()))
     except ValueError as error:
         raise Refused(
             f"{error} Run the planning checks for shorter lines before changing the voice."
         ) from error
+    scope = refilm_scope(job, scenes)
+    change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
     question = (
-        reason + "Changing the voice means filming every scene again. "
+        reason + f"Changing the {change} means filming {scope} again. "
         "Would you like me to go ahead?"
     )
     if not call.session.messages.filter(
@@ -58,6 +92,7 @@ def consent(
     job: Job,
     call: ToolCall,
     proposal: dict[str, Any],
+    scenes: list[Scene],
     *,
     request_id: int | None,
     confirmation: str | None,
@@ -67,9 +102,9 @@ def consent(
     The request's immutable result and arguments are its
     checkpoint, and the later call keeps the owner's full confirmation in its arguments.
     """
-    fingerprint = _fingerprint(job, proposal)
+    fingerprint = _fingerprint(job, proposal, scenes)
     if request_id is None:
-        return _request(job, call, fingerprint)
+        return _request(job, call, scenes, fingerprint)
     quoted = ToolCall.objects.filter(
         pk=request_id,
         session=call.session,
@@ -86,6 +121,7 @@ def consent(
         return _request(
             job,
             call,
+            scenes,
             fingerprint,
             reason="The proposed voice change or the scenes being filmed have changed. ",
         )

@@ -64,6 +64,8 @@ AGENT_ASKED = _owner("agent_asked", failure=False)
 TRIES_TO_PICK = _owner("tries_to_pick")
 CHECK_IT_YOURSELF = _owner("check_it_yourself")
 OWNER_FILE_UNUSABLE = _owner("owner_file_unusable")
+# The separate tool failure record has the developer details.
+OWNER_PICTURE_FAILED = _owner("owner_picture_failed", failure=False)
 OWNER_VIDEO_FAILURE = _owner("owner_video_failure")
 PRESENTER_PHOTO_REFUSED = _owner("presenter_photo_refused")
 REPLY = _owner("reply", failure=False)
@@ -129,6 +131,7 @@ CLIP_PASS_THROUGH_UNAVAILABLE = _developer("clip_pass_through_unavailable")
 # the scene agent is told not to, and code no longer refuses it (rules review, Nov 9 2026).
 SAME_PICTURE_FILMED_AGAIN = _developer("same_picture_filmed_again")
 PICTURE_EVIDENCE_INCOMPLETE = _developer("picture_evidence_incomplete")
+REAL_PHOTO_DETAIL_FELL_BACK = _developer("real_photo_detail_fell_back")
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
 PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept")
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
@@ -340,21 +343,18 @@ def post_notice(
 def record(
     session: Session, kind: Kind, text: str, level: Message.Level, scene: int | None = None
 ) -> None:
-    """Record `text`, a notice of `kind` for the developer, with the session's job, or only
-    in Sentry before the session has one, as there is no job to keep the warning with (only
-    the server log, for a kind that isn't a failure)."""
-    assert not kind.for_owner, "a notice for the shop owner is posted with post_notice"
+    """Record a notice with the session's job. Before there is a job, post owner notices
+    in the chat and send failures to Sentry. Developer-only information goes to the log."""
     job = session.jobs.first()
-    if job is None:
-        # Nowhere to keep it but Sentry, which only takes failures.
-        if kind.failure:
-            monitoring.failed(
-                kind.name, text, session=str(session.pk), ad=session.name, scene=scene
-            )
-        else:
-            logger.info("%s in session %s: %s", kind.name, session.pk, text)
-    else:
+    if job is not None:
         post_notice(job, kind, text, level, scene=scene)
+        return
+    if kind.for_owner:
+        messages.add(session, role=Message.Role.NOTICE, text=text, level=level)
+    if kind.failure:
+        monitoring.failed(kind.name, text, session=str(session.pk), ad=session.name, scene=scene)
+    elif not kind.for_owner:
+        logger.info("%s in session %s: %s", kind.name, session.pk, text)
 
 
 def asked_since(job: Job, since: datetime) -> bool:

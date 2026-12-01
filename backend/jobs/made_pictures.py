@@ -1,17 +1,13 @@
-"""A picture the producer makes (spec #247 point 5, Julian Q11): drawn by the picture model
-from the producer's own prompt, with library items as references, checked once the way a
-cut-out is (jobs.cut_out.check_made_picture), and stored as a new library item with the
-label the producer gives, so a drawn or combined picture is a reference like any other that
-the producer may name for a scene; it is sent only where it is named (never as cut-and-send's
-tier 4), and one made from an owner part's picture only to the scenes holding that part.
-Combining several sides into one picture is one use of it. Its other fixed fields (kind,
-side, alone, colour) come from the labelling call, told what the producer says it shows.
+"""Draw a picture from the Producer's prompt and any library or chat references.
 
-A picture that fails its check, or whose check or label can't be had, is not stored: the
-reason goes back to the producer, which may ask for another. The shop owner is never asked.
-A refusal by the picture model's safety filter, or for money where nothing else could draw
-it, is raised for the producer's tool to answer with (agents.loop)."""
+When there is a product library, check and label the picture before adding it as a new item.
+Library references use their product-only versions where applicable. Chat references are sent
+whole. A chat without a library can still make a picture."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from chat.models import Session
 from gateway.gateway import draw_picture, edit_picture
 from gateway.models import ModelCall
 
@@ -29,30 +25,39 @@ class PictureNotMade(Exception):
     """The picture made can't go in the library: why, in plain words."""
 
 
+@dataclass(frozen=True)
+class MadePicture:
+    file: str
+    item: LibraryEntry | None = None
+
+
 def make_picture(
-    job: Job,
+    session: Session,
     *,
+    job: Job | None,
     prompt: str,
     references: list[LibraryEntry],
+    chat_pictures: Sequence[tuple[int, str]],
+    chat_ancestry: Sequence[int],
     label: str,
-    paid_under: int | None = None,
-) -> LibraryEntry:
-    """The library item made from `prompt` with `references`, labelled `label`, once its
-    check passes. Raises PictureNotMade saying why when it doesn't, or its check or label
-    can't be had.
+    paid_under: int,
+) -> MadePicture:
+    """Draw the picture, then keep a checked library item when `job` has a library.
 
     Made again under the same producer call (`paid_under`, its id), as after a worker
     stopped, it pays for nothing twice: the picture already drawn is reused, its check and
     label answered from their records, and the item already stored handed back."""
-    # Each reference as a sender sends it: its product-only version, made now when it needs
-    # one and has none (#273 point 5).
-    sent = [to_send(job, reference) for reference in references]
-    pictures = [reference.file for reference in sent]
-    file = _paid_for(job, prompt, pictures, paid_under) or _drawn(job, prompt, pictures)
+    library = [to_send(job, reference) for reference in references] if job is not None else []
+    sent = [(reference.file, reference.label) for reference in library]
+    sent.extend((file, f"Chat picture {number}") for number, file in chat_pictures)
+    pictures = [file for file, _ in sent]
+    file = _paid_for(session, prompt, pictures, paid_under) or _drawn(job, prompt, pictures)
+    if job is None:
+        return MadePicture(file)
     said = check_made_picture(
         job,
         file,
-        [(reference.file, reference.label) for reference in sent],
+        sent,
         asked=prompt,
         label=label,
     )
@@ -70,21 +75,24 @@ def make_picture(
     )
     if fields is None:
         raise PictureNotMade("saying what it shows for the library failed")
-    source = Made(references=[reference.number for reference in references])
+    reference_numbers = [reference.number for reference in references]
+    source = Made(
+        references=list(dict.fromkeys((*reference_numbers, *chat_ancestry))),
+        chat_pictures=[number for number, _ in chat_pictures],
+    )
     with one_job_at_a_time(LIBRARY_LOCK, job):
         stored = job.library.filter(source=source.model_dump(), file=file).first()
         if stored is not None:
-            return entry(stored)
-        return add_to_library(job, file, fields.model_copy(update={"label": label}), source)
+            return MadePicture(file, entry(stored))
+        item = add_to_library(job, file, fields.model_copy(update={"label": label}), source)
+    return MadePicture(file, item)
 
 
-def _paid_for(job: Job, prompt: str, pictures: list[str], paid_under: int | None) -> str | None:
+def _paid_for(session: Session, prompt: str, pictures: list[str], paid_under: int) -> str | None:
     """The picture already drawn for `prompt` with `pictures` under the producer call
     `paid_under`, if one was."""
-    if paid_under is None:
-        return None
     call = (
-        job.model_calls.filter(
+        session.model_calls.filter(
             purpose=PURPOSE,
             outcome=ModelCall.Outcome.SUCCEEDED,
             tool_call_id=paid_under,
@@ -96,7 +104,7 @@ def _paid_for(job: Job, prompt: str, pictures: list[str], paid_under: int | None
     return None if call is None or call.output is None else str(call.output["file"])
 
 
-def _drawn(job: Job, prompt: str, pictures: list[str]) -> str:
+def _drawn(job: Job | None, prompt: str, pictures: list[str]) -> str:
     """A new picture drawn from `prompt`: made from `pictures` when it has any, else drawn
     from the words alone."""
     if pictures:

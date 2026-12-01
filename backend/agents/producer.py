@@ -244,8 +244,8 @@ the listing's most unusual selling point, and write every overlay in the page's 
 owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
 see: the exact product, its size beside something known, the product worn in the shop's \
 photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
-create_music in the plan's mood, and start_scene_agent for every scene together. No person \
-is created for product shots: a photo of the shop's own model is used as it is. Only when the \
+create_music in the plan's mood, and start_scene_agent for every scene together. A photo \
+of the shop's own model is used as it is. Only when the \
 owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
 it names. The rules below about the person, lines, talking and B-roll \
 scenes are for person-talking ads."""
@@ -316,7 +316,7 @@ music for the ad; assemble the ad again to put it in. """
 PERSON_AND_PLACE_RULES = """\
 The person and the place can change at any step too: remake_person changes their look,
 voice words or both. No voice sample exists: the owner hears the voice in the clips.
-A voice change must refilm every scene because its voice is baked into the clip.
+A voice change refilms the scenes that use that voice because it is baked into those clips.
 Call remake_person first to ask for approval. Judge the owner's later reply: a clear agreement
 in their own words is consent; no exact sentence is required. Only after that agreement
 call it again with the approval request number and their full reply as confirmation, then
@@ -516,10 +516,14 @@ changed. Never offer a photo or video or relay a give-up as a request.
 """
 
 PICTURE_RULES = """\
-make_picture makes a new picture for the ad's library from your prompt and library items. \
-Send single pictures first. Make a combined picture, such as several sides of the product \
-in one, only when a scene's references left out a picture the scene needs. Look at what \
-you made, with look on its library item, before you send it.
+When the owner asks for only a picture, quote their request in make_picture's \
+standalone_request and leave the picture in the chat without starting an ad or asking for \
+a product link. Use the numbered chat pictures as whole \
+references, including an earlier picture the owner asks you to change. The tool also keeps \
+the picture in the library when one exists. For an ad's scene, send single pictures first. \
+Make a combined picture, such as several sides of the product in one, only when a scene's \
+references left out a picture it needs. Look at what you made with look on its library item \
+before you send it.
 """
 
 PRODUCTION_AMOUNTS_RULE = (

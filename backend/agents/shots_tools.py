@@ -18,14 +18,14 @@ from jobs.product_shots import is_product_shots
 from .loop import Refused, Tool
 from .models import ToolCall
 from .scene_agent.silent import Start
-from .scene_forms import CameraMove
+from .scene_forms import SilentMove
 
 # The most silent scenes in one plan.
 MOST_SCENES = 10
 
 
 class SilentScenePlan(BaseModel):
-    """One silent scene: no presenter and no spoken line."""
+    """One scene filmed without sound."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -33,10 +33,13 @@ class SilentScenePlan(BaseModel):
     photo: int = Field(description="The library number of the product photo the scene starts from.")
     start: Start = Field(
         description='"real photo": the scene starts on the shop\'s own photo itself, its '
-        'pixels kept, with a slow camera move over it. "ai scene": a new picture drawn from '
+        'pixels kept. "ai scene": a new picture drawn from '
         "the photos, in a setting the photos don't show."
     )
-    move: CameraMove = Field(description="The slow camera move.")
+    move: SilentMove = Field(
+        description='"push in" or "pull back" for a close view and a whole view; use '
+        '"action" for a scene that starts on a drawn picture and shows something happening.'
+    )
     overlay: str = Field(
         description="The few words drawn on the scene, in the page's or the shop owner's own "
         'words, or "" for none.'
@@ -132,7 +135,7 @@ class ChooseAdStyle(Tool):
 
 class PlanProductShots(Tool):
     """Plan a product-shots ad yourself, when it is the ad's style: silent scenes of the
-    product with no presenter and no spoken line; code draws the overlays, the music plays
+    product filmed without sound; code draws the overlays, the music plays
     alone, and the end card comes last. Build the story on the listing's most unusual selling
     point. Starting point: about 15 seconds with the end card (2 s), 3 or 4 scenes, the scene
     that shows the product the longest; plan more or fewer, longer or shorter, when the
@@ -179,6 +182,8 @@ class PlanProductShots(Tool):
                 f"product photos are {', '.join(map(str, photos))}."
             )
         for number, scene in enumerate(self.scenes, 1):
+            if scene.start == "real photo" and scene.move == "action":
+                raise Refused(f"scene {number} needs a drawn starting picture for its action.")
             if not 1 <= scene.seconds <= LONGEST_CLIP_SECONDS:
                 raise Refused(
                     f"scene {number} lasts {scene.seconds:g} seconds: a scene lasts from 1 to "
@@ -234,7 +239,7 @@ class PlanProductShots(Tool):
         )
         return (
             f"Planned a product-shots ad of {len(self.scenes)} silent scenes, {total:g} seconds "
-            f"with the end card. Story: {self.story}\n{listed}\nNo person is made for it. "
+            f"with the end card. Story: {self.story}\n{listed}\n"
             "Next: run_planning_checks (it checks the overlays and the end card against the "
             f'page), create_music in the mood "{self.music_mood}", then start_scene_agent for '
             "every scene together."

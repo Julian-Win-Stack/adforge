@@ -488,11 +488,11 @@ def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry)
     """Crop to the product first (its true crop, else the redrawn cut-out when the side
     picker failed), swap any remaining stranger, then match the planned colour."""
     item = side_photos.for_a_pick(scene.job, original, scene=scene.number)
-    item = face_swap.for_clip(scene.job, item, scene=scene.number)
+    item = face_swap.for_scene(scene, item)
     colour = cut_and_send.planned_colour(scene)
     ad = cut_and_send.ad_colour(scene.job)
     own = cut_and_send.in_their_own_colour(scene.job, originals)
-    if item.colour in (colour, "none") or original.number in own:
+    if not colour or item.colour in (colour, "none") or original.number in own:
         return item
     video = scene.piece.get("video") if scene.piece else None
     reference = cut_and_send.colour_reference(
