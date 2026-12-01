@@ -219,7 +219,7 @@ def test_a_clip_kept_before_its_step_ended_can_be_kept_for_nothing(
 
     assert last_result("keep_try") == (
         f"Scene 2's clip (version {kept.version}), made before its step ended, is the scene's "
-        "clip now: nothing was made or paid for, and scene 2 is finished."
+        "clip now. Scene 2 is finished."
     )
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
     # Only the agents' own turns were paid.

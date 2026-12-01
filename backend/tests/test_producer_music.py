@@ -100,7 +100,7 @@ def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_ag
     assert Job.objects.get().produced.filter(kind="music").count() == 1
     assert results_of("create_music")[1] == (
         "The music was already made in this mood for this script (version 1, 18 seconds), "
-        "so nothing was made or paid for again. Making it cost $0.045."
+        "so nothing was made again."
     )
 
 
@@ -135,8 +135,7 @@ def test_music_in_a_mood_made_before_is_the_ads_music_again_without_paying_again
     assert second.file != first.file
     assert results_of("create_music")[2] == (
         "The music was already made in this mood for this script (version 1), so it is the "
-        "ad's music again as version 3, and nothing was made or paid for again. Making it "
-        "cost $0.045."
+        "ad's music again as version 3, and nothing was made again."
     )
 
 

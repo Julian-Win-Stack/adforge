@@ -16,7 +16,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -1660,7 +1659,7 @@ def remake_person(
     job: Job, *, look: bool, instruction: str, call: ToolCall, photo: str | None = None
 ) -> ProducedItem | None:
     """Keep the supplied photo as the portrait, or draw it from the plan and instruction.
-    H3's voice words are saved by the producer after cost consent; no voice file is made.
+    H3's voice words are saved by the producer after owner approval; no voice file is made.
     Return the portrait, or None when only voice words changed.
 
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
@@ -4628,7 +4627,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
 
     Nothing is made or checked again when the voice and presenter still match. A version
     with an old voice or presenter restores its row and picture for an agreed paid refilm;
-    callers must offer its cost and obtain consent first. Card swaps omit the duplicate
+    callers must obtain consent to refilm first. Card swaps omit the duplicate
     attachments but still post the restoration notice. Refuses while the scene is busy.
     """
     with transaction.atomic():
@@ -4765,21 +4764,14 @@ def version_refilm_reason(scene: Scene, clip: ProducedItem) -> str:
 
 
 def version_refilm_offer(scene: Scene, version: Version) -> str:
-    """A plain cost offer, before restoring anything that needs paid filming."""
-    from agents.money import dollars
-
+    """Ask the owner before restoring a version that needs filming again."""
     assert version.clip is not None
     reason = version_refilm_reason(scene, version.clip)
-    seconds = version.clip.seconds or h3_clip_seconds(len(version.line.split()))
-    cost = dollars(catalog.PRICE_PER_SECOND_OF_VIDEO["creatify/boreal-h3"] * Decimal(str(seconds)))
-    return (
-        f"v{version.number} was {reason}. Filming it again costs about {cost} for one try; "
-        "pictures, checks and retries may add to it. Would you like to refilm it?"
-    )
+    return f"v{version.number} was {reason}. Would you like to refilm it?"
 
 
 def restored_version_message(scene: Scene, number: int, *, changed: bool) -> str:
-    text = f"Scene {scene.number}'s v{number} is back, free."
+    text = f"Scene {scene.number}'s v{number} is back."
     if changed:
         shows = (scene.shows or "the presenter talking to camera").rstrip(".!?")
         text += f" Says: “{scene.line}” Shows: {shows}."

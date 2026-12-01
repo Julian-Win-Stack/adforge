@@ -66,7 +66,7 @@ def test_a_repeat_gets_history_before_the_next_try_can_film(playing: Playing) ->
     history, filmed = (call["result"] for call in repeated["tool_calls"])
     assert "refused" in history.lower()
     assert first_direction in history and first.reason in history
-    assert re.search(r"\$\d", history)
+    assert not re.search(r"\$\d", history)
     assert first_direction not in filmed and "try 2" in filmed.lower()
     assert [run["instruction"] for run in repeated["runs"]] == [next_direction]
 
@@ -75,7 +75,7 @@ def test_a_repeat_gets_history_before_the_next_try_can_film(playing: Playing) ->
     assert "refused" in history.lower()
     assert first_direction in history and first.reason in history
     assert next_direction in history and repeat.reason in history
-    assert len(re.findall(r"\$\d", history)) == 2
+    assert not re.search(r"\$\d", history)
     assert "try 3" in filmed.lower()
     assert [run["instruction"] for run in third["runs"]] == [final_direction]
 
@@ -114,4 +114,4 @@ def test_a_failed_try_tells_the_producer_to_report_what_is_still_wrong(
     )
     assert first.reason.lower() in finished
     assert re.search(r"\btries?\b[^.]{0,35}\b(remain|left)\b", finished)
-    assert re.search(r"\$\d", finished)
+    assert not re.search(r"\$\d", finished)

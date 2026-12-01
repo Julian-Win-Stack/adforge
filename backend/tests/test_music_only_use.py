@@ -255,7 +255,7 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
     )
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     assert "scene 1" in quote.result
-    assert "$0.4752" in quote.result
+    assert "$" not in quote.result
     confirmation = "Yes, use the brighter voice."
     producer.told(
         confirmation,

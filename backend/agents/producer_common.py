@@ -1,12 +1,10 @@
 """Shared lookups, checks and reply helpers for the Producer's tools."""
 
 from collections.abc import Collection
-from decimal import Decimal
 
-from django.db.models import QuerySet, Sum
+from django.db.models import QuerySet
 from pydantic import Field, StrictInt
 
-from gateway.models import ModelCall
 from jobs.models import (
     Job,
     ReferencePhoto,
@@ -14,7 +12,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from . import picture_budget
+from . import picture_budget, producer_history
 from .loop import Refused, Tool
 from .models import ToolCall
 
@@ -93,7 +91,7 @@ def _a_planned_scene(
 
 class ReadEarlierCall(Tool):
     """Read the whole answer of one of your earlier tool calls, such as one folded to one
-    line to save room in your conversation, by its call id. Costs nothing."""
+    line to save room in your conversation, by its call id."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
@@ -107,7 +105,9 @@ class ReadEarlierCall(Tool):
         ).first()
         if earlier is None:
             raise Refused(f"none of your finished tool calls has the call id {self.call_id}.")
-        answer = picture_budget.saved_answer(earlier.tool, earlier.result)
+        answer = producer_history.tool_answer(
+            earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
+        )
         if earlier.tool == "look":
             return answer
         return f"Your {earlier.tool} call answered:\n{answer}"
@@ -207,11 +207,3 @@ def _with_checked_page(job: Job | None, needs_it: str) -> Job:
     if job is None or not _page_checked(job):
         raise Refused(f"the product page hasn't been read yet, and {needs_it}.")
     return job
-
-
-def _spent(job: Job, tool: str) -> Decimal:
-    """What every call of `tool` for the job has cost."""
-    spent: Decimal | None = ModelCall.objects.filter(
-        tool_call__job=job, tool_call__tool=tool
-    ).aggregate(cost=Sum("cost_usd"))["cost"]
-    return spent or Decimal(0)

@@ -1,0 +1,156 @@
+"""Read pre-#826 Producer checkpoints without repeating their production amounts."""
+
+import re
+
+from .models import SystemNote
+
+_AMOUNT = r"\$\d+(?:\.\d+)?"
+_PRODUCTION = (
+    r"(?:(?:the|this|your) (?:ad(?: version \d+)?|assembly|clip|change|refilm|voice change)\b"
+    r"|scene \d+\b|(?:re)?filming(?: (?:the|this) (?:ad|clip|scene))?\b)"
+)
+_PRODUCTION_TOPIC = re.compile(_PRODUCTION, re.IGNORECASE)
+_REPORTED_AMOUNT = rf"(?:{_AMOUNT}|nothing)(?: (?:in total|so far|for this try))?"
+_EXPLICIT_COST = re.compile(
+    rf"(?:{_PRODUCTION} (?:has |had )?cost(?:s)? |"
+    rf"(?:the|your) (?:production |ad )?total (?:is|was|came to) ){_REPORTED_AMOUNT}\.?",
+    re.IGNORECASE,
+)
+_FOLLOWUP_COST = re.compile(rf"(?:it|that) (?:has |had )?cost {_REPORTED_AMOUNT}\.?", re.IGNORECASE)
+_RUNNING_TOTAL = re.compile(
+    rf"(?:it|that) (?:has |had )?cost {_AMOUNT} (?:so far|in total)\.?", re.IGNORECASE
+)
+_COST_ASIDE = re.compile(rf"[;,] {_FOLLOWUP_COST.pattern}$", re.IGNORECASE)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])(\s+)")
+_VERSION_ESTIMATE = re.compile(
+    rf" Filming it again costs about {_AMOUNT} for one try; "
+    r"pictures, checks and retries may add to it\."
+)
+_VOICE_ESTIMATE = re.compile(
+    rf" The estimated clip cost is {_AMOUNT} for one try per scene; "
+    r"pictures, checks and retries can add to it\. Do you agree to that cost\?"
+)
+_STEP_COST = re.compile(rf"(?<=\.) It cost {_AMOUNT}\.")
+_FOLD_COST = re.compile(rf"(?<=\)); cost {_AMOUNT}\.$")
+_TRY_COST = re.compile(rf"^(Try \d+:[^\n]*) · {_AMOUNT}$", re.MULTILINE)
+_ASSEMBLY_COST = re.compile(
+    rf" The changes since ad version \d+ cost {_AMOUNT}:"
+    r" tell the shop owner in one line what changed and what it cost\."
+)
+_TOOL_COST = {
+    "read_page": re.compile(rf"(?<=\.) Reading it cost {_AMOUNT}\.(?= The ad has)"),
+    "plan_ad": re.compile(rf"(?<=\.) Planning it cost {_AMOUNT}\.(?=\n)"),
+    "create_music": re.compile(rf"(?<=\.) Making it cost {_AMOUNT}\.$"),
+    "assemble_ad": _ASSEMBLY_COST,
+    "set_place": _STEP_COST,
+    "read_ad": re.compile(rf"^Its finished work cost {_AMOUNT}\.\n?", re.MULTILINE),
+}
+_EARLIER_CALL = re.compile(r"Your (\w+) call answered:")
+_OLD_TRY_GUIDANCE = {
+    "Tell the owner what was tried, how it went and what it cost.": (
+        "Tell the owner what was tried and how it went."
+    ),
+    "Tell the owner what is still wrong, what this try did, and its cost.": (
+        "Tell the owner what is still wrong and what this try did."
+    ),
+    "A free reset is unavailable for ": "Reset is unavailable for ",
+}
+_OLD_SYSTEM_NOTES: dict[str, dict[str, str]] = {
+    SystemNote.Kind.PAUSED: {
+        "Every tool that costs money answers paused until they write.": (
+            "Tools that start new work answer paused until they write."
+        ),
+        "Cancelled before a worker took them, so nothing was made or paid for: ": (
+            "Cancelled before a worker took them: "
+        ),
+    },
+    SystemNote.Kind.VERSION_USED: {
+        ": nothing was made, judged or paid for. It is done: don't swap it again.": (
+            ". No new clip was made or judged. It is done. Don't swap it again."
+        ),
+        "what changed: it cost nothing.": "what changed.",
+    },
+}
+
+
+def approval_question(text: str) -> str:
+    """Restate old automatic approval questions without their estimates."""
+    text = _VERSION_ESTIMATE.sub("", text)
+    return _VOICE_ESTIMATE.sub(" Would you like me to go ahead?", text)
+
+
+def agent_reply(text: str) -> str:
+    """Omit reported production amounts from a previous reply given to the model."""
+    text = approval_question(text).replace(
+        "The voice change or the scenes being filmed changed since that quote. "
+        "Here is the updated price. ",
+        "The proposed voice change or the scenes being filmed have changed. ",
+    )
+    parts = _SENTENCE_BREAK.split(text)
+    kept: list[str] = []
+    about_production = False
+    for index in range(0, len(parts), 2):
+        sentence = parts[index]
+        if (
+            _EXPLICIT_COST.fullmatch(sentence)
+            or _RUNNING_TOTAL.fullmatch(sentence)
+            or (about_production and _FOLLOWUP_COST.fullmatch(sentence))
+        ):
+            continue
+        about_production = _PRODUCTION_TOPIC.match(sentence) is not None
+        if about_production:
+            sentence = _COST_ASIDE.sub(".", sentence)
+        if index and kept:
+            kept.append(parts[index - 1])
+        kept.append(sentence)
+    remaining = "".join(kept)
+    return remaining or ("I can tell you about the ad and what changed." if text else "")
+
+
+def system_note(note: SystemNote) -> str:
+    text = note.text
+    for old, new in _OLD_SYSTEM_NOTES.get(note.kind, {}).items():
+        text = text.replace(old, new)
+    return text
+
+
+def step_answer(text: str) -> str:
+    return _STEP_COST.sub("", _try_guidance(text)).replace(
+        "Respect the owner’s pause and paid-change consent; otherwise continue",
+        "Respect the owner’s pause and ask for agreement before changing the voice or "
+        "refilming an old version. Otherwise continue",
+    )
+
+
+def _try_guidance(text: str) -> str:
+    for old, new in _OLD_TRY_GUIDANCE.items():
+        text = text.replace(old, new)
+    return text
+
+
+def tool_answer(tool: str, text: str) -> str:
+    """Keep old records intact and omit their code-generated amounts in model history."""
+    if tool == "cost_so_far":
+        return "Production amounts are recorded separately from the chat."
+    if tool in ("remake_person", "use_version"):
+        return (
+            approval_question(text)
+            .replace("Nothing changed or paid for.", "Nothing changed.")
+            .replace("Here is the updated price. ", "")
+            .replace("cost_quote", "approval")
+        )
+    if tool == "start_scene_agent":
+        return text.replace("how it ended and what it cost.", "how it ended.")
+    if tool == "pass_note":
+        return _TRY_COST.sub(r"\1", _try_guidance(text))
+    if tool == "read_earlier_call":
+        header, separator, answer = text.partition("\n")
+        if matched := _EARLIER_CALL.fullmatch(header):
+            return header + separator + tool_answer(matched[1], answer)
+    if pattern := _TOOL_COST.get(tool):
+        return pattern.sub("", text)
+    return text
+
+
+def fold_line(tool: str, text: str) -> str:
+    return tool_answer(tool, _FOLD_COST.sub(".", text))
