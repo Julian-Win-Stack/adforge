@@ -233,6 +233,10 @@ ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
 END_CARD_WITHOUT_PHOTO = _developer("end_card_without_photo")
+WORDS_PAGE_MISSING = _developer("words_page_missing")
+WORDS_PAGE_LAYER_MISSING = _developer("words_page_layer_missing")
+WORDS_PAGE_DRAW_FAILED = _developer("words_page_draw_failed")
+WORDS_PAGE_CHECK_FAILED = _developer("words_page_check_failed")
 # Every product photo shows a stranger's face, so the end card shows a page photo cropped to
 # the product, its face left out (#789). Not a failure: the card has its photo.
 END_CARD_PHOTO_CROPPED = _developer("end_card_photo_cropped", failure=False)

@@ -195,6 +195,7 @@ def test_an_unwritable_output_path_returns_a_drawing_problem(tmp_path: Path) -> 
     drawing = draw_words_page("", seconds=1, output=tmp_path / "missing" / "words.mov")
     assert drawing.value is None
     assert drawing.problems == ("The words page could not be written to its output file.",)
+    assert drawing.technical_failure
 
 
 @pytest.mark.real_words_page
@@ -240,3 +241,63 @@ def test_a_drawing_that_exceeds_its_time_budget_leaves_no_output(tmp_path: Path)
     assert drawing.value is None
     assert drawing.problems == ("Drawing the words page took too long.",)
     assert not list(tmp_path.iterdir())
+
+
+def test_unlisted_fonts_and_unsupported_generated_text_are_reported_together() -> None:
+    from jobs.words_page import draw_words_draft
+
+    html = """
+    <style>
+        @media screen { p { font: 700 72px/1.2 "Unknown Condensed" } }
+        li::marker { content: counter(price) }
+        div { font-family: "Inter", serif, "Unknown Fallback" }
+    </style>
+    <font face="Unknown HTML">Words</font>
+    <div style="font-family: Unknown Inline">Words</div>
+    """
+    drawn = draw_words_draft(html, seconds=1, cuts=(), output=Path("unused.mov"), files={})
+    assert drawn.value is None and not drawn.technical_failure
+    assert len(drawn.problems) == 5
+    assert all(
+        any(font in issue for issue in drawn.problems)
+        for font in ("Unknown Condensed", "Unknown Fallback", "Unknown HTML", "Unknown Inline")
+    )
+    assert any("literal strings" in issue for issue in drawn.problems)
+
+
+@pytest.mark.real_words_page
+def test_moved_cut_changes_visible_dom_words_including_markers(tmp_path: Path) -> None:
+    from jobs.words_page import draw_words_draft
+
+    html = """
+    <style>
+      ol { list-style-position: inside; font: 32px Inter, sans-serif }
+      li::marker { content: "$" "900.00" }
+      p { font: menu }
+      div { font-family: system-ui }
+    </style>
+    <div data-end=".32">
+      <ol data-start="cut:2:start"><li>Special offer</li></ol>
+    </div>
+    <p>Default</p>
+    """
+    first = draw_words_draft(
+        html,
+        seconds=0.7,
+        cuts=[Cut(0, 0.4), Cut(0.4, 0.52)],
+        output=tmp_path / "first.mov",
+        files={},
+    )
+    assert first.value is not None, first.problems
+    assert first.value.text == ("Default",)
+    moved = draw_words_draft(
+        html,
+        seconds=0.7,
+        cuts=[Cut(0, 0.2), Cut(0.2, 0.52)],
+        output=tmp_path / "moved.mov",
+        files={},
+        sample_frames=False,
+    )
+    assert moved.value is not None, moved.problems
+    assert set(moved.value.text) == {"Default", "Special offer", "$900.00"}
+    assert not moved.value.frames

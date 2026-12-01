@@ -86,12 +86,14 @@ def h3_line_problem(
     return ""
 
 
-def ad_seconds(cuts: Sequence[float | None]) -> float | None:
+def ad_seconds(
+    cuts: Sequence[float | None], *, end_card_seconds: float = END_CARD_SECONDS
+) -> float | None:
     """Add the end card to the known durations of a plan's cuts."""
     known = [seconds for seconds in cuts if seconds is not None]
     if len(known) != len(cuts) or not all(0 < seconds <= LONGEST_CLIP_SECONDS for seconds in known):
         return None
-    return math.fsum(known) + END_CARD_SECONDS
+    return math.fsum(known) + end_card_seconds
 
 
 def target_length_finding(duration: float | None, target: int | None) -> str:

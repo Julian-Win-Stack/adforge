@@ -9,7 +9,10 @@ from pydantic import Field, StrictInt, field_validator
 from chat import waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    ad_words,
+    assembly,
     notices,
     owner_answers,
     owner_parts,
@@ -176,14 +179,21 @@ def _parts_drawn(job: Job) -> str:
 class RunPlanningChecks(AdTool):
     """Report factual and length findings from the plan without changing it. Tell the
     owner the planned length before making the ad. Fix findings in the plan or tell the
-    owner; scene work can continue when the fact check cannot give an answer."""
+    owner; scene work can continue when the fact check cannot give an answer.
+    Set words_page to true to check the visible text of a saved words page."""
 
     name = "run_planning_checks"
+
+    words_page: bool = Field(
+        default=False, description="Check the saved words page and report its facts as written."
+    )
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
+        if self.words_page:
+            return _check_words_page(job)
         review = run_checks(job)
         summary = (
             f"Planned length with the end card: {review.duration:g} seconds."
@@ -236,6 +246,34 @@ class RunPlanningChecks(AdTool):
         if review.fact_error is not None:
             raise loop.PartialFailure(review.fact_error, findings) from review.fact_error
         return findings
+
+
+def _check_words_page(job: Job) -> str:
+    try:
+        current, words = ad_words.with_current_drawing(lambda: _current_words_page(job))
+        return work.check_words_page(current, words)
+    except assembly.InvalidCutWindow as invalid:
+        raise Refused(str(invalid)) from invalid
+    except ad_words.DrawingFailed as failed:
+        detail = f"The words page could not be drawn for the ad's current timeline. {failed}"
+        post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from failed
+    except BlockedBySafetyFilter as blocked:
+        detail = "The safety filter blocked the words page fact check."
+        post_notice(job, notices.WORDS_PAGE_CHECK_FAILED, detail, Message.Level.PROBLEM)
+        raise loop.Failed(detail) from blocked
+
+
+def _current_words_page(job: Job) -> tuple[Job, list[str]]:
+    from .producer_versions import assembly_inputs
+
+    with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job.pk)
+        if job.words_page is None:
+            raise Refused("this ad has no words page yet. Call write_words_page first.")
+        clips, music = assembly_inputs(job)
+        timeline = work.ad_timeline(clips, music, job=job)
+        return job, ad_words.text_for(job, timeline)
 
 
 # B-roll pictures belong to the scene agent, including the first make.
@@ -845,7 +883,10 @@ class ReadAd(AdTool):
         planned = job.model_calls.filter(
             purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
         ).last()
-        return snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        text = snapshot.ad_in_full(job, _the_plan(job, planned.reason if planned else ""))
+        if job.words_page is not None:
+            text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
+        return text
 
 
 # What the producer calls each kind of step, in what it is told.

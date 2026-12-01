@@ -225,6 +225,7 @@ from .producer_versions import _photos_of as _photos_of
 from .producer_versions import _show as _show
 from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
+from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
 from .see import See
@@ -297,7 +298,7 @@ FINISHED_AD_REVIEW_RULES = ""
 CUT_WINDOW_RULES = """\
 set_cut_windows chooses where a saved clip starts playing and how long it plays. For \
 example, a broken first or last second can be left out with a window inside the clip. \
-The tool gives the resulting timeline and never films. Call assemble_ad to join the edit.\n
+The tool gives the resulting timeline and never films.\n
 """
 
 PLAN_EDIT_RULES = """\
@@ -436,6 +437,7 @@ and carry on filming with the correction.
 """
 
 SEE_RULES = """\
+Use the words-page preview pictures returned by write_words_page. \
 When you need to inspect a clip, a try, a scene's version, the person, the place, or a \
 library picture, call see. Give the card's number when the owner names a starting or end \
 picture. The tool shows you the pictures or time-labelled frames directly. \
@@ -458,14 +460,11 @@ the likeliest way and say which reading you took; never stop to ask.
 """
 
 WORDS_ON_SCREEN_RULES = """\
-For words on screen, use edit_scene to set that scene's overlay: code draws the words,
-with no image or video call or refilm, even while its scene agent works. Do not send an
-overlay-only note to a scene agent. See the video model's hard limits below.
-When the owner asks for readable tiny print or label letters, tell them once right away
-that the video can't do it and offer the overlay; do not pass it to a scene agent. When a
-scene agent returns hand_back, read its reason: set the overlay with edit_scene for words
-the owner asked to show on screen; otherwise, including tiny print, explain its reason once
-in plain words and offer its alternative; do not retry the impossible request.
+For words on screen, use write_words_page once the clips and music are kept. An edit to
+it needs a new join and no refilm. Use the words page for readable label letters and other
+print requested on screen, and keep that request for the edit if its clips are still being made.
+When a scene agent returns hand_back, read its reason and keep on-screen words for the edit.
+For other requests it cannot do, explain its reason once in plain words and offer its alternative.
 """
 
 SCENE_NOTE_RULES = """\
@@ -592,6 +591,7 @@ INSTRUCTIONS = (
     + WORK_ORDER_RULES
     + ASSEMBLY_RULES
     + CUT_WINDOW_RULES
+    + WORDS_PAGE_RULES
     + FINISHED_AD_REVIEW_RULES
     + PLAN_EDIT_RULES
     + VERSIONS_AND_MUSIC_RULES
@@ -656,6 +656,7 @@ PRODUCER = Agent(
         SetReferences,
         CorrectOwnerPart,
         SetCutWindows,
+        WriteWordsPage,
         AssembleAd,
         See,
         ReadAd,

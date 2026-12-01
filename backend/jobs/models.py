@@ -329,6 +329,9 @@ class Job(models.Model):
         "colour. Empty until something sets it: the card is then made from the product's name, "
         "the end card line and price and the product link's website (jobs.work.end_card_parts).",
     )
+    words_page = models.JSONField(
+        null=True, blank=True, help_text="The ad's saved words page and drawing (jobs.ad_words)."
+    )
     length_choice = models.CharField(
         max_length=20,
         choices=LengthChoice.choices,
