@@ -1,14 +1,20 @@
 """Picture and full regression scenarios through the actual chat and scene agents."""
 
+import io
 import itertools
 import json
 import re
+import subprocess
 from decimal import Decimal
 from threading import Barrier, Lock, get_ident
+from typing import Any
 
 import pytest
+from django.conf import settings
 from django.db import connection
+from PIL import Image
 
+from agents.models import ToolCall
 from evals.regression.budget import SpendLedger
 from evals.regression.database import isolated_database, url_for_database
 from evals.regression.runner import run, run_scenario
@@ -22,8 +28,14 @@ from gateway.types import RefusedForMoney, ToolUse, Turn, TurnRequest
 from jobs.models import Job, ProducedItem
 
 from .conftest import NO_CHOICES, READABLE, facts_ok, keep_film_if_ready
-from .test_h3_planning import h3_plan
-from .test_regression_runner import saved_scenario  # noqa: F401
+from .test_product_shots import SILENT_FILM, SILENT_PICTURE
+from .test_regression_runner import (
+    WORDS,
+    WORDS_PAGE,
+    eval_plan,
+    read_and_offer_ideas,
+    saved_scenario,  # noqa: F401
+)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
@@ -36,6 +48,21 @@ pytestmark = [
 def scene_turn(request: TurnRequest) -> Turn:
     if (choice := keep_film_if_ready(request)) is not None:
         return choice
+    if any(tool.name == "film_silent" for tool in request.tools):
+        if any(
+            isinstance(event, ToolUse) and event.tool == "film_silent"
+            for event in request.handoff.conversation
+        ):
+            return turn(calls=[("give_up", {"reason": "The silent shot could not start."})])
+        drawn_silent = any(
+            isinstance(event, ToolUse) and event.tool == "draw_silent_picture"
+            for event in request.handoff.conversation
+        )
+        return turn(
+            calls=[("film_silent", SILENT_FILM)]
+            if drawn_silent
+            else [("draw_silent_picture", SILENT_PICTURE)]
+        )
     drawn = [
         event
         for event in request.handoff.conversation
@@ -46,6 +73,10 @@ def scene_turn(request: TurnRequest) -> Turn:
     return turn(calls=[("draw_starting_picture", PICTURE_FORM)] if redraw else [("film", FILM)])
 
 
+def finishing() -> Turn:
+    return turn(calls=[("write_words_page", {"html": WORDS_PAGE}), ("assemble_ad", {})])
+
+
 def script_render(
     fake_model: FakeModel,
     scenario: Scenario,
@@ -53,9 +84,9 @@ def script_render(
     full: bool = False,
     late_music: bool = False,
     question: str = "",
+    plan: dict[str, Any] | None = None,
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", h3_plan())
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("scene_agent", scene_turn)
@@ -74,8 +105,8 @@ def script_render(
         fake_model.answer_unscripted("transcribe_line", heard)
     fake_model.respond(
         "produce",
-        turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
+        *read_and_offer_ideas(scenario),
+        turn(calls=[("write_plan", plan if plan is not None else eval_plan())]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         *(
@@ -104,7 +135,7 @@ def script_render(
         ),
         *(
             [
-                turn(calls=[("assemble_ad", {})]),
+                finishing(),
                 turn(says="Here is your finished ad." + question),
             ]
             if full
@@ -113,12 +144,25 @@ def script_render(
     )
 
 
+@pytest.mark.parametrize("silent_scene", [False, True], ids=["speech", "mixed"])
 def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_failure(
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
+    silent_scene: bool,
 ) -> None:
     store, scenario = saved_scenario
-    script_render(fake_model, scenario)
+    plan = eval_plan()
+    if silent_scene:
+        plan["product_colour"] = "amber"
+        plan["scenes"][-1] = {
+            "on_screen": "product",
+            "starts_from": "drawn",
+            "sound": "music",
+            "seconds": 4,
+            "shows": "The shampoo bottle sits on the counter.",
+            "saved_person_in_shot": False,
+        }
+    script_render(fake_model, scenario, plan=plan)
     ledger = SpendLedger(store.run_dir("pictures") / "spend.json", Decimal("25"), pacing=False)
 
     result = run_scenario(
@@ -230,7 +274,34 @@ def test_full_scenario_finishes_and_exports_the_same_round_shape_with_real_video
         scene_folder = exported / scenario.key / f"scene-{number}"
         assert sorted(p.name for p in scene_folder.glob("*.mp4")) == ["first.mp4"]
         assert sorted(p.name for p in scene_folder.glob("ruling-*.json")) == ["ruling-first.json"]
-    assert (exported / scenario.key / "ad.mp4").stat().st_size > 0
+    output = exported / scenario.key / "ad.mp4"
+    assert output.stat().st_size > 0
+    assert job.words_page is not None
+    assert job.words_page["text"] == [WORDS]
+    assert ToolCall.objects.get(session=job.session, tool="write_words_page", answer="made")
+    first_frame = subprocess.run(
+        [
+            settings.FFMPEG,
+            "-v",
+            "error",
+            "-i",
+            str(output),
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    with Image.open(io.BytesIO(first_frame)) as frame:
+        colour = frame.convert("RGB").getpixel((4, 4))
+        assert isinstance(colour, tuple)
+        red, green, blue = colour
+        assert red > 200 and green < 50 and blue > 200
     manifest = read_json(store.scenario_dir("full", scenario.key) / "kept-pictures.json")
     assert {row["job_id"] for row in manifest} == {str(job.pk)}
     assert {row["clip"] for row in manifest} == {cut["clip"] for cut in ad.cuts}
@@ -408,38 +479,6 @@ def test_a_startup_notice_is_counted_even_without_a_question_mark(
     )
 
 
-def test_picture_mode_draws_an_invented_part_without_a_saved_approval(
-    saved_scenario: tuple[Store, Scenario],  # noqa: F811
-    fake_model: FakeModel,
-) -> None:
-    store, scenario = saved_scenario
-    plan = h3_plan()
-    plan["plan"]["scenes"][1]["owner_part"] = {
-        "what": "the lid",
-        "source": "invented",
-        "looks": "A round wooden lid with a small knob on top.",
-    }
-    fake_model.respond("plan_ad", plan)
-    script_render(fake_model, scenario)
-    ledger = SpendLedger(store.run_dir("owner-part") / "spend.json", Decimal("25"), pacing=False)
-    result = run_scenario(
-        store,
-        "owner-part",
-        scenario,
-        ledger,
-        database_url=url_for_database(connection.settings_dict["NAME"]),
-        execution="owner-part-db",
-        to="pictures",
-    )
-    assert result.status == "done", result.reason
-    assert result.owner_questions == []
-    assert result.job_id is not None
-    scene = Job.objects.get(pk=result.job_id).scenes.get(number=2)
-    assert scene.owner_part_picture_id is not None
-    assert scene.owner_part_approved_at is None
-    assert fake_model.broll_clips_asked == []
-
-
 def test_clips_refused_for_money_stop_the_run_and_resume_without_redrawing_pictures(
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
@@ -466,7 +505,7 @@ def test_clips_refused_for_money_stop_the_run_and_resume_without_redrawing_pictu
     monkeypatch.setattr(fake, "_call_ids", itertools.count(1000))
     fake_model.respond(
         "produce",
-        turn(calls=[("assemble_ad", {})]),
+        finishing(),
         turn(says="Here is your finished ad."),
     )
     assert run(store, [scenario], name="broke", yes=True, pacing=False, to="full") == 0
@@ -483,4 +522,4 @@ def test_clips_refused_for_money_stop_the_run_and_resume_without_redrawing_pictu
     ]
     assert "make_broll_clip" in purposes
     assert "check_scene_picture" not in purposes
-    assert "plan_ad" not in purposes
+    assert "fact_check" not in purposes

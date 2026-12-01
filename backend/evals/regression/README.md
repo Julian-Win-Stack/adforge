@@ -43,8 +43,18 @@ through their `filed-grades.json`, the store's earlier filed runs.
 Re-filing also picks up questions from other case files without reclassifying
 complaints, changing existing labels, or turning unresolved failed taps into passes.
 
-The [runner guide](runner.md) covers plans, pictures, full ads, `--from` replay,
-estimates, spend limits, owner questions and continuation.
+The runner follows the chat from the saved product link through the Ideas card
+answer and the Producer's checked `write_plan` form. Choose a stopping point:
+
+- `--to plans` saves the plan and completes its factual checks, before rendering.
+- `--to pictures` continues to the checked pictures the scene agents would film.
+- `--to full` continues through filming and joining the finished ad. The Producer
+  writes the timed words page before joining. In the automated test the browser's
+  output is faked and the resulting video is still joined and checked.
+
+The estimate counts the Producer's Ideas, plan and words-page turns with the
+other calls each stage makes. Browser rendering is local. The [runner guide](runner.md)
+covers `--from` replay, estimates, spend limits, owner questions and continuation.
 
 ## Workflow
 

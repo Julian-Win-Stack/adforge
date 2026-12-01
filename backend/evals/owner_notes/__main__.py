@@ -73,7 +73,7 @@ def first(ad_key: str, database: str, out: Path) -> None:
     provider = OwnerNotesProvider(ad)
     with use_model(provider):
         chat = Chat()
-        make_first_version(chat, ad.url, ad.answers)
+        make_first_version(chat, ad)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{ad_key}.json").write_text(json.dumps({"session": chat.session_id}))
 

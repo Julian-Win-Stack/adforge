@@ -1,7 +1,7 @@
 """The model provider for the owner-notes run: every call the app makes goes through it.
 
 Two phases. While the FIRST version of an ad is made again, the saved round 4 ad is
-replayed: the planner's real plan gets round 4's scenes, and each scene agent's starting
+replayed: the Producer's plan form gets round 4's scenes, and each scene agent's starting
 picture and B-roll clip come from round 4's saved files. The shop owner's notes therefore
 land on the ad that was made and graded. Then, while the shop owner's NOTES are worked
 on, every text model is real (the producer, the prompt writers and the picture judge),
@@ -17,6 +17,7 @@ import json
 import os
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -37,7 +38,7 @@ from gateway.types import (
     TurnRequest,
 )
 
-from .saved_ads import SavedAd, as_planned
+from .saved_ads import SavedAd, as_plan_scene
 
 type Phase = Literal["first", "notes"]
 
@@ -106,19 +107,15 @@ class OwnerNotesProvider:
 
     # Text.
 
-    def complete[Out: BaseModel](self, request: ModelRequest[Out]) -> ModelReply[Out]:
+    def complete[Out: BaseModel](
+        self, request: ModelRequest[Out], *, on_openai: bool = False
+    ) -> ModelReply[Out]:
         faked = self._faked(request)
         if faked is not None:
             return ModelReply(
                 output=request.output.model_validate(faked), input_tokens=0, output_tokens=0
             )
-        reply = self.real.complete(request)
-        if self.phase == "first" and request.purpose == "plan_ad":
-            planned = self._round_4_plan(
-                reply.output.model_dump(), request.handoff.model_dump()["library_pictures"]
-            )
-            return _with(reply, request, planned)
-        return reply
+        return self.real.complete(request, on_openai=on_openai)
 
     def _faked(self, request: ModelRequest[Any]) -> dict[str, Any] | None:
         if self.real_clip and self._real_videos and request.purpose.startswith("check_clip"):
@@ -155,40 +152,35 @@ class OwnerNotesProvider:
             }
         return None
 
-    def _round_4_plan(self, decision: dict[str, Any], photos: int) -> dict[str, Any]:
-        """The planner's decision, with round 4's scenes in its plan."""
-        plan = decision.get("plan")
-        if plan is None:
-            return decision
-        planned = plan["scenes"]
-        scenes = []
-        for index, scene in enumerate(self.ad.scenes):
-            # The part and overlay the planner gave the scene in its place, if it planned one.
-            same_place = planned[index] if index < len(planned) else {}
-            if index == len(self.ad.scenes) - 1 and planned:
-                same_place = planned[-1]
-            scenes.append(
-                {
-                    **as_planned(scene, photos),
-                    "part": same_place.get("part"),
-                    "overlay": same_place.get("overlay"),
-                }
-            )
-        # Round 4 planned before talking scenes named a talking style and a product state
-        # (ticket #403): its talking scenes get ones that differ, so its plan is read.
-        talking = [
-            planned_scene
-            for planned_scene in scenes
-            if not planned_scene.get("shows") or planned_scene.get("kind") == "talking"
-        ]
-        for number, planned_scene in enumerate(talking):
-            planned_scene["talking_style"] = ("selfie", "propped")[number % 2]
-            planned_scene["product_state"] = ("out of the box", "in use")[number % 2]
-        return {**decision, "plan": {**plan, "scenes": scenes}}
+    def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
+        reply: TurnReply = self.real.take_turn(request, on_openai=on_openai)
+        if self.phase != "first" or request.purpose != "produce":
+            return reply
+        calls = tuple(
+            replace(call, arguments=self._replay_plan(call.arguments))
+            if call.tool == "write_plan"
+            else call
+            for call in reply.turn.calls
+        )
+        return replace(reply, turn=replace(reply.turn, calls=calls))
 
-    def take_turn(self, request: TurnRequest) -> TurnReply:
-        reply: TurnReply = self.real.take_turn(request)
-        return reply
+    def _replay_plan(self, proposed: dict[str, Any]) -> dict[str, Any]:
+        scenes = [as_plan_scene(scene) for scene in self.ad.scenes]
+        shows_person = any(scene["saved_person_in_shot"] for scene in scenes)
+        has_speech = any(scene["sound"] != "music" for scene in scenes)
+        # The archive supplies the actual presenter and voice in its media. Fill the
+        # required descriptions if the Producer originally proposed a music-only ad.
+        person = proposed.get("person") or {
+            "looks": "The presenter shown in the archived ad.",
+            "gender": "woman",
+        }
+        voice = proposed.get("voice") or "The voice in the archived ad."
+        return {
+            **proposed,
+            "scenes": scenes,
+            "person": person if shows_person else None,
+            "voice": voice if has_speech else None,
+        }
 
     # Pictures.
 
@@ -302,16 +294,6 @@ class OwnerNotesProvider:
         if video_id in self._saved_clips:
             return self._saved_clips[video_id]
         return self.fake.download(url=url)
-
-
-def _with[Out: BaseModel](
-    reply: ModelReply[Out], request: ModelRequest[Out], output: dict[str, Any]
-) -> ModelReply[Out]:
-    return ModelReply(
-        output=request.output.model_validate(output),
-        input_tokens=reply.input_tokens,
-        output_tokens=reply.output_tokens,
-    )
 
 
 def _running_tool() -> str:

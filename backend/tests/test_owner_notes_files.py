@@ -9,12 +9,12 @@ import pytest
 
 from evals.owner_notes import provider as provider_module
 from evals.owner_notes.provider import OwnerNotesProvider
-from evals.owner_notes.saved_ads import as_planned, saved_ads
-from gateway.fake import FakeModel
-from gateway.types import ModelRequest
-from jobs.planning import PlanHandoff, ProducerDecision
+from evals.owner_notes.saved_ads import saved_ads
+from gateway.fake import FakeModel, turn
+from gateway.types import TurnHandoff, TurnRequest
+from jobs.plan_form import PlanForm
 
-from .conftest import a_plan_with, broll
+from .conftest import checked_plan
 from .test_owner_notes import saved_round_4
 from .test_producer_broll import (
     checked,  # noqa: F401 (a fixture)
@@ -43,67 +43,41 @@ def test_round_4s_ads_are_read_from_their_folders(tmp_path: Path) -> None:
     assert list(ads) == ["8"]
 
 
-def test_a_saved_scene_is_planned_with_only_the_photos_the_page_has_now(tmp_path: Path) -> None:
-    broll = saved_ads(saved_round_4(tmp_path))["8"].scene(2)
-
-    assert as_planned(broll, photo_count=5)["needs"] == [{"what": "the gel", "photos": [2]}]
-    assert as_planned(broll, photo_count=1)["needs"] == []
-    assert as_planned(saved_ads(tmp_path)["8"].scene(1), photo_count=5) == {"line": "Rings again?"}
-
-
-def test_the_first_version_gets_round_4s_scenes_in_the_planners_plan(tmp_path: Path) -> None:
+def test_the_first_version_writes_round_4s_scenes_on_the_current_plan_form(tmp_path: Path) -> None:
     ad = saved_ads(saved_round_4(tmp_path))["8"]
-    planner = FakeModel()
-    provider = OwnerNotesProvider(ad, real=planner)
-    planner.respond(
-        "plan_ad",
-        a_plan_with(
-            scenes=[
-                {**broll({"line": "Rings A"}), "part": "hook", "overlay": "New"},
-                {**broll({"line": "B", "shows": "A hand wipes a ring away"}), "part": "proof"},
-                {
-                    **broll({"line": "C"}),
-                    "talking_style": "propped",
-                    "product_state": "in use",
-                    "shows_to_lens": False,
-                    "part": "call to action",
-                    "overlay": "$9",
-                },
-            ],
-            product_name="Rings",
-        ),
-    )
-    request = ModelRequest(
-        purpose="plan_ad",
-        model="planner",
+    producer = FakeModel()
+    provider = OwnerNotesProvider(ad, real=producer)
+    arguments = checked_plan(product_photos=[1], music_mood="Upbeat acoustic")
+    producer.respond("produce", turn(calls=[("write_plan", arguments)]))
+    request = TurnRequest(
+        purpose="produce",
+        model="producer",
         instructions="",
-        handoff=PlanHandoff(
-            moments="",
-            library_pictures=9,
-            pictures_not_shown=0,
-            video_transcripts=[],
-            page_text="",
-            product_url=ad.url,
-            target_seconds=None,
-            conversation=[],
-        ),
-        # Read-only replay of archived round 4: retain its raw two-scene plan,
-        # implicit kinds and overlays. Live H3 planning uses producer_decision_for
-        # and is covered in test_planning.py; this does not execute the old plan.
-        output=ProducerDecision,
+        handoff=TurnHandoff(conversation=[], tools=["write_plan"]),
+        tools=(),
     )
 
-    planned = provider.complete(request).output.model_dump()
-    scenes = planned["plan"]["scenes"]
+    [call] = provider.take_turn(request).turn.calls
+    written = PlanForm.model_validate(call.arguments)
+    assert [scene.line for scene in written.scenes] == ["Rings again?", "It fights rings."]
+    first, second = written.scenes
+    assert (first.on_screen, first.sound, first.saved_person_in_shot) == (
+        "talking",
+        "speaking",
+        True,
+    )
+    assert (second.on_screen, second.sound, second.shows) == (
+        "using",
+        "voice_over",
+        ad.scenes[1].shows,
+    )
+    assert written.music_mood == "Upbeat acoustic"
+    assert written.product_photos == [1]
 
-    assert [scene["line"] for scene in scenes] == ["Rings again?", "It fights rings."]
-    # The last scene keeps the planner's last part, whatever came between.
-    assert [(scene["part"], scene["overlay"]) for scene in scenes] == [
-        ("hook", "New"),
-        ("call to action", "$9"),
-    ]
-    # The archived product-shot ending keeps its implicit kind and action.
-    assert (scenes[1]["kind"], scenes[1]["shows"]) == (None, ad.scenes[1].shows)
+    provider.start_notes(3.6)
+    producer.respond("produce", turn(calls=[("write_plan", arguments)]))
+    [current] = provider.take_turn(request).turn.calls
+    assert current.arguments == arguments
 
 
 def test_the_first_version_keeps_round_4s_lines_through_the_fact_check(tmp_path: Path) -> None:

@@ -3,38 +3,89 @@
 import itertools
 import json
 import os
+import subprocess
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from django.conf import settings
 from django.db import connection
+from PIL import Image, ImageDraw
 from pytest_httpserver import HTTPServer
 
+from evals.regression import preflight
 from evals.regression.budget import SpendLedger
 from evals.regression.database import url_for_database
 from evals.regression.grading import build_page
 from evals.regression.items import graded_items, scenario_context
 from evals.regression.pages import save_page
-from evals.regression.runner import run, run_scenario
+from evals.regression.preflight import words_page_problem
+from evals.regression.runner import preflight_problems, run, run_scenario
 from evals.regression.scenarios import Scenario, load_scenarios
 from evals.regression.store import Store, read_json
 from gateway import fake
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import RefusedForMoney
+from gateway.types import RefusedForMoney, Turn
 from jobs import firecrawl as page_firecrawl
+from jobs import words_page
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.work import why_the_checks_havent_passed
 
-from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked
+from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, plan_for_scenes, shampoo_picked
 from .test_h3_planning import h3_plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("historical_planning_tools"),
 ]
+
+
+WORDS = "Try it today"
+WORDS_PAGE = f"<p data-start='0'>{WORDS}</p>"
+
+
+def fake_words_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the browser's pixels with a small, valid words layer for the real join."""
+
+    def draw(
+        html: str, *, output: Path, seconds: float, **_: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        assert html == WORDS_PAGE
+        picture = output.with_suffix(".png")
+        with Image.new("RGBA", (128, 128)) as image:
+            paint = ImageDraw.Draw(image)
+            paint.rectangle((0, 0, 127, 63), fill="#ff00ff")
+            paint.text((16, 20), WORDS, fill="black")
+            image.save(picture)
+        subprocess.run(
+            [
+                settings.FFMPEG,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-loop",
+                "1",
+                "-framerate",
+                "12",
+                "-i",
+                str(picture),
+                "-t",
+                str(seconds),
+                "-c:v",
+                "qtrle",
+                "-pix_fmt",
+                "argb",
+                str(output),
+            ],
+            check=True,
+        )
+        return words_page.Drawing(words_page.Draft(output, {0.0: picture.read_bytes()}, (WORDS,)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
 
 
 @pytest.fixture
@@ -44,7 +95,10 @@ def saved_scenario(
     firecrawl: FakeFirecrawl,
     fake_model: FakeModel,
     httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Store, Scenario]:
+    fake_words_browser(monkeypatch)
+    monkeypatch.setattr(preflight, "words_page_problem", lambda: None)
     store = Store(tmp_path / "store")
     scenario = replace(load_scenarios()[0], link=shampoo_page_url)
     second = httpserver.url_for("/second-product-photo.jpg")
@@ -61,36 +115,36 @@ def saved_scenario(
     return store, scenario
 
 
-def script_plan(fake_model: FakeModel, scenario: Scenario, *, owner_part: bool = False) -> None:
+def eval_plan() -> dict[str, Any]:
+    return plan_for_scenes(h3_plan(), product_colour=None, product_photos=[1])
+
+
+def read_and_offer_ideas(scenario: Scenario) -> list[Turn]:
+    return [
+        turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
+        turn(calls=[("show_plan_card", CARD)]),
+    ]
+
+
+def script_plan(fake_model: FakeModel, scenario: Scenario) -> None:
     fake_model.respond("check_page", READABLE)
-    plan = h3_plan()
-    if owner_part:
-        plan["plan"]["scenes"][1]["owner_part"] = {
-            "what": "the lid",
-            "source": "invented",
-            "looks": "A round wooden lid with a small knob on top.",
-        }
-    fake_model.respond("plan_ad", plan)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    # The real producer is allowed to request the normal create-person next. It must
-    # never run once the real plan checks have passed at the requested terminal stage.
+    # The requested plan stage stops before the next tool starts paid picture work.
     fake_model.respond(
         "produce",
-        turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {}), ("create_person", {})]),
+        *read_and_offer_ideas(scenario),
+        turn(calls=[("write_plan", eval_plan()), ("create_person", {})]),
     )
 
 
-@pytest.mark.parametrize("owner_part", [False, True])
 def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_picture(
-    owner_part: bool,
     saved_scenario: tuple[Store, Scenario],
     firecrawl: FakeFirecrawl,
     fake_model: FakeModel,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, scenario = saved_scenario
-    script_plan(fake_model, scenario, owner_part=owner_part)
+    script_plan(fake_model, scenario)
     calls_before = len(firecrawl.requests)
 
     def offline(*args: object, **kwargs: object) -> None:
@@ -117,8 +171,8 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert not ModelCall.objects.filter(model__startswith="gpt-image").exists()
     assert job.session is not None
     assert not job.session.producer_running
-    # Pinned to person talking, so it compares like with like with the baseline (#774).
-    assert job.session.pinned_ad_style == ""
+    assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 1
+    assert job.session.tool_calls.filter(tool="write_plan", answer="made").count() == 1
     assert len(firecrawl.requests) == calls_before
     assert store.dump_path("first", scenario.key).stat().st_size > 0
     assert any(store.media_dir("first", scenario.key).rglob("*.jpg"))
@@ -216,6 +270,25 @@ def test_one_missing_page_refuses_the_whole_run_until_it_is_saved(
     assert store.scenario_done("recover", scenario.key)
 
 
+def test_full_preflight_requires_an_actual_words_renderer_before_work_starts(
+    saved_scenario: tuple[Store, Scenario],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    store, scenario = saved_scenario
+    monkeypatch.setattr(preflight, "missing_keys", lambda _: [])
+    monkeypatch.setattr(preflight, "database_problem", lambda: None)
+    monkeypatch.setattr(preflight, "words_page_problem", words_page_problem)
+    monkeypatch.setenv("WORDS_PAGE_CHROMIUM", str(tmp_path / "no-such-chromium"))
+
+    assert not preflight_problems(store, [scenario], "plans", None, {})
+    assert not preflight_problems(store, [scenario], "pictures", None, {})
+    assert run(store, [scenario], name="no-browser", yes=True, to="full") == 1
+    assert "Chromium" in capsys.readouterr().out
+    assert not store.run_dir("no-browser").exists()
+
+
 def test_an_export_failure_is_saved_explicitly_and_cannot_leave_a_done_marker(
     saved_scenario: tuple[Store, Scenario], fake_model: FakeModel
 ) -> None:
@@ -273,13 +346,12 @@ def script_out_of_money_while_planning(fake_model: FakeModel, scenario: Scenario
     """The page is read, then a planning call is refused for money. A producer told so
     would take another turn: the scripted one after it, which must never be taken."""
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", h3_plan())
     fake_model.respond("fact_check", RefusedForMoney(EXHAUSTED, service="fal"))
     fake_model.respond(
         "produce",
-        turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
-        turn(calls=[("plan_ad", {})]),
-        turn(calls=[("plan_ad", {})]),
+        *read_and_offer_ideas(scenario),
+        turn(calls=[("write_plan", eval_plan())]),
+        turn(calls=[("write_plan", eval_plan())]),
     )
 
 
@@ -355,8 +427,11 @@ def test_running_the_same_name_again_resumes_an_unfinished_scenario_where_it_sto
     fake_model._scripts.clear()
     monkeypatch.setattr(fake, "_call_ids", itertools.count(1000))
     if killed:
-        fake_model.respond("produce", turn(calls=[("plan_ad", {})]))
-    fake_model.respond("plan_ad", h3_plan())
+        fake_model.respond(
+            "produce",
+            turn(calls=[("show_plan_card", CARD)]),
+            turn(calls=[("write_plan", eval_plan())]),
+        )
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     assert run(store, [scenario], name="resume", yes=True, pacing=False) == 0
@@ -403,19 +478,6 @@ CARD = {
 }
 
 
-def script_card_then_plan(fake_model: FakeModel, scenario: Scenario) -> None:
-    """The producer reads the page and shows the plan card, then plans once it is answered."""
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("plan_ad", h3_plan())
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    fake_model.respond(
-        "produce",
-        turn(calls=[("read_page", {"link": scenario.link, "target_seconds": None})]),
-        turn(calls=[("show_plan_card", CARD)]),
-        turn(calls=[("plan_ad", {}), ("create_person", {})]),
-    )
-
-
 def _run(store: Store, scenario: Scenario, **more: object) -> object:
     ledger = SpendLedger(store.run_dir("first") / "spend.json", Decimal("5"), pacing=False)
     return run_scenario(
@@ -438,7 +500,7 @@ def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     store, scenario = saved_scenario
-    script_card_then_plan(fake_model, scenario)
+    script_plan(fake_model, scenario)
 
     result = _run(store, scenario, plan=pick)
 

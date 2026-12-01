@@ -11,14 +11,16 @@ def _planning_cost(*, page: bool = True) -> Decimal:
     from gateway import catalog
 
     calls = {
-        "produce": (6, 12_000, 1_500),
-        "plan_ad": (1, 30_000, 4_000),
+        # Reading the page, discussing and offering Ideas, writing the form and
+        # checking it all use Producer turns. The form's own checks are local.
+        "produce": (8, 15_000, 2_000),
         "fact_check": (1, 18_000, 2_000),
         "pick_photos": (1, 15_000, 2_000),
         "pick_side_photos": (1, 15_000, 2_000),
         "label_photo": (10, 5_000, 500),
         "copy_page_text": (1, 30_000, 10_000),
         "check_page": (1, 30_000, 1_000),
+        "watch_video": (1, 36_000, 3_000),
     }
     if not page:
         for purpose in (
@@ -27,15 +29,22 @@ def _planning_cost(*, page: bool = True) -> Decimal:
             "label_photo",
             "pick_photos",
             "pick_side_photos",
+            "watch_video",
         ):
             calls.pop(purpose)
-    return sum(
+    text = sum(
         (
             count * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE[purpose], inputs, outputs)
             for purpose, (count, inputs, outputs) in calls.items()
         ),
         Decimal(0),
     )
+
+    if page:
+        text += catalog.transcription_cost_usd(
+            catalog.MODEL_FOR_PURPOSE["transcribe_product_video"], 25
+        )
+    return text
 
 
 def _picture_cost(*, shared: bool = True) -> Decimal:
@@ -59,7 +68,8 @@ def _clip_cost(*, music: bool = True) -> Decimal:
     return (
         catalog.video_cost_usd(catalog.MODEL_FOR_PURPOSE["make_broll_clip"], 55)
         + 15 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["scene_agent"], 50_000, 3_500)
-        + 4 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["produce"], 40_000, 2_000)
+        # The Producer also writes the words page before joining the ad.
+        + 5 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["produce"], 40_000, 2_000)
         + sum(
             catalog.cost_usd(catalog.MODEL_FOR_PURPOSE[purpose], 20_000, 5_000) * count
             for purpose, count in (

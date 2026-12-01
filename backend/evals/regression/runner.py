@@ -53,10 +53,6 @@ class NoPlanCard(ScenarioStopped):
     """The Producer stopped after reading the page without showing the Ideas card."""
 
 
-# What every regression run's first message adds, so its 3 plans are all person talking and
-# the baseline still compares like with like (spec #768).
-
-
 class PictureReached(BaseException):
     """One scene reached its real, checked pre-film boundary."""
 
@@ -144,9 +140,10 @@ class PlansBoundary:
         "make_picture",
         "start_scene_agent",
         "correct_owner_part",
+        "write_words_page",
         "assemble_ad",
     }
-    PLAN_EDITS = {"plan_ad", "edit_scene", "add_scene", "remove_scene", "reorder_scenes"}
+    PLAN_EDITS = {"write_plan", "edit_scene", "add_scene", "remove_scene", "reorder_scenes"}
 
     def __init__(self, folder: Path, database_url: str) -> None:
         self.folder, self.database_url = folder, database_url
@@ -189,9 +186,8 @@ class PlansBoundary:
             raise PlanReached()
         if self.checking or call.tool not in self.PLAN_EDITS:
             return
-        # A normal producer creates the presenter before checking. This terminal scope
-        # instead settles the very same real check tool now, keeping its ordinary repair
-        # instructions in the conversation. No result or paid provider is fabricated.
+        # The stored form already checked layout, timing and resources. Settle the
+        # ordinary fact checks before ending this stage or doing paid rendering.
         self.checking = True
         try:
             checked = ToolCall.objects.create(
@@ -308,16 +304,16 @@ class RenderBoundary(PlansBoundary):
     def prepare(self, step_ids: Sequence[int], session_id: str) -> None:
         """Keep real shared setup before any scene agent starts changing its scene."""
         from gateway.gateway import charged_to
-        from jobs import work
+        from jobs import product_shots, work
         from jobs.models import Job, SceneStep
 
         if self.plan_saved:
             return
         for step in SceneStep.objects.filter(pk__in=step_ids, kind=SceneStep.Kind.SCENE_AGENT):
+            if product_shots.is_silent(step.scene):
+                continue
             with charged_to(step.tool_call):
-                work.person_and_room(
-                    step, work.person_shown_for(step.scene.kind, step.scene.person_shown)
-                )
+                work.person_and_room(step, work.person_shown_in(step.scene))
         job = Job.objects.get(session_id=session_id)
         self.checkpoint(
             "plan",
@@ -449,7 +445,7 @@ def _drive(
 
 
 def _answer_the_card(api: APIClient, session_id: str, plan: int | None) -> bool:
-    """Answer the session's open plan card as a shop owner pressing "Use the agent's picks"
+    """Answer the session's open Ideas card as a shop owner pressing "Use the agent's picks"
     would, or picking plan number `plan` (from 1), through the chat's own answer, and print
     the card and the answer. Gives whether there was a card to answer."""
     from agents import plan_card
@@ -527,8 +523,8 @@ def run_scenario(
 ) -> ScenarioResult:
     """Drive one real in-process chat in the caller's already isolated database: a new
     one, or the one restored from `replay`'s baseline or from `resume`, this run's own save
-    of the scenario, which carries on where it was. Its plan card is answered with the
-    agent's picks, or with plan number `plan` (from 1)."""
+    of the scenario, which carries on where it was. The Ideas card is answered with the
+    agent's picks, or with idea number `plan` (from 1)."""
     from rest_framework.test import APIClient
 
     from agents.execution_boundary import use_execution_boundary
@@ -810,6 +806,8 @@ def preflight_problems(
     from .replay import source_for
 
     problems = preflight.missing_keys(to)
+    if to == "full" and (browser := preflight.words_page_problem()):
+        problems.append(browser)
     if database := preflight.database_problem():
         problems.append(database)
     for scenario in scenarios:

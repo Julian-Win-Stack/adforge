@@ -212,7 +212,8 @@ def _keep_plan(job: Job, prefix: dict[str, Any]) -> None:
     job.product.save(update_fields=["side_photos"])
     job.scenes.update(status=Scene.Status.PLANNED)
     job.status = Job.Status.READY_TO_RENDER
-    job.save(update_fields=["status"])
+    job.words_page = None
+    job.save(update_fields=["status", "words_page"])
     if first is not None:
         SystemNote.objects.filter(session_id=_session(job), created_at__gte=first).delete()
         Message.objects.filter(
@@ -256,7 +257,15 @@ def _later_calls(job: Job, keep: set[int]) -> set[int]:
         ToolCall.objects.filter(session_id=_session(job))
         .filter(
             Q(agent="scene_agent")
-            | Q(tool__in=("start_scene_agent", "pass_note", "assemble_ad", "look_at_clip"))
+            | Q(
+                tool__in=(
+                    "start_scene_agent",
+                    "pass_note",
+                    "write_words_page",
+                    "assemble_ad",
+                    "look_at_clip",
+                )
+            )
         )
         .exclude(pk__in=keep)
         .values_list("pk", flat=True)
@@ -457,7 +466,8 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
         }
         AgentFix.objects.filter(pk=fix_id).update(**fix, said=[], scene_before=scene)
     job.status = Job.Status.READY_TO_RENDER
-    job.save(update_fields=["status"])
+    job.words_page = None
+    job.save(update_fields=["status", "words_page"])
     first = min(row["step_row"]["started_at"] for row in selections)
     SystemNote.objects.filter(session_id=_session(job), created_at__gte=first).delete()
     Message.objects.filter(
@@ -471,13 +481,19 @@ def before_tool(stage: Stage | None, agent: Agent, call: ToolCall) -> str | None
     if agent.name == "producer":
         prefix_tools = {"read_page"}
         if stage in ("pictures", "clips"):
-            prefix_tools.update(("plan_ad", "create_person", "remake_person", "create_music"))
+            prefix_tools.update(("write_plan", "create_person", "remake_person", "create_music"))
         if call.tool in prefix_tools:
             return "This run already replayed that stage; continue from its saved outputs."
     if (
         stage != "clips"
         or call.agent_fix is None
-        or call.tool not in ("draw_starting_picture", "edit_starting_picture")
+        or call.tool
+        not in (
+            "draw_starting_picture",
+            "edit_starting_picture",
+            "draw_silent_picture",
+            "use_real_photo",
+        )
     ):
         return None
     from agents.scene_agent.draw_starting_picture import current_picture
