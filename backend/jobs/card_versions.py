@@ -5,10 +5,9 @@ ad, and whether it can go in the ad for nothing. A swap is done here, by code, w
 made, judged or paid for: no producer step."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from django.conf import settings
-from django.db.models import Q
 
 from . import assembly, owner_answers, work
 from .models import AgentFixTry, ProducedItem, Scene, SceneStep
@@ -76,24 +75,35 @@ def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardV
     leaves the card with the versions it had."""
     if made is None:
         made = work.versions(scene)
-    working, unselected = _tries_in_progress(scene)
+    running_steps, unselected_steps, rulings = _try_results(scene)
     # Each version with a clip, as the version the card shows it as: a clip brought back is
     # the one it was brought back from.
     shown_as: dict[int, int] = {}
+    original: dict[tuple[int | None, str], int] = {}
     for version in made:
-        if version.clip is None:
+        clip = version.clip
+        if clip is None:
             continue
-        back = made[version.back_to - 1] if version.back_to else None
-        copied = back is not None and back.clip is not None and back.clip.file == version.clip.file
-        shown_as[version.number] = shown_as[back.number] if copied and back else version.number
-    in_ad = _in_the_ad(scene, made, shown_as, unselected)
+        render = (clip.step_id, clip.file)
+        previous = version.back_to
+        back = made[previous - 1] if previous is not None and previous in shown_as else None
+        if back and back.clip and (back.clip.step_id, back.clip.file) == render:
+            shown_as[version.number] = shown_as[back.number]
+        elif version.back_to is not None and render in original:
+            # Older restores can point to the number of a picture formerly inserted
+            # before the clip. The copy still has the original file and filming step.
+            shown_as[version.number] = original[render]
+        else:
+            shown_as[version.number] = version.number
+        original.setdefault(render, shown_as[version.number])
+    in_ad = _in_the_ad(scene, made, shown_as, unselected_steps)
     found: list[CardVersion] = []
     for version in made:
         clip = version.clip
         if clip is None or shown_as[version.number] != version.number:
             continue
         here = version.number == in_ad
-        verdict, problem = _judged(clip)
+        verdict, problem = _judged(rulings.get(clip.pk, clip.ruling))
         row = work.version_scene_row(version)
         found.append(
             CardVersion(
@@ -109,7 +119,7 @@ def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardV
                 refilm=work.version_refilm_offer(scene, version)
                 if work.version_refilm_reason(scene, clip)
                 else "",
-                status=_status(here, verdict, working=clip.step_id in working),
+                status=_status(here, verdict, working=clip.step_id in running_steps),
             )
         )
     return found
@@ -143,31 +153,39 @@ def use(scene: Scene, number: int) -> work.GoneBack:
     return gone
 
 
-def _tries_in_progress(scene: Scene) -> tuple[set[int], set[int]]:
-    """The active try steps, and the steps whose clips have not been chosen for the scene.
+def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, Any] | None]]:
+    """Running and unselected try steps and their clip rulings, read in one query.
 
     A try's clip step counts as finished for visibility even before the check starts.
     Its parent scene step is the one that is still running. A stopped step can also
-    leave behind a saved clip whose judge never got to a result.
+    leave behind a saved clip whose judge never got to a result. Read the clip by its
+    filming step because the try only links it once the judge is done.
     """
     tries = AgentFixTry.objects.filter(
-        agent_fix__step__scene=scene, agent_fix__is_scene_agent=True, step__isnull=False
-    ).filter(Q(agent_fix__step__status=SceneStep.Status.RUNNING) | Q(clip__isnull=True))
-    working = set()
-    unselected = set()
-    for step, parent_status, clip, first, passed, kept in tries.values_list(
+        agent_fix__step__scene=scene,
+        agent_fix__is_scene_agent=True,
+        step__produced__kind=ProducedItem.Kind.CLIP,
+    )
+    running_steps: set[int] = set()
+    unselected_steps: set[int] = set()
+    rulings: dict[int, dict[str, Any] | None] = {}
+    for step, parent_status, clip, first, passed, kept, saved, ruling in tries.values_list(
         "step_id",
         "agent_fix__step__status",
         "clip_id",
         "agent_fix__first_clip_id",
         "agent_fix__passed_id",
         "agent_fix__kept_id",
+        "step__produced__id",
+        "step__produced__ruling",
     ):
-        if parent_status == SceneStep.Status.RUNNING:
-            working.add(step)
-        if clip is None or clip not in (first, passed, kept):
-            unselected.add(step)
-    return working, unselected
+        running = parent_status == SceneStep.Status.RUNNING
+        if running:
+            running_steps.add(step)
+        if clip is None or (running and clip not in (first, passed, kept)):
+            unselected_steps.add(step)
+        rulings[saved] = ruling
+    return running_steps, unselected_steps, rulings
 
 
 def _status(here: bool, verdict: Verdict, *, working: bool) -> ClipStatus | None:
@@ -193,7 +211,9 @@ def _in_the_ad(
             if version.clip is not None
             # A version that copies a clip is an explicit selection even when its
             # original filming step stopped before the check finished.
-            and (version.back_to is not None or version.clip.step_id not in unselected)
+            and (
+                shown_as[version.number] != version.number or version.clip.step_id not in unselected
+            )
         ),
         None,
     )
@@ -210,9 +230,9 @@ def _free(scene: Scene, version: work.Version) -> bool:
     return not work.version_refilm_reason(scene, version.clip)
 
 
-def _judged(clip: ProducedItem) -> tuple[Verdict, str]:
+def _judged(ruling: dict[str, Any] | None) -> tuple[Verdict, str]:
     """The clip judge's verdict and first problem, including for historical clips."""
-    ruling = clip.ruling or {}
+    ruling = ruling or {}
     verdict = ruling.get("verdict")
     if verdict == "fail":
         return "fail", work.first_problem(ruling)

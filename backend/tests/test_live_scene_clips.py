@@ -7,6 +7,8 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from gateway.types import Turn
+from jobs.models import ProducedItem
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps
 from .test_producer_auto_fix import FLOATS, failing
@@ -41,13 +43,27 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
         while_checking.append(on_card())
         return failing(FLOATS) if len(while_checking) == 1 else CLIP_PRODUCT_OK
 
+    def film_from_the_earlier_picture() -> Turn:
+        first = ProducedItem.objects.filter(scene__number=2, kind="starting_picture").earliest("pk")
+        return turn(
+            calls=[
+                (
+                    "film",
+                    {
+                        "picture": first.pk,
+                        "form": {**FILM["form"], "camera": "The phone tracks the hand"},
+                    },
+                ),
+            ]
+        )
+
     fake_model.answer_unscripted("check_clip_product", judge)
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone tracks the hand"}})]),
+        turn(calls=[("film", FILM)]),
+        film_from_the_earlier_picture,
     )
     calling(
         fake_model,
@@ -61,3 +77,9 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
         [(1, "redoing", "fail", FLOATS), (2, "checking", "not_checked", "")],
     ]
     assert on_card() == [(1, None, "fail", FLOATS), (2, "kept", "pass", "")]
+
+    # The number the owner saw before the retry still selects the first filmed clip.
+    fake_model.respond("produce", turn(says="The first clip is back."))
+    used = api.post(f"/api/sessions/{session_id}/scenes/2/use/", {"version": 1}, format="json")
+    assert used.status_code == 200, used.json()
+    assert on_card() == [(1, "kept", "fail", FLOATS), (2, None, "pass", "")]

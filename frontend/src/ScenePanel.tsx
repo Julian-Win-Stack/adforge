@@ -198,14 +198,24 @@ export function SceneCardView({
     work.setSwap(then && { scene: card.scene, ...then });
   const [using, setUsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const newest = versions.at(-1);
+  const live = card.busy && isLiveClip(newest) ? newest : null;
+  const inAd = versions.find((one) => one.in_ad) ?? null;
+  const autoPreview = !requested && picked === null && live !== null && inAd !== null;
   const onShow = requested
     ? (watchedVersion ?? null)
-    : (versionOnShow(versions, previewing) ?? (card.busy ? versions.at(-1) : null) ?? null);
-  const inAd = versions.find((one) => one.in_ad) ?? null;
+    : ((autoPreview ? live : versionOnShow(versions, previewing)) ??
+      (card.busy ? newest : null) ??
+      null);
   const preview = onShow !== null && !onShow.in_ad && onShow.number === previewing ? onShow : null;
   const latest = waitingForClip ? null : (card.clips.at(-1) ?? null);
-  const inFlight = onShow?.status === "checking" || onShow?.status === "redoing";
+  const inFlight = isLiveClip(onShow);
   const justKept = onShow?.status === "kept" && !card.beingRemade;
+  const showClipStrip = versions.length > 1 || isLiveClip(newest);
+  const onlyClipLabel =
+    !showClipStrip && newest?.status !== undefined
+      ? `Clip ${newest.number}${newest.status === "kept" ? " · Kept" : ""}`
+      : null;
   // The chat's newest clip until the server has said which is in the ad.
   const clip = onShow
     ? { url: onShow.url, poster: onShow.picture }
@@ -270,7 +280,7 @@ export function SceneCardView({
       className={`scene-card${card.busy ? " busy" : ""}${layout === "row" ? " in-row" : ""}`}
       aria-label={name}
     >
-      {layout === "row" && !preview && !waitingForClip && (
+      {layout === "row" && !preview && !autoPreview && !waitingForClip && (
         // The ad above plays the scene: the row says only what the panel's badge would, but
         // "being remade", which the row itself already says.
         <RowStatus
@@ -280,8 +290,8 @@ export function SceneCardView({
           newPicture={card.clipOutOfDate ? (card.picture?.url ?? null) : null}
         />
       )}
-      {(layout === "card" || preview || waitingForClip) && (
-        <div className={`scene-media${preview ? " previewing" : ""}`}>
+      {(layout === "card" || preview || autoPreview || waitingForClip) && (
+        <div className={`scene-media${preview || autoPreview ? " previewing" : ""}`}>
           {clip ? (
             <SceneClipPlayer
               key={clip.url}
@@ -290,7 +300,13 @@ export function SceneCardView({
               captions={onShow?.captions ?? []}
               scene={card.scene}
               autoPlay={preview !== null}
-              label={preview ? `${name}'s v${preview.number}` : `${name}'s clip`}
+              label={
+                preview
+                  ? `${name}'s v${preview.number}`
+                  : autoPreview
+                    ? `${name}'s preview of clip ${live.number}`
+                    : `${name}'s clip`
+              }
             />
           ) : waitingForClip ? (
             <p className="scene-empty" role="status">
@@ -303,14 +319,17 @@ export function SceneCardView({
           ) : (
             <div className="scene-empty" />
           )}
-          {status && !preview && !inFlight && !justKept && (
+          {status && !preview && !autoPreview && !inFlight && !justKept && (
             <span className={`scene-status${tone}`}>
               {card.busy && <i className="pulse" />}
               {status}
             </span>
           )}
           {preview && <span className="scene-status previewing">Previewing v{preview.number}</span>}
-          {clip && card.clipOutOfDate && card.picture && !preview && (
+          {autoPreview && (
+            <span className="scene-status previewing">Previewing clip {live.number}</span>
+          )}
+          {clip && card.clipOutOfDate && card.picture && !preview && !autoPreview && (
             <img
               className="scene-inset"
               src={card.picture.url}
@@ -319,15 +338,15 @@ export function SceneCardView({
           )}
         </div>
       )}
-      {(versions.length > 1 || versions.some((one) => one.status !== undefined)) && (
+      {showClipStrip && (
         <ol className="scene-strip" aria-label={`${name}'s clips`}>
           {versions.map((one) => (
             <li key={one.number} className={one.status === undefined ? undefined : "scene-try"}>
               <VersionThumb
                 version={one}
                 current={inAd}
-                previewing={preview?.number === one.number}
-                onPick={() => pick(one.in_ad ? null : one.number)}
+                previewing={preview?.number === one.number || (autoPreview && live === one)}
+                onPick={() => pick(one.number)}
               />
               {one.status && <span className="scene-try-state">{CLIP_STATES[one.status]}</span>}
               {one.status === "redoing" && one.problem && (
@@ -342,9 +361,9 @@ export function SceneCardView({
       {layout === "card" && (
         <div className="scene-foot">
           <span className="scene-name">{name}</span>
-          {version && (versions.length > 1 || card.clips.length > 1) && (
-            <span className="scene-version-label" title={version}>
-              {version}
+          {(onlyClipLabel || (version && (versions.length > 1 || card.clips.length > 1))) && (
+            <span className="scene-version-label" title={onlyClipLabel ?? version ?? undefined}>
+              {onlyClipLabel ?? version}
             </span>
           )}
         </div>
@@ -474,6 +493,12 @@ const CHECK_WORDS = {
 } as const;
 
 const CLIP_STATES = { checking: "Checking", redoing: "Redoing", kept: "Kept" } as const;
+
+function isLiveClip(
+  version: CardVersion | null | undefined,
+): version is CardVersion & { status: "checking" | "redoing" } {
+  return version?.status === "checking" || version?.status === "redoing";
+}
 
 /** What the check said of a previewed clip, cut short where the card is narrow: a tap shows
  * it whole. */

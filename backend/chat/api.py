@@ -647,7 +647,11 @@ def _card_version(version: card_versions.CardVersion) -> dict[str, object]:
         "picture": file_store.url(picture.file) if picture is not None else None,
         "verdict": (
             "unsure"
-            if version.verdict == "not_checked" and version.clip.watch_notices.exists()
+            if (
+                version.verdict == "not_checked"
+                and version.status != "checking"
+                and version.clip.watch_notices.exists()
+            )
             else version.verdict
         ),
         "owner_check": owner_checks.choice(version.clip),

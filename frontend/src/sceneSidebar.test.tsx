@@ -168,6 +168,63 @@ test("scene clips appear while checking and stay visible for a redo without anot
   }
 });
 
+test("a live clip previews on the card while the earlier clip stays kept", async () => {
+  const first: CardVersion = {
+    number: 1,
+    label: "v1",
+    url: "/c1.mp4",
+    picture: "/p1.png",
+    status: "kept",
+    verdict: "pass",
+    problem: "",
+    in_ad: true,
+    free: false,
+  };
+  const second: CardVersion = {
+    ...first,
+    number: 2,
+    label: "v2",
+    url: "/new.mp4",
+    status: "checking",
+    verdict: "not_checked",
+    in_ad: false,
+    free: true,
+  };
+  vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [first, second] }]));
+  const started: Message = { ...said([]), step: { scene: 1, kind: "clip", state: "started" } };
+  render(<Panel sessionId="one" messages={[...SCENES, started]} />);
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect((await card.findByLabelText("Scene 1's preview of clip 2")).getAttribute("src")).toBe(
+    "/new.mp4",
+  );
+  expect(card.getByText("Kept")).toBeTruthy();
+  const kept = card.getByRole("button", { name: /Clip 1, Kept/ });
+  await userEvent.click(kept);
+  expect(card.getByLabelText("Scene 1's clip").getAttribute("src")).toBe("/c1.mp4");
+});
+
+test.each([null, "kept"] as const)(
+  "a finished card with one clip has no strip (%s)",
+  async (status) => {
+    const version: CardVersion = {
+      number: 1,
+      label: "v1",
+      url: "/c1.mp4",
+      picture: "/p1.png",
+      status,
+      verdict: "pass",
+      problem: "",
+      in_ad: status === "kept",
+      free: false,
+    };
+    vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [version] }]));
+    render(<Panel sessionId="one" messages={SCENES} />);
+    const card = within(screen.getByRole("article", { name: "Scene 1" }));
+    await card.findByText(status === "kept" ? "Clip 1 · Kept" : "Clip 1");
+    expect(card.queryByRole("list", { name: "Scene 1's clips" })).toBeNull();
+  },
+);
+
 test("the sidebar carries each version's own timed captions when the owner previews another clip", async () => {
   const versions: CardVersion[] = [
     {
