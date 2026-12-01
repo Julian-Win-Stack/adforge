@@ -1,0 +1,140 @@
+"""The Producer assembles a mixed plan through the chat."""
+
+from pathlib import Path
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from agents.models import ToolCall
+from gateway.fake import FakeModel
+from jobs.models import Job, ProducedItem, Scene, SceneStep
+
+from .conftest import ScriptedProducer, handoffs, loudness, recorded, video
+from .test_assembly import clip, music
+from .test_write_plan import plan, write_through_chat
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: float) -> None:
+    # Filming lies before the assembly seam. Give the chat the clips that step would keep,
+    # including a soundtrack and overheard words even in a shot planned for music only.
+    job = scene.job
+    call = ToolCall.objects.create(
+        session=job.session,
+        job=job,
+        agent="producer",
+        tool="start_scene_agent",
+        call_id=f"film-{scene.number}",
+        arguments={},
+        finished_at=timezone.now(),
+    )
+    made = scene.produced.create(
+        job=job,
+        step=scene.steps.create(
+            tool_call=call,
+            kind=SceneStep.Kind.CLIP,
+            status=SceneStep.Status.FINISHED,
+            **SceneStep.snapshot(scene),
+        ),
+        kind=ProducedItem.Kind.CLIP,
+        version=1,
+        file=file_store.save(source.name, source.read_bytes()),
+        seconds=seconds,
+    )
+    words = (scene.line or "Accidental speech").split()
+    word_time = (last_word - 0.6) / len(words)
+    scene.produced.create(
+        job=job,
+        step=scene.steps.create(
+            tool_call=call,
+            kind=SceneStep.Kind.TRANSCRIPT,
+            status=SceneStep.Status.FINISHED,
+            **SceneStep.snapshot(scene),
+        ),
+        kind=ProducedItem.Kind.TRANSCRIPT,
+        version=1,
+        made_from=made,
+        text=" ".join(words),
+        words=[
+            {
+                "text": word,
+                "start": round(0.6 + at * word_time, 3),
+                "end": round(0.6 + (at + 1) * word_time, 3),
+            }
+            for at, word in enumerate(words)
+        ],
+    )
+    scene.status = Scene.Status.FINISHED
+    scene.save(update_fields=["status"])
+
+
+@pytest.mark.real_ffmpeg
+def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    tmp_path: Path,
+) -> None:
+    written = plan()
+    write_through_chat(producer, fake_model, product_page_url, written)
+    job = Job.objects.get()
+    for scene, last_word in zip(job.scenes.order_by("number"), (1.8, 2.0, 0.9), strict=True):
+        source = clip(tmp_path, f"made-{scene.number}", seconds=4)
+        _finished_clip(scene, source, 4, last_word=last_word)
+    tune = music(tmp_path, seconds=18).read_bytes()
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        version=1,
+        file=file_store.save("mixed-music.wav", tune),
+        seconds=18,
+    )
+
+    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
+
+    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [
+        (0.55, 2.3),
+        (0, 2.5),
+        (0, 3.5),
+    ]
+    assert [cut["sounded"] for cut in ad.cuts] == [True, True, False]
+    talking = [caption for caption in ad.captions if caption["start"] < 1.75]
+    voice_over = [caption for caption in ad.captions if caption["start"] >= 1.75]
+    assert " ".join(caption["text"] for caption in talking) == written["scenes"][0]["line"]
+    assert " ".join(caption["text"] for caption in voice_over) == written["scenes"][1]["line"]
+    assert (talking[0]["start"], talking[-1]["end"]) == (0.05, 1.25)
+    assert (voice_over[0]["start"], voice_over[-1]["end"]) == (2.35, 3.75)
+    assert ad.seconds == 10.75
+    sent = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+    assert any(
+        attachment["kind"] == "video" for message in sent for attachment in message["attachments"]
+    )
+    rendered = file_store.read(ad.file)
+    assert video(rendered)[2] == pytest.approx(10.75, abs=0.09)
+    full_music = loudness(tune, "music", between=(0.3, 0.8))
+    for span in ((0.3, 0.8), (2.7, 3.2)):
+        assert loudness(rendered, "voice", between=span) > -40
+        assert loudness(rendered, "music", between=span) == pytest.approx(full_music - 14, abs=1)
+    assert loudness(rendered, "voice", between=(4.8, 5.8)) < -45
+    assert loudness(rendered, "music", between=(4.8, 5.8)) == pytest.approx(full_music - 1, abs=1)
+    assert not any("No clear beat" in text for _, text in recorded(api, producer.session_id))
+
+
+def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan(music_mood="Evening jazz trio"))
+    Job.objects.get().scenes.update(fact_checked=True)
+
+    producer.told("Make the music", ("create_music", {}), "The music is ready.")
+
+    (asked,) = handoffs("make_music")
+    assert asked["prompt"].startswith("Evening jazz trio.")
+    assert asked["seconds"] == 18  # 6 + 5 + 3.5 + 3 s, rounded up for the music service.
+    track = Job.objects.get().produced.get(kind=ProducedItem.Kind.MUSIC)
+    assert file_store.read(track.file) == fake_model.music[0]
+    assert track.seconds == 18

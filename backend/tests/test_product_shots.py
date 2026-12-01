@@ -18,7 +18,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed
-from jobs import assembly, product_shots, real_photo
+from jobs import assembly, product_shots, real_photo, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.planning import END_CARD_SECONDS
 
@@ -196,10 +196,10 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     # Each clip is filmed between its starting picture and a crop of it: both ends pinned.
     for clip in job.produced.filter(kind=ProducedItem.Kind.CLIP):
         assert clip.sent is not None and clip.sent["end_picture"] is not None
-    # The music was made for this style: instrumental, as long as the ad with room to spare.
+    # Both plans use the same instrumental prompt. The track covers these shots and the card.
     (music,) = handoffs("make_music")
-    assert music["prompt"].endswith(product_shots.MUSIC_FOR_THE_STYLE)
-    assert music["seconds"] >= 4 + 5 + 4 + 2
+    assert music["prompt"] == work.music_prompt("Calm warm piano")
+    assert music["seconds"] == 4 + 5 + 4 + END_CARD_SECONDS
 
     prompts = ModelCall.objects.filter(purpose="scene_agent").select_related("system_prompt")
     assert prompts.exists()
@@ -621,7 +621,6 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
     assert ad.captions == []
     # No one talks, so the music plays at its level alone all through.
     assert spoken == [[]]
-    assert assembly.music_level([]) == str(product_shots.MUSIC_ALONE_VOLUME)
     told = results_of("assemble_ad")[-1]
     assert "the music alone" in told
     assert "captions" not in told and "voice" not in told

@@ -2,32 +2,17 @@
 music, no presenter and no spoken line. Its planned lengths, its music and its planning
 check; its scenes are made by the scene agent (agents/scene_agent/silent.py)."""
 
-import math
 import subprocess
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from django.db import transaction
 
 from adforge import file_store
 
-from . import assembly
-from .beats import find_beats, on_the_beat
+from .beats import find_beats
 from .checks import LineToCheck
 from .models import AdStyle, Job, ProducedItem, Scene, SceneStep
 from .planning import END_CARD_SECONDS
-
-# The music plays alone, with no voice over it, so it is asked for as the ad's whole sound.
-MUSIC_FOR_THE_STYLE = (
-    "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
-    "steady, clear beat from the first second. Instrumental only, no vocals, no singing, no "
-    "spoken words."
-)
-MUSIC_PROMPT = "{mood}. " + MUSIC_FOR_THE_STYLE
-# The music plays alone under a product-shots ad, so it is played near full level.
-MUSIC_ALONE_VOLUME = 0.9
-# The music runs this much longer than the planned ad, so it never ends before the end card.
-MUSIC_SPARE_SECONDS = 3
 
 
 def is_product_shots(job: Job) -> bool:
@@ -40,6 +25,8 @@ def is_silent(scene: Scene) -> bool:
 
 def planned_seconds(scene: Scene) -> float:
     """How long the producer planned the silent scene to play."""
+    if scene.seconds is not None:
+        return scene.seconds
     return float((scene.silent or {})["seconds"])
 
 
@@ -48,25 +35,12 @@ def ad_seconds(job: Job) -> float:
     return sum(planned_seconds(scene) for scene in job.scenes.all()) + END_CARD_SECONDS
 
 
-def music_prompt(mood: str) -> str:
-    return MUSIC_PROMPT.format(mood=mood)
-
-
-def music_seconds(job: Job) -> int:
-    return math.ceil(ad_seconds(job) + MUSIC_SPARE_SECONDS)
-
-
 def has_its_music(job: Job) -> bool:
-    """Whether the job's newest music was made for this product-shots plan: instrumental for
-    the style, and long enough for the planned ad. Music made for an earlier plan isn't."""
+    """Whether the job's newest instrumental track covers the plan and end card."""
     from . import work
 
     music = work.latest(job, ProducedItem.Kind.MUSIC)
-    return (
-        music is not None
-        and music.text.endswith(MUSIC_FOR_THE_STYLE)
-        and (music.seconds or 0) >= music_seconds(job)
-    )
+    return music is not None and (music.seconds or 0) >= work.music_seconds(job)
 
 
 # What edit_scene can change on a silent scene; anything else is planned again.
@@ -158,46 +132,6 @@ def check_overlays(job: Job) -> str | None:
     job.status = Job.Status.READY_TO_RENDER
     job.save(update_fields=["status"])
     return None
-
-
-def cuts(
-    clips: Sequence[ProducedItem], beats: Sequence[float] | None
-) -> tuple[list[assembly.Cut], list[int]]:
-    """Each silent scene's clip, one after another with the scene's overlay, cut so every
-    cut lands on one of the music's `beats` nearest its planned place (jobs.beats), or, with
-    no beats, at its planned length (or its whole length, if shorter); and the scenes, by
-    number, whose cut is off the beat. A silent scene has no voice."""
-    for clip in clips:
-        assert clip.scene is not None and clip.seconds is not None, "a clip is a scene's, measured"
-    planned = [planned_seconds(clip.scene) for clip in clips if clip.scene is not None]
-    held = [float(clip.seconds or 0.0) for clip in clips]
-    if beats is None:
-        lengths = [round(min(want, most), 3) for want, most in zip(planned, held, strict=True)]
-        off_beat: list[int] = []
-    else:
-        lengths, off_beat = on_the_beat(planned, held, beats)
-    made = []
-    start = 0.0
-    for clip, length in zip(clips, lengths, strict=True):
-        assert clip.scene is not None
-        end = round(start + length, 3)
-        made.append(
-            assembly.Cut(
-                scene=clip.scene.number,
-                clip=clip.pk,
-                clip_start=0.0,
-                clip_end=length,
-                start=start,
-                end=end,
-                overlay=clip.scene.overlay,
-                voice_clip_start=0.0,
-                voice_clip_end=0.0,
-                voice_start=start,
-                voice_end=end,
-            )
-        )
-        start = end
-    return made, [made[position].scene for position in off_beat]
 
 
 @dataclass(frozen=True)

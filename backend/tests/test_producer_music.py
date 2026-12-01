@@ -18,6 +18,7 @@ from agents.tasks import restart_dead_producers
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
+from jobs.work import music_prompt
 
 from .conftest import handoffs, paid_for, results_of
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
@@ -27,10 +28,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # The script's whole H3 clips last 5 + 5 + 5 seconds at 2.8 words a second, and the end card
 # 3 more.
 MUSIC_SECONDS = 18
-MUSIC_PROMPT = (
-    "Light upbeat lo-fi. Background music for a short video ad, played under a person "
-    "speaking. Instrumental only, no vocals, no singing."
-)
+MUSIC_PROMPT = music_prompt("Light upbeat lo-fi")
 
 
 def make_music(fake_model: FakeModel, say: Callable[..., None], mood: str) -> None:
@@ -193,8 +191,13 @@ def test_music_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_k
     assert not Job.objects.get().produced.filter(kind="music").exists()
 
 
+@pytest.mark.parametrize("old_prompt", [False, True])
 def test_music_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
-    fake_model: FakeModel, checked: None, session_id: str, say: Callable[..., None]
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+    old_prompt: bool,
 ) -> None:
     fake_model.respond("produce", turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]))
     not_kept = the_worker_stops(
@@ -202,13 +205,20 @@ def test_music_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     )
     with not_kept, pytest.raises(WorkerStopped):
         say("Make the music")
-    (paid,) = ModelCall.objects.filter(purpose="make_music").values_list("output", flat=True)
-    assert paid is not None
+    paid = ModelCall.objects.get(purpose="make_music")
+    assert paid.output is not None
+    if old_prompt:
+        # A worker stopped at this checkpoint before the music prompts were unified.
+        paid.handoff["prompt"] = (
+            "Light upbeat lo-fi. Background music for a short video ad, played under a person "
+            "speaking. Instrumental only, no vocals, no singing."
+        )
+        paid.save(update_fields=["handoff"])
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="Music's ready."))
 
     restart_dead_producers()
 
     assert paid_for().count("make_music") == 1
-    assert Job.objects.get().produced.get(kind="music").file == paid["file"]
+    assert Job.objects.get().produced.get(kind="music").file == paid.output["file"]
     assert ToolCall.objects.get(tool="create_music").result.startswith("Made the music")

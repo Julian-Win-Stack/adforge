@@ -99,7 +99,7 @@ class Cut:
     same for its voice, in seconds, and the scene's overlay, drawn while its picture plays:
     blank for none. A picture that plays longer than the part kept holds its last frame; one
     that plays not at all (start and end the same) is said entirely over the scene before,
-    its overlay drawn while it is said.
+    its overlay drawn while it is said. A cut with `sounded` false keeps only the picture.
     """
 
     scene: int
@@ -113,6 +113,7 @@ class Cut:
     voice_clip_end: float
     voice_start: float
     voice_end: float
+    sounded: bool = True
 
 
 @dataclass(frozen=True)
@@ -653,18 +654,21 @@ def planned_cuts(
     *,
     opening_cut: float = 0.0,
     last_words: Sequence[float | None] = (),
+    sounded: Sequence[bool] = (),
 ) -> list[Cut]:
     """Each scene's number, clip, duration and overlay, played with its own sound one after
     another: the first clip from `opening_cut` seconds in, and each clip up to
     AFTER_LAST_WORD_SECONDS after its last word, from `last_words` (the end of each clip's
     last word, None when unknown), picture and sound alike. A clip with no word time plays to
-    its end."""
+    its end. For a music-only cut the duration is already fitted to its plan, and
+    `sounded` marks it for silence."""
     planned = []
     start = 0.0
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
-        cut_from = opening_cut if number == 0 else 0.0
+        sound = sounded[number] if sounded else True
+        cut_from = opening_cut if sound and number == 0 else 0.0
         last_word = last_words[number] if number < len(last_words) else None
-        cut_to = closing_silence_end(last_word, seconds)
+        cut_to = closing_silence_end(last_word, seconds) if sound else round(seconds, 3)
         end = round(start + cut_to - cut_from, 3)
         planned.append(
             Cut(
@@ -675,10 +679,11 @@ def planned_cuts(
                 start=start,
                 end=end,
                 overlay=overlay,
-                voice_clip_start=cut_from,
-                voice_clip_end=cut_to,
+                voice_clip_start=cut_from if sound else 0.0,
+                voice_clip_end=cut_to if sound else 0.0,
                 voice_start=start,
                 voice_end=end,
+                sounded=sound,
             )
         )
         start = end
@@ -780,7 +785,7 @@ def captions(cuts: Sequence[Cut], words: Sequence[list[dict[str, Any]]]) -> list
     captions follow the voice, not the picture."""
     drawn: list[Caption] = []
     for cut, heard in zip(cuts, words, strict=True):
-        if not heard:
+        if not cut.sounded or not heard:
             continue
         # A word's time is measured from the start of its clip; the ad's clock differs from
         # that by however much of the clip's voice was cut away, and by when the voice plays.
@@ -999,6 +1004,8 @@ def speech_times(
     them are one."""
     times: list[tuple[float, float]] = []
     for number, (cut, sound) in enumerate(zip(cuts, sounded, strict=True)):
+        if not cut.sounded or not sound:
+            continue
         # A word's time is measured from the start of its clip, as captions() shifts it.
         shift = cut.voice_start - cut.voice_clip_start
         words = [
@@ -1020,7 +1027,7 @@ def speech_times(
             times += words
         elif captioned:
             times += captioned
-        elif sound:
+        else:
             times.append((cut.voice_start, cut.voice_end))
     times.sort()
     joined: list[tuple[float, float]] = []
@@ -1078,7 +1085,6 @@ def join(
     heard: Sequence[Sequence[Mapping[str, Any]]] = (),
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
-    clip_sound: bool = True,
 ) -> None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -1116,8 +1122,7 @@ def join(
         # after it still start on time; a clip with no sound at all plays silence for its
         # voice's time.
         voice_seconds = round(cut.voice_end - cut.voice_start, 3)
-        # Without `clip_sound` (a product-shots ad, with no voice) every clip plays silence.
-        sounded.append(clip_sound and has_sound(clip))
+        sounded.append(cut.sounded and has_sound(clip))
         if sounded[-1]:
             filters.append(
                 f"[{number}:a]atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end},"
@@ -1146,12 +1151,7 @@ def join(
     music_input = len(parts) + (1 if end_card is not None else 0)
     inputs += ["-i", str(music)]
     ad_seconds = end_card.end if end_card is not None else parts[-1][1].end
-    # An ad without `clip_sound` has no voice, so its music plays alone all through.
-    speech = (
-        speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-        if clip_sound
-        else []
-    )
+    speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
     filters.append(
         f"[{music_input}:a]{music_filters(seconds_of(music), ad_seconds, speech)}[music]"
     )
