@@ -119,7 +119,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     scenes = list(job.scenes.order_by("number"))
     assert [scene.kind for scene in scenes] == [
         Scene.Kind.TALKING,
-        Scene.Kind.BROLL,
+        Scene.Kind.SILENT,
         Scene.Kind.SILENT,
     ]
     assert [
@@ -136,6 +136,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
         MIXED_SCENES[1]["line"],
         "",
     ]
+    assert scenes[1].silent == {"start": "ai scene", "photo": None, "seconds": 5}
     assert scenes[2].start_photo == 2
     assert scenes[2].silent == {"start": "real photo", "photo": 2, "seconds": 3.5}
     assert all(not scene.overlay for scene in scenes)

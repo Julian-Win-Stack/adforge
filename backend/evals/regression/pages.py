@@ -15,7 +15,7 @@ from uuid import uuid4
 from django.conf import settings
 
 from adforge.retry import OutsideServiceDown
-from jobs import page
+from jobs import page, page_branding
 from jobs.page_source import SavedPageMissing, current_source
 
 from .scenarios import Scenario, select_scenarios
@@ -188,6 +188,16 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
         for url in sorted(urls):
             try:
                 keep(url, page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo"))
+            except (page.PageUnreadable, OutsideServiceDown) as error:
+                downloads[url] = _failed_download(error)
+        for url in parsed.shop_logo_urls[: page_branding.MOST_LOGO_URLS]:
+            if url in downloads:
+                continue
+            try:
+                keep(
+                    url,
+                    page.download(url, max_bytes=page_branding.MAX_LOGO_BYTES, what="shop logo"),
+                )
             except (page.PageUnreadable, OutsideServiceDown) as error:
                 downloads[url] = _failed_download(error)
         players: dict[str, dict[str, Any]] = {}

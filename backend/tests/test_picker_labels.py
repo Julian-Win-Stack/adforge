@@ -17,6 +17,7 @@ from jobs.library import PictureLabel
 from jobs.models import Job, ProductPhoto
 
 from .conftest import (
+    MISSING_SHOP_LOGO,
     READABLE,
     SHAMPOO_PHOTO_PATH,
     SHAMPOO_PICKED,
@@ -243,7 +244,7 @@ def test_every_kept_page_photo_carries_the_pickers_fixed_fields_and_one_label(
     for fields in kept(Job.objects.get()):
         PictureLabel.model_validate({key: fields[key] for key in fields if key != "from"})
     assert notices(api, session_id) == []
-    assert Job.objects.get().warnings == []
+    assert [warning["kind"] for warning in Job.objects.get().warnings] == ["shop_logo_missing"]
 
 
 def test_a_picker_answer_with_a_value_outside_the_fixed_fields_is_refused(
@@ -321,12 +322,17 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
     }
     text = unlabelled_notice("picture I102", many=False)
     # The labelling call labels it for the library instead, which is said too.
-    assert recorded(api, session_id) == [("problem", text), ("info", labelled_by_the_call(1))]
+    assert recorded(api, session_id) == [
+        ("problem", text),
+        ("info", labelled_by_the_call(1)),
+        MISSING_SHOP_LOGO,
+    ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
     assert [warning["text"] for warning in Job.objects.get().warnings] == [
         text,
         labelled_by_the_call(1),
+        MISSING_SHOP_LOGO[1],
     ]
 
 
@@ -388,12 +394,17 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     assert by_link["101.png"]["kind"] == "side"
     assert by_link[SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1]]["side"] == "front"
     text = unlabelled_notice("pictures I102 and I104", many=True)
-    assert recorded(api, session_id) == [("problem", text), ("info", labelled_by_the_call(2))]
+    assert recorded(api, session_id) == [
+        ("problem", text),
+        ("info", labelled_by_the_call(2)),
+        MISSING_SHOP_LOGO,
+    ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
     assert [warning["text"] for warning in Job.objects.get().warnings] == [
         text,
         labelled_by_the_call(2),
+        MISSING_SHOP_LOGO[1],
     ]
 
 

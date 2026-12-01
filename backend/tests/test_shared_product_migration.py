@@ -16,7 +16,10 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs() -> 
     latest = executor.loader.graph.leaf_nodes()
     try:
         executor.migrate(before)
-        old = executor.loader.project_state(before).apps
+        # A sibling migration may still be applied after rolling back the Product branch.
+        # Build the historical models against the schema that migration actually left.
+        historical = MigrationExecutor(connection).loader
+        old = historical.project_state(list(historical.applied_migrations)).apps
         session = old.get_model("chat", "Session").objects.create()
         jobs = old.get_model("jobs", "Job").objects
         photos = old.get_model("jobs", "ProductPhoto").objects
