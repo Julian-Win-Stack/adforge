@@ -62,7 +62,7 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     last_turn = fake_model.turns_taken[-1]
     interrupt_rules = IN_FLIGHT_MESSAGE_RULES.strip()
     assert interrupt_rules.startswith("## ")
-    assert interrupt_rules in last_turn.instructions
+    assert last_turn.instructions.rstrip().endswith(interrupt_rules)
     read_page = ToolCall.objects.get(tool="read_page")
     assert [
         (each["kind"], each.get("text") or each.get("call_id")) for each in given_to_the_producer(2)
