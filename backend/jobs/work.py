@@ -1619,11 +1619,16 @@ def voice_words(job: Job) -> str:
     gender put in front when the description doesn't already say it, so an off-camera
     clip never leaves H3 to pick a gender at random. A job planned before the plan said
     the gender has only the description."""
-    voice = job.person_voice.strip()
-    says_it = _SAYS_THE_GENDER.get(job.person_gender)
+    return voice_description(job.person_voice, job.person_gender)
+
+
+def voice_description(voice: str, gender: str) -> str:
+    """The same voice words for saved scenes and proposed plans."""
+    voice = voice.strip()
+    says_it = _SAYS_THE_GENDER.get(gender)
     if says_it is None or says_it.search(voice):
         return voice
-    return f"a {job.person_gender}'s voice. {voice}"
+    return f"a {gender}'s voice. {voice}"
 
 
 def _older_voice_words(job: Job) -> str:
@@ -2150,6 +2155,10 @@ def _fit_length(job: Job) -> bool | PlanningProblem:
     Rewrite where possible and hand remaining line problems to the producer. An ad still
     over its target after shortening continues longer, with an owner notice."""
     words_per_second = FIXED_WORDS_PER_SECOND
+    if _written_seconds(job) is not None:
+        # Written plans already checked each requested cut against the clip it needs.
+        # A newly changed line above the filming limit is still handed back.
+        return _line_over_the_film_limit(job) or True
     to_fit = _a_line_to_fit(job, words_per_second)
     if to_fit is not None:
         scene, fit = to_fit
@@ -2579,6 +2588,30 @@ def _shorten(job: Job) -> None:
                 scene.delete()
 
 
+def _written_seconds(job: Job) -> float | None:
+    """The plan's chosen cut lengths, including any verified earlier scene kept in a replan."""
+    lengths = list(job.scenes.values_list("seconds", flat=True))
+    if not lengths or any(seconds is None for seconds in lengths):
+        return None
+    return round(sum(seconds for seconds in lengths if seconds is not None) + END_CARD_SECONDS, 3)
+
+
+def _line_over_the_film_limit(job: Job) -> PlanningProblem | None:
+    """Keep written plans as written and report any line that the model cannot film."""
+    for scene in job.scenes.exclude(kind=Scene.Kind.SILENT, sound="").exclude(sound="music"):
+        seconds = line_seconds(scene.line, FIXED_WORDS_PER_SECOND)
+        if seconds > LONGEST_BROLL_LINE_SECONDS:
+            if keeps_exact_line(scene):
+                return _owner_line_too_long(scene, FIXED_WORDS_PER_SECOND)
+            return PlanningProblem(
+                about="line_length",
+                detail=f"Scene {scene.number}'s line takes about {seconds:.1f} seconds to say.",
+                reason=f"One clip can speak at most {LONGEST_BROLL_LINE_SECONDS:g} seconds.",
+                scene=scene,
+            )
+    return None
+
+
 def why_the_checks_passed(job: Job) -> str:
     """One sentence on why the script can go on to be rendered."""
     facts = (
@@ -2586,6 +2619,15 @@ def why_the_checks_passed(job: Job) -> str:
         if job.produced.filter(kind="finished_ad").exists()
         else "Every line matches the product page."
     )
+    planned = _written_seconds(job)
+    if planned is not None:
+        duration = f"The plan runs {planned:g} seconds including the end card."
+        if (
+            job.target_seconds is not None
+            and planned > job.target_seconds + LENGTH_ALLOWANCE_SECONDS
+        ):
+            duration += f" That is {planned - job.target_seconds:g} seconds over the target."
+        return f"{facts} {duration}"
     if job.target_seconds is None:
         return facts
     fit = target_length_fit(list(job.scenes.values_list("line", flat=True)), job.target_seconds)
@@ -2610,9 +2652,11 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
         )
     from . import product_shots
 
-    if product_shots.is_product_shots(job) or not job.scenes.filter(on_screen="").exists():
-        # These plans entered their scene lengths directly and checked them on save.
+    if product_shots.is_product_shots(job):
         return None
+    if _written_seconds(job) is not None:
+        problem = _line_over_the_film_limit(job)
+        return problem.detail if problem is not None else None
     words_per_second = FIXED_WORDS_PER_SECOND
     to_fit = _a_line_to_fit(job, words_per_second)
     if to_fit is not None:

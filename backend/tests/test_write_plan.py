@@ -349,6 +349,17 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     checkpoint.refresh_from_db()
     assert checkpoint.finished and checkpoint.answer == "made"
     assert checkpoint.result == saved
-    producer.told("Save another plan", ("write_plan", plan()), "There is already a plan.")
-    assert results_of("write_plan")[-1].startswith("Refused: the ad already has a plan.")
+    producer.told(
+        "Save another plan with the same scenes.",
+        (
+            "write_plan",
+            plan(
+                scenes=[
+                    {**scene, "same_as": number} for number, scene in enumerate(MIXED_SCENES, 1)
+                ]
+            ),
+        ),
+        "The plan still keeps those scenes.",
+    )
+    assert "Scene 1 kept earlier scene 1 and its versions." in results_of("write_plan")[-1]
     assert list(Job.objects.get().scenes.values_list("pk", flat=True)) == scenes_before

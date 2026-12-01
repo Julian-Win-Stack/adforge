@@ -19,10 +19,17 @@ export type Attachment = {
   /** For a finished ad, where each scene plays in it, in seconds, in the order the scenes
    * start. Null (or absent) on any other file, and on an ad made before they were kept. */
   scene_times?: SceneTime[] | null;
+  finished_ad?: boolean;
 };
 
 /** Where one scene plays in the finished ad, in seconds. */
-export type SceneTime = { scene: number; start: number; end: number };
+export type SceneTime = {
+  scene: number;
+  start: number;
+  end: number;
+  /** The live scene number for this cut, or null when its scene has left the plan. */
+  current_scene?: number | null;
+};
 
 /** A picture sent with a clip or left out of it (backend jobs/library.py `PictureRef`): a
  * library item, or one drawn for the clip (tier 3). `url` is a card-size copy of `file`. */
@@ -298,6 +305,7 @@ export type Polled = {
   change: number | null;
   removed: readonly number[];
   taken: readonly number[];
+  scenePlanVersion: number;
 };
 
 export async function getMessagesSince(
@@ -322,6 +330,7 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: line === null ? null : (JSON.parse(line) as string),
+    scenePlanVersion: scenePlanVersionOf(response),
   };
 }
 
@@ -341,6 +350,10 @@ export async function editWaitingMessage(sessionId: string, seq: number, text: s
 export async function removeWaitingMessage(sessionId: string, seq: number) {
   const response = await fetch(`/api/sessions/${sessionId}/messages/${seq}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
+}
+
+function scenePlanVersionOf(response: Response): number {
+  return Number(response.headers.get("X-Scene-Plan-Version") ?? 0);
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos
@@ -429,8 +442,14 @@ export type SceneVersions = {
 };
 
 /** Each scene's clips as they stand now, for its card. */
-export async function getSceneVersions(sessionId: string): Promise<SceneVersions[]> {
-  return readJson<SceneVersions[]>(await fetch(`/api/sessions/${sessionId}/scenes/`));
+export async function getSceneVersions(
+  sessionId: string,
+): Promise<{ scenes: SceneVersions[]; scenePlanVersion: number }> {
+  const response = await fetch(`/api/sessions/${sessionId}/scenes/`);
+  return {
+    scenes: await readJson<SceneVersions[]>(response),
+    scenePlanVersion: scenePlanVersionOf(response),
+  };
 }
 
 /** Put a scene's version in the ad, for nothing: the server swaps it in, tells the producer

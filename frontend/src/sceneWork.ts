@@ -66,11 +66,13 @@ export function useSceneWork({
   sessionId,
   messages,
   watch,
+  scenePlanVersion,
   onSend,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
+  scenePlanVersion: number;
   onSend: (text: string, attachments: NoteAttachment[]) => Promise<void>;
 }): SceneWork {
   const cards = useMemo(() => sceneCards(messages), [messages]);
@@ -90,8 +92,8 @@ export function useSceneWork({
       const question = ++asked.current;
       let looking = watch !== null;
       try {
-        const found = await getSceneVersions(id);
-        if (current && question === asked.current) {
+        const { scenes: found, scenePlanVersion: foundPlan } = await getSceneVersions(id);
+        if (current && question === asked.current && foundPlan === scenePlanVersion) {
           setVersions(new Map(found.map(({ scene, versions }) => [scene, versions])));
           setPictures(new Map(found.map(({ scene, pictures }) => [scene, pictures ?? []])));
           looking =
@@ -111,7 +113,7 @@ export function useSceneWork({
       current = false;
       clearTimeout(next);
     };
-  }, [sessionId, lastSeq, anyCard, watch, working]);
+  }, [sessionId, lastSeq, anyCard, watch, working, scenePlanVersion]);
 
   // A suggested note fills a scene's box until the owner types in it, clearing it included.
   const [typed, setTyped] = useState<ReadonlyMap<number, { text: string; over: number | null }>>(
@@ -124,6 +126,18 @@ export function useSceneWork({
   const [swap, setSwap] = useState<SceneWork["swap"]>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [knownPlan, setKnownPlan] = useState(scenePlanVersion);
+  if (knownPlan !== scenePlanVersion) {
+    // Scene numbers can now point to different rows. Discard number-keyed state
+    // before showing the revised cards.
+    setKnownPlan(scenePlanVersion);
+    setVersions(new Map());
+    setPictures(new Map());
+    setTyped(new Map());
+    setAttachments(new Map());
+    setOpened(null);
+    setSwap(null);
+  }
 
   const noted = nonBlankNotes(notes)
     .map(([scene]) => scene)

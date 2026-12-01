@@ -372,6 +372,7 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "finished_ad": False,
         },
         {
             "position": 2,
@@ -382,8 +383,9 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "finished_ad": False,
         },
-        # The finished ad is no scene's clip, so nothing it was sent is shown.
+        # A video posted without a stored clip or ad carries no sent list.
         {
             "position": 3,
             "kind": "video",
@@ -393,6 +395,7 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "finished_ad": False,
         },
     ]
 
@@ -436,6 +439,7 @@ def test_a_reopened_session_says_which_scene_each_file_and_step_message_is_about
                     "sent": NOTHING_SENT,
                     "note_scene": None,
                     "scene_times": None,
+                    "finished_ad": False,
                 }
             ],
         ),
@@ -698,6 +702,15 @@ def test_a_finished_ad_carries_where_each_scene_plays_and_other_files_carry_none
     send(session_id, "Make me an ad for my mug")
     session = Session.objects.get(pk=session_id)
     clip = _a_clip(session, sent=None)
+    other = {
+        number: ProducedItem.objects.create(
+            job=clip.job,
+            scene=Scene.objects.create(job=clip.job, number=number, line="The mug is glazed."),
+            kind=ProducedItem.Kind.CLIP,
+            file=file_store.save(f"scene-{number}.mp4", b"a clip"),
+        )
+        for number in (1, 3)
+    }
     cut = {"clip": clip.pk, "clip_start": 0.0}
     ad = ProducedItem.objects.create(
         job=clip.job,
@@ -707,9 +720,9 @@ def test_a_finished_ad_carries_where_each_scene_plays_and_other_files_carry_none
         # last end, and the scenes come in the order they start.
         cuts=[
             {**cut, "scene": 2, "clip_end": 4.0, "start": 0.0, "end": 4.0},
-            {**cut, "scene": 1, "clip_end": 3.5, "start": 4.0, "end": 7.5},
+            {**cut, "clip": other[1].pk, "scene": 1, "clip_end": 3.5, "start": 4.0, "end": 7.5},
             {**cut, "scene": 2, "clip_end": 6.0, "start": 7.5, "end": 9.5},
-            {**cut, "scene": 3, "clip_end": 5.0, "start": 9.5, "end": 14.5},
+            {**cut, "clip": other[3].pk, "scene": 3, "clip_end": 5.0, "start": 9.5, "end": 14.5},
         ],
     )
     old = file_store.save("old-ad.mp4", b"an ad made before cuts were kept")
@@ -731,11 +744,13 @@ def test_a_finished_ad_carries_where_each_scene_plays_and_other_files_carry_none
 
     scene_clip, finished, before_cuts, picture = polled[0]["attachments"]
     assert finished["scene_times"] == [
-        {"scene": 2, "start": 0.0, "end": 9.5},
-        {"scene": 1, "start": 4.0, "end": 7.5},
-        {"scene": 3, "start": 9.5, "end": 14.5},
+        {"scene": 2, "start": 0.0, "end": 9.5, "current_scene": 2},
+        {"scene": 1, "start": 4.0, "end": 7.5, "current_scene": 1},
+        {"scene": 3, "start": 9.5, "end": 14.5, "current_scene": 3},
     ]
     assert before_cuts["scene_times"] is None
+    assert finished["finished_ad"] and before_cuts["finished_ad"]
+    assert not scene_clip["finished_ad"]
     assert scene_clip["scene_times"] is None
     assert picture["scene_times"] is None
 

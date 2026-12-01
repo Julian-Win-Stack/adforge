@@ -54,7 +54,13 @@ const FINISHED_AD = said([file("video", "/ad.mp4", null)]);
 
 /** The panel as the chat holds it, its notes and clips kept beside it. */
 function Panel({ sessionId, messages }: { sessionId: string | null; messages: Message[] }) {
-  const work = useSceneWork({ sessionId, messages, watch: null, onSend: async () => {} });
+  const work = useSceneWork({
+    sessionId,
+    messages,
+    watch: null,
+    scenePlanVersion: 0,
+    onSend: async () => {},
+  });
   return <ScenePanel messages={messages} work={work} />;
 }
 

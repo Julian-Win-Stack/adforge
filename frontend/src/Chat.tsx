@@ -90,6 +90,8 @@ export function Chat({
   const lastSeq = useRef(0);
   const lastChange = useRef<number | null>(null);
   const removed = useRef(new Set<number>());
+  const planSeen = useRef(0);
+  const [scenePlanVersion, setScenePlanVersion] = useState(0);
   const thread = useRef<HTMLDivElement>(null);
   // A new session is made once, so a refused first message doesn't leave another empty
   // session behind on every retry.
@@ -136,15 +138,35 @@ export function Chat({
       clearTimeout(timer);
       asking = true;
       try {
-        const polled = await getMessagesSince(
-          sessionId as string,
-          lastSeq.current,
-          lastChange.current,
-        );
+        const id = sessionId as string;
+        let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
         if (stopped) return;
-        if (polled.sessionName !== null) showTitle(sessionId as string, polled.sessionName);
+        if (polled.scenePlanVersion !== planSeen.current && lastSeq.current > 0) {
+          // Replanning changes which scene old messages refer to. Refresh their cards.
+          polled = await getMessagesSince(id, 0, lastChange.current);
+          if (stopped) return;
+          const refreshed = polled.messages;
+          const through = refreshed.at(-1)?.seq ?? 0;
+          lastSeq.current = Math.max(lastSeq.current, through);
+          for (const seq of polled.removed) removed.current.add(seq);
+          setMessages((previous) => {
+            const shown = new Map(previous.map((message) => [message.seq, message]));
+            const revised = refreshed.map((message) => {
+              const earlier = shown.get(message.seq);
+              return earlier && (earlier.change ?? 0) > (message.change ?? 0) ? earlier : message;
+            });
+            return [...revised, ...previous.filter(({ seq }) => seq > through)].filter(
+              ({ seq }) => !removed.current.has(seq),
+            );
+          });
+          setWatch(null);
+        } else {
+          show(polled.messages, true, polled.removed);
+        }
+        if (polled.sessionName !== null) showTitle(id, polled.sessionName);
         lastChange.current = polled.change;
-        show(polled.messages, true, polled.removed);
+        planSeen.current = polled.scenePlanVersion;
+        setScenePlanVersion(polled.scenePlanVersion);
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
@@ -278,6 +300,7 @@ export function Chat({
     sessionId,
     messages,
     watch,
+    scenePlanVersion,
     onSend: (text, attachments) =>
       send(
         text,
@@ -319,9 +342,10 @@ export function Chat({
     .flatMap((message) => message.attachments.filter((one) => isFinishedAd(message, one)))
     .at(-1);
   // Once the ad is done, scenes are fixed under it: the panel shows only work in progress.
-  const panelShown = newestAd === undefined || cards.some((card) => card.busy);
+  const adHasNoCutMap = scenePlanVersion > 0 && !newestAd?.scene_times?.length;
+  const panelShown = newestAd === undefined || adHasNoCutMap || cards.some((card) => card.busy);
   const attachmentView = (message: Message, attachment: Attachment, index: number) =>
-    attachment === newestAd ? (
+    attachment === newestAd && !adHasNoCutMap ? (
       <FinishedAd
         key={attachment.position}
         attachment={attachment}
@@ -640,14 +664,16 @@ function attachmentLabel(message: Message, attachment: Attachment, index: number
   return `Scene ${message.suggested_note!.scene} · ${index === 0 ? "old" : "new"}`;
 }
 
-/** The finished ad: a video of the agent's that is about no scene. Clips from before scene
- * numbers were kept came with their step, so they aren't taken for it. */
+/** Older API responses may lack the explicit finished-ad field. */
 function isFinishedAd(message: Message, attachment: Attachment) {
+  if (attachment.finished_ad !== undefined)
+    return attachment.finished_ad && message.role === "agent";
   return (
     message.role === "agent" &&
     message.step === null &&
     attachment.kind === "video" &&
-    attachment.scene === null
+    attachment.scene === null &&
+    attachment.sent == null
   );
 }
 
