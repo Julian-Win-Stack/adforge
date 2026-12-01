@@ -15,11 +15,13 @@ from agents.models import ToolCall
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.types import Turn
 from jobs.library import OwnerPart, PictureLabel, add_to_library
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneStep
 
 from .conftest import chat, given_to_the_producer, producer_turns
-from .sent_lists import holding_the_fixture
+from .sent_lists import holding_the_fixture, piece
+from .test_scene_step_lines import _line
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -169,6 +171,50 @@ def test_the_producer_sees_the_finished_clip_on_its_own_turn(
     assert sent.prompt in answer["result"]
     assert list(ModelCall.objects.values_list("purpose", flat=True)) == ["produce", "produce"]
     assert chat(api, session_id)[-1] == ("agent", "It never opens.")
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["readable clip", "broken clip"])
+def test_the_waiting_bubble_follows_a_look_at_a_clip(
+    ad: Job,
+    owner_asks: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: bool,
+) -> None:
+    clip = ad.scenes.get(number=2).produced.get(kind=ProducedItem.Kind.CLIP, version=2)
+    clip.file = file_store.save("unwatched.mp4", b"not an mp4" if broken else piece(1))
+    clip.ruling = None
+    clip.save(update_fields=["file", "ruling"])
+    assert clip.picture is not None
+    starting_picture = clip.picture.file
+    read = file_store.read
+    seen: dict[str, str | None] = {}
+
+    def watch(key: str) -> bytes:
+        if key in (clip.file, starting_picture) and key not in seen:
+            seen[key] = _line(api, session_id)
+        return read(key)
+
+    def after_the_look() -> Turn:
+        assert _line(api, session_id) is None
+        return turn(says="I've checked the clip.")
+
+    monkeypatch.setattr(file_store, "read", watch)
+    owner_asks(
+        "Can you see the press opening?", turn(calls=[_see("clip", scene=2)]), after_the_look
+    )
+
+    action = "Looking at scene 2's clip"
+    assert seen == (
+        {clip.file: action} if broken else {clip.file: action, starting_picture: action}
+    )
+    [answer] = _answers()
+    if broken:
+        assert answer["result"].startswith("Failed:")
+    else:
+        assert any("Frame at" in picture["label"] for picture in answer["pictures"])
+    assert _line(api, session_id) is None
 
 
 def _library_picture(job: Job, number: int) -> str:
