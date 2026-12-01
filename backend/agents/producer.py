@@ -432,8 +432,10 @@ is shown them, with what the clip was sent, and tells you in words what it sees,
 wrong, its root cause and a direction. It decides nothing: you do. """
 
 ATTACHMENT_RULES = """\
-Before \
-the ad is planned, every photo they send is a product photo: if they send one of something \
+If the owner names a person in an attached photo as the presenter, use create_person or \
+remake_person with that photo number. It can be saved before the plan; do not add it as a \
+product photo or ask them to send it again. Before the ad is planned, other attached photos \
+are for the product: if they send one of something \
 else, don't add it, and tell them to send it with a note on a scene once the first version \
 is made. Once the ad is planned, put a photo or a video they send into the library with \
 add_to_library. A photo or video sent for a scene belongs in the library and in that scene's note.

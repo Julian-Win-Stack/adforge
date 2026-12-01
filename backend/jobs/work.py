@@ -1645,13 +1645,12 @@ def remake_person(
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
     if not look:
         return None
-    if photo is None:
-        paid_for = _paid_for_before(job, "draw_person", charged_to=call)
-        if paid_for:
-            photo = paid_for["file"]
-        else:
-            prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
-            photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
+    paid_for = _paid_for_before(job, "draw_person", charged_to=call)
+    if paid_for:
+        photo = paid_for["file"]
+    elif photo is None:
+        prompt = _on_top(PORTRAIT_PROMPT.format(who=_who_the_person_is(job)), instruction)
+        photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
     return _job_version(job, ProducedItem.Kind.PORTRAIT, file=photo)
 
 
@@ -3306,7 +3305,11 @@ def _kept_place(
     """The scene's next version of `kind`, the picture `file`; the same one when it was kept
     before the worker stopped, so the newest stays the scene's."""
     newest = scene.produced.filter(kind=kind).order_by("version").last()
-    if newest is not None and newest.file == file:
+    if (
+        newest is not None
+        and newest.file == file
+        and newest.person_id == (person.pk if person is not None else None)
+    ):
         return newest
     return ProducedItem.objects.create(
         job=scene.job,
@@ -4905,15 +4908,16 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
         from .scene_pictures import _place_inputs
 
         files = _place_inputs(clip.picture)
+        if current is not None and current.file in files:
+            return True
+        places = scene.job.produced.filter(file__in=files, person__isnull=False)
+        if current is not None and places.filter(person=current).exists():
+            return True
         portrait_id = (
             scene.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT, file__in=files)
             .values_list("pk", flat=True)
             .first()
-        ) or (
-            scene.job.produced.filter(file__in=files, person__isnull=False)
-            .values_list("person_id", flat=True)
-            .first()
-        )
+        ) or (places.values_list("person_id", flat=True).first())
     if portrait_id is None:
         original = scene.produced.filter(kind=ProducedItem.Kind.CLIP, file=clip.file).earliest(
             "created_at", "pk"

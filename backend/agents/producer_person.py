@@ -49,6 +49,8 @@ class _PresenterTool(Tool):
     )
 
     def _job(self, call: ToolCall) -> Job | None:
+        if call.job is not None and call.job.session_id == call.session_id:
+            return call.job
         # Until ad numbers are stored, number the session's jobs in the order they were made.
         ads = list(call.session.jobs.order_by("created_at", "pk"))
         if not ads:
@@ -241,7 +243,7 @@ class RemakePerson(_PresenterTool):
                 job.scenes.update(status=Scene.Status.PLANNED)
             portrait_line = (
                 "The owner's photo is the ad's presenter picture. "
-                if photo is not None
+                if photo is not None and portrait is not None and portrait.file == photo
                 else "The new portrait is made. "
             )
             result = (
