@@ -66,6 +66,76 @@ async function session(messages: Omit<Message, "seq">[]) {
   await screen.findByText(numbered[0].text);
 }
 
+test("only an unread owner message waits, until a poll says the Producer read it", async () => {
+  const messages = [
+    said("user", "Make an ad for my mug."),
+    said("agent", "I’ll take a look."),
+    said("user", "Keep it to ten seconds."),
+    said("notice", "Reading the page."),
+  ].map((message, index) => ({ ...message, seq: index + 1 }));
+  let readUpTo = 1;
+  vi.stubGlobal("fetch", async (url: string) => {
+    const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
+    return Response.json(
+      messages.filter((message) => message.seq > after),
+      {
+        headers: { "X-Producer-Read-Up-To": String(readUpTo) },
+      },
+    );
+  });
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+
+  const waiting = await screen.findByText("waiting");
+  expect(screen.getAllByText("waiting")).toHaveLength(1);
+  expect(waiting.closest("li")?.textContent).toContain("Keep it to ten seconds.");
+
+  readUpTo = 3;
+  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  expect(screen.getAllByText("Keep it to ten seconds.")).toHaveLength(1);
+});
+
+test("a pasted page waits for its check even if the Producer read a later message", async () => {
+  const messages = [
+    said("user", "Stoneware mug. Holds 350 ml.", { pasted_page: true }),
+    said("user", "Make it cheerful."),
+  ].map((message, index) => ({ ...message, seq: index + 1 }));
+  let pendingPastes = "1";
+  vi.stubGlobal("fetch", async (url: string) => {
+    const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
+    return Response.json(
+      messages.filter((message) => message.seq > after),
+      {
+        headers: { "X-Producer-Read-Up-To": "2", "X-Pending-Pasted-Pages": pendingPastes },
+      },
+    );
+  });
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+
+  const waiting = await screen.findByText("waiting");
+  expect(screen.getAllByText("waiting")).toHaveLength(1);
+  expect(waiting.closest("li")?.textContent).toContain("Your product page");
+
+  pendingPastes = "";
+  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  expect(screen.getByRole("group", { name: "Your product page" })).toBeTruthy();
+});
+
 test("a long problem notice shows its first line, and the rest only on asking", async () => {
   const listed = Array.from({ length: 59 }, (_, i) => `- https://shop.example/p${i}.jpg: gone.`);
   await session([

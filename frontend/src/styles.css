@@ -912,6 +912,12 @@ button:disabled {
   display: none;
 }
 
+.message-waiting {
+  margin-right: 2px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
 .bubble {
   max-width: 78%;
   padding: 12px 16px;

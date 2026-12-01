@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import pytest
+from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
 from gateway.fake import FakeModel, meanwhile, turn
@@ -90,3 +91,29 @@ def test_a_working_producer_takes_no_turn_more_for_a_step_that_finished_while_an
     steps.run_held()
     assert producer_turns() == two_scenes_running + 2
     assert len(step_results(producer_turns())) == 2
+
+
+def test_an_owner_message_is_read_on_the_producers_first_call_while_scenes_work(
+    api: APIClient,
+    fake_model: FakeModel,
+    two_scenes_running: int,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    seen: list[tuple[str | None, str]] = []
+
+    def poll_while_the_producer_answers() -> None:
+        response = api.get(f"/api/sessions/{session_id}/messages/")
+        latest = response.json()[-1]
+        seen.append((response.headers.get("X-Producer-Read-Up-To"), str(latest["seq"])))
+
+    fake_model.respond(
+        "produce", meanwhile(poll_while_the_producer_answers, turn(says="The scenes are filming."))
+    )
+
+    say("How is it going?")
+
+    assert len(seen) == 1
+    assert seen[0][0] == seen[0][1]
+    assert producer_turns() == two_scenes_running + 1
+    assert SceneStep.objects.filter(kind="scene_agent", status="running").count() == 2

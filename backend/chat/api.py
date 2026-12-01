@@ -39,6 +39,8 @@ MAX_PASTED_PAGE_CHARACTERS = 200_000
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
 PAUSED_HEADER = "X-Session-Paused"
+READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
+PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 
 # What the user is told when another session is working: only one works at a time.
 ANOTHER_SESSION_IS_BUSY = "Another ad is being made right now. Please try again once it's finished."
@@ -487,11 +489,18 @@ def session_messages(request: Request, session_id: str) -> Response:
         .select_related("owner_question__scene", "watch_clip__scene", "plan_card")
         .prefetch_related("attachments__clip")
     )
-    # Whether the shop owner's pause holds, with every poll, so the chat shows it as it stands
-    # (a header, so the poll's list stays as it is).
+    shown = MessageSerializer(newer, many=True).data
+    # The Producer may have gathered a message and replied while this poll loaded its rows.
+    # Read the mark afterwards so the reply can't come with a mark from before it.
+    found.refresh_from_db(fields=["paused_at", "producer_read_up_to"])
+    pending_pastes = page_panel.unlooked_at(found).order_by("seq").values_list("seq", flat=True)
     return Response(
-        MessageSerializer(newer, many=True).data,
-        headers={PAUSED_HEADER: "true" if found.paused_at is not None else "false"},
+        shown,
+        headers={
+            PAUSED_HEADER: "true" if found.paused_at is not None else "false",
+            READ_UP_TO_HEADER: str(found.producer_read_up_to),
+            PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
+        },
     )
 
 

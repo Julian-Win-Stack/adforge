@@ -9,6 +9,7 @@ replaced by one that runs the loop again and carries on where the checkpoints sa
 import inspect
 import logging
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -232,6 +233,8 @@ class Agent:
     instructions: str
     tools: Sequence[type[Tool]]
     reads_system_notes: bool = False
+    # The Producer advances the session's read mark as it builds its conversation.
+    keeps_read_mark: bool = False
     # Whether each of its tools takes a required `why`, kept on the call's row (spec #247
     # point 7): the producer's do.
     asks_why: bool = False
@@ -333,7 +336,17 @@ def _work(agent: Agent, session: Session) -> int:
     for call in session.tool_calls.filter(agent=agent.name, finished_at__isnull=True):
         settle(agent, call, restarted=True)
     while True:
-        conversation, read_up_to, steps, notes = _conversation(agent, session)
+        with transaction.atomic() if agent.keeps_read_mark else nullcontext():
+            locked = (
+                Session.objects.select_for_update().get(pk=session.pk)
+                if agent.keeps_read_mark
+                else None
+            )
+            conversation, read_up_to, steps, notes = _conversation(agent, session)
+            # Message writes take the same lock, so the mark and conversation agree.
+            if locked is not None and read_up_to > locked.producer_read_up_to:
+                locked.producer_read_up_to = read_up_to
+                locked.save(update_fields=["producer_read_up_to"])
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
