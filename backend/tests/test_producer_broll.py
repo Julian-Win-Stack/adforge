@@ -12,7 +12,6 @@ import pytest
 
 from adforge.file_store import read
 from agents import tasks
-from agents.scene_forms import SPEED_LINE
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelReply, ModelRequest
@@ -176,7 +175,7 @@ def clip_of_scene_2(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., 
 # What scene 2's clip is sent before the words (spec #210 points 13, 16): the speed line, the
 # mug's front photo as Image 1 and the ad's room alone, as nobody is seen, each labelled.
 SENT_BEFORE_THE_WORDS = [
-    SPEED_LINE,
+    "Film this in real-time speed.",
     "Image 1 is the product from the front, alone on a plain background.",
     "Image 2 is the room: it is the background.",
 ]

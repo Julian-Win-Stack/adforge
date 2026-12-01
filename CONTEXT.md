@@ -224,7 +224,7 @@ A scene's moving picture with H3's own sound, speaking its checked line, filmed 
 _Avoid_: Video, render, shot
 
 **Video form**:
-The scene agent's descriptions that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code owns the speech, voice words and fixed lines.
+The scene agent's descriptions of framing, product, camera, action and sound that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code supplies the spoken line, voice and fixed reference and sound wording. The scene playbooks offer filming tips.
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
@@ -429,7 +429,7 @@ The scene agent's own next try after the picture check or clip judge fails its w
 _Avoid_: Retry, redo (a redo is made for a fix), round (a round is one batch of owner notes)
 
 **Clip version picker**:
-A scene card's strip of saved clips. Each clip has its version number and check result, and the clip in the ad is outlined. A new clip appears while its check runs. "Use this in the ad" swaps it in for free. The one place the owner picks a clip.
+A scene card's strip of saved clips. Each clip has its version number and check result, and the clip in the ad is outlined. A new clip appears while its check runs. "Use this in the ad" swaps it in for free. The owner can also ask to keep a clip in chat using the number on the card.
 _Avoid_: Previous/Latest, "Use this one"
 
 **Try**:

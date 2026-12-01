@@ -39,21 +39,6 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
         assert name.casefold() not in line.casefold()
 
 
-# #371, approved Nov 4: short negatives may support a positive description, and
-# counted action beats are distinct from spoken numbers and clock times.
-VIDEO_FORM_COUNTED_BEATS = (
-    "Keep spoken-style numbers and clock times out of the action description; "
-    "a counted action beat, such as after the third bounce, is allowed."
-)
-
-
-def test_the_video_form_allows_supporting_negatives_and_counted_action_beats() -> None:
-    from agents.scene_forms import VideoForm
-
-    assert VIDEO_FORM_COUNTED_BEATS in " ".join((VideoForm.__doc__ or "").split())
-    assert "no lists of what must not happen" not in (VideoForm.__doc__ or "")
-
-
 # #374, approved Nov 4: know-how is fixed in the instructions and tool schema,
 # before the agent fills the tool, rather than added after every failed clip.
 # #408, approved Nov 6: end pictures from the first try, with the four cases as guidance.
@@ -72,24 +57,14 @@ END_PICTURE_BOXES = {
     "the product touched, the crop of the real label, where the clip ends, or where the "
     "action stops; say what it becomes.",
 }
-END_PICTURE_FILM_BOXES = {
-    "beats": "With an end picture, the hand keeps working at the changing spot, finish the "
-    "change at an early counted beat, and say what happens after.",
-    "shows_up_later": "With an end picture, describe the result as a finished state, backed "
-    "by a short 'no X', rather than a gradual quality.",
-    "after_last_word": "With an end picture, end in the pose the end picture shows.",
-}
 
 
-def test_end_picture_guidance_stays_in_the_tool_boxes() -> None:
+def test_end_picture_guidance_stays_in_the_end_picture_tool() -> None:
     from agents.scene_agent.make_end_picture import MakeEndPicture
-    from agents.scene_forms import VideoForm
 
     assert " ".join(MakeEndPicture.spec().description.split()) == END_PICTURE_NOTE
     for name, description in END_PICTURE_BOXES.items():
         assert MakeEndPicture.model_fields[name].description == description
-    for name, description in END_PICTURE_FILM_BOXES.items():
-        assert description in (VideoForm.model_fields[name].description or "")
 
 
 def test_the_live_planner_and_scene_agent_allow_camera_movement_beside_the_action() -> None:
@@ -103,9 +78,7 @@ def test_the_live_planner_and_scene_agent_allow_camera_movement_beside_the_actio
     )
 
 
-def test_planner_and_picture_form_share_the_label_words_and_the_check_shares_open_and_side() -> (
-    None
-):
+def test_planner_keeps_the_label_words_and_the_check_shares_open_and_side() -> None:
     """Ticket #406: each rule reads the same wherever it is told."""
     from agents.scene_agent.instructions import INSTRUCTIONS
     from agents.scene_agent.picture_check import instructions
@@ -115,9 +88,9 @@ def test_planner_and_picture_form_share_the_label_words_and_the_check_shares_ope
     check = instructions(starting=True)
     form = " ".join(str(field.description) for field in PictureForm.model_fields.values())
     assert OPEN_RULE in check
-    for rule in (LABEL_RULE, OPEN_RULE):
-        assert rule in form
-    # Ticket #427: the label words are told to the planner and the form, never checked.
+    assert OPEN_RULE in form
+    # Ticket #427: the label words are told to the planner, never checked.
+    assert LABEL_RULE not in form
     assert LABEL_RULE not in check
     assert LABEL_RULE in PLAN_INSTRUCTIONS
     assert PLAN_OPEN_RULE in PLAN_INSTRUCTIONS
@@ -132,17 +105,8 @@ def test_planner_and_picture_form_share_the_label_words_and_the_check_shares_ope
     assert OPEN_RULE not in end
 
 
-def test_the_picture_form_asks_for_a_natural_grip_and_the_check_does_not() -> None:
-    """Round 12: 13 of 19 hold-to-lens starting pictures pinched the product by a fingertip
-    or an edge to keep the label clear. Julian (Nov 8): the drawer asks for a natural grip
-    that fits the product's size; no new check question."""
+def test_the_picture_check_does_not_ask_for_the_playbooks_grip_advice() -> None:
     from agents.scene_agent.picture_check import instructions
-    from agents.scene_forms import PictureForm
     from jobs.picture_rules import GRIP_RULE
 
-    pose = " ".join((PictureForm.model_fields["pose"].description or "").split())
-    assert GRIP_RULE in pose
     assert GRIP_RULE not in instructions(starting=True)
-    # #716: a bulky product balanced on an open palm looked staged.
-    assert "sits in the whole hand" not in pose
-    assert "a big one is gripped in the whole hand, fingers wrapped around its side." in pose
