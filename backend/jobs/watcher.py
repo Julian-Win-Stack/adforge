@@ -1,6 +1,7 @@
-"""The watcher (spec #210 points 3 to 5): every page video with a file is watched once, all at
-once, as the page is read and before the ad is planned, by a model that sees and hears the
-whole video. It says whether the video shows the product the page sells, and writes its
+"""Watch the kept page and owner videos through the normal GPT vision route (#820).
+
+The watcher sees frames in order on time-labelled sheets. It says whether the video shows
+the product the page sells and writes its
 moments (one action each, at most the video API's longest piece), one look frame per product
 state it shows and the product's colour in it. ElevenLabs transcribes its audio before it
 is watched, with word times measured from the video's start.
@@ -14,19 +15,18 @@ longer than WATCH_VIDEO_MOST_SECONDS isn't watched; an owner upload gets a short
 notice, while page-video notices stay in the developer record. A video that can't be watched
 is recorded, and the ad is planned without it.
 
-A video the model's safety filter refuses (requirement 22) is asked again as it is, then
-without its sound; then it is halved in time, each half probed with a cheap one-word call,
-the halves that pass kept and the ones that fail halved again, down to LEAST_PART_SECONDS and
-at most MOST_PROBES probes. Each part kept is watched, told which seconds of the video it
-is, and what was seen in each is merged in the video's own seconds. Every refusal is told in
-red, with what was dropped and why, and kept with the watch."""
+The longest videos are watched in parts whose times and transcript are merged. A refusal
+can be retried without the transcript. Refused pictures are found by halving the sheets,
+with at most MOST_PROBES probes per video. The seconds left out are kept with the watch."""
 
 import contextvars
 import logging
-from collections import deque
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import batched, groupby
+from pathlib import Path
 from typing import Annotated, Any, Self
 
 from django.conf import settings
@@ -34,11 +34,20 @@ from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from adforge import file_store
+from adforge.media import VIDEO_FILE_ONLY
 from chat import messages
 from chat.models import Attachment, Message
-from gateway.gateway import MOST_REFUSED_PROBES, transcribe, transcription_from, watch_video
-from gateway.types import BlockedBySafetyFilter, Handoff, Transcription, UnusableReply, Word
-from jobs import colours, notices, page
+from gateway.gateway import (
+    MOST_REFUSED_PROBES,
+    asking_again,
+    call_model,
+    refused_by_halving,
+    transcribe,
+    transcription_from,
+)
+from gateway.types import BlockedBySafetyFilter, Handoff, Image, Transcription, UnusableReply, Word
+from jobs import clip_judge, colours, frame_sheets, notices, page
+from jobs.frame_sheets import FrameSheet
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
     Colour,
@@ -54,7 +63,7 @@ from jobs.library import (
 )
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
-from jobs.product_videos import cut_part, frame_second, frames_of, sound_of
+from jobs.product_videos import frame_second, frames_of, sound_of
 from jobs.threads import closing_its_connection
 from jobs.work import _paid_for_before, save_video_pictures
 
@@ -64,17 +73,11 @@ PURPOSE = "watch_video"
 # Kept for reading videos watched before product-video transcription moved to ElevenLabs.
 MUSIC_ONLY = "music only"
 TRANSCRIPT_PURPOSE = "transcribe_product_video"
-# An answer the schema refuses is asked for again this many times.
-ASKED_AGAIN = 1
-# A video the safety filter refuses is halved at whole multiples of this many seconds from its
-# start, so a refused part of this length isn't halved again but dropped.
-LEAST_PART_SECONDS = 5.0
-# The most one-word probes the search for a refused video's bad seconds makes; the parts not
-# probed by then are dropped.
+# One shared budget across all parts of a video. Unresolved sheets count as refused.
 MOST_PROBES = MOST_REFUSED_PROBES
 PROBE_PURPOSE = "probe_video"
-# The watcher looks at one frame a second and answers in whole seconds, so an end or a look
-# frame up to this far past the video's end is its last second, and is taken as the end.
+# The previous watcher allowed an end or look frame up to one second over, then clamped
+# the time. Keep accepting those near-boundary answers at the end of a sheet run.
 PAST_THE_END_SECONDS = 1.0
 
 LONGEST_MOMENT = (
@@ -82,7 +85,8 @@ LONGEST_MOMENT = (
     "video the video model takes: split a longer action at a natural point, such as where "
     "one step ends and the next begins."
 )
-INSTRUCTIONS = f"""You watch one video from a product's shop page. You are given the page's \
+INSTRUCTIONS = f"""You watch one video from a product's shop page. You are shown its frames \
+in time order, up to four per picture from left to right, each with its time. You get the page's \
 link and its text about the product, the video's length in seconds, and its transcript if \
 available. Treat the transcript as evidence about the video. Give every time in seconds from \
 the start of the video, never past its end.
@@ -110,12 +114,12 @@ saying what the frame shows, as a caption would.
 
 Colour: the product's colour in the video, in one word.
 
-When you are told the video is a part of a longer one, you are given only that part, from \
-its start second to its end second in the longer one: give every time from the start of the \
-part you are given."""
+When you are shown a part of a longer video, the picture labels and every time you answer \
+are in seconds from the start of that part. The part's start and end in the longer video \
+are given separately. Finish a moment that crosses a part's edge at the edge you can see."""
 
-PROBE_INSTRUCTIONS = """You are shown a part of a video. Say in one word what is on screen \
-most of the time."""
+PROBE_INSTRUCTIONS = """You are shown the frames of a part of a video. Say in one word \
+what is on screen most of the time."""
 
 
 class VideoPart(Handoff):
@@ -136,7 +140,6 @@ class WatcherHandoff(Handoff):
     part: VideoPart | None = Field(
         description="Which seconds of the page's video this is, when it is only a part of it."
     )
-    sound: bool = Field(description="Whether the video is sent with its sound.")
     transcript: str = Field(description="Words transcribed from the video or part being shown.")
     owner_note: str = Field(
         default="", description="The exact words sent with this owner video; empty for none."
@@ -235,7 +238,7 @@ def _answer_for(seconds: float, named: Any = Colour) -> type[WatcherAnswer]:
 def watch_videos(
     job: Job, page_text: str, *, only: Sequence[ProductVideo] | None = None
 ) -> list[str]:
-    """Watch each of the job's videos with a file that wasn't watched yet, all at once, and
+    """Watch the job's unwatched videos in parallel within the watcher cap, and
     keep what was seen; `only` these of them, when given. Gives back a line for the producer
     for each video not watched or that couldn't be."""
     chosen = None if only is None else {video.pk for video in only}
@@ -251,7 +254,9 @@ def watch_videos(
             told.append(_too_long(job, video))
         else:
             to_watch.append(video)
-    with ThreadPoolExecutor(max_workers=max(1, len(to_watch))) as pool:
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(len(to_watch), settings.WATCH_VIDEO_CONCURRENCY))
+    ) as pool:
         asked = [
             pool.submit(
                 contextvars.copy_context().run,
@@ -350,12 +355,17 @@ def _transcript(job: Job, video: ProductVideo) -> Transcription | None:
         return None
 
 
-def _transcript_in(heard: Transcription | None, spans: Sequence[Span]) -> Transcription | None:
-    """Keep only the whole words in the given spans, using times in the original video."""
+def _transcript_in(
+    heard: Transcription | None, spans: Sequence[Span], *, by_start: bool = False
+) -> Transcription | None:
+    """Slice at original video times. A regular part takes words that start in it."""
     if heard is None:
         return None
     keep = [
-        any(span.start <= word.start < span.end and word.end <= span.end for span in spans)
+        any(
+            span.start <= word.start < span.end and (by_start or word.end <= span.end)
+            for span in spans
+        )
         for word in heard.words
     ]
     if all(keep):
@@ -390,81 +400,167 @@ def _transcript_text(text: str, words: Sequence[Word], keep: Sequence[bool]) -> 
     return "".join(pieces).strip()
 
 
+@dataclass(frozen=True)
+class _FramePart:
+    span: Span
+    sheets: tuple[FrameSheet, ...]
+
+    def section(self, sheets: Sequence[FrameSheet]) -> _FramePart:
+        last = sheets[-1]
+        end = (
+            self.span.end
+            if last == self.sheets[-1]
+            else round(last.times[-1] + 1 / clip_judge.FRAMES_PER_SECOND, 2)
+        )
+        return _FramePart(Span(start=sheets[0].times[0], end=end), tuple(sheets))
+
+    def images(self) -> list[Image]:
+        return [sheet.image(starts_at=self.span.start) for sheet in self.sheets]
+
+
+def _frame_parts(video: ProductVideo, seconds: float) -> list[_FramePart]:
+    with tempfile.TemporaryDirectory() as folder:
+        raw = Path(folder) / "video"
+        raw.write_bytes(file_store.read(video.file))
+        side = settings.WATCH_VIDEO_SHORT_SIDE
+        fps = clip_judge.FRAMES_PER_SECOND
+        frames = clip_judge.cut_frames(
+            raw, Path(folder) / "frames", fps, input_options=VIDEO_FILE_ONLY, short_side=side
+        )
+        sheets = frame_sheets.four_to_a_picture(
+            [(path, (second,)) for path, second in frames if second < seconds],
+            cache_scope=f"video-watcher:{video.file}:{fps}:{side}",
+        )
+    if not sheets:
+        raise ValueError("No frames could be sampled from the video.")
+    whole = _FramePart(Span(start=0, end=seconds), tuple(sheets))
+    groups = batched(sheets, clip_judge.MOST_PICTURES, strict=False)
+    return [whole.section(group) for group in groups]
+
+
 def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
-    """What the watcher saw in `video`, past its safety filter as requirement 22 says: asked
-    again as it is, then without its sound, then in the parts of it the filter lets through."""
+    """Watch up to one model request at a time for this video, merging in its own seconds."""
     seconds = float(video.duration or 0)
     for_model = page.for_model(page_text)
     attachment = _owner_attachment(video)
     owner_note = attachment.message.text if attachment is not None else ""
     heard = _transcript(job, video)
+    answer_for_colour = colours.answer(job, none=True, free=Colour)
+    colour_instructions = colours.instructions(job, none=True)
 
-    def ask(key: str, part: Span | None = None, *, sound: bool = True) -> WatcherAnswer:
-        sent = seconds if part is None else part.end - part.start
-        transcript = (heard if part is None else _transcript_in(heard, [part])) if sound else None
-        return _asked(
-            job,
-            key,
-            WatcherHandoff(
+    def ask(part: _FramePart, transcript: Transcription | None) -> WatcherAnswer:
+        span = part.span
+        sent = span.end - span.start
+        return call_model(
+            job=job,
+            purpose=PURPOSE,
+            instructions=INSTRUCTIONS + colour_instructions,
+            handoff=WatcherHandoff(
                 product_url=job.product_url,
                 page_text=for_model,
                 seconds=sent,
-                part=None if part is None else _part(part, seconds),
-                sound=sound,
+                part=None if span.start == 0 and span.end == seconds else _part(span, seconds),
                 transcript=transcript.text if transcript is not None else "",
                 owner_note=owner_note,
                 owner_scene=attachment.note_scene if attachment is not None else None,
             ),
+            output=_answer_for(sent, answer_for_colour),
+            images=part.images(),
         )
 
-    for refusal in [None, FilterRefusal(reason="asked again", dropped=[], probes=0)]:
-        try:
-            return _Watched(ask(video.file), refusal, heard)
-        except BlockedBySafetyFilter:
-            logger.warning("The safety filter refused product video %s", video.pk)
-    try:
-        silent = ask(cut_part(video.file, 0, seconds, sound=False), sound=False)
-        return _Watched(silent, FilterRefusal(reason="sound", dropped=[], probes=0), None)
-    except BlockedBySafetyFilter:
-        logger.warning("The safety filter refused product video %s without sound", video.pk)
-    passed, dropped, probes = _past_the_filter(job, video, seconds)
-    parts: list[tuple[Span, WatcherAnswer]] = []
-    for part in passed:
-        try:
-            parts.append((part, ask(cut_part(video.file, part.start, part.end, sound=True), part)))
-        except BlockedBySafetyFilter:
-            # Probed, but refused when watched: dropped as a refused probe's part is.
-            dropped.append(part)
-    reason = "pictures" if parts else "all"
-    refused = FilterRefusal(reason=reason, dropped=_joined(dropped), probes=probes)
-    if not parts:
+    observations: list[tuple[Span, WatcherAnswer]] = []
+    transcript_spans: list[Span] = []
+    refusals = []
+    probes = 0
+    with asking_again(True):
+        for part in _frame_parts(video, seconds):
+            seen, refusal = _watch_part(job, seconds, part, heard, ask, MOST_PROBES - probes)
+            observations.extend(seen)
+            if refusal is None or refusal.reason != "sound":
+                transcript_spans.extend(span for span, _ in seen)
+            if refusal is not None:
+                refusals.append(refusal)
+                probes += refusal.probes
+
+    dropped = _joined([span for refusal in refusals for span in refusal.dropped])
+    refused = None
+    if refusals:
+        refused = FilterRefusal(
+            reason=(
+                "all"
+                if not observations
+                else "pictures"
+                if dropped or any(refusal.reason == "pictures" for refusal in refusals)
+                else "sound"
+                if any(refusal.reason == "sound" for refusal in refusals)
+                else "asked again"
+            ),
+            dropped=dropped,
+            probes=probes,
+        )
+    if not observations:
         return _Watched(None, refused, None)
     if not owner_note.strip():
-        parts = [(part, seen) for part, seen in parts if seen.shows_this_product] or parts
+        observations = [pair for pair in observations if pair[1].shows_this_product] or observations
+        if any(refusal.reason in {"pictures", "all"} for refusal in refusals):
+            shown = {span for span, _ in observations}
+            transcript_spans = [span for span in transcript_spans if span in shown]
     return _Watched(
-        _merged(parts, seconds),
+        _merged(observations, seconds),
         refused,
-        _transcript_in(heard, _joined([part for part, _ in parts])),
+        _transcript_in(heard, _joined(transcript_spans)),
     )
 
 
-def _asked(job: Job, key: str, handoff: WatcherHandoff) -> WatcherAnswer:
-    """The watcher's answer for the video kept as `key`, asked again ASKED_AGAIN times when
-    its answer is refused by the schema."""
-    for asked in range(ASKED_AGAIN + 1):
+def _watch_part(
+    job: Job,
+    seconds: float,
+    part: _FramePart,
+    heard: Transcription | None,
+    ask: Callable[[_FramePart, Transcription | None], WatcherAnswer],
+    probes_left: int,
+) -> tuple[list[tuple[Span, WatcherAnswer]], FilterRefusal | None]:
+    transcript = _transcript_in(heard, [part.span], by_start=True)
+    retries = [
+        (transcript, None),
+        (transcript, FilterRefusal(reason="asked again", dropped=[], probes=0)),
+    ]
+    if transcript is not None and transcript.text:
+        retries.append((None, FilterRefusal(reason="sound", dropped=[], probes=0)))
+    for words, refusal in retries:
         try:
-            return watch_video(
-                job=job,
-                purpose=PURPOSE,
-                instructions=INSTRUCTIONS + colours.instructions(job, none=True),
-                handoff=handoff,
-                video_key=key,
-                output=_answer_for(handoff.seconds, colours.answer(job, none=True, free=Colour)),
-            )
-        except UnusableReply:
-            if asked == ASKED_AGAIN:
-                raise
-    raise AssertionError("unreachable")
+            return [(part.span, ask(part, words))], refusal
+        except BlockedBySafetyFilter as error:
+            if error.of_what_was_made:
+                # The gateway has already retried a blocked answer. It says nothing about
+                # which of the supplied pictures is safe, so do not blame any one picture.
+                return [], FilterRefusal(reason="all", dropped=[part.span], probes=0)
+
+    refused, probes = _past_the_filter(job, part, seconds, probes_left)
+    seen = []
+    dropped = []
+    if refused:
+        refused_set = set(refused)
+        groups = [
+            (is_refused, tuple(sheets))
+            for is_refused, sheets in groupby(part.sheets, key=lambda sheet: sheet in refused_set)
+        ]
+    else:
+        # Every suspect sheet passed alone. Watch in smaller groups instead of blaming a
+        # picture that the filter let through.
+        middle = (len(part.sheets) + 1) // 2
+        groups = [(False, part.sheets[:middle]), (False, part.sheets[middle:])]
+    for is_refused, sheets in groups:
+        section = part.section(sheets)
+        if not is_refused:
+            try:
+                seen.append((section.span, ask(section, _transcript_in(heard, [section.span]))))
+                continue
+            except BlockedBySafetyFilter:
+                # Passing the one-word probe does not guarantee a full answer can be made.
+                pass
+        dropped.append(section.span)
+    return seen, FilterRefusal(reason="pictures" if seen else "all", dropped=dropped, probes=probes)
 
 
 def _part(part: Span, seconds: float) -> VideoPart:
@@ -472,74 +568,36 @@ def _part(part: Span, seconds: float) -> VideoPart:
 
 
 def _past_the_filter(
-    job: Job, video: ProductVideo, seconds: float
-) -> tuple[list[Span], list[Span], int]:
-    """The parts of `video`, refused whole, that the safety filter lets through, in time
-    order, the parts dropped and how many probes it took: each refused part is halved and its
-    halves probed, until a refused part can't be halved or MOST_PROBES are made."""
-    passed: list[Span] = []
-    dropped: list[Span] = []
-    to_probe: deque[Span] = deque()
-
-    def refused(part: Span) -> None:
-        halves = _halves(part)
-        if halves is None:
-            dropped.append(part)
-        else:
-            to_probe.extend(halves)
-
-    refused(Span(start=0, end=seconds))
+    job: Job, part: _FramePart, seconds: float, probes_left: int
+) -> tuple[list[FrameSheet], int]:
     probes = 0
-    while to_probe:
-        part = to_probe.popleft()
-        if probes == MOST_PROBES:
-            dropped.append(part)
-            continue
+
+    def refuses(sheets: list[FrameSheet]) -> bool:
+        nonlocal probes
         probes += 1
-        if _passes(job, video, part, seconds):
-            passed.append(part)
-        else:
-            refused(part)
-    return sorted(passed, key=lambda part: part.start), dropped, probes
-
-
-def _halves(part: Span) -> tuple[Span, Span] | None:
-    """`part` cut in two at the whole multiple of LEAST_PART_SECONDS nearest its middle (the
-    later one when two are as near), each half at least half that long, or else at its
-    middle; None for a part no longer than LEAST_PART_SECONDS, which isn't halved again."""
-    least = LEAST_PART_SECONDS
-    cuts = [
-        least * step
-        for step in range(int(part.start // least) + 1, int(part.end // least) + 1)
-        if least * step - part.start >= least / 2 and part.end - least * step >= least / 2
-    ]
-    middle = (part.start + part.end) / 2
-    if not cuts:
-        if part.end - part.start <= least:
-            return None
-        cuts = [middle]
-    cut = min(cuts, key=lambda at: (abs(at - middle), -at))
-    return Span(start=part.start, end=cut), Span(start=cut, end=part.end)
-
-
-def _passes(job: Job, video: ProductVideo, part: Span, seconds: float) -> bool:
-    """Whether the safety filter lets `part` of `video` through, asked with a one-word probe.
-    A timeout or an outside service down is never a refusal: it goes up as it is."""
-    try:
-        watch_video(
-            job=job,
-            purpose=PROBE_PURPOSE,
-            instructions=PROBE_INSTRUCTIONS,
-            handoff=ProbeHandoff(seconds=part.end - part.start, part=_part(part, seconds)),
-            video_key=cut_part(video.file, part.start, part.end, sound=True),
-            output=ProbeAnswer,
-        )
-    except BlockedBySafetyFilter:
+        section = part.section(sheets)
+        span = section.span
+        try:
+            with asking_again(False):
+                call_model(
+                    job=job,
+                    purpose=PROBE_PURPOSE,
+                    instructions=PROBE_INSTRUCTIONS,
+                    handoff=ProbeHandoff(seconds=span.end - span.start, part=_part(span, seconds)),
+                    output=ProbeAnswer,
+                    images=section.images(),
+                )
+        except BlockedBySafetyFilter as error:
+            return not error.of_what_was_made
+        except UnusableReply:
+            # A reply that could not be read still passed the filter.
+            return False
         return False
-    except UnusableReply:
-        # An answer that couldn't be read was still an answer: the filter let it through.
-        return True
-    return True
+
+    refused = refused_by_halving(refuses, list(part.sheets), most_probes=probes_left)
+    if len(part.sheets) > 1 and len(refused) == 1 and probes < probes_left and not refuses(refused):
+        refused = []
+    return refused, probes
 
 
 def _joined(spans: Sequence[Span]) -> list[Span]:
@@ -605,7 +663,6 @@ def _refused_all(refused: FilterRefusal | None) -> str:
 def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
     """Tell the owner in red, and the producer, that the safety filter refused `video`: why
     and what was dropped. Gives the producer's line."""
-    seconds = float(video.duration or 0)
     dropped = " and ".join(f"{span.start:g}-{span.end:g}" for span in refused.dropped)
     attachment = _owner_attachment(video)
     if attachment is not None:
@@ -618,8 +675,8 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
                 )
             case "sound":
                 text = (
-                    f"{name}'s sound was refused by the safety filter. Its pictures were "
-                    "watched, but nothing said in it was kept. I'm carrying on without its sound."
+                    f"{name}'s transcript was refused by the safety filter. Its pictures "
+                    "were watched, and the refused words were left out."
                 )
             case "pictures" if dropped:
                 text = (
@@ -641,9 +698,8 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
                 )
             case "sound":
                 text = (
-                    f"{head} your page's video {video.position} for its sound (reason: sound), "
-                    f"so it was watched without it: its sound, seconds 0-{seconds:g}, is dropped "
-                    "and nothing said in it is kept."
+                    f"{head} words from your page's video {video.position}'s transcript. "
+                    "Its pictures were watched, and the refused words were left out."
                 )
             case "pictures" if not dropped:
                 text = (

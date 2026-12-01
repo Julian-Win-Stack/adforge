@@ -1351,14 +1351,27 @@ def _ffmpeg(*arguments: str) -> bytes:
     return ran.stdout
 
 
-def cut_frames(video: Path, folder: Path, per_second: int) -> list[tuple[Path, float]]:
+def cut_frames(
+    video: Path,
+    folder: Path,
+    per_second: int,
+    *,
+    input_options: Sequence[str] = (),
+    short_side: int | None = None,
+) -> list[tuple[Path, float]]:
     """The frame nearest each 1/`per_second` second, from the start to the end."""
     folder.mkdir()
+    fps = f"fps={per_second}:round=near"
+    if short_side is not None:
+        width = f"min({short_side},iw)"
+        height = f"min({short_side},ih)"
+        fps += f",scale='if(lt(iw,ih),{width},-1)':'if(lt(iw,ih),-1,{height})'"
     _ffmpeg(
+        *input_options,
         "-i",
         str(video),
         "-vf",
-        f"fps={per_second}:round=near",
+        fps,
         "-q:v",
         "2",
         str(folder / "%03d.jpg"),

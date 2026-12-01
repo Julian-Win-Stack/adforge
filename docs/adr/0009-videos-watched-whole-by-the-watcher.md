@@ -2,6 +2,8 @@
 
 Supersedes [0007](0007-videos-read-with-the-planners-own-prompt.md).
 
+Superseded by [0020](0020-watch-product-videos-on-gpt.md).
+
 ElevenLabs now transcribes each video for the watcher. The watch keeps the words with
 their times in the original video. [#819](https://github.com/Julian-Win-Stack/adforge/issues/819)
 

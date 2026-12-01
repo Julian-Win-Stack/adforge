@@ -226,7 +226,7 @@ def test_only_the_answer_video_is_watched_and_its_moments_and_look_frames_reach_
         ),
         turn(says="Thanks."),
     )
-    watched = len(fake_model.videos_watched)
+    watched = sum(asked.purpose == "watch_video" for asked in fake_model.asked)
     sent = api.post(
         f"/api/sessions/{session_id}/messages/",
         {"text": WORDS, "videos": [SimpleUploadedFile("answer.mp4", piece(3.0), "video/mp4")]},
@@ -234,7 +234,7 @@ def test_only_the_answer_video_is_watched_and_its_moments_and_look_frames_reach_
     )
     assert sent.status_code == 201, sent.json()
     finish(fake_model, steps)
-    assert len(fake_model.videos_watched) == watched + 1
+    assert sum(asked.purpose == "watch_video" for asked in fake_model.asked) == watched + 1
     [frame] = [each for each in library_of(job) if each.number == number]
     assert isinstance(frame.source, LookFrame) and frame.source.second == 1.0
     given = json.dumps(handoffs("scene_agent")[-1])

@@ -14,7 +14,7 @@ so you can follow how the design changed.
 | [0006](0006-owner-pasted-page-text-is-the-page.md) | Oct 20 | Text the shop owner pastes counts as the page | |
 | [0007](0007-videos-read-with-the-planners-own-prompt.md) | Oct 20 | Page videos are read by a separate call with the planner's own prompt | 0009 |
 | [0008](0008-clip-judge-asks-once.md) | Oct 22 | The clip judge asks each check once | |
-| [0009](0009-videos-watched-whole-by-the-watcher.md) | Oct 29 | Page videos are watched whole, not read as thinned frames | |
+| [0009](0009-videos-watched-whole-by-the-watcher.md) | Oct 29 | Page videos are watched whole, not read as thinned frames | 0020 |
 | [0010](0010-one-agent-after-the-first-clip.md) | Oct 29 | One agent after the first clip too; looking at pictures is a sub-call that answers in words. It replaced the Oct 16 decider, which had no page of its own | (extended by 0011, 0016) |
 | [0011](0011-one-agent-per-broll-scene.md) | Nov 3 | One agent per B-roll scene, with eyes, that picks its photos, draws the starting picture, gets it checked and films it; the owner's words reach it as the producer's instruction plus quotes code has checked | (extended by 0012) |
 | [0012](0012-every-scene-made-with-h3.md) | Nov 3 | Every scene made by its scene agent with H3 speaking the line; HeyGen and Inworld retired | 0014 (word-check decisions only) |
@@ -24,6 +24,7 @@ so you can follow how the design changed.
 | [0016](0016-producer-sees-the-product-photos.md) | Nov 27 | The producer is given the page text and sees the product photos as real pictures; looks stay for everything else | 0018 (photo cap and display) |
 | [0017](0017-plan-card-lock-is-code.md) | Nov 27 | Nothing is planned or made until the shop owner answers the plan card; code holds the lock, not the producer's instructions | |
 | [0018](0018-show-the-producer-the-product-library.md) | Nov 30 | The Producer sees numbered library sheets and video notes, with a budget for older pictures | |
+| [0020](0020-watch-product-videos-on-gpt.md) | Nov 30 | The watcher sees time-labelled frames with the transcript on the clip judge's GPT route | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

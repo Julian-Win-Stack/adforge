@@ -13,7 +13,7 @@ WATCHER_LONGEST_MOMENT = (
 
 def test_the_watcher_is_told_the_video_apis_15_second_limit() -> None:
     assert WATCHER_LONGEST_MOMENT in watcher.INSTRUCTIONS
-    assert MODEL_FOR_PURPOSE["watch_video"] == "gemini-3.8-flash"
+    assert MODEL_FOR_PURPOSE["watch_video"] == MODEL_FOR_PURPOSE["check_clip_product"]
 
 
 # What the planner and the fact check are told of the product's videos, each line Julian's
