@@ -213,6 +213,8 @@ ASSEMBLY_FAILED = _developer("assembly_failed")
 CLIP_SHORTER_THAN_PLANNED = _developer("clip_shorter_than_planned")
 # No clear beat in a product-shots ad's music, so it is cut at the planned lengths (#773).
 BEATS_NOT_FOUND = _developer("beats_not_found")
+# An earlier track was too short for a music-only ad's full timeline.
+MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
 ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.

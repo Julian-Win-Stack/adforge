@@ -10,10 +10,11 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.work import music_prompt
 
 from .conftest import ScriptedProducer, handoffs, loudness, recorded, video
 from .test_assembly import clip, music
-from .test_write_plan import plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -22,8 +23,10 @@ def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: flo
     # Filming lies before the assembly seam. Give the chat the clips that step would keep,
     # including a soundtrack and overheard words even in a shot planned for music only.
     job = scene.job
+    session = job.session
+    assert session is not None
     call = ToolCall.objects.create(
-        session=job.session,
+        session=session,
         job=job,
         agent="producer",
         tool="start_scene_agent",
@@ -138,3 +141,59 @@ def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
     track = Job.objects.get().produced.get(kind=ProducedItem.Kind.MUSIC)
     assert file_store.read(track.file) == fake_model.music[0]
     assert track.seconds == 18
+
+
+def _music_only_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> Job:
+    shots = [{**MIXED_SCENES[2], "seconds": seconds} for seconds in (3.5, 4.5)]
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=shots, person=None, voice=None)
+    )
+    job = Job.objects.get()
+    job.scenes.update(fact_checked=True)
+    fake_model.music_beat_every = 0.75
+    fake_model.MUSIC_FIRST_BEAT = 0.75
+    return job
+
+
+def test_music_only_plan_requests_enough_music_to_cut_on_beats(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _music_only_plan(producer, fake_model, product_page_url)
+
+    producer.told("Make the music", ("create_music", {}), "The music is ready.")
+
+    # The nearest beats can put the cut past the planned total of 8 seconds.
+    (asked,) = handoffs("make_music")
+    assert asked["seconds"] >= 12
+
+
+@pytest.mark.real_ffmpeg
+def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    job = _music_only_plan(producer, fake_model, product_page_url)
+    for scene, seconds in zip(job.scenes.order_by("number"), (4, 5), strict=True):
+        source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
+        _finished_clip(scene, source, seconds, last_word=0.9)
+    track = fake_model.compose(model="fake", prompt="Evening jazz trio", seconds=11)
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        version=1,
+        file=file_store.save("previous-music.wav", track),
+        seconds=11,
+        text=music_prompt(job.music_mood),
+    )
+
+    producer.told("Make the music", ("create_music", {}), "I have the track.")
+    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
+
+    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert [cut["end"] for cut in ad.cuts] == pytest.approx([3.75, 8.25], abs=0.04)
+    assert ad.seconds == pytest.approx(11.25, abs=0.04)
+    rendered = file_store.read(ad.file)
+    assert loudness(rendered, "music", between=(11.08, 11.18)) > -30
+    job.refresh_from_db()
+    assert any(warning["kind"] == "music_repeated_for_ad" for warning in job.warnings)
+    assert not handoffs("make_music")

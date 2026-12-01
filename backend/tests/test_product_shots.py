@@ -196,10 +196,10 @@ def test_a_product_shots_ad_is_planned_by_the_producer_and_filmed_with_no_person
     # Each clip is filmed between its starting picture and a crop of it: both ends pinned.
     for clip in job.produced.filter(kind=ProducedItem.Kind.CLIP):
         assert clip.sent is not None and clip.sent["end_picture"] is not None
-    # Both plans use the same instrumental prompt. The track covers these shots and the card.
+    # Both plans use the same instrumental prompt. This track leaves room to cut on a beat.
     (music,) = handoffs("make_music")
     assert music["prompt"] == work.music_prompt("Calm warm piano")
-    assert music["seconds"] == 4 + 5 + 4 + END_CARD_SECONDS
+    assert music["seconds"] > 4 + 5 + 4 + END_CARD_SECONDS
 
     prompts = ModelCall.objects.filter(purpose="scene_agent").select_related("system_prompt")
     assert prompts.exists()

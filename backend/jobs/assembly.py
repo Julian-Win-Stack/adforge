@@ -1085,14 +1085,15 @@ def join(
     heard: Sequence[Sequence[Mapping[str, Any]]] = (),
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
-) -> None:
+) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
     the music under the voice, risen where no one talks (see speech_times: the words `heard`
     in each part's clip, one list for each part), the captions drawn along the bottom and
     each part's overlay along the top, into the finished ad at `into`, ending on the
     `end_card`, if given, its words drawn over its `card_picture` (end_card_picture), over
-    the music alone. The ad lasts as long as its picture."""
+    the music alone. The ad lasts as long as its picture. If a music-only timeline runs
+    longer than its track, repeat the track and return its original duration."""
     inputs: list[str] = []
     filters: list[str] = []
     pictures: list[str] = []
@@ -1149,12 +1150,16 @@ def join(
     # The end card's fonts are read from the repo's folder of them, not the machine's.
     filters.append(f"[joined]subtitles=filename={text}:fontsdir={FONTS}[v]")
     music_input = len(parts) + (1 if end_card is not None else 0)
-    inputs += ["-i", str(music)]
     ad_seconds = end_card.end if end_card is not None else parts[-1][1].end
+    music_seconds = seconds_of(music)
+    repeats = 0
+    if 0 < music_seconds < ad_seconds and not any(cut.sounded for _, cut in parts):
+        repeats = math.ceil(ad_seconds / music_seconds) - 1
+        inputs += ["-stream_loop", str(repeats)]
+    inputs += ["-i", str(music)]
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-    filters.append(
-        f"[{music_input}:a]{music_filters(seconds_of(music), ad_seconds, speech)}[music]"
-    )
+    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech)
+    filters.append(f"[{music_input}:a]{music_for_ad}[music]")
     # A picture that plays on past the last line plays over the music only. The voice is
     # padded without end and the mix cut at the ad's end: amix drops the voice it still holds
     # when the voice, its first input, ends while the longer music lags behind, which cut the
@@ -1177,6 +1182,7 @@ def join(
         *ENCODED,
         str(into),
     )
+    return music_seconds if repeats else None
 
 
 def _end_card_picture(card: EndCard, input_number: int) -> str:

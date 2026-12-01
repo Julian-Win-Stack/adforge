@@ -2598,6 +2598,9 @@ MUSIC_PROMPT = (
     "{mood}. Instrumental background music for a short video ad, with a clear beat. "
     "No vocals or spoken words."
 )
+# A music-only ad can land on a beat just after its planned end. Keep the room
+# previously used for product shots when asking for a new track.
+MUSIC_BEAT_ROOM_SECONDS = 3
 
 # Recognize already paid-for music made before the two prompts became one.
 _EARLIER_MUSIC_REQUESTS = (
@@ -2655,8 +2658,13 @@ def music_seconds(job: Job) -> int:
     return math.ceil(seconds)
 
 
+def _keeps_clip_sound(scene: Scene) -> bool:
+    # Legacy silent scenes used their filming path for the sound choice.
+    return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
+
+
 def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
-    """Make `seconds` of music in this mood as the job's next version of its music.
+    """Make at least `seconds` of music in this mood as the job's next version of its music.
 
     Music paid for before a worker stopped, but not kept, is kept rather than paid for
     again."""
@@ -2676,6 +2684,8 @@ def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
         if output is not None and output["file"] not in kept:
             request = MusicHandoff.model_validate(handoff)
             return _keep_music(job, output["file"], request.prompt, request.seconds)
+    if not any(_keeps_clip_sound(scene) for scene in job.scenes.all()):
+        seconds += MUSIC_BEAT_ROOM_SECONDS
     prompt = prompts[0]
     file = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
     return _keep_music(job, file, prompt, seconds)
@@ -5121,8 +5131,7 @@ def ad_timeline(
         scene, held = clip.scene, clip.seconds
         assert scene is not None and held is not None, "a clip is a scene's, measured"
         measured.append((scene, clip.pk, held))
-        # Legacy silent scenes used their filming path for the sound choice.
-        sound = scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
+        sound = _keeps_clip_sound(scene)
         sounded.append(sound)
         if sound:
             lengths.append(held)
@@ -5212,7 +5221,7 @@ def assemble_ad(
         on_the_card = Path(folder) / "end-card.png"
         on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
         ad = Path(folder) / "ad.mp4"
-        assembly.join(
+        repeated_from = assembly.join(
             parts,
             ad,
             music=under,
@@ -5223,7 +5232,7 @@ def assemble_ad(
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
+    made = ProducedItem.objects.create(
         job=job,
         kind=ProducedItem.Kind.FINISHED_AD,
         version=(last["last"] or 0) + 1,
@@ -5234,6 +5243,15 @@ def assemble_ad(
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=end_card_record(end_card, card),
     )
+    if repeated_from is not None:
+        post_notice(
+            job,
+            notices.MUSIC_REPEATED_FOR_AD,
+            f"The saved music lasts {repeated_from:g} seconds. It was repeated to cover "
+            f"all {end_card.end:g} seconds through the end card.",
+            Message.Level.PROBLEM,
+        )
+    return made
 
 
 def end_card_parts(job: Job, *, say: bool = True) -> CardParts:
