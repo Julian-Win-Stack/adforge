@@ -53,7 +53,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 MOST_STEPS_PER_MESSAGE = 15
 # Turns the faked scene agent takes in one run before it is stopped as stuck.
 MOST_TURNS_PER_RUN = 8
-# The run's quote keys that tell code's own runs apart (agents/scene_recovery.py).
+# Recognize recovery markers if a saved run predates #841.
 RETRY = "producer_recovery"
 TALKING = "talking_recovery"
 
@@ -202,8 +202,7 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
         assert call is not None and call.agent_fix is not None
         run = call.scene_run or current_run(call.agent_fix)
         scene = call.agent_fix.step.scene.number
-        code_run = any(TALKING in quote for quote in run.quotes)
-        if script.now >= 0 and not code_run:
+        if script.now >= 0:
             ending = script.message.by_scene.get(scene, script.message.ending)
             ask = (script.now, scene)
             if ending == "breaks" and ask not in broken:
@@ -222,16 +221,6 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
             raise RuntimeError(f"the faked scene agent is stuck: {getattr(last, 'result', last)}")
         return turn(calls=[("film", film)] if drawn else [("draw_starting_picture", picture_form)])
 
-    def look(_: object) -> dict[str, Any]:
-        said = script.message.look
-        fault = script.message.ending != "passes"
-        return {
-            "sees": said,
-            "wrong": said if fault else "Nothing",
-            "root_cause": "",
-            "direction": "",
-        }
-
     def heard(_: object) -> dict[str, str]:
         call = running_tool()
         assert call is not None
@@ -246,7 +235,6 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("scene_agent", scene_agent)
-    fake_model.answer_unscripted("look", look)
     fake_model.answer_unscripted("transcribe_line", heard)
     fake_model.answer_unscripted("fact_check", checked_lines)
     fake_model.answer_unscripted("check_page", lambda _: READABLE)

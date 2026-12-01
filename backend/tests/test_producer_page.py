@@ -1824,6 +1824,43 @@ def test_a_photo_already_added_as_a_product_photo_says_it_cant_be_taken_out(
     )
 
 
+def test_an_early_presenter_photo_needs_no_resend_and_stays_out_of_the_product_library(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    httpserver.expect_request("/products/mug").respond_with_data(
+        "<html><body><h1>Stoneware Mug</h1><p>$24.00</p></body></html>",
+        content_type="text/html",
+    )
+    link = httpserver.url_for("/products/mug")
+    fake_model.respond("check_page", READABLE)
+    reading(
+        fake_model,
+        link,
+        ("create_person", {"photo": 2}),
+        (
+            "use_photos",
+            {
+                "photos": [
+                    {"photo": 1, "shows": "the product"},
+                    {"photo": 2, "shows": "something else"},
+                ]
+            },
+        ),
+    )
+    say(
+        f"Make an ad for {link}. Use the person in the second photo as the presenter.",
+        ("mug.png", MUG_FRONT),
+        ("presenter.png", MUG_SIDE),
+    )
+    job = Job.objects.get()
+    [product] = job.photos.all()
+    portrait = job.produced.get(kind="portrait")
+    assert file_store.read(product.file) == MUG_FRONT
+    assert file_store.read(portrait.file) == MUG_SIDE
+    assert "send it with a note" not in results_of("use_photos")[-1]
+    assert "draw_person" not in paid_for()
+
+
 @pytest.mark.parametrize(
     ("photos", "refused"),
     [

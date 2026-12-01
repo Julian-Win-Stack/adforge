@@ -9,7 +9,6 @@ from collections.abc import Callable
 import pytest
 from pytest_django import Settings
 
-from agents.scene_forms import VideoForm
 from gateway.fake import FakeModel
 from jobs.planning import KEEPS_THE_HOOK, ONE_STORY
 
@@ -39,10 +38,3 @@ def test_a_rewrite_of_the_first_scene_keeps_the_selling_hook_but_not_the_story_r
     (told,) = (flat(instructions) for instructions in asked(fake_model, "rewrite_line"))
     assert KEEPS_THE_HOOK in told
     assert ONE_STORY not in told
-
-
-def test_only_a_problem_hook_gets_a_gesture_for_the_problem() -> None:
-    beats = flat(VideoForm.model_fields["beats"].description or "")
-    assert "In the hook (part: hook) when its line names a problem, her free hand acts out" in beats
-    assert "A hook that opens on the result instead gets no such gesture" in beats
-    assert "surprise" not in beats

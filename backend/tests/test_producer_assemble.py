@@ -36,6 +36,7 @@ from .conftest import (
     shows_the_end_card,
     video,
 )
+from .test_scene_step_lines import _line
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -167,7 +168,10 @@ def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_n
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    seen: list[str | None] = []
+
     def ffmpeg_fails(*arguments: str) -> None:
+        seen.append(_line(api, session_id))
         raise assembly.AssemblyFailed("Output file #0 does not contain any stream")
 
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg_fails)
@@ -194,6 +198,8 @@ def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_n
     assert ads() == []
     assert ads_shown(api, session_id) == []
     assert chat(api, session_id)[-1] == ("agent", "I couldn't put the ad together just now.")
+    assert seen == ["Joining the ad"]
+    assert _line(api, session_id) is None
 
 
 def test_an_ad_that_takes_too_long_to_put_together_is_a_failure_a_later_try_may_clear(
@@ -318,8 +324,8 @@ def test_the_ad_isnt_assembled_while_a_scene_is_unfinished(
     assemble(fake_model, say)
 
     assert results_of("assemble_ad") == [
-        "Refused: scenes 2 and 3 aren't finished: a scene is finished once its clip is made. "
-        "Finish them, then assemble the ad. Nothing was done."
+        "Refused: scenes 2 and 3 aren't finished. Film them again or remove them "
+        "with remove_scene, then assemble the ad. Nothing was done."
     ]
     assert ads() == []
     assert ads_shown(api, session_id) == []

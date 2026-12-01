@@ -80,6 +80,12 @@ def test_a_photo_too_tall_to_crop_without_losing_the_product_is_not_fitted() -> 
         real_photo.fit(None, saved(striped(900, 4000)))  # type: ignore[arg-type]
 
 
+def test_an_unreadable_photo_cannot_be_fitted() -> None:
+    photo = file_store.save("unreadable.png", b"not a photo")
+    with pytest.raises(real_photo.PhotoNotFitted, match="photo file could not be opened"):
+        real_photo.fit(None, photo)  # type: ignore[arg-type]
+
+
 def test_a_phone_photo_is_fitted_upright() -> None:
     # Stored sideways, 2,000 x 900, with a note to turn it a quarter: upright it is tall.
     photo = striped(900, 2000).rotate(90, expand=True)

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 from django.db.models import Sum
-from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.money import dollars
@@ -20,7 +19,6 @@ from chat import messages
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter
 from jobs import stale
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.work import place_of, scene_place, talking_portrait_and_room
@@ -32,11 +30,11 @@ from .conftest import (
     READABLE,
     HeldSteps,
     broll,
-    chat,
     facts_ok,
+    given_to_the_producer,
     handoffs,
     paid_for,
-    recorded,
+    producer_turns,
 )
 from .test_producer_broll import (
     checked,  # noqa: F401 (a fixture)
@@ -137,20 +135,17 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     assert not job.scenes.filter(status="finished").exists()
     assert steps.held == []
 
-    # The producer checks the new portrait through the look.
-    fake_model.respond(
-        "look",
-        {"sees": "A bearded man.", "wrong": "Nothing", "root_cause": "", "direction": ""},
-    )
+    # The Producer sees the new portrait directly.
     owner_says(
         fake_model,
         say,
         "Go on",
-        ("look", {"scene": None, "what": "person", "number": None, "question": "Is he a man?"}),
+        ("see", {"scene": None, "what": "person", "number": None}),
     )
-    (looked,) = handoffs("look")
-    assert looked["shown"] == "The presenter's portrait, version 2."
-    assert "Sees: A bearded man." in answer_of("look")
+    [seen] = [each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"]
+    assert seen["pictures"] == [
+        {"label": "The presenter's portrait, version 2", "key": portrait.file}
+    ]
 
     # New filming uses the new portrait and agreed voice words.
     make_scene_clips(fake_model, steps, say, (1,))
@@ -174,14 +169,13 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
         "remake": "both",
         "photo": 1,
         "voice": VOICE,
-        "instruction": "Copy this person's appearance.",
     }
     fake_model.respond(
         "produce",
         turn(calls=[("remake_person", proposal)]),
         turn(says="Please confirm the refilm cost."),
     )
-    say("Make the presenter look like this and give her a lower voice.", ("person.png", MUG_FRONT))
+    say("Use the person in this photo and give her a lower voice.", ("person.png", MUG_FRONT))
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     assert "estimated clip cost" in quote.result
     assert len(paid_for()) == paid_before
@@ -200,9 +194,8 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
     portrait = job.produced.filter(kind="portrait").latest("version")
     owner_photo = messages.owner_photos(Session.objects.get())[0].file
     assert portrait != old_portrait
-    assert handoffs("draw_person")[-1]["pictures"] == [owner_photo]
-    assert ("draw_person", "1152x2048") in fake_model.edits_asked
-    assert paid_for()[paid_before:] == ["draw_person"]
+    assert portrait.file == owner_photo
+    assert len(paid_for()) == paid_before
     assert stale_by_scene() == [
         ["starting_picture", "clip"],
         ["clip"],
@@ -213,8 +206,7 @@ def test_an_owner_photo_remakes_the_presenter_after_the_existing_refilm_quote(
     make_scene_clips(fake_model, steps, say, (1,))
     clip = job.produced.filter(kind="clip", scene__number=1).latest("version")
     assert clip.picture is not None and clip.picture.sent is not None
-    assert portrait.file in [photo["file"] for photo in clip.picture.sent["photos"]]
-    assert owner_photo not in [photo["file"] for photo in clip.picture.sent["photos"]]
+    assert owner_photo in [photo["file"] for photo in clip.picture.sent["photos"]]
 
 
 def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_portrait(
@@ -223,60 +215,26 @@ def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_po
     steps: HeldSteps,
     say: Say,
 ) -> None:
+    paid_before = len(paid_for())
     voice_before = Job.objects.get().person_voice
     fake_model.respond(
         "produce",
         turn(calls=[("remake_person", {"remake": "look", "photo": 1})]),
         turn(says="The scenes with the presenter need refilming; I will quote the cost first."),
     )
-    say("Make her look like this person.", ("person.png", MUG_FRONT))
+    say("Use this person as the presenter.", ("person.png", MUG_FRONT))
     job = Job.objects.get()
     portrait = job.produced.filter(kind="portrait").latest("version")
     owner_photo = messages.owner_photos(Session.objects.get())[0].file
-    assert portrait.version == 2
+    assert (portrait.version, portrait.file) == (2, owner_photo)
     assert job.person_voice == voice_before
-    assert handoffs("draw_person")[-1]["pictures"] == [owner_photo]
+    assert len(paid_for()) == paid_before
     assert stale_by_scene() == [["starting_picture", "clip"], [], ["starting_picture", "clip"]]
     assert steps.held == []
     make_scene_clips(fake_model, steps, say, (1,))
     clip = job.produced.filter(kind="clip", scene__number=1).latest("version")
     assert clip.picture is not None and clip.picture.sent is not None
-    assert portrait.file in [photo["file"] for photo in clip.picture.sent["photos"]]
-    assert owner_photo not in [photo["file"] for photo in clip.picture.sent["photos"]]
-
-
-@pytest.mark.parametrize("of_what_was_made", [False, True])
-def test_a_refused_presenter_photo_keeps_the_old_presenter_and_tells_the_owner(
-    fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
-    say: Say,
-    api: APIClient,
-    session_id: str,
-    of_what_was_made: bool,
-) -> None:
-    job = Job.objects.get()
-    before = (job.person_gender, job.person_looks, job.person_voice)
-    portrait = job.produced.get(kind="portrait")
-    reason = "This person's likeness is disallowed"
-    fake_model.respond(
-        "draw_person",
-        *[BlockedBySafetyFilter(reason, of_what_was_made=of_what_was_made) for _ in range(3)],
-    )
-    fake_model.respond(
-        "produce",
-        turn(calls=[("remake_person", {"remake": "look", "photo": 1, "looks": LOOKS})]),
-        turn(says="I'm keeping the presenter already in your ad."),
-    )
-    say("Make her look like this person.", ("person.png", MUG_FRONT))
-    assert answer_of("remake_person").startswith("Refused:")
-    assert reason in answer_of("remake_person")
-    job.refresh_from_db()
-    assert (job.person_gender, job.person_looks, job.person_voice) == before
-    assert job.produced.filter(kind="portrait").latest("version") == portrait
-    assert stale_by_scene() == [[], [], []]
-    notices = [text for role, text in chat(api, session_id) if role == "notice" and reason in text]
-    assert len(notices) == 1
-    assert ("problem", notices[0]) in recorded(api, session_id)
+    assert owner_photo in [photo["file"] for photo in clip.picture.sent["photos"]]
 
 
 @pytest.mark.parametrize(
@@ -558,7 +516,8 @@ def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_
     assert stale_by_scene() == [[], *[["starting_picture", "clip"]] * 5]
     for call in ToolCall.objects.filter(tool="set_place"):
         assert "starting picture and clip are stale now" in call.result
-        assert "Look at it" in call.result
+        number = call.arguments["scene"]
+        assert f'Use see with scene {number} and what "place"' in call.result
     assert steps.held == []
     # Each picture was shown to the shop owner.
     assert (

@@ -343,10 +343,11 @@ def _work(agent: Agent, session: Session) -> int:
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
-        if agent.shows_each_picture_once:
-            conversation = each_picture_once(conversation)
         if agent.most_pictures is not None:
             conversation = picture_budget.fit(conversation, most_pictures=agent.most_pictures)
+        if agent.shows_each_picture_once:
+            # Only pictures that survive the budget can stand in for an earlier answer.
+            conversation = each_picture_once(conversation)
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # Its last turn was given all of them, before a worker stopped past its reply.
             _read(steps, notes)
@@ -746,6 +747,8 @@ def _run(agent: Agent, call: ToolCall) -> ToolAnswer:
     tool = next((tool for tool in agent.tools if tool.name == call.tool), None)
     try:
         if tool is None:
+            if agent.name == "producer" and call.tool == "look":
+                raise Refused("call see to show the pictures in your conversation.")
             raise KeyError(call.tool)
         try:
             given = tool.model_validate(call.arguments)
@@ -1120,12 +1123,20 @@ def with_the_total(says: str, session: Session) -> str:
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
 
+_OLD_SCENE_RECOVERY_INSTRUCTION = (
+    " Give this scene one different idea through pass_note, owner_asked false; "
+    "after its one extra run, finish with the clip or the automatic talking recovery."
+)
+
 
 def _as_given(
     happened: Message | ToolCall | SceneStep | SystemNote, *, still_shown: bool = False
 ) -> Happened:
     if isinstance(happened, SceneStep):
-        return StepFinished(text=happened.result)
+        result = happened.result
+        if happened.kind == SceneStep.Kind.SCENE_AGENT:
+            result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
+        return StepFinished(text=result)
     if isinstance(happened, SystemNote):
         return StepFinished(text=f"{SYSTEM_NOTE} {happened.text}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
@@ -1137,7 +1148,7 @@ def _as_given(
             call_id=happened.call_id,
             tool=happened.tool,
             arguments={"why": happened.why} if happened.why else {},
-            result=result,
+            result=picture_budget.saved_answer(happened.tool, result),
         )
     if isinstance(happened, ToolCall):
         return ToolUse(
@@ -1147,7 +1158,7 @@ def _as_given(
             arguments={**happened.arguments, "why": happened.why}
             if happened.why
             else happened.arguments,
-            result=happened.result,
+            result=picture_budget.saved_answer(happened.tool, happened.result),
             pictures=[Shown(**picture) for picture in happened.pictures],
         )
     text = messages.as_read(happened, numbered=True)
