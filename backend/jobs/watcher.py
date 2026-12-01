@@ -21,6 +21,7 @@ with at most MOST_PROBES probes per video. The seconds left out are kept with th
 
 import contextvars
 import logging
+import math
 import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -170,7 +171,10 @@ class SeenMoment(WatchedMoment):
 
     @model_validator(mode="after")
     def _at_most_the_longest_piece(self) -> Self:
-        if self.end - self.start > VIDEO_API_MOST_PIECE_SECONDS:
+        length = self.end - self.start
+        if length > VIDEO_API_MOST_PIECE_SECONDS and not math.isclose(
+            length, VIDEO_API_MOST_PIECE_SECONDS, rel_tol=0, abs_tol=1e-9
+        ):
             raise ValueError(
                 f"a moment lasts at most {VIDEO_API_MOST_PIECE_SECONDS} s; split a longer one"
             )
@@ -275,12 +279,12 @@ def watch_videos(
                 watched = each.result()
                 owner_video = _owner_attachment(video) is not None
                 if watched.refused is not None and not owner_video:
-                    told.append(_refused(job, video, watched.refused))
+                    told.append(_refused(job, video, watched.refused, watched.omitted_words))
                 if watched.seen is None:
                     video.thrown_out = _refused_all(watched.refused)
                     video.save(update_fields=["thrown_out"])
                 else:
-                    told += _keep(job, video, watched.seen, watched.refused, watched.transcript)
+                    told += _keep(job, video, watched)
                 # Tell the owner what was actually kept, once keeping has succeeded. A
                 # rejection with no usable purpose already explained why it was left out.
                 if (
@@ -288,7 +292,7 @@ def watch_videos(
                     and owner_video
                     and (watched.seen is None or not video.thrown_out)
                 ):
-                    told.append(_refused(job, video, watched.refused))
+                    told.append(_refused(job, video, watched.refused, watched.omitted_words))
             except Exception as error:
                 # Whatever stops one video's watch, the page is read and the ad planned
                 # without it: never quietly.
@@ -326,6 +330,8 @@ class _Watched:
     seen: WatcherAnswer | None
     refused: FilterRefusal | None
     transcript: Transcription | None
+    omitted_words: bool = False
+    look_pictures: list[bytes] | None = None
 
 
 def _transcript(job: Job, video: ProductVideo) -> Transcription | None:
@@ -406,40 +412,54 @@ class _FramePart:
     sheets: tuple[FrameSheet, ...]
 
     def section(self, sheets: Sequence[FrameSheet]) -> _FramePart:
+        first = sheets[0]
         last = sheets[-1]
+        start = self.span.start if first == self.sheets[0] else first.times[0]
         end = (
             self.span.end
             if last == self.sheets[-1]
             else round(last.times[-1] + 1 / clip_judge.FRAMES_PER_SECOND, 2)
         )
-        return _FramePart(Span(start=sheets[0].times[0], end=end), tuple(sheets))
+        return _FramePart(Span(start=start, end=end), tuple(sheets))
 
     def images(self) -> list[Image]:
         return [sheet.image(starts_at=self.span.start) for sheet in self.sheets]
 
 
-def _frame_parts(video: ProductVideo, seconds: float) -> list[_FramePart]:
-    with tempfile.TemporaryDirectory() as folder:
-        raw = Path(folder) / "video"
-        raw.write_bytes(file_store.read(video.file))
-        side = settings.WATCH_VIDEO_SHORT_SIDE
-        fps = clip_judge.FRAMES_PER_SECOND
-        frames = clip_judge.cut_frames(
-            raw, Path(folder) / "frames", fps, input_options=VIDEO_FILE_ONLY, short_side=side
-        )
-        sheets = frame_sheets.four_to_a_picture(
-            [(path, (second,)) for path, second in frames if second < seconds],
-            cache_scope=f"video-watcher:{video.file}:{fps}:{side}",
-        )
+def _frame_parts(
+    video: ProductVideo, seconds: float, folder: Path
+) -> tuple[list[_FramePart], dict[float, Path]]:
+    raw = folder / "video"
+    raw.write_bytes(file_store.read(video.file))
+    side = settings.WATCH_VIDEO_SHORT_SIDE
+    fps = clip_judge.FRAMES_PER_SECOND
+    frames = clip_judge.cut_frames(
+        raw,
+        folder / "frames",
+        fps,
+        input_options=VIDEO_FILE_ONLY,
+        short_side=side,
+        keep_timestamps=True,
+    )
+    samples = {second: path for path, second in frames if 0 <= second < seconds}
+    sheets = frame_sheets.four_to_a_picture(
+        [(path, (second,)) for second, path in samples.items()],
+        cache_scope=f"video-watcher-pts:{video.file}:{fps}:{side}",
+    )
     if not sheets:
         raise ValueError("No frames could be sampled from the video.")
     whole = _FramePart(Span(start=0, end=seconds), tuple(sheets))
     groups = batched(sheets, clip_judge.MOST_PICTURES, strict=False)
-    return [whole.section(group) for group in groups]
+    return [whole.section(group) for group in groups], samples
 
 
 def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
     """Watch up to one model request at a time for this video, merging in its own seconds."""
+    with tempfile.TemporaryDirectory() as folder:
+        return _watch_from_frames(job, video, page_text, Path(folder))
+
+
+def _watch_from_frames(job: Job, video: ProductVideo, page_text: str, folder: Path) -> _Watched:
     seconds = float(video.duration or 0)
     for_model = page.for_model(page_text)
     attachment = _owner_attachment(video)
@@ -472,17 +492,19 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
     transcript_spans: list[Span] = []
     refusals = []
     probes = 0
+    parts, samples = _frame_parts(video, seconds, folder)
     with asking_again(True):
-        for part in _frame_parts(video, seconds):
-            seen, refusal = _watch_part(job, seconds, part, heard, ask, MOST_PROBES - probes)
-            observations.extend(seen)
+        for part in parts:
+            observed, refusal = _watch_part(job, seconds, part, heard, ask, MOST_PROBES - probes)
+            observations.extend(observed)
             if refusal is None or refusal.reason != "sound":
-                transcript_spans.extend(span for span, _ in seen)
+                transcript_spans.extend(span for span, _ in observed)
             if refusal is not None:
                 refusals.append(refusal)
                 probes += refusal.probes
 
     dropped = _joined([span for refusal in refusals for span in refusal.dropped])
+    omitted_words = any(refusal.reason == "sound" for refusal in refusals)
     refused = None
     if refusals:
         refused = FilterRefusal(
@@ -492,7 +514,7 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
                 else "pictures"
                 if dropped or any(refusal.reason == "pictures" for refusal in refusals)
                 else "sound"
-                if any(refusal.reason == "sound" for refusal in refusals)
+                if omitted_words
                 else "asked again"
             ),
             dropped=dropped,
@@ -505,11 +527,50 @@ def _watch(job: Job, video: ProductVideo, page_text: str) -> _Watched:
         if any(refusal.reason in {"pictures", "all"} for refusal in refusals):
             shown = {span for span, _ in observations}
             transcript_spans = [span for span in transcript_spans if span in shown]
+    seen = _merged(observations, seconds)
+    look_pictures = None
+    if dropped:
+        # Seeking the original could land on a neighbouring refused frame. Keep only samples
+        # the watcher was shown in the accepted parts when any pictures were refused.
+        safe_frames, look_pictures = _safe_look_frames(seen, observations, samples, seconds)
+        seen = seen.model_copy(update={"look_frames": safe_frames})
     return _Watched(
-        _merged(observations, seconds),
+        seen,
         refused,
         _transcript_in(heard, _joined(transcript_spans)),
+        omitted_words,
+        look_pictures,
     )
+
+
+def _safe_look_frames(
+    seen: WatcherAnswer,
+    observations: Sequence[tuple[Span, WatcherAnswer]],
+    samples: dict[float, Path],
+    seconds: float,
+) -> tuple[list[SeenLookFrame], list[bytes]]:
+    frames = []
+    pictures = []
+    for frame in seen.look_frames:
+        span = next(
+            (
+                span
+                for span, _ in observations
+                if span.start <= frame.second < span.end or frame.second == span.end == seconds
+            ),
+            None,
+        )
+        if span is None:
+            continue
+        nearest = min(
+            (time for time in samples if span.start <= time < span.end),
+            key=lambda time: abs(time - frame.second),
+            default=None,
+        )
+        if nearest is not None:
+            frames.append(frame.model_copy(update={"second": nearest}))
+            pictures.append(samples[nearest].read_bytes())
+    return frames, pictures
 
 
 def _watch_part(
@@ -536,20 +597,9 @@ def _watch_part(
                 # which of the supplied pictures is safe, so do not blame any one picture.
                 return [], FilterRefusal(reason="all", dropped=[part.span], probes=0)
 
-    refused, probes = _past_the_filter(job, part, seconds, probes_left)
+    groups, probes = _past_the_filter(job, part, seconds, probes_left)
     seen = []
     dropped = []
-    if refused:
-        refused_set = set(refused)
-        groups = [
-            (is_refused, tuple(sheets))
-            for is_refused, sheets in groupby(part.sheets, key=lambda sheet: sheet in refused_set)
-        ]
-    else:
-        # Every suspect sheet passed alone. Watch in smaller groups instead of blaming a
-        # picture that the filter let through.
-        middle = (len(part.sheets) + 1) // 2
-        groups = [(False, part.sheets[:middle]), (False, part.sheets[middle:])]
     for is_refused, sheets in groups:
         section = part.section(sheets)
         if not is_refused:
@@ -569,12 +619,10 @@ def _part(part: Span, seconds: float) -> VideoPart:
 
 def _past_the_filter(
     job: Job, part: _FramePart, seconds: float, probes_left: int
-) -> tuple[list[FrameSheet], int]:
-    probes = 0
+) -> tuple[list[tuple[bool, list[FrameSheet]]], int]:
+    results: dict[tuple[FrameSheet, ...], bool] = {}
 
-    def refuses(sheets: list[FrameSheet]) -> bool:
-        nonlocal probes
-        probes += 1
+    def probe(sheets: list[FrameSheet]) -> bool:
         section = part.section(sheets)
         span = section.span
         try:
@@ -594,10 +642,40 @@ def _past_the_filter(
             return False
         return False
 
-    refused = refused_by_halving(refuses, list(part.sheets), most_probes=probes_left)
-    if len(part.sheets) > 1 and len(refused) == 1 and probes < probes_left and not refuses(refused):
-        refused = []
-    return refused, probes
+    def refuses(sheets: list[FrameSheet]) -> bool:
+        key = tuple(sheets)
+        if key not in results:
+            if len(results) >= probes_left:
+                return True
+            results[key] = probe(sheets)
+        return results[key]
+
+    def checked_groups(sheets: list[FrameSheet]) -> list[tuple[bool, list[FrameSheet]]]:
+        if not refuses(sheets):
+            return [(False, sheets)]
+        if len(sheets) == 1:
+            return [(True, sheets)]
+        middle = (len(sheets) + 1) // 2
+        return checked_groups(sheets[:middle]) + checked_groups(sheets[middle:])
+
+    sheets = list(part.sheets)
+    suspects = refused_by_halving(refuses, sheets, most_probes=probes_left)
+    # Halving may infer rejection of an individual sheet that was only rejected in a group.
+    # Confirm the inference in the remaining budget. Individual rejections and unresolved
+    # sheets stay out. If a suspect passed, check smaller groups too before watching them.
+    refused = {sheet for sheet in suspects if len(sheets) == 1 or refuses([sheet])}
+    groups = []
+    for blocked, run in groupby(sheets, key=lambda sheet: sheet in refused):
+        group = list(run)
+        if blocked or len(refused) == len(suspects):
+            groups.append((blocked, group))
+        elif len(group) == len(sheets):
+            middle = (len(group) + 1) // 2
+            groups.extend(checked_groups(group[:middle]))
+            groups.extend(checked_groups(group[middle:]))
+        else:
+            groups.extend(checked_groups(group))
+    return groups, len(results)
 
 
 def _joined(spans: Sequence[Span]) -> list[Span]:
@@ -660,7 +738,7 @@ def _refused_all(refused: FilterRefusal | None) -> str:
     )
 
 
-def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
+def _refused(job: Job, video: ProductVideo, refused: FilterRefusal, omitted_words: bool) -> str:
     """Tell the owner in red, and the producer, that the safety filter refused `video`: why
     and what was dropped. Gives the producer's line."""
     dropped = " and ".join(f"{span.start:g}-{span.end:g}" for span in refused.dropped)
@@ -683,6 +761,11 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
                     f"{name} was partly refused by the safety filter. Seconds {dropped} "
                     "were left out; the rest was watched. I'm carrying on with the parts kept."
                 )
+            case "pictures" if omitted_words:
+                text = (
+                    f"{name} was refused by the safety filter at first, then its pictures "
+                    "could be watched in parts."
+                )
             case _:
                 text = (
                     f"{name} was refused by the safety filter at first, then could be "
@@ -702,9 +785,10 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
                     "Its pictures were watched, and the refused words were left out."
                 )
             case "pictures" if not dropped:
+                outcome = "" if omitted_words else ", so nothing of it is dropped"
                 text = (
                     f"{head} your page's video {video.position} whole (reason: pictures), then let "
-                    "each part of it through, so nothing of it is dropped."
+                    f"each part of it through{outcome}."
                 )
             case "pictures":
                 text = (
@@ -716,6 +800,12 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
                     f"{head} all of your page's video {video.position} (reason: all), so seconds "
                     f"{dropped} of it are dropped and the ad is planned without it."
                 )
+    additional = (
+        " The refused words were left out."
+        if refused.reason == "pictures" and omitted_words
+        else ""
+    )
+    text += additional
     post_notice(
         job,
         notices.OWNER_VIDEO_FAILURE if attachment is not None else notices.PAGE_VIDEO,
@@ -727,19 +817,21 @@ def _refused(job: Job, video: ProductVideo, refused: FilterRefusal) -> str:
     return (
         f"The product's video {video.position} was refused by the safety filter (reason: "
         f"{refused.reason}; seconds dropped: {dropped or 'none'}; {refused.probes} probes)."
+        f"{additional}"
     )
 
 
 def _keep(
     job: Job,
     video: ProductVideo,
-    answer: WatcherAnswer,
-    refused: FilterRefusal | None,
-    transcript: Transcription | None,
+    watched: _Watched,
 ) -> list[str]:
     """Keep what the watcher saw in `video`: its moments and transcript on it, its look frames
     in the library and as video pictures. A video that doesn't show this product is thrown
     out instead. Gives back what the producer is told."""
+    answer = watched.seen
+    assert answer is not None
+    transcript = watched.transcript
     attachment = _owner_attachment(video)
     has_owner_note = attachment is not None and bool(attachment.message.text.strip())
     if not answer.shows_this_product and not has_owner_note:
@@ -764,8 +856,12 @@ def _keep(
     seconds = float(video.duration or 0)
     # Every frame is pulled before anything is kept, so a video whose frames can't be pulled
     # keeps nothing, and is watched again on the next read of the page.
-    pulled_at = [frame_second(video, frame.second) for frame in answer.look_frames]
-    pictures = frames_of(video, pulled_at)
+    if watched.look_pictures is None:
+        pulled_at = [frame_second(video, frame.second) for frame in answer.look_frames]
+        pictures = frames_of(video, pulled_at)
+    else:
+        pulled_at = [frame.second for frame in answer.look_frames]
+        pictures = watched.look_pictures
     with transaction.atomic():
         pulled = []
         for number, (frame, second, picture) in enumerate(
@@ -796,7 +892,7 @@ def _keep(
                 colour=answer.colour,
                 transcript=video.transcript,
                 transcript_words=list(transcript.words) if transcript is not None else [],
-                refused=refused,
+                refused=watched.refused,
             ),
         )
     return []

@@ -347,6 +347,43 @@ def test_the_watcher_is_handed_the_page_and_the_videos_length(
     assert call.images
 
 
+def test_the_watcher_labels_delayed_frames_and_accepts_an_exactly_15_second_moment(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    delayed = made_video(
+        tmp_path_factory,
+        "delayed.mp4",
+        "color=c=red:size=32x32:rate=25:duration=16",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=18",
+        "-filter:v",
+        "setpts=PTS+2/TB",
+        "-fps_mode",
+        "passthrough",
+        "-pix_fmt",
+        "yuv420p",
+    )
+    serve(httpserver, "/cdn/videos/delayed.mp4", delayed, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/delayed.mp4"))
+    fake_model.respond("watch_video", watched(moments=[moment(2.1, 17.1, "Unwraps the bottle.")]))
+
+    read(fake_model, say, shampoo_page_url)
+
+    (request,) = [request for request in fake_model.asked if request.purpose == "watch_video"]
+    assert request.images[0].label == "Frames at 2 s, 2.2 s, 2.4 s, 2.6 s, left to right"
+    see = watch_of(Job.objects.get().videos.get())
+    assert see is not None
+    assert [(m.start, m.end) for m in see.moments] == [(2.1, 17.1)]
+
+
 @pytest.mark.parametrize(
     "refused",
     [

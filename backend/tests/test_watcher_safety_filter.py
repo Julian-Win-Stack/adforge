@@ -203,14 +203,14 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
     ]
     # The look frame the watcher put at the first part's edge would be pulled from the refused
     # seconds after it, which it never saw: it is dropped.
-    assert seen.look_frames == [2.0, 14.2, 29.5]
+    assert seen.look_frames == [2.0, 14.2, 29.8]
     # The colour of the most seconds; what is said, joined in time order.
     assert seen.colour == "green"
     assert seen.transcript == "開ける。すすぐ！"
     assert [word.start for word in seen.transcript_words] == [1.0, 1.4, 1.5, 21.0, 21.5]
     assert video.transcript == "開ける。すすぐ！"
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 14.2), (1, 29.5)]
+    assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 14.2), (1, 29.8)]
     # The refusal is kept with the watch: why, what was dropped and how many probes it took.
     assert seen.refused is not None
     assert seen.refused.reason == "pictures"
@@ -326,6 +326,59 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
     assert "4 probes" in results_of("read_page")[0]
 
 
+def test_a_look_frame_is_kept_in_its_safe_part_and_both_refusals_are_told(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    serve(httpserver, "/cdn/videos/long.mp4", a_video(32, 32, sound=True, seconds=42), "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/long.mp4"))
+    fake_model.respond(
+        "transcribe_product_video",
+        {
+            "text": "Refused words. Retained words.",
+            "words": [
+                {"text": "Refused words.", "start": 1.0, "end": 1.5},
+                {"text": "Retained words.", "start": 41.7, "end": 41.9},
+            ],
+        },
+    )
+    watch_pictures, probe = refusing(
+        overlapping((40.8, 41.6)),
+        lambda start, end: watched(
+            look_frames=[look_frame(0.2, "The result.")] if start == 41.6 else [],
+        ),
+    )
+
+    def watch(request: ModelRequest[Any]) -> dict[str, Any]:
+        if "Refused words." in request.handoff.model_dump()["transcript"]:
+            raise BlockedBySafetyFilter("The video was blocked: PROHIBITED_CONTENT.")
+        return watch_pictures(request)
+
+    fake_model.answer_unscripted("watch_video", watch)
+    fake_model.answer_unscripted("probe_video", probe)
+
+    read(fake_model, say, shampoo_page_url)
+
+    job = Job.objects.get()
+    seen = watch_of(job.videos.get())
+    assert seen is not None
+    assert seen.look_frames == [41.8]
+    (frame,) = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
+    assert frame.second == 41.8
+    assert seen.transcript == "Retained words."
+    [(level, warning)] = video_notices(api, session_id)
+    assert level == "problem"
+    assert "40.8-41.6" in warning
+    assert "refused words were left out" in warning
+    assert "refused words were left out" in results_of("read_page")[0]
+
+
 def test_the_search_stops_at_16_probes_and_drops_the_parts_not_probed(
     fake_model: FakeModel,
     api: APIClient,
@@ -414,6 +467,33 @@ def test_both_halves_passing_are_both_watched_and_nothing_is_dropped(
             "then let each part of it through, so nothing of it is dropped.",
         )
     ]
+
+
+def test_a_group_refusal_checks_smaller_groups_within_the_probe_cap(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    routine = a_video(32, 32, sound=False, seconds=8)
+    serve(httpserver, "/cdn/videos/routine.mp4", routine, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/routine.mp4"))
+    watch, probe = refusing(
+        lambda start, end: round(end - start, 2) > 2.4,
+        lambda start, end: watched(moments=[moment(0, end - start, "A step.")]),
+    )
+    fake_model.answer_unscripted("watch_video", watch)
+    fake_model.answer_unscripted("probe_video", probe)
+
+    read(fake_model, say, shampoo_page_url)
+
+    seen = watch_of(Job.objects.get().videos.get())
+    assert seen is not None and seen.refused is not None
+    assert [(m.start, m.end) for m in seen.moments] == [(0, 2.4), (2.4, 4), (4, 6.4), (6.4, 8)]
+    assert seen.refused.dropped == []
+    assert watcher_calls().count("probe_video") == seen.refused.probes <= 16
 
 
 def test_a_refusal_the_second_ask_gets_past_is_still_told_in_red(
