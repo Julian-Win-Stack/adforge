@@ -241,17 +241,17 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
             colour="red",
             source=Made(references=[]).model_dump(),
         )
-        for number in range(3, 213)
+        for number in range(3, 113)
     )
     producer.told("Show the library", ("see_page", {}), "Here is the first part.")
 
     (first,) = given_tool("see_page")
-    assert len(shown(first)) == 50
-    assert "Call see_page with from_library_number 201" in first["result"]
+    assert len(shown(first)) == 25
+    assert "Call see_page with from_library_number 101" in first["result"]
 
     producer.told(
         "Show the newer pictures",
-        ("see_page", {"from_library_number": 197}),
+        ("see", {"what": "library", "scene": None, "number": 97}),
         "Here is the rest, with the last sheet from the first view for context.",
     )
     settings.FOLD_PAST_SHARE_OF_WINDOW = 0.0001
@@ -263,14 +263,14 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
     assert "Folded to one line" in read_page["result"]
     assert "Call see_page with from_library_number 1" in read_page["result"]
     assert shown(read_page) == []
-    earlier, latest = given_tool("see_page")
-    assert len(shown(earlier)) == 30
+    (earlier,) = given_tool("see_page")
+    (latest,) = given_tool("see")
+    assert len(shown(earlier)) == 24
     assert "Its pictures are shown again with a later answer." in earlier["result"]
-    assert "19 of 49 pictures from this answer are no longer shown." in earlier["result"]
     assert shown(latest)[0] == shown(first)[-1]
     assert len(shown(latest)) == 4
-    assert "212. Mug view 212." in latest["result"]
-    assert len({key for _, key in shown(earlier) + shown(latest)}) == 34
+    assert "112. Mug view 112." in latest["result"]
+    assert len({key for _, key in shown(earlier) + shown(latest)}) == 28
 
 
 def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(

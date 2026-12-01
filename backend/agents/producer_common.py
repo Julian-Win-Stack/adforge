@@ -10,7 +10,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from . import producer_history
+from . import picture_budget, producer_history
 from .loop import Refused, Tool
 from .models import ToolCall
 
@@ -75,7 +75,11 @@ class ReadEarlierCall(Tool):
         ).first()
         if earlier is None:
             raise Refused(f"none of your finished tool calls has the call id {self.call_id}.")
-        answer = producer_history.tool_answer(earlier.tool, earlier.result)
+        answer = producer_history.tool_answer(
+            earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
+        )
+        if earlier.tool == "look":
+            return answer
         return f"Your {earlier.tool} call answered:\n{answer}"
 
 

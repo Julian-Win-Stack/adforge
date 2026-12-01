@@ -229,6 +229,11 @@ class LibraryEntry(PictureLabel):
     number: int = Field(ge=1)
     file: Key
     source: Source
+    pixel_note: str = ""
+
+    @property
+    def display_label(self) -> str:
+        return f"{self.label} ({self.pixel_note})" if self.pixel_note else self.label
 
     @model_validator(mode="after")
     def _a_version_of_an_earlier_item(self) -> Self:
@@ -504,14 +509,22 @@ def sent_list_of(item: ProducedItem) -> SentList | None:
     return None if item.sent is None else SentList.model_validate(item.sent, context=_STORED)
 
 
-def add_to_library(job: Job, file: str, label: PictureLabel, source: Source) -> LibraryEntry:
+def add_to_library(
+    job: Job, file: str, label: PictureLabel, source: Source, *, pixel_note: str = ""
+) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
         # One item at a time per job, so two items entering at once never share a number.
         Job.objects.select_for_update().filter(pk=job.pk).first()
         last = job.library.aggregate(last=Max("number"))["last"] or 0
         item = LibraryEntry.model_validate(
-            {"number": last + 1, "file": file, **label.model_dump(), "source": source.model_dump()}
+            {
+                "number": last + 1,
+                "file": file,
+                **label.model_dump(),
+                "source": source.model_dump(),
+                "pixel_note": pixel_note,
+            }
         )
         LibraryItem.objects.create(job=job, **item.model_dump())
     return item
@@ -525,6 +538,7 @@ def entry(row: LibraryItem) -> LibraryEntry:
             "file": row.file,
             **{field: getattr(row, field) for field in PictureLabel.model_fields},
             "source": row.source,
+            "pixel_note": row.pixel_note,
         },
         context=_STORED,
     )

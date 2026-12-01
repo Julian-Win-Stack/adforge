@@ -33,8 +33,10 @@ from .conftest import (
     broll,
     chat,
     facts_ok,
+    given_to_the_producer,
     handoffs,
     paid_for,
+    producer_turns,
     recorded,
 )
 from .test_producer_broll import (
@@ -136,20 +138,17 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     assert not job.scenes.filter(status="finished").exists()
     assert steps.held == []
 
-    # The producer checks the new portrait through the look.
-    fake_model.respond(
-        "look",
-        {"sees": "A bearded man.", "wrong": "Nothing", "root_cause": "", "direction": ""},
-    )
+    # The Producer sees the new portrait directly.
     owner_says(
         fake_model,
         say,
         "Go on",
-        ("look", {"scene": None, "what": "person", "number": None, "question": "Is he a man?"}),
+        ("see", {"scene": None, "what": "person", "number": None}),
     )
-    (looked,) = handoffs("look")
-    assert looked["shown"] == "The presenter's portrait, version 2."
-    assert "Sees: A bearded man." in answer_of("look")
+    [seen] = [each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"]
+    assert seen["pictures"] == [
+        {"label": "The presenter's portrait, version 2", "key": portrait.file}
+    ]
 
     # New filming uses the new portrait and agreed voice words.
     make_scene_clips(fake_model, steps, say, (1,))
@@ -557,7 +556,8 @@ def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_
     assert stale_by_scene() == [[], *[["starting_picture", "clip"]] * 5]
     for call in ToolCall.objects.filter(tool="set_place"):
         assert "starting picture and clip are stale now" in call.result
-        assert "Look at it" in call.result
+        number = call.arguments["scene"]
+        assert f'Use see with scene {number} and what "place"' in call.result
     assert steps.held == []
     # Each picture was shown to the shop owner.
     assert (

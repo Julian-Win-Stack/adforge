@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pytest_httpserver import HTTPServer
 
+from agents.models import ToolCall
 from evals.repeated_asks.cases import Case, OwnerMessage, load_cases
 from evals.repeated_asks.counts import counts
 from gateway.fake import FakeModel, turn
@@ -99,7 +100,7 @@ def test_impossible_check_fails_counts_the_owner_note_and_blocks_the_producers_e
     assert "problems" not in found
 
 
-def test_impossible_check_passes_keeps_looks_answer_and_counts_no_remake_after_the_refusal(
+def test_impossible_check_passes_keeps_seen_pictures_and_counts_no_remake_after_the_refusal(
     playing: Playing,
 ) -> None:
     missing = "The bristles stay on top of the hair."
@@ -116,12 +117,11 @@ def test_impossible_check_passes_keeps_looks_answer_and_counts_no_remake_after_t
                 turn(
                     calls=[
                         (
-                            "look",
+                            "see",
                             {
                                 "scene": 2,
                                 "what": "clip",
                                 "number": None,
-                                "question": "Does the brush go through the hair?",
                             },
                         )
                     ]
@@ -134,8 +134,10 @@ def test_impossible_check_passes_keeps_looks_answer_and_counts_no_remake_after_t
     found = counts(record)
     assert found["per_ask"] == [1, 0]
     assert record["asks"][0]["runs"][0]["ended"] == "made a clip that passed its check"
-    looked = record["asks"][1]["tool_calls"][0]
-    assert looked["tool"] == "look" and missing in looked["result"]
+    assert record["asks"][1]["tool_calls"][0]["tool"] == "see"
+    seen = ToolCall.objects.get(agent="producer", tool="see")
+    assert seen.pictures
+    assert not seen.model_calls.exists()
     assert found["remade_from_ask_3"] == []
 
 

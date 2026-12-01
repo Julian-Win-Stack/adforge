@@ -13,8 +13,17 @@ from jobs import work
 from jobs.library import OwnerPhoto, library_of
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 
-from .conftest import HeldSteps, facts_ok, handoffs, paid_for, picture, results_of
-from .legacy_records import INSTRUCTION, LOOKED, NOTE, WITH_IT
+from .conftest import (
+    HeldSteps,
+    facts_ok,
+    given_to_the_producer,
+    handoffs,
+    paid_for,
+    picture,
+    producer_turns,
+    results_of,
+)
+from .legacy_records import INSTRUCTION, NOTE, WITH_IT
 from .scene_script import script_scene_agents
 from .test_producer_auto_fix import FLOATS, failing
 from .test_producer_broll import calling, checked, made_ready, run  # noqa: F401
@@ -52,17 +61,19 @@ def ad(
     return Job.objects.get().produced.get(kind="finished_ad")
 
 
-def asks_the_look_then_fixes() -> list[tuple[str, dict[str, Any]]]:
-    return [
-        ("look", {"scene": 2, "what": "clip", "number": None, "question": "Which brush?"}),
-        ("pass_note", {"scenes": [{"scene": 2, "instruction": INSTRUCTION, "quotes": [NOTE]}]}),
-    ]
-
-
 def owner_note(fake_model: FakeModel, say: Callable[..., None]) -> SceneStep:
-    fake_model.respond("look", LOOKED)
     fake_model.respond(
-        "produce", turn(calls=asks_the_look_then_fixes()), turn(says="I passed it on.")
+        "produce",
+        turn(calls=[("see", {"scene": 2, "what": "clip", "number": None})]),
+        turn(
+            calls=[
+                (
+                    "pass_note",
+                    {"scenes": [{"scene": 2, "instruction": INSTRUCTION, "quotes": [NOTE]}]},
+                )
+            ]
+        ),
+        turn(says="I passed it on."),
     )
     say(NOTE)
     return SceneStep.objects.filter(kind="scene_agent", scene__number=2).latest("started_at", "pk")
@@ -148,7 +159,7 @@ def test_a_failed_clip_is_fixed_by_changing_the_scene_in_the_same_chat(
     assert [cut["clip"] for cut in ads()[-1].cuts if cut["scene"] == 2] == [fixing.passed.pk]
 
 
-def test_the_note_is_looked_at_with_its_starting_picture_and_passed_as_exact_quotes(
+def test_the_note_is_seen_with_its_starting_picture_and_passed_as_exact_quotes(
     fake_model: FakeModel,
     ad: ProducedItem,  # noqa: F811
     steps: HeldSteps,
@@ -157,11 +168,13 @@ def test_the_note_is_looked_at_with_its_starting_picture_and_passed_as_exact_quo
     noted = clip(2)
     paid = len(paid_for())
     step = owner_note(fake_model, say)
-    looked = next(each for each in fake_model.asked if each.purpose == "look")
+    [answer] = [
+        each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
+    ]
     assert noted.picture is not None
-    assert looked.images[0].key == noted.picture.file
-    assert "starting picture" in looked.images[0].label.lower()
-    assert paid_for()[paid:] == ["look"]
+    assert answer["pictures"][0]["key"] == noted.picture.file
+    assert "starting picture" in answer["pictures"][0]["label"].lower()
+    assert paid_for()[paid:] == []
     script_scene_agents(fake_model)
     run(fake_model, steps)
     fixing = AgentFix.objects.get(step=step)
