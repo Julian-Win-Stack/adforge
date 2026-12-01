@@ -45,7 +45,7 @@ def test_two_ads_require_a_number_to_write_edit_and_read_the_right_plan(
     new_action = "The presenter warms both hands around the mug."
     edit = {"scene": 1, "scene_plan": {**MIXED_SCENES[0], "shows": new_action}, "overlay": overlay}
     producer.told(
-        f'Keep ad 1 as it is. In ad 2 scene 1, show the presenter warming her hands and '
+        "Keep ad 1 as it is. In ad 2 scene 1, show the presenter warming her hands and "
         f'add the words "{overlay}".',
         ("see_page", {}),
         ("write_plan", {**plan(), "ad": 2}),
