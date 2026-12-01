@@ -113,6 +113,12 @@ class PictureLabel(_Shape):
     target: str = Field(
         default="", description="For a line-up, the product's position in it; else empty."
     )
+    option: str = Field(
+        default="",
+        description="The product option it shows, as the page names it; empty when it shows "
+        "no single one (packaging, a size chart, every option together), so it is usable for "
+        "every option.",
+    )
     label: Sentence = Field(
         description="One sentence in the prompt's form, such as \"The lantern, its door "
         'open and its wick lit." Read by models only: code never parses it.'
@@ -456,6 +462,8 @@ class SentList(_Shape):
     )
     scene_run: int | None = Field(default=None, exclude_if=lambda value: value is None)
     voice_words: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A silent scene's clip length, in whole seconds: it has no line to time it by.
+    seconds: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _within_the_video_apis_limits(self) -> Self:

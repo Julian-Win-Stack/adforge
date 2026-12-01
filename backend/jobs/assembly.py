@@ -655,6 +655,7 @@ def join(
     heard: Sequence[Sequence[Mapping[str, Any]]] = (),
     end_card: EndCard | None = None,
     photo: Path | None = None,
+    clip_sound: bool = True,
 ) -> None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -692,7 +693,8 @@ def join(
         # after it still start on time; a clip with no sound at all plays silence for its
         # voice's time.
         voice_seconds = round(cut.voice_end - cut.voice_start, 3)
-        sounded.append(has_sound(clip))
+        # Without `clip_sound` (a product-shots ad, with no voice) every clip plays silence.
+        sounded.append(clip_sound and has_sound(clip))
         if sounded[-1]:
             filters.append(
                 f"[{number}:a]atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end},"
@@ -720,7 +722,12 @@ def join(
     music_input = len(parts) + (1 if end_card is not None and photo is not None else 0)
     inputs += ["-i", str(music)]
     ad_seconds = end_card.end if end_card is not None else parts[-1][1].end
-    speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
+    # An ad without `clip_sound` has no voice, so its music plays alone all through.
+    speech = (
+        speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
+        if clip_sound
+        else []
+    )
     filters.append(
         f"[{music_input}:a]{music_filters(seconds_of(music), ad_seconds, speech)}[music]"
     )

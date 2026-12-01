@@ -4,6 +4,7 @@ finished ad."""
 
 import contextvars
 import hashlib
+import io
 import json
 import logging
 import math
@@ -20,6 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+import PIL.Image
 from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import Max, Q, QuerySet
@@ -77,7 +79,9 @@ from . import (
     page_text,
     photos,
     picker_grids,
+    product_options,
     reference_photos,
+    side_photos,
 )
 from .checks import (
     DEFAULT_AD_SECONDS,
@@ -188,6 +192,8 @@ from .threads import closing_its_connection as _closing_its_connection
 
 if TYPE_CHECKING:
     from agents.models import ToolCall
+
+    from .product_shots import Beats
 
 CHECK_INSTRUCTIONS = """\
 You check whether a product page was read properly. It may have been read in a real \
@@ -490,6 +496,8 @@ class Picked:
     copies: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The product's colour list, as the picker wrote it (#273 point 2).
     colours: tuple[str, ...] = ()
+    # The product options the page sells, as the picker named them (#780).
+    options: tuple[str, ...] = ()
     # The picked links the picker saw only small or not at all (photos.seen_small): each is
     # labelled again from its own file, and its copies found by comparing files.
     seen_small: frozenset[str] = frozenset()
@@ -628,6 +636,7 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         labels=labels,
         copies=copies,
         colours=tuple(picked.colours),
+        options=tuple(picked.options),
         seen_small=frozenset(link.url for link in links if link.url not in seen_big),
     )
 
@@ -646,7 +655,7 @@ def _labels_and_copies(
         if found is None:
             continue
         try:
-            labels[link.url] = found.label_of(picked.colours)
+            labels[link.url] = found.label_of(picked.colours, picked.options)
         except ValueError:
             continue
         group_of[link.url] = found.copy_group
@@ -1169,6 +1178,7 @@ def keep_photo(
         alone=picked_as.alone if picked_as else "",
         colour=picked_as.colour if picked_as else "",
         target=picked_as.target if picked_as else "",
+        option=picked_as.option if picked_as else "",
         label=picked_as.label if picked_as else "",
         copy_links=list(copy_links),
         seen_small=seen_small,
@@ -1355,6 +1365,18 @@ def plan_handoff(job: Job, page_text: str, sheets: library_sheets.Sheets) -> Pla
         target_seconds=job.target_seconds,
         conversation=_conversation(job),
         photo_worry=f"The photos are in doubt: {job.photo_worry}" if job.photo_worry else "",
+        chosen_plan=_chosen_plan(job),
+    )
+
+
+def _chosen_plan(job: Job) -> str:
+    """The plan the shop owner picked on the plan card, as the planner is handed it, or ""."""
+    plan = (job.chosen_plan or {}).get("plan")
+    if not plan:
+        return ""
+    return (
+        f"Title: {plan['title']}. Built on: {plan['built_on']} Opens: {plan['opens']} "
+        f"Length: {plan['seconds']} seconds."
     )
 
 
@@ -1623,7 +1645,7 @@ def _paid_calls(
 class PlanningProblem:
     """A planning check the producer must fix with its scene tools before rendering."""
 
-    about: Literal["line", "line_length"]
+    about: Literal["line", "line_length", "owner_line_length"]
     detail: str
     reason: str
     # The scene the producer must fix.
@@ -2046,6 +2068,8 @@ def _fit_length(job: Job) -> bool | PlanningProblem:
             )
         if fit == "hand_back":
             return _line_too_long(scene, words_per_second)
+        if fit == "ask_owner":
+            return _owner_line_too_long(scene, words_per_second)
         if fit == "lengthen":
             _lengthen_line(job, scene, words_per_second)
         elif fit == "shorten_broll":
@@ -2093,16 +2117,20 @@ class LineTooShort(Exception):
     """The line still cannot fill a clip after its allowed lengthenings."""
 
 
-Fit = Literal["lengthen", "too_short", "shorten_broll", "hand_back"]
+Fit = Literal["lengthen", "too_short", "shorten_broll", "hand_back", "ask_owner"]
 
 
 def _a_line_to_fit(job: Job, words_per_second: float) -> tuple[Scene, Fit] | None:
-    """The first scene whose line doesn't fit its clip, and what it needs."""
+    """The first scene whose line doesn't fit its clip, and what it needs. An owner's line
+    waiting on their answer comes last, so the other scenes are fitted meanwhile."""
+    waiting = None
     for scene in job.scenes.all():
         fit = _fit_for(job, scene, words_per_second)
-        if fit is not None:
+        if fit == "ask_owner":
+            waiting = waiting or (scene, fit)
+        elif fit is not None:
             return scene, fit
-    return None
+    return waiting
 
 
 def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
@@ -2114,6 +2142,10 @@ def _fit_for(job: Job, scene: Scene, words_per_second: float) -> Fit | None:
             outcome=ModelCall.Outcome.SUCCEEDED,
             handoff__scene=scene.number,
         ).count()
+        if not shortened and keeps_exact_line(scene):
+            # The owner's exact line after the first ad is never cut without asking them
+            # (#793); once they chose shortening, it takes the usual path.
+            return "ask_owner"
         return "shorten_broll" if shortened < MOST_BROLL_SHORTENINGS else "hand_back"
     if seconds < SHORTEST_BROLL_LINE_SECONDS and not keeps_exact_line(scene):
         lengthened = job.model_calls.filter(
@@ -2143,6 +2175,37 @@ def _line_too_long(scene: Scene, words_per_second: float) -> PlanningProblem:
         ),
         scene=scene,
     )
+
+
+def _owner_line_too_long(scene: Scene, words_per_second: float) -> PlanningProblem:
+    """Hand the owner's own too-long line to the producer, to ask the owner (#793)."""
+    seconds = line_seconds(scene.line, words_per_second)
+    return PlanningProblem(
+        about="owner_line_length",
+        detail=(
+            f"Scene {scene.number}'s line is the shop owner's own exact words and takes about "
+            f"{seconds:.1f} seconds to say, but a scene can last at most "
+            f'{LONGEST_BROLL_LINE_SECONDS} seconds: "{scene.line}"'
+        ),
+        reason="The owner's own words are never shortened without asking them.",
+        scene=scene,
+    )
+
+
+def fits_one_clip(line: str) -> bool:
+    """Whether `line` is short enough to say in one clip."""
+    return line_seconds(line, FIXED_WORDS_PER_SECOND) <= LONGEST_BROLL_LINE_SECONDS
+
+
+def shorten_owner_line(job: Job, scene: Scene) -> bool:
+    """Shorten the owner's too-long line after they chose it, the owner told the old and new
+    line; whether it fits one clip now."""
+    for _ in range(MOST_BROLL_SHORTENINGS):
+        _shorten_line(job, scene, most_words_in_a_broll_line(FIXED_WORDS_PER_SECOND))
+        scene.refresh_from_db()
+        if fits_one_clip(scene.line):
+            return True
+    return False
 
 
 def _shorten_line(job: Job, scene: Scene, most_words: int) -> None:
@@ -2450,6 +2513,11 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
             f"scene {unchecked.number}'s line hasn't passed the fact check, and nothing is made "
             "until every line has. Run the planning checks first."
         )
+    from . import product_shots
+
+    if product_shots.is_product_shots(job):
+        # Silent scenes have no line to fit; their lengths were checked when planned.
+        return None
     words_per_second = FIXED_WORDS_PER_SECOND
     to_fit = _a_line_to_fit(job, words_per_second)
     if to_fit is not None:
@@ -4203,7 +4271,7 @@ def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
     from the written line."""
     if sent.mode not in {"start_frame", "reference"} or sent.starting_picture is None:
         raise ClipFailed("A B-roll clip needs its scene agent's starting picture and filming mode.")
-    seconds = h3_clip_seconds(len(step.line.split()))
+    seconds = sent.seconds or h3_clip_seconds(len(step.line.split()))
     videos = dict(step.scene.job.videos.values_list("position", "file"))
     if sent.mode == "start_frame":
         return BrollClipHandoff(
@@ -4919,7 +4987,10 @@ def timed_caption_words(transcript: ProducedItem | None, *, line: str) -> list[d
 
 
 def assemble_ad(
-    job: Job, scenes: list[tuple[ProducedItem, ProducedItem | None]], music: ProducedItem
+    job: Job,
+    scenes: list[tuple[ProducedItem, ProducedItem | None]],
+    music: ProducedItem,
+    beats: Beats | None = None,
 ) -> ProducedItem:
     """Join the clips, their sound, written captions and overlays with music underneath.
 
@@ -4927,8 +4998,106 @@ def assemble_ad(
     first clip's first word, cut to leave the ad opening on it, and any silence over
     assembly.AFTER_LAST_WORD_SECONDS after a clip's last word (#442). Captions use each
     clip's transcript, including historical audio-backed transcripts, when available. Keep
-    the result as the next ad version, with no model call.
+    the result as the next ad version, with no model call. A product-shots ad has no voice:
+    its clips are cut on the music's beats nearest their planned lengths, with no captions and
+    none of their own sound, the music alone under them (jobs.product_shots, jobs.beats).
     """
+    from . import product_shots
+
+    if product_shots.is_product_shots(job):
+        found = beats if beats is not None else product_shots.music_beats(music)
+        if found.times is None:
+            post_notice(
+                job,
+                notices.BEATS_NOT_FOUND,
+                f"{found.missing.capitalize()}, so the product-shots ad is cut at the planned "
+                "scene lengths.",
+                Message.Level.PROBLEM,
+            )
+        planned, off_beat = product_shots.cuts([clip for clip, _ in scenes], found.times)
+        if off_beat:
+            post_notice(
+                job,
+                notices.BEATS_NOT_FOUND,
+                f"No beat of the music fell within scene {', '.join(map(str, off_beat))}'s clip "
+                "after the cut before, so it is cut at its planned length, off the beat.",
+                Message.Level.PROBLEM,
+            )
+        drawn: list[assembly.Caption] = []
+        clip_sound = False
+        for clip, _ in scenes:
+            assert clip.scene is not None
+            wanted = product_shots.planned_seconds(clip.scene)
+            if (clip.seconds or 0.0) < wanted:
+                post_notice(
+                    job,
+                    notices.CLIP_SHORTER_THAN_PLANNED,
+                    f"Scene {clip.scene.number}'s clip lasts {clip.seconds:g} seconds, shorter "
+                    f"than the {wanted:g} seconds planned, so the ad is that much shorter.",
+                    Message.Level.PROBLEM,
+                )
+    else:
+        planned, drawn = _cuts_and_captions(job, scenes)
+        clip_sound = True
+    card = end_card_of(job, planned)
+    photo = end_card_photo(job)
+    # ffmpeg reads and writes files on this machine, and the clips are in the file store.
+    with tempfile.TemporaryDirectory() as folder:
+        parts = []
+        for (clip, _), cut in zip(scenes, planned, strict=True):
+            path = Path(folder) / f"scene-{cut.scene}.mp4"
+            path.write_bytes(file_store.read(clip.file))
+            parts.append((path, cut))
+        under = Path(folder) / "music"
+        under.write_bytes(file_store.read(music.file))
+        on_the_card = None
+        if photo is not None:
+            try:
+                flat = assembly.flat_photo(file_store.read(photo.file))
+            except ValueError as unreadable:
+                post_notice(
+                    job,
+                    notices.END_CARD_WITHOUT_PHOTO,
+                    f"{photo.named} couldn't go on the end card ({unreadable}), "
+                    "so the ad ends on a card with the product's name, line, price and website "
+                    "but no photo.",
+                    Message.Level.PROBLEM,
+                )
+                photo = None
+            else:
+                on_the_card = Path(folder) / "end-card-photo.png"
+                on_the_card.write_bytes(flat)
+        ad = Path(folder) / "ad.mp4"
+        assembly.join(
+            parts,
+            ad,
+            music=under,
+            drawn=drawn,
+            end_card=card,
+            photo=on_the_card,
+            heard=[transcript.words if transcript is not None else [] for _, transcript in scenes],
+            clip_sound=clip_sound,
+        )
+        file = file_store.save("ad.mp4", ad.read_bytes())
+    last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
+    return ProducedItem.objects.create(
+        job=job,
+        kind=ProducedItem.Kind.FINISHED_AD,
+        version=(last["last"] or 0) + 1,
+        file=file,
+        made_from=music,
+        seconds=card.end,
+        cuts=[asdict(cut) for cut in planned],
+        captions=[asdict(caption) for caption in drawn],
+        end_card=end_card_record(card, photo),
+    )
+
+
+def _cuts_and_captions(
+    job: Job, scenes: list[tuple[ProducedItem, ProducedItem | None]]
+) -> tuple[list[assembly.Cut], list[assembly.Caption]]:
+    """A person-talking ad's cuts, each clip played from its first word to soon after its
+    last, and the captions written from its transcripts."""
     whole = []
     timed = []
     last_words: list[float | None] = []
@@ -4957,57 +5126,7 @@ def assemble_ad(
         last_words=last_words,
     )
     drawn = assembly.captions(planned, timed)
-    card = end_card_of(job, planned)
-    photo = end_card_photo(job)
-    # ffmpeg reads and writes files on this machine, and the clips are in the file store.
-    with tempfile.TemporaryDirectory() as folder:
-        parts = []
-        for (clip, _), cut in zip(scenes, planned, strict=True):
-            path = Path(folder) / f"scene-{cut.scene}.mp4"
-            path.write_bytes(file_store.read(clip.file))
-            parts.append((path, cut))
-        under = Path(folder) / "music"
-        under.write_bytes(file_store.read(music.file))
-        on_the_card = None
-        if photo is not None:
-            try:
-                flat = assembly.flat_photo(file_store.read(photo.file))
-            except ValueError as unreadable:
-                post_notice(
-                    job,
-                    notices.END_CARD_WITHOUT_PHOTO,
-                    f"Product photo {photo.position} couldn't go on the end card ({unreadable}), "
-                    "so the ad ends on a card with the product's name, line, price and website "
-                    "but no photo.",
-                    Message.Level.PROBLEM,
-                )
-                photo = None
-            else:
-                on_the_card = Path(folder) / "end-card-photo.png"
-                on_the_card.write_bytes(flat)
-        ad = Path(folder) / "ad.mp4"
-        assembly.join(
-            parts,
-            ad,
-            music=under,
-            drawn=drawn,
-            heard=[transcript.words if transcript is not None else [] for _, transcript in scenes],
-            end_card=card,
-            photo=on_the_card,
-        )
-        file = file_store.save("ad.mp4", ad.read_bytes())
-    last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
-        job=job,
-        kind=ProducedItem.Kind.FINISHED_AD,
-        version=(last["last"] or 0) + 1,
-        file=file,
-        made_from=music,
-        seconds=card.end,
-        cuts=[asdict(cut) for cut in planned],
-        captions=[asdict(caption) for caption in drawn],
-        end_card=end_card_record(card, photo),
-    )
+    return planned, drawn
 
 
 def end_card_of(job: Job, cuts: Sequence[assembly.Cut]) -> assembly.EndCard:
@@ -5023,28 +5142,110 @@ def end_card_of(job: Job, cuts: Sequence[assembly.Cut]) -> assembly.EndCard:
     )
 
 
-def end_card_photo(job: Job) -> ProductPhoto | None:
+# The end card fits its photo into a box END_CARD_TEXT_WIDTH (960 px) wide. A crop whose
+# longest side is under half that is blown up more than twice to fill it and looks soft, so
+# it is not used (#789).
+END_CARD_SMALLEST_CROP = assembly.END_CARD_TEXT_WIDTH // 2
+
+
+@dataclass(frozen=True)
+class EndCardPhoto:
+    """The picture an end card shows: its file in the file store, and what it is, as notices
+    name it."""
+
+    file: str
+    named: str
+
+
+def end_card_photo(job: Job) -> EndCardPhoto | None:
     """The product photo `job`'s end card shows large: the first in the ad's colour, preferring
     one of the product alone, with no stranger's face and not cut from a video; else the
-    first photo with no stranger's face. None, with a developer notice, when there is none:
-    the card is drawn without a photo."""
-    usable = job.photos.filter(has_face=False, from_video=None)
+    first photo with no stranger's face; else, when every photo shows one, a page photo
+    cropped to the product with the face left out (`_cropped_to_the_product`). None, with a
+    developer notice saying why, when there is none: the card is drawn without a photo. Only
+    photos usable for the chosen product option (jobs.product_options)."""
+    usable = product_options.usable_photos(job, job.photos.filter(has_face=False, from_video=None))
     photo = (
         usable.filter(shows_product_colour=True).order_by("-alone", "position").first()
         or usable.order_by("position").first()
     )
-    if photo is None:
+    if photo is not None:
+        return EndCardPhoto(photo.file, f"Product photo {photo.position}")
+    cropped, not_cropped = _cropped_to_the_product(job)
+    if cropped is not None:
+        return cropped
+    post_notice(
+        job,
+        notices.END_CARD_WITHOUT_PHOTO,
+        "No product photo without a stranger's face could go on the end card, and none could "
+        f"be cropped to the product without one ({'; '.join(not_cropped)}), so the ad ends on "
+        "a card with the product's name, line, price and website but no photo.",
+        Message.Level.PROBLEM,
+    )
+    return None
+
+
+def _cropped_to_the_product(job: Job) -> tuple[EndCardPhoto | None, list[str]]:
+    """The end card's photo when every product photo shows a stranger's face (#789): the
+    first page photo, those in the ad's colour first, whose true crop at the side picker's
+    box around the product (asked now unless its answer is kept) is at least
+    END_CARD_SMALLEST_CROP on its longest side and shows no face by its own face note. A
+    frame of a video is never cropped. With why each photo tried couldn't be used."""
+    faced = job.photos.filter(has_face=True, from_video=None).order_by(
+        "-shows_product_colour", "position"
+    )
+    on_the_page = [
+        (photo, item)
+        for photo in faced
+        if (item := library_items.in_the_library(job, library.PagePhoto(photo=photo.position)))
+        is not None
+    ]
+    if not on_the_page:
+        return None, ["no page photo to crop"]
+    answer = side_photos.answer_of(job)
+    if answer is None:
+        return None, ["the side picker, which boxes the product in the page photos, failed"]
+    not_cropped: list[str] = []
+    for photo, item in on_the_page:
+        named = f"product photo {photo.position}"
+        box = side_photos.box_of(answer, item.number)
+        made = side_photos.true_crop(job, item, box)
+        if made == side_photos.NO_BOX or box is None:
+            not_cropped.append(f"{named}: the side picker gave no box around the product")
+            continue
+        if made != side_photos.TOO_SMALL and made.number == item.number:
+            # The box fills the photo, so its crop is the photo itself, face and all.
+            not_cropped.append(f"{named}: the product fills it, so a crop keeps the face")
+            continue
+        if made == side_photos.TOO_SMALL or _longest_side(made.file) < END_CARD_SMALLEST_CROP:
+            not_cropped.append(
+                f"{named}: its crop is too small to look sharp (under "
+                f"{END_CARD_SMALLEST_CROP} px on its longest side)"
+            )
+            continue
+        if note_face(
+            job, f"{photo.source_url or photo.file} cropped to {box.model_dump()}", made.file
+        ):
+            not_cropped.append(f"{named}: its crop still shows a face")
+            continue
+        tried = f" ({'; '.join(not_cropped)})" if not_cropped else ""
         post_notice(
             job,
-            notices.END_CARD_WITHOUT_PHOTO,
-            "No product photo without a stranger's face could go on the end card, so the ad "
-            "ends on a card with the product's name, line, price and website but no photo.",
-            Message.Level.PROBLEM,
+            notices.END_CARD_PHOTO_CROPPED,
+            f"Every product photo shows a stranger's face, so the end card shows {named} "
+            f"cropped to the product with no face in it{tried}.",
+            Message.Level.INFO,
         )
-    return photo
+        return EndCardPhoto(made.file, f"A crop of {named}"), not_cropped
+    return None, not_cropped
 
 
-def end_card_record(card: assembly.EndCard, photo: ProductPhoto | None) -> dict[str, Any]:
+def _longest_side(key: str) -> int:
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as picture:
+        return max(picture.size)
+
+
+def end_card_record(card: assembly.EndCard, photo: EndCardPhoto | None) -> dict[str, Any]:
     """The end card as a finished ad keeps it: its text and times, and its photo's file."""
     return {**asdict(card), "file": photo.file if photo is not None else ""}
 

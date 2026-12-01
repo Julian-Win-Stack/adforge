@@ -22,6 +22,8 @@ from jobs import (
     owner_parts,
     page,
     plan_edits,
+    product_options,
+    product_shots,
     scene_references,
     stale,
     work,
@@ -109,6 +111,8 @@ from . import (
     hard_list,
     loop,
     note_photos,
+    page_for_producer,
+    plan_card,
     snapshot,
     step_signals,
     voice_changes,
@@ -116,11 +120,13 @@ from . import (
 from .current_limits import current_limits
 from .hard_limits import hard_limits
 from .look import Look
-from .loop import Agent, Failed, Refused, Tool
+from .loop import Agent, Failed, Refused, Tool, ToolResult
 from .models import AskedChangeFiling, ToolCall
 from .money import dollars
+from .plan_card import ShowPlanCard, TakeOwnersIdea
 from .scene_agent.lifecycle import PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
+from .shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
 
 LEGACY_FIXING_AGENT = "fixing_agent"
 
@@ -144,8 +150,33 @@ PASTE_IN_THE_PANEL = (
 # What the shop owner is told when a page is read while the page panel is open.
 PANEL_NOT_NEEDED = "The page from your new link was read, so there's no need to paste it."
 
+# The two ad styles and how the producer chooses between them (spec #767, #774).
+PRODUCT_SHOTS_RULES = """\
+Two ad styles. The shop owner reads only the labels "Product shots" and "Person talking"; \
+never call them anything else. "Person talking" is the ad described below. "Product shots" \
+is tall silent scenes of the product with no presenter, no spoken line and no voice: \
+overlays carry the words, music plays, and the end card is last.
+Each plan on the plan card takes the style of the buyer's doubt it answers. "Is it \
+beautiful, do I want it?" is product shots; "can I trust it, is it worth it?" is person \
+talking; "how big is it, how does it look on me?" is a worn scene or a size reference inside \
+either style. A style the owner asked for in any message is the style of every plan. Demo \
+ads are not offered. The style of the plan the owner picks is the ad's style, set for you; \
+call choose_ad_style only when they ask for another style after answering the card.
+For product shots, write the scenes yourself with plan_product_shots: build the story on \
+the listing's most unusual selling point, and write every overlay in the page's or the \
+owner's own words. Start a scene on the real photo wherever the buyer must trust what they \
+see: the exact product, its size beside something known, the product worn in the shop's \
+photo; an AI scene only for a mood or setting no photo shows. Then run_planning_checks, \
+create_music in the plan's mood, and start_scene_agent for every scene together. No person \
+is created for product shots: a photo of the shop's own model is used as it is. Only when the \
+owner asks for a made-up person instead, call make_up_a_person and pass_note to only the scenes \
+it names. The rules below about the person, lines, talking and B-roll \
+scenes are for person-talking ads."""
+
 INSTRUCTIONS = (
     OWNER_WORDS_RULE
+    + "\n"
+    + PRODUCT_SHOTS_RULES
     + "\n"
     + """\
 You are the producer at AdForge. You make short vertical video ads for one product at a \
@@ -158,8 +189,9 @@ You work by calling tools. Call one when you need it, read what it hands back, a
 what to do next. Before a tool that takes a while, say in one short sentence what you're \
 about to do. When there is nothing left to do, reply to them. Never end a reply with a \
 question to the owner. Decide, act, and say what you chose in one short sentence.
-The usual order is: read the page, plan the ad, create the person, run the planning
-checks, create the music, and call start_scene_agent for every scene once its presenter
+The usual order is: read the page, show the plan card and wait for its answer, plan the \
+ad, create the person, run the planning checks, create the music, and call \
+start_scene_agent for every scene once its presenter
 and checked line exist. Start all ready scenes together in one turn, without waiting for
 one to finish before starting another. Give each scene your own instruction and exact
 chunks of the owner's messages in quotes. Code checks those quotes; if refused, quote
@@ -168,7 +200,8 @@ fixes in its same chat. Code draws the shared room and presenter pictures before
 Starting pictures and drawn parts need no owner's approval.
 Once every scene is finished, assemble the ad. When the planning checks hand back a failure,
 use the scene tools to replace or remove unsupported claims or split long lines, then check
-again; never ask the shop owner to resolve a check. Never assemble while a scene agent is
+again; never ask the shop owner to resolve a check, except when the check hands back says
+to ask them (their own exact line too long for one clip). Never assemble while a scene agent is
 working; wait until you are told how its latest run ended and what it cost.
 The plan can change at any step: edit_scene changes any of a scene's fields, and \
 add_scene, remove_scene and reorder_scenes change which scenes play and in what order. \
@@ -214,6 +247,25 @@ before they started, with what each was for, and which are still running and wil
 Start nothing while paused: every tool that costs money answers paused. If the shop owner hasn't \
 written since, tell them in one line that you paused and what is still finishing, then \
 wait. Their next message ends the pause: act on it, and call again the tools still needed. \
+Once the page is read, show the plan card with show_plan_card before anything is planned \
+or made: every tool that plans, makes or starts work refuses until the shop owner answers \
+it, and a message in the chat doesn't answer it. The card is the one place you ask them \
+anything. Write 3 plans from what the page says. First name the 2 or 3 doubts a buyer \
+seeing this product for the first time has, assuming new buyers unless the shop owner says \
+otherwise; each plan answers one of them. Build each plan on one thing this listing has \
+that similar products don't, and say in one sentence how it opens: a person talking plan \
+opens on the person talking to camera, as every rule below for that style holds. The plans \
+differ for a \
+reason: each answers a different doubt or tells its story another way. """
+    + plan_card.STYLES_RULE
+    + """Mark your pick. Leave out a question the shop owner's messages already answered, and \
+treat its answer as given; the plans question is always there. Ask which product option the \
+ad is for only when read_page listed two or more and they haven't said, using the page's own \
+names, plus one choice for all of them together when that makes sense; when they already \
+named one, give it as option_named instead. The ad then shows only that option. At most one \
+more question of your own. When their answer comes, plan the ad. While the card is open, answer \
+their messages as usual; when what they say changes a plan, the product option or a \
+length, show a new card in its place, and a message that only asks something leaves it.
 Before the first plan, call plan_ad. It picks the main-looking size or pack and its
 price, uses the clear product photos it has, draws any missing part and plans ordinary
 use when the page doesn't describe it. After planning, tell the owner its choices in one
@@ -359,14 +411,19 @@ class ReadPage(Tool):
             raise ValueError("the length has to be from 1 to 32,767 seconds")
         return seconds
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall) -> str | ToolResult:
         try:
-            return self._read(call)
+            told = self._read(call)
         except SavedPageMissing as error:
             notices.record(
                 call.session, notices.SAVED_PAGE_MISSING, str(error), Message.Level.PROBLEM
             )
             raise Failed(str(error)) from error
+        job = _the_job(call)
+        if job is None or not _page_read(job):
+            return told
+        # The producer reads the page and sees its photos itself (ADR 0016).
+        return page_for_producer.with_the_page(job, told)
 
     def _read(self, call: ToolCall) -> str:
         job = _the_job(call)
@@ -447,6 +504,10 @@ class ReadPage(Tool):
         if picked.colours:
             job.colours = list(picked.colours)
             job.save(update_fields=["colours"])
+        # The product options too, before any photo is labelled with one (#780).
+        if picked.options:
+            job.product_options = list(picked.options)
+            job.save(update_fields=["product_options"])
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
@@ -508,6 +569,11 @@ class ReadPage(Tool):
         if download.final_url != self.link:
             told.append(f"The link led to {download.final_url}, so that is the page read.")
         told.append(f"Kept {_photos(kept)}.")
+        if product_options.offered(job):
+            told.append(
+                "The page sells these product options: "
+                f"{'; '.join(job.product_options)}. Ask which one the ad is for on the plan card."
+            )
         told += unread_videos
         if skipped:
             told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
@@ -554,7 +620,7 @@ class UsePhotos(Tool):
         description="Every photo the shop owner attached in this chat, each once."
     )
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall) -> str | ToolResult:
         job = _with_its_page(call, "the photos belong to its ad")
         if job.scenes.exists():
             raise Refused(
@@ -613,7 +679,21 @@ class UsePhotos(Tool):
                 "it can't be used yet, and to send it with a note on a scene once the first "
                 "version is made. Plan the ad without it."
             )
-        return told
+        return page_for_producer.with_the_page(job, told) if _page_read(job) else told
+
+
+class SeePage(Tool):
+    """Read the product page's text and see its product photos again, as they stand now:
+    after the shop owner pasted the page in the page panel, or whenever you need them back."""
+
+    name = "see_page"
+    runs_while_paused = True
+
+    def run(self, call: ToolCall) -> ToolResult:
+        job = _the_job(call)
+        if job is None or not _page_read(job):
+            raise Refused("no product page has been read yet, so there is nothing to see.")
+        return page_for_producer.with_the_page(job, "The product page as it stands:")
 
 
 def _owner_photos(count: int) -> str:
@@ -637,10 +717,16 @@ class PlanAd(Tool):
     person who presents it. Choose with the evidence available and report the choices."""
 
     name = "plan_ad"
+    waits_for_the_plan_card = True
     stops_ad_when_filter_blocks = True
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it")
+        if product_shots.is_product_shots(job):
+            raise Refused(
+                'the ad\'s style is "Product shots": plan it with plan_product_shots, or '
+                'choose "person talking" with choose_ad_style first.'
+            )
         if job.scenes.exists():
             planned = job.model_calls.filter(
                 purpose="plan_ad", outcome=ModelCall.Outcome.SUCCEEDED, decision="plan"
@@ -674,7 +760,23 @@ class PlanAd(Tool):
             _the_plan(job, decision.reason)
             + _tell_plan_choices(job, decision.choices)
             + _parts_drawn(job)
+            + _plan_not_kept(job, decision.plan_not_kept)
         )
+
+
+def _plan_not_kept(job: Job, why: str) -> str:
+    """What of the shop owner's chosen plan the plan of scenes couldn't keep, recorded for
+    the developer and handed to the producer to tell them; "" when it kept it all."""
+    why = " ".join(why.split())
+    if not why or job.chosen_plan is None:
+        return ""
+    post_notice(
+        job,
+        notices.PLAN_NOT_KEPT,
+        f"The plan of scenes couldn't keep the plan the owner picked: {why}",
+        Message.Level.PROBLEM,
+    )
+    return f"\nTell the shop owner in one short sentence: {why}"
 
 
 def _tell_plan_choices(job: Job, choices: str) -> str:
@@ -714,11 +816,17 @@ class CreatePerson(Tool):
     The portrait is shown now; the voice is heard in the clips, with no advance sample."""
 
     name = "create_person"
+    waits_for_the_plan_card = True
 
     def run(self, call: ToolCall) -> str:
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the person is made from the plan.")
+        if product_shots.is_product_shots(job):
+            raise Refused(
+                "a product-shots ad has no presenter, so no person is made for it. Run the "
+                "planning checks, make the music, then start every scene."
+            )
         portrait = create_person(job)
         if not _shown_before(call.session, portrait.file):
             messages.add(
@@ -744,6 +852,7 @@ class RemakePerson(Tool):
     their scene agents. Nothing is filmed until you call them. Look at the new portrait first."""
 
     name = "remake_person"
+    waits_for_the_plan_card = True
 
     remake: Literal["look", "voice", "both"] = Field(
         description='What to make again: "look" for a new portrait, "voice" for new voice words, '
@@ -938,6 +1047,7 @@ class SetPlace(Tool):
     clip again. Look at it (look, what "place") before you do."""
 
     name = "set_place"
+    waits_for_the_plan_card = True
 
     scene: int = Field(description="The number of the scene.")
     new_place: str | None = Field(
@@ -1002,7 +1112,8 @@ class RunPlanningChecks(Tool):
     """Check every scene against the page and its clip limit, then shorten toward the
     target length. Remaining fact or line-length failures are yours to fix: rewrite,
     split or remove scenes with the scene tools and run these checks again. Never ask the
-    shop owner to referee a failed check or supply a shorter line. If the ad still exceeds
+    shop owner to referee a failed check or supply a shorter line, except for their own exact
+    line too long for one clip, which they choose to split or shorten. If the ad still exceeds
     its target after shortening, it continues longer and code tells the owner its length."""
 
     name = "run_planning_checks"
@@ -1012,6 +1123,8 @@ class RunPlanningChecks(Tool):
         job = _the_job(call)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
+        if product_shots.is_product_shots(job):
+            return _overlays_checked(job)
         try:
             problem = run_checks(job)
         except LineTooShort as short:
@@ -1031,6 +1144,16 @@ class RunPlanningChecks(Tool):
             "line_length": "Split the scene or rewrite its line with the scene tools, then run "
             "the planning checks again. The clip limit applies to every scene, including "
             "talking scenes. Do not ask the shop owner.",
+            "owner_line_length": "Ask the shop owner, with splitting as your pick, in about "
+            'these words: "This line is too long for one clip. Split it into two scenes, '
+            'keeping every word (one extra clip)? Or shall I shorten it?" Make nothing for '
+            "this scene until they answer; the rest of the ad goes on. If they choose split: "
+            "cut the line at a natural break into consecutive pieces, every word kept in "
+            "order and each short enough for one clip (two pieces, more only if two are "
+            "still too long), with edit_scene for the first piece and add_scene right after "
+            "it for each other piece, owner_asked true. If they choose shorten: "
+            "shorten_owner_line. If they send a new line instead, use it as their new line. "
+            "Then run the planning checks again.",
         }[problem.about]
         text = f"{problem.detail} Why: {problem.reason} {fix}"
         post_notice(
@@ -1043,6 +1166,23 @@ class RunPlanningChecks(Tool):
         return "\n".join([text, _script(job)])
 
 
+def _overlays_checked(job: Job) -> str:
+    """The planning checks of a product-shots ad: its overlays and end card against the page.
+    Its scenes have no spoken line, so no line is fitted to a clip or the target."""
+    failed = product_shots.check_overlays(job)
+    if failed is None:
+        return (
+            "The checks passed: every overlay and the end card match the page or what the "
+            "shop owner said. Next: create_music, then start every scene together."
+        )
+    post_notice(job, notices.PLANNING_CHECK_HANDED_BACK, failed, Message.Level.PROBLEM)
+    return (
+        f"{failed} Plan the ad again with plan_product_shots, the overlay or end card in the "
+        "page's or the shop owner's own words (nothing is made yet), then run the planning "
+        "checks again. Do not ask the shop owner."
+    )
+
+
 class CreateMusic(Tool):
     """Create the ad's background music, in the mood you give, as long as the person's voice
     takes to say the script with a few seconds to spare. It is always instrumental. It isn't
@@ -1050,6 +1190,7 @@ class CreateMusic(Tool):
     have passed."""
 
     name = "create_music"
+    waits_for_the_plan_card = True
 
     mood: str = Field(
         min_length=1,
@@ -1066,6 +1207,8 @@ class CreateMusic(Tool):
             raise Refused(not_passed)
         mood = music_mood(self.mood)
         prompt, seconds = music_prompt(mood), music_seconds(job)
+        if product_shots.is_product_shots(job):
+            prompt, seconds = product_shots.music_prompt(mood), product_shots.music_seconds(job)
         made = job.produced.filter(kind=ProducedItem.Kind.MUSIC, text=prompt, seconds=seconds)
         music = made.order_by("version").last()
         cost = dollars(_spent_on_music(job, prompt, seconds))
@@ -1110,6 +1253,7 @@ class MakePicture(Tool):
     or why it couldn't be made."""
 
     name = "make_picture"
+    waits_for_the_plan_card = True
 
     prompt: str = Field(
         description="What to draw, in full: the picture model reads only this and the "
@@ -1548,6 +1692,43 @@ class _SceneFields(_OwnerChange):
         return {name: getattr(self, name) for name in plan_edits.EDITABLE}
 
 
+class ShortenOwnerLine(Tool):
+    """Shorten the shop owner's own too-long line, only after they chose shortening over
+    splitting it. They are told the old line and the new one. Run the planning checks after."""
+
+    name = "shorten_owner_line"
+
+    scene: int = Field(description="The number of the scene.")
+
+    def run(self, call: ToolCall) -> str:
+        from jobs.owner_direction import keeps_exact_line
+
+        scene = _a_planned_scene(call, self.scene)
+        if not keeps_exact_line(scene):
+            raise Refused(f"scene {scene.number}'s line isn't the shop owner's own exact line.")
+        if work.fits_one_clip(scene.line):
+            raise Refused(f"scene {scene.number}'s line already fits one clip.")
+        fits = work.shorten_owner_line(scene.job, scene)
+        scene.refresh_from_db()
+        if not fits:
+            post_notice(
+                scene.job,
+                notices.PLANNING_CHECK_HANDED_BACK,
+                f"Scene {scene.number}'s line, the shop owner's own, still takes too long to "
+                "say after the shortenings the owner chose; the producer must split it.",
+                Message.Level.PROBLEM,
+                scene=scene.number,
+            )
+            return (
+                f'Scene {scene.number}\'s line was shortened to "{scene.line}" but still takes '
+                "too long to say: split it with edit_scene and add_scene."
+            )
+        return (
+            f'Scene {scene.number}\'s line is now "{scene.line}"; the owner was told. Run the '
+            "planning checks next."
+        )
+
+
 class EditScene(_SceneFields):
     """Change any of a scene's fields in the plan: its line, whether it shows the product or
     the person talking and what it shows, its labels, its part, its overlay. Hands back which
@@ -1568,6 +1749,8 @@ class EditScene(_SceneFields):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene)
+        if product_shots.is_silent(scene):
+            return _edit_silent_scene(scene, self._fields())
         try:
             edited = plan_edits.edit_scene(
                 scene,
@@ -1582,16 +1765,48 @@ class EditScene(_SceneFields):
         return _plan_edited(scene.job, edited)
 
 
+def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
+    """edit_scene on a silent scene: only its overlay and what it shows change."""
+    changes = {field: value for field, value in fields.items() if value is not None}
+    others = sorted(set(changes) - set(product_shots.SILENT_EDITABLE))
+    if others:
+        raise Refused(
+            f"a silent scene's overlay and what it shows can change, not its {', '.join(others)}. "
+            "For anything else, plan the ad again with plan_product_shots."
+        )
+    try:
+        changed = product_shots.edit_silent_scene(scene, changes)
+    except plan_edits.CantEdit as cant:
+        raise Refused(str(cant)) from None
+    if not changed:
+        return f"Scene {scene.number} already is as asked, so nothing was changed."
+    refilm = (
+        " Its starting picture and clip are out of date: once the checks pass, send its agent "
+        "the change with pass_note."
+        if "shows" in changed
+        else " The overlay is drawn when the ad is put together, so nothing is filmed again."
+    )
+    return (
+        f"Scene {scene.number}'s {' and '.join(changed)} changed. Run the planning checks "
+        f"before making anything.{refilm}"
+    )
+
+
 class AddScene(_SceneFields):
     """Add a scene to the plan at the number you give, the scenes from there on moved one
     later. It has nothing made yet: run the planning checks on it, then make its steps."""
 
     name = "add_scene"
+    waits_for_the_plan_card = True
 
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
 
     def run(self, call: ToolCall) -> str:
         job = _a_planned_job(call)
+        if product_shots.is_product_shots(job):
+            raise Refused(
+                "a product-shots ad gets a new scene by planning it again with plan_product_shots."
+            )
         if not self.line:
             raise Refused("a new scene needs its line: what the person says in it.")
         try:
@@ -1888,12 +2103,15 @@ def _library_picture(scene: Scene) -> str:
 
 
 class AssembleAd(Tool):
-    """Assemble the finished ad from every scene's clip, in order, with captions of the
-    written line timed from its transcript, the music under the voice and each scene's
-    overlay, and show it to the shop owner in the chat. Only once every scene is
-    finished and the music is made. Costs nothing."""
+    """Assemble the finished ad from every scene's clip, in order, with each scene's overlay,
+    the music and the end card, and show it to the shop owner in the chat. A person-talking
+    ad has captions of the written line timed from its transcript and the music under the
+    voice; a product-shots ad has each clip cut on the music's beat nearest its planned
+    length and the music alone. Only once every scene is finished and the music is made.
+    Costs nothing."""
 
     name = "assemble_ad"
+    waits_for_the_plan_card = True
     runs_while_paused = True
 
     def run(self, call: ToolCall) -> str:
@@ -1916,12 +2134,16 @@ class AssembleAd(Tool):
         if ad.end_card is not None:
             plays.append(f"the end card from {ad.end_card['start']:g} to {ad.end_card['end']:g}")
         how = (
-            f"each clip with its own sound, up to {assembly.AFTER_LAST_WORD_SECONDS:g} "
-            "seconds after its last word, with captions of the written line, "
+            "each clip cut on the music's beat nearest its planned length with no sound of its "
+            "own, the music alone, "
+            if product_shots.is_product_shots(job)
+            else f"each clip with its own sound, up to {assembly.AFTER_LAST_WORD_SECONDS:g} "
+            "seconds after its last word, with captions of the written line, the music under "
+            "the voice, "
         )
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
-            f"{how}the music under the voice, each scene's overlay and the end card, and showed "
+            f"{how}each scene's overlay and the end card, and showed "
             f"it to the shop owner in the chat. {_listed(plays)}."
             f"{_spent_since_the_ad_before(call.session, ad)} Tell the shop owner."
         )
@@ -2244,7 +2466,7 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
     music = latest(job, ProducedItem.Kind.MUSIC)
     if music is None:
         raise Refused(
-            "the music hasn't been made yet, and it plays under the ad's voice. Create the "
+            "the music hasn't been made yet, and it plays through the ad. Create the "
             "music, then assemble the ad."
         )
     scene_clips = [_clip_and_transcript(scene) for scene in scenes]
@@ -2256,13 +2478,21 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
     card = _end_card_text(job)
     # One made before clips were cut after their last word (#442) keeps that silence, so it
     # is made again.
-    kept_to = [
-        assembly.closing_silence_end(
-            assembly.last_word_end(transcript.words if transcript is not None else []),
-            clip.seconds or 0.0,
-        )
-        for clip, transcript in scene_clips
-    ]
+    beats = product_shots.music_beats(music) if product_shots.is_product_shots(job) else None
+    kept_to = (
+        [
+            cut.clip_end
+            for cut in product_shots.cuts([clip for clip, _ in scene_clips], beats.times)[0]
+        ]
+        if beats is not None
+        else [
+            assembly.closing_silence_end(
+                assembly.last_word_end(transcript.words if transcript is not None else []),
+                clip.seconds or 0.0,
+            )
+            for clip, transcript in scene_clips
+        ]
+    )
     for ad in job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("-version"):
         was_made_from = [(cut["clip"], cut.get("overlay")) for cut in ad.cuts]
         if (
@@ -2275,7 +2505,7 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
             _show(session, ad, made_for)
             return ad, True
     try:
-        ad = assemble_ad(job, scene_clips, music)
+        ad = assemble_ad(job, scene_clips, music, beats)
     except AssemblyFailed as failed:
         post_notice(
             job,
@@ -2287,8 +2517,8 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
         )
         raise Failed(
             "the clips and music couldn't be put together into the ad, as ffmpeg failed: "
-            f"{_last_line(str(failed))} Nothing was paid for, and every clip and the music "
-            "are kept."
+            f"{_last_line(str(failed))} No clip or music was paid for again, and every clip "
+            "and the music are kept."
             + (
                 ""
                 if isinstance(failed, AssemblyTimedOut)
@@ -2679,14 +2909,21 @@ PRODUCER = Agent(
     tools=[
         ReadPage,
         UsePhotos,
+        SeePage,
         AddToLibrary,
         CantUseOwnerFiles,
+        ShowPlanCard,
+        TakeOwnersIdea,
+        ChooseAdStyle,
+        PlanProductShots,
+        MakeUpAPerson,
         PlanAd,
         CreatePerson,
         RemakePerson,
         RunPlanningChecks,
         CreateMusic,
         EditScene,
+        ShortenOwnerLine,
         AddScene,
         RemoveScene,
         ReorderScenes,
@@ -2710,7 +2947,9 @@ PRODUCER = Agent(
     asks_why=True,
     pausable=True,
     folds=True,
+    shows_each_picture_once=True,
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
+    gate=plan_card.hold,
 )

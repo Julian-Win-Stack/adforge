@@ -1,7 +1,7 @@
 """Draw from explicit picks, then check against the picture's inherited evidence."""
 
 import json
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from django.db import transaction
 from django.db.models import F, Max
@@ -10,7 +10,14 @@ from pydantic import BaseModel, Field
 from agents import hard_list
 from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
-from agents.scene_forms import EditForm, PictureForm, edit_prompt, picture_prompt
+from agents.scene_forms import (
+    EditForm,
+    PictureForm,
+    SilentPictureForm,
+    edit_prompt,
+    picture_prompt,
+    silent_picture_prompt,
+)
 from chat import messages
 from chat.models import Attachment, Message
 from gateway.gateway import edit_picture
@@ -29,6 +36,7 @@ from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.plan_rules import BOX_STATES, STATE_LOOKS, STYLE_LOOKS
 from jobs.presenter_words import presenter_words
+from jobs.product_shots import is_silent
 from jobs.recolour import recolour
 
 from . import lifecycle, media, page_views, product_logo
@@ -55,7 +63,7 @@ class DrawStartingPicture(PictureForm, Tool):
 
 def make_picture(
     call: ToolCall,
-    form: PictureForm | EditForm,
+    form: PictureForm | EditForm | SilentPictureForm,
     picks: list[Pick],
     editing: ProducedItem | None = None,
 ) -> ToolResult:
@@ -127,7 +135,8 @@ def make_picture(
         )
     # The shared place's pictures go last, after the product photos and page views.
     place: list[tuple[str, str]] = []
-    if editing is None:
+    # A silent scene has no presenter and no shared place: it is drawn from the photos alone.
+    if editing is None and not is_silent(scene):
         drawn, shared = work.scene_place(scene, scene.person_shown)
         if shared is None:
             raise Refused("The shared picture must be drawn first.")
@@ -169,11 +178,12 @@ def make_picture(
             prompt = str(previous.handoff["prompt"])
             logo_record = previous.handoff.get("details", {}).get("logo")
         else:
-            prompt = (
-                edit_prompt(form, jobs)
-                if isinstance(form, EditForm)
-                else picture_prompt(form, jobs)
-            )
+            if isinstance(form, EditForm):
+                prompt = edit_prompt(form, jobs)
+            elif isinstance(form, SilentPictureForm):
+                prompt = silent_picture_prompt(form, jobs)
+            else:
+                prompt = picture_prompt(form, jobs)
             keys = ([editing.file] if editing else []) + [p.file for p in photos]
             logo = product_logo.describe(
                 call,
@@ -210,6 +220,41 @@ def make_picture(
         starting=scene,
         making="edited picture" if editing else "starting picture",
     )
+    made = keep_picture(
+        call,
+        key,
+        prompt=prompt,
+        ruling=ruling,
+        photos=photos,
+        colour=colour,
+        form=form.model_dump(),
+        previous_picture=previous_picture,
+        editing=editing,
+        logo_record=logo_record,
+    )
+    return result(made)
+
+
+def keep_picture(
+    call: ToolCall,
+    key: str,
+    *,
+    prompt: str,
+    ruling: dict[str, object],
+    photos: list[SelectedPhoto],
+    colour: str | None,
+    form: dict[str, Any],
+    previous_picture: ProducedItem | None,
+    editing: ProducedItem | None = None,
+    logo_record: dict[str, Any] | None = None,
+) -> ProducedItem:
+    """Keep the picture at `key` as the scene's next starting picture of the agent's run,
+    with what it was made from, and show it in the chat while the scene has no clip."""
+    from . import current_run
+
+    assert call.agent_fix is not None
+    window = current_run(call.agent_fix)
+    scene = call.agent_fix.step.scene
     with transaction.atomic():
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).aggregate(
@@ -241,7 +286,7 @@ def make_picture(
                 ),
                 "photos": [photo.model_dump(exclude_none=True) for photo in photos],
                 **({"logo": logo_record} if logo_record is not None else {}),
-                "form": form.model_dump(),
+                "form": form,
                 "scene": {
                     field: getattr(scene, field)
                     for field in ("line", "shows", "person_shown", "place_id")
@@ -267,7 +312,7 @@ def make_picture(
                     )
                 ],
             )
-    return result(made)
+    return made
 
 
 # Her talking takes only her face from the portrait and only the room from the room alone; its
