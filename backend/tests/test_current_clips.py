@@ -82,12 +82,13 @@ def test_a_stale_finished_scene_cannot_stop_a_card_swap_or_later_owner_message(
     assert response.status_code == 200
     note = SystemNote.objects.get(kind=SystemNote.Kind.VERSION_USED)
     assert note.assembled
-    assert "scene 1" in note.text and "needs filming again" in note.text
+    assert "scene 1 has no up-to-date clip" in note.text.lower()
+    assert "Film it again or remove it" in note.text
     fake_model.respond(
         "produce", turn(calls=[("assemble_ad", {})]), turn(says="Scene 1 needs filming again.")
     )
     say("Can you finish the ad?")
-    assert "scene 1" in results_of("assemble_ad")[-1]
+    assert "scene 1" in results_of("assemble_ad")[-1].lower()
     assert "Scene 1 needs filming again." in str(chat(api, session_id))
     assert "I had to stop" not in str(chat(api, session_id))
     assert not any("tool failed" in text for _, text in recorded(api, session_id))

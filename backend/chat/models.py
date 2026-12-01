@@ -99,7 +99,8 @@ class Session(models.Model):
 class StepLine(models.Model):
     """What one running operation is doing, displayed in the waiting bubble."""
 
-    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE)
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, null=True)
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, null=True)
     action = models.TextField()
     started_at = models.DateTimeField(auto_now_add=True)
     active = models.BooleanField(default=True)
@@ -111,6 +112,15 @@ class StepLine(models.Model):
     scene_taken_at = models.DateTimeField(null=True)
     # Producer work vanishes from the bubble when that copy loses the session.
     producer_copy = models.UUIDField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(job__isnull=False, session__isnull=True)
+                | models.Q(job__isnull=True, session__isnull=False, scene_step__isnull=True),
+                name="step_line_has_one_scope",
+            )
+        ]
 
     def __str__(self) -> str:
         return self.action

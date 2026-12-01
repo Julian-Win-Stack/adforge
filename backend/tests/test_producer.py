@@ -343,7 +343,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
-    assert second["input"][1:-1] == [
+    assert second["input"][1:] == [
         {"role": "assistant", "content": "I'll read your product page first."},
         {
             "type": "function_call",

@@ -73,12 +73,28 @@ _NO_TALKING_PICTURES = (
     " This run has no starting-picture tries left, so the talking scene can't draw a "
     "picture to film its clips: give up (step 6)."
 )
+_REAL_PHOTO_SWITCH = " The scene is an AI scene now: draw it with draw_silent_picture."
+_REAL_PHOTO_CHECK_SWITCH = (
+    r"\nlibrary item \d+ can't start the scene: its picture failed its check twice\."
+)
 
 
 def tool_result(tool: str, result: str) -> str:
     """Remove retired instructions while replaying an otherwise unchanged saved result."""
     if tool in _PICTURE_TOOLS:
         result = _PICTURE_STEPS.sub("", result)
+        if tool == "use_real_photo":
+            if result.startswith("Refused: library item "):
+                result = result.replace(
+                    f"{_REAL_PHOTO_SWITCH} Nothing was done.", " Nothing was done."
+                )
+            else:
+                without_switch = result.removesuffix("\n" + _REAL_PHOTO_SWITCH.lstrip())
+                if without_switch == result:
+                    without_switch = result.removesuffix(_REAL_PHOTO_SWITCH)
+                    result = re.sub(rf"{_REAL_PHOTO_CHECK_SWITCH}\Z", "", without_switch)
+                else:
+                    result = without_switch
         return _PICTURE_REFUSAL.sub(
             r"\1Film a usable picture you already have, or report that you could not make "
             "the scene. Nothing was done.",

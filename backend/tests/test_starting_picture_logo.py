@@ -13,7 +13,6 @@ from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
 from agents.scene_agent.product_logo import CROP_LINE, LOGO_SENTENCE
-from agents.scene_forms import PRODUCT_DESIGN_LINE
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
@@ -56,7 +55,12 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
     view = file_store.save("marked-side.png", photo(7))
     job.library.filter(number=2).update(file=view)
     fake_model.respond(PURPOSE, FOUND)
-    fake_model.respond("scene_agent", DRAW, STOP)
+    # An agent can use the same words as the silent picture's old fixed ending.
+    draw_form = {
+        **PICTURE_FORM,
+        "anything_else": "Do not alter the product design. The counter tiles are blue.",
+    }
+    fake_model.respond("scene_agent", turn(calls=[("draw_starting_picture", draw_form)]), STOP)
     start_scene(fake_model, say)
     run(fake_model, steps)
 
@@ -76,9 +80,9 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
     assert draw["pictures"][-1] == crop
     assert picture.text == draw["prompt"]
     assert record["sentence"] == SENTENCE
-    assert draw["prompt"] == logo.handoff.model_dump()["prompt"].replace(
-        PRODUCT_DESIGN_LINE,
-        f"{SENTENCE} {CROP_LINE.format(number=len(draw['pictures']))} {PRODUCT_DESIGN_LINE}",
+    assert draw["prompt"] == (
+        f"{logo.handoff.model_dump()['prompt']} {SENTENCE} "
+        f"{CROP_LINE.format(number=len(draw['pictures']))}"
     )
     assert crop not in [
         image["key"] for image in ModelCall.objects.get(purpose="check_scene_picture").images
@@ -158,9 +162,7 @@ def test_logo_problems_leave_the_draw_running_and_record_a_notice(
     assert "crop_file" not in picture.sent["logo"]
     assert draw["pictures"] == [photo["file"] for photo in picture.sent["photos"]]
     assert draw["prompt"] == (
-        vision["prompt"]
-        if isinstance(answer, Exception)
-        else vision["prompt"].replace(PRODUCT_DESIGN_LINE, f"{SENTENCE} {PRODUCT_DESIGN_LINE}")
+        vision["prompt"] if isinstance(answer, Exception) else f"{vision['prompt']} {SENTENCE}"
     )
     assert any(notice in text for _, text in recorded(api, session_id))
 
@@ -189,9 +191,8 @@ def test_edit_uses_its_numbered_product_photos_and_keeps_the_crop_out_of_evidenc
     assert [i.label.split(":")[0] for i in vision.images] == ["Image 2", "Image 3"]
     assert edited.sent["logo"]["image"] == 3
     assert edited.sent["logo"]["source_file"] == edit["pictures"][2]
-    assert edit["prompt"] == vision.handoff.model_dump()["prompt"].replace(
-        PRODUCT_DESIGN_LINE,
-        f"{SENTENCE} {CROP_LINE.format(number=4)} {PRODUCT_DESIGN_LINE}",
+    assert edit["prompt"] == (
+        f"{vision.handoff.model_dump()['prompt']} {SENTENCE} {CROP_LINE.format(number=4)}"
     )
     [end] = handoffs("make_end_picture")
     assert first_crop not in end["pictures"] and crop not in end["pictures"]
@@ -249,9 +250,7 @@ def test_full_picture_list_keeps_every_picture_and_sends_the_logo_sentence(
     assert picture.sent["logo"]["status"] == "picture_limit"
     assert len(draw["pictures"]) == 16
     assert draw["pictures"] == [photo["file"] for photo in picture.sent["photos"]]
-    assert draw["prompt"] == vision["prompt"].replace(
-        PRODUCT_DESIGN_LINE, f"{SENTENCE} {PRODUCT_DESIGN_LINE}"
-    )
+    assert draw["prompt"] == f"{vision['prompt']} {SENTENCE}"
     assert any("already had 16 pictures" in text for _, text in recorded(api, session_id))
 
 

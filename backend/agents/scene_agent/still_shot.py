@@ -13,6 +13,13 @@ __all__ = ["NOT_STILL", "PULL_BACK", "PUSH_IN", "StillShot", "crop", "frames"]
 # The crop keeps this share of each side, so the close frame is about 2.5 times closer.
 CROP_SHARE = 0.4
 
+_SAVED_DIRECTIONS = {"where it fits: pull back": PULL_BACK, "how it looks: push in": PUSH_IN}
+
+
+def normalize_direction(value: object) -> object:
+    """Accept the direction labels already stored in earlier film calls."""
+    return _SAVED_DIRECTIONS.get(value, value) if isinstance(value, str) else value
+
 
 def _start(size: int, kept: int, centre: int) -> int:
     """Where a span of `kept` pixels centred at `centre` percent of `size` starts, kept
