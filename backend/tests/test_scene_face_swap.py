@@ -6,10 +6,10 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, meanwhile, turn
-from jobs.models import Job
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, handoffs, paid_for, plan_for_scenes
-from .test_producer_broll import BROLL_PLAN, calling, run
+from .conftest import LABELLED, HeldSteps, handoffs, paid_for, plan_for_scenes
+from .legacy_ads import archived_broll_checked  # noqa: F401
+from .test_producer_broll import BROLL_PLAN, calling, check_broll_plan, run
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -47,11 +47,16 @@ EDIT = {
 def scene_two_with_presenter(
     fake_model: FakeModel, page_read: str, say: Callable[..., None]
 ) -> None:
-    plan = plan_for_scenes(BROLL_PLAN)
-    plan["scenes"][1]["saved_person_in_shot"] = True
+    checked_scene_two(fake_model, say, with_presenter=True)
+
+
+def checked_scene_two(
+    fake_model: FakeModel, say: Callable[..., None], *, with_presenter: bool = False
+) -> None:
+    plan = plan_for_scenes(BROLL_PLAN, product_colour=LABELLED["colour"], product_photos=[1])
+    plan["scenes"][1]["saved_person_in_shot"] = with_presenter
     calling(fake_model, say, ("write_plan", plan))
-    fake_model.respond("fact_check", FACTS_OK)
-    calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
+    check_broll_plan(fake_model, say)
 
 
 @pytest.fixture
@@ -119,7 +124,7 @@ def test_stranger_is_swapped_before_drawing_and_reused_for_editing(
 @pytest.mark.parametrize("failure", ["checks", "refusals", "no presenter"])
 def test_failed_swap_sends_original_and_posts_one_red_warning(
     fake_model: FakeModel,
-    stranger_photo: None,
+    request: pytest.FixtureRequest,
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
@@ -131,6 +136,12 @@ def test_failed_swap_sends_original_and_posts_one_red_warning(
 
     from .conftest import chat, recorded
 
+    if failure == "no presenter":
+        # An archived ad can fall back to the original when its presenter file disappears.
+        fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
+        request.getfixturevalue("archived_broll_checked")
+    else:
+        request.getfixturevalue("stranger_photo")
     if failure == "checks":
         fake_model.answer_unscripted(
             "check_face_swap",
@@ -210,11 +221,8 @@ def test_swapped_photo_is_recoloured_before_drawing(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from .conftest import LABELLED
-
     fake_model.respond("label_photo", LABELLED, {**LABELLED, "colour": "black"})
     request.getfixturevalue("stranger_photo")
-    Job.objects.get().photos.filter(position=1).update(shows_product_colour=True)
     draw_and_edit(fake_model, steps, say, item=2)
     swap = handoffs("swap_face")[0]
     paint = handoffs("recolour_picture")[0]
