@@ -8,11 +8,14 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
-from jobs.models import ProducedItem
+from jobs.models import Job, ProducedItem
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps
+from .conftest import CLIP_PRODUCT_OK, HeldSteps, paid_for, results_of
+from .test_card_versions import cards
 from .test_producer_auto_fix import FLOATS, failing
 from .test_producer_broll import calling, run
+from .test_producer_picture_then_clip import ads
+from .test_producer_plan_edits import owner_says
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
@@ -83,3 +86,96 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
     used = api.post(f"/api/sessions/{session_id}/scenes/2/use/", {"version": 1}, format="json")
     assert used.status_code == 200, used.json()
     assert on_card() == [(1, "kept", "fail", FLOATS), (2, None, "pass", "")]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    fake_model.respond("check_clip_product", failing(FLOATS), CLIP_PRODUCT_OK)
+    retry = {**FILM, "form": {**FILM["form"], "camera": "The phone stays still"}}
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
+        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "light": "Window on the right"})]),
+        turn(calls=[("film", retry)]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+    first, second = cards(api, session_id)[2]
+    assert (first["number"], first["verdict"], first["in_ad"]) == (1, "fail", False)
+    assert (second["number"], second["status"], second["in_ad"]) == (2, "kept", True)
+    assert first["picture"] and second["picture"] and first["picture"] != second["picture"]
+
+    for number in (1, 3):
+        fake_model.respond(
+            "scene_agent",
+            turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+            turn(calls=[("film", FILM)]),
+        )
+        calling(
+            fake_model,
+            say,
+            (
+                "start_scene_agent",
+                {"scene": number, "instruction": "Film the planned scene.", "quotes": ["Go on"]},
+            ),
+        )
+        run(fake_model, steps)
+    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}), ("assemble_ad", {}))
+    (ad,) = ads()
+    assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [second["clip"]]
+    filmed = paid_for().count("make_broll_clip")
+
+    owner_says(fake_model, say, "keep scene 2 clip 1", ("keep_try", {"scene": 2, "version": 1}))
+
+    assert "The ad was assembled again with it" in results_of("keep_try")[-1]
+    kept, replaced = cards(api, session_id)[2]
+    assert (kept["clip"], kept["number"], kept["status"], kept["verdict"]) == (
+        first["clip"],
+        1,
+        "kept",
+        "fail",
+    )
+    assert (replaced["clip"], replaced["number"], replaced["in_ad"]) == (second["clip"], 2, False)
+    original, joined_again = ads()
+    assert original == ad
+    (cut,) = [cut for cut in joined_again.cuts if cut["scene"] == 2]
+    assert (
+        ProducedItem.objects.get(pk=cut["clip"]).file
+        == ProducedItem.objects.get(pk=first["clip"]).file
+    )
+    assert paid_for().count("make_broll_clip") == filmed
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_missing_clip_number_lists_the_clips_on_the_scene_card(
+    fake_model: FakeModel, say: Callable[..., None], api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.create(session_id=session_id)
+    scene = job.scenes.create(number=2, line="Show the mug.")
+    # An earlier format gave a starting picture a version even if it never had a clip.
+    scene.produced.create(job=job, kind=ProducedItem.Kind.CLIP, version=1, file="first.mp4")
+    scene.produced.create(job=job, kind=ProducedItem.Kind.STARTING_PICTURE, file="unused.png")
+    scene.produced.create(job=job, kind=ProducedItem.Kind.CLIP, version=2, file="second.mp4")
+    before = cards(api, session_id)[2]
+    assert [clip["number"] for clip in before] == [1, 3]
+
+    for tool in ("keep_try", "use_version"):
+        owner_says(fake_model, say, "keep scene 2 clip 2", (tool, {"scene": 2, "version": 2}))
+        assert results_of(tool)[-1] == (
+            "Refused: Scene 2 has no clip 2. Choose from 1, 3. Nothing was done."
+        )
+
+    assert cards(api, session_id)[2] == before

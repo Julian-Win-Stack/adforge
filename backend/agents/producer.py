@@ -313,8 +313,9 @@ VERSIONS_AND_MUSIC_RULES = """\
 Every version of a scene is kept. use_version puts an earlier version back in the ad for \
 nothing, restoring what it said and showed too. If its voice or presenter changed, it \
 quotes a refilm cost: wait for the owner to agree before restoring it for filming. \
-keep_try puts in one of the kept tries of a clip; once an ad \
-has been shown, each assembles it again. The shop owner can put a version in the ad \
+When the owner asks to keep a clip in chat, use keep_try and pass its number from the scene \
+card as version, even if the clip failed its check. Both tools take that same card number. \
+Once an ad has been shown, each assembles it again. The shop owner can put a version in the ad \
 themselves from the scene's card: the app swaps it, assembles the ad again and tells you, \
 so don't swap it again. create_music again in another mood makes new \
 music for the ad; assemble the ad again to put it in. """
