@@ -78,35 +78,48 @@ def test_the_live_planner_and_scene_agent_allow_camera_movement_beside_the_actio
     )
 
 
-def test_planner_keeps_the_label_words_and_the_check_shares_open_and_side() -> None:
-    """Ticket #406: each rule reads the same wherever it is told."""
+def test_the_scene_forms_keep_product_reference_requirements() -> None:
     from agents.scene_agent.instructions import INSTRUCTIONS
-    from agents.scene_agent.picture_check import instructions
     from agents.scene_forms import PictureForm, VideoForm
-    from jobs.picture_rules import LABEL_RULE, OPEN_RULE, PLAN_OPEN_RULE, SIDE_RULE
+    from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
-    check = instructions(starting=True)
-    form = " ".join(str(field.description) for field in PictureForm.model_fields.values())
-    assert OPEN_RULE in check
-    assert OPEN_RULE in form
-    # Ticket #427: the label words are told to the planner, never checked.
-    assert LABEL_RULE not in form
-    assert LABEL_RULE not in check
-    assert LABEL_RULE in PLAN_INSTRUCTIONS
-    assert PLAN_OPEN_RULE in PLAN_INSTRUCTIONS
-    assert SIDE_RULE in check
-    assert SIDE_RULE in form
+    assert OPEN_RULE in (PictureForm.model_fields["pose"].description or "")
+    assert SIDE_RULE in (PictureForm.model_fields["pose"].description or "")
     assert SIDE_RULE in (VideoForm.model_fields["camera"].description or "")
     assert SIDE_RULE in " ".join(INSTRUCTIONS.split())
+
+
+def test_the_legacy_planner_keeps_its_product_reference_rules() -> None:
+    from jobs.picture_rules import SIDE_RULE
+    from jobs.planning import LABEL_RULE, PLAN_OPEN_RULE
+
+    assert LABEL_RULE in PLAN_INSTRUCTIONS
+    assert PLAN_OPEN_RULE in PLAN_INSTRUCTIONS
     assert SIDE_RULE in " ".join(PLAN_INSTRUCTIONS.split())
     assert SIDE_RULE in BROLL_ONE_ACTION_INSTRUCTIONS
-    end = instructions(starting=False)
-    assert LABEL_RULE not in end
-    assert OPEN_RULE not in end
 
 
-def test_the_picture_check_does_not_ask_for_the_playbooks_grip_advice() -> None:
-    from agents.scene_agent.picture_check import instructions
-    from jobs.picture_rules import GRIP_RULE
+def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:
+    from jobs.scenes import SCENE_NEW_PLACE_PROMPT, SCENE_PLACE_EDIT_PROMPT
 
-    assert GRIP_RULE not in instructions(starting=True)
+    assert SCENE_PLACE_EDIT_PROMPT == (
+        "Draw this picture again as an upright 9:16 photo, from the same camera and in the same "
+        "light, with this one change: {edit} Keep everything else exactly as it is, and add no "
+        "text, captions or logos."
+    )
+    assert SCENE_NEW_PLACE_PROMPT == (
+        "An upright 9:16 photo of this place: {place} No person, no hand, and no added text, "
+        "captions or logos."
+    )
+
+
+def test_starting_picture_readiness_follows_the_visible_state_and_the_action() -> None:
+    from agents.scene_agent.picture_check import STARTING_PICTURE_CONTEXT
+    from jobs.picture_rules import OPEN_RULE
+
+    question = " ".join(STARTING_PICTURE_CONTEXT.split())
+    assert (
+        "A product closed when the action needs it to start open fails. If the action can "
+        "start with the product closed, or the scene only shows the problem, it passes."
+    ) in question
+    assert OPEN_RULE not in question

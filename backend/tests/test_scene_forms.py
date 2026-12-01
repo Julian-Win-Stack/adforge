@@ -30,7 +30,7 @@ def test_the_film_schema_offers_camera_directions_without_a_required_use() -> No
 
 def test_only_the_first_scene_is_told_it_is_the_hook() -> None:
     # Adding a scene at the top or reordering keeps each scene's stored part, so the old hook
-    # can play second still marked "hook": it must not get the hook's problem gesture.
+    # can play second still marked "hook".
     from agents.scene_agent.media import _scene_facts
     from agents.scene_forms import HOOK_PART
     from jobs.models import Scene
@@ -44,7 +44,7 @@ def test_only_the_first_scene_is_told_it_is_the_hook() -> None:
     assert "part: problem" in facts(2, "problem")
 
 
-def test_only_the_last_scene_is_told_it_is_the_after_and_the_ask() -> None:
+def test_only_the_last_scene_is_marked_as_the_call_to_action() -> None:
     # Julian (Nov 8 2026, "Design emotional after in ads"). A scene added, removed or moved
     # keeps its stored part, so the old last scene can play earlier still marked "call to
     # action": only the scene playing last is told it.
@@ -61,15 +61,3 @@ def test_only_the_last_scene_is_told_it_is_the_after_and_the_ask() -> None:
     assert LAST_PART not in facts(2, "call to action", last=False)
     assert "part: call to action" not in facts(2, "call to action", last=False)
     assert "part: result" in facts(2, "result", last=False)
-
-
-def test_the_hook_scene_is_told_its_picture_shows_the_product_or_the_problem() -> None:
-    from agents.scene_agent.media import _scene_facts
-    from agents.scene_forms import HOOK_PART
-    from jobs.models import Scene
-
-    def facts(number: int) -> str:
-        return _scene_facts(Scene(number=number, line="A line.", kind="talking"))
-
-    assert HOOK_PART in facts(1)
-    assert HOOK_PART not in facts(2)

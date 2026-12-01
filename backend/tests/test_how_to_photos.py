@@ -83,4 +83,4 @@ def test_how_to_photos_reach_the_planner_and_every_scene_that_uses_the_product(
     assert turns["2"] and all(how_to_shown(each) for each in turns["2"])
     (shown,) = how_to_shown(turns["2"][0])
     assert [picture.key for picture in shown.pictures] == [how_to.file]
-    assert "Follow their method" in shown.result
+    assert str(how_to.number) in shown.result

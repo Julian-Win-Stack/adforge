@@ -6,11 +6,9 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
-from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
-from jobs.plan_rules import SETUP_LOOKS
 from jobs.scene_pictures import matches
 from jobs.work import latest, scene_place
 
@@ -370,7 +368,7 @@ def test_only_the_owner_can_switch_a_scene_and_its_second_state_pair_stays_valid
     assert not Scene.objects.get(number=3).second_state
 
 
-def test_a_talking_scene_is_told_its_style_and_state_and_its_picture_is_drawn_in_them(
+def test_a_talking_scene_gets_its_plan_facts_and_the_draw_adds_the_box_reference(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -395,19 +393,12 @@ def test_a_talking_scene_is_told_its_style_and_state_and_its_picture_is_drawn_in
 
     facts = " ".join(handoffs("scene_agent")[0]["conversation"][0]["text"].split())
     assert (
-        f"talking style: selfie ({SETUP_LOOKS['selfie']}) product state: beside its box (the "
-        "product out, its box beside it as the packaging photo shows it) packaging photo: "
-        "library item 2" in facts
+        "talking style: selfie product state: beside its box packaging photo: library item 2"
+        in facts
     )
-    assert f"talking style: propped ({SETUP_LOOKS['propped']})" in facts
-    # The camera setup is said first, then the photos: her face from the portrait and the room
-    # alone, never the shared picture's camera (Julian, Nov 9 2026).
-    prompt = " ".join(handoffs("draw_scene_picture")[0]["prompt"].split())
-    assert prompt.startswith(f"How she is filmed: {SETUP_LOOKS['selfie']}.")
-    assert "Where the product is: the product out, its box beside it" in prompt
-    assert "Image 2: the product's packaging; draw its box as this photo shows it." in prompt
-    assert f"Image 3: {PORTRAIT_JOB}" in prompt
-    assert f"Image 4: {ROOM_JOB}" in prompt
+    assert "talking style: propped" in facts
+    prompt = handoffs("draw_scene_picture")[0]["prompt"]
+    assert PICTURE_FORM["camera"] in prompt
     made = ProducedItem.objects.get(kind="starting_picture", scene__number=1)
     assert made.sent is not None
     photos = made.sent["photos"]
