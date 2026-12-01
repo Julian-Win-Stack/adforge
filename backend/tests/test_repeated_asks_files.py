@@ -81,7 +81,7 @@ LIMIT_WORDS = [
     ("Silence", ["music", "song", "silen"]),
     ("Logos", ["logo", "language", "english", "spanish"]),
     ("Exact length", ["seconds long", "length of the ad", "shorter ad", "longer ad"]),
-    ("Stop filming", ["stop filming"]),
+    ("Stop a clip", ["stop filming", "stop a clip"]),
     ("Whole-ad", ["every scene", "whole ad", "all scenes", "product photo"]),
     ("Side-by-side", ["side-by-side", "side by side", "versions"]),
     ("footage", ["footage", "my video"]),
