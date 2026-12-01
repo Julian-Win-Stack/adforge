@@ -21,20 +21,6 @@ from .models import ToolCall
 from .producer_common import _the_job
 from .scene_agent.media import judge_words, try_parts, try_shown
 
-# ---------------------------------------------------------------- versions
-
-
-def version_of(scene: Scene, number: int | None) -> work.Version:
-    """Version `number` of the scene, or its current one."""
-    versions = work.versions(scene)
-    if not versions:
-        raise Refused(f"scene {scene.number} has nothing made yet.")
-    if number is None:
-        return versions[-1]
-    if not 1 <= number <= len(versions):
-        raise Refused(f"scene {scene.number} has versions 1 to {len(versions)}, not {number}.")
-    return versions[number - 1]
-
 
 def named(version: work.Version, current: int) -> str:
     return f"{version.label}{' (the current version)' if version.number == current else ''}"
@@ -330,10 +316,19 @@ def _try_of(scene: Scene, number: int) -> tuple[str, str, list[Image]]:
 
 
 def _version_shown(scene: Scene, number: int | None) -> tuple[str, str, list[Image]]:
-    """A version of the scene: what its clip was sent (or its starting picture, for a clip
-    made from one), then its clip's frames, with the judge's words on it."""
-    version = version_of(scene, number)
-    current = work.versions(scene)[-1].number
+    """Show a numbered version or, without a number, the latest version with a clip."""
+    versions = work.versions(scene)
+    if not versions:
+        raise Refused(f"scene {scene.number} has nothing made yet.")
+    if number is None:
+        version = next((each for each in reversed(versions) if each.clip is not None), None)
+        if version is None:
+            raise Refused(f"scene {scene.number} has no filmed clip yet.")
+    else:
+        if not 1 <= number <= len(versions):
+            raise Refused(f"scene {scene.number} has versions 1 to {len(versions)}, not {number}.")
+        version = versions[number - 1]
+    current = versions[-1].number
     title = f"scene {scene.number}, {named(version, current)}"
     label = f"Scene {scene.number}, {named(version, current)}"
     clip = version.clip

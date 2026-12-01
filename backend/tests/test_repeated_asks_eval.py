@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pytest_httpserver import HTTPServer
 
+from agents.models import ToolCall
 from evals.repeated_asks.cases import Case, OwnerMessage, load_cases
 from evals.repeated_asks.counts import counts
 from gateway.fake import FakeModel, turn
@@ -133,9 +134,10 @@ def test_impossible_check_passes_keeps_seen_pictures_and_counts_no_remake_after_
     found = counts(record)
     assert found["per_ask"] == [1, 0]
     assert record["asks"][0]["runs"][0]["ended"] == "made a clip that passed its check"
-    seen = record["asks"][1]["tool_calls"][0]
-    assert seen["tool"] == "see" and seen["pictures"]
-    assert not seen["model_calls"]
+    assert record["asks"][1]["tool_calls"][0]["tool"] == "see"
+    seen = ToolCall.objects.get(agent="producer", tool="see")
+    assert seen.pictures
+    assert not seen.model_calls.exists()
     assert found["remade_from_ask_3"] == []
 
 

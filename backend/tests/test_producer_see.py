@@ -229,6 +229,29 @@ def test_the_producer_can_see_the_presenter_the_place_and_an_earlier_scene_versi
     assert "The judge's verdict: pass." in version["result"]
 
 
+def test_seeing_a_clip_skips_a_newer_still_only_version(
+    ad: Job, owner_asks: Callable[..., None]
+) -> None:
+    scene = ad.scenes.get(number=2)
+    latest_still = ProducedItem.objects.create(
+        job=ad,
+        scene=scene,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        version=3,
+        file=_saved("newer-press.png", (23, 42, 153)),
+        change="another angle",
+    )
+    owner_asks(
+        "Compare the last filmed take to the latest picture.",
+        turn(calls=[_see("clip", scene=2), _see("version", scene=2, number=3)]),
+        turn(says="I can see both."),
+    )
+
+    filmed, still = _answers()
+    assert filmed["pictures"][-1]["label"] == "Scene 2, clip of v2 red press, Frame at 0.2 s"
+    assert [pic["key"] for pic in still["pictures"]] == [latest_still.file]
+
+
 def test_the_producer_can_see_the_frames_of_a_fix_try(
     ad: Job, owner_asks: Callable[..., None]
 ) -> None:
@@ -294,7 +317,12 @@ def test_older_see_answers_drop_their_pictures_while_the_latest_answer_stays_who
         _library_picture(ad, number)
     owner_asks(
         "Compare the library with the scene.",
-        turn(calls=[_see("library_item", number=number) for number in range(1, 35)]),
+        turn(
+            calls=[
+                _see("library_item", number=1),
+                *[_see("library_item", number=number) for number in range(1, 35)],
+            ]
+        ),
         turn(calls=[_see("library"), _see("version", scene=2, number=1)]),
         turn(says="I can still see the library and the first version."),
     )
@@ -304,6 +332,7 @@ def test_older_see_answers_drop_their_pictures_while_the_latest_answer_stays_who
     assert not earlier[0].get("pictures")
     assert "Call see again with" in earlier[0]["result"]
     assert '"library_item"' in earlier[0]["result"]
+    assert "shown again with a later answer" not in earlier[0]["result"]
     assert len(library["pictures"]) == 9
     assert len(newest["pictures"]) == 3
 
@@ -329,6 +358,18 @@ def test_resuming_an_old_chat_redirects_picture_requests_to_see(
         job=ad,
         agent="producer",
         tool="look",
+        call_id="finished-before-see",
+        arguments={},
+        answer="made",
+        result="The look at library item 1 said it was red.",
+        fold_line="look: made (The look at library item 1 said it was red.)",
+        finished_at=timezone.now(),
+    )
+    ToolCall.objects.create(
+        session=ad.session,
+        job=ad,
+        agent="producer",
+        tool="look",
         call_id="waiting-before-see",
         arguments={"what": "library_item", "number": 1, "scene": None, "question": "Is it red?"},
     )
@@ -339,11 +380,13 @@ def test_resuming_an_old_chat_redirects_picture_requests_to_see(
         turn(says="I can see it."),
     )
 
-    given = {
-        each["tool"]: each for each in given_to_the_producer(producer_turns()) if "tool" in each
-    }
+    answers = [each for each in given_to_the_producer(producer_turns()) if "tool" in each]
+    given = {each["tool"]: each for each in answers}
+    saved, resumed = [each["result"] for each in answers if each["tool"] == "look"]
+    assert saved.startswith("Earlier media inspection: made")
+    assert "Earlier media inspection of library item 1" in saved
     assert "(look," not in given["make_picture"]["result"]
     assert "Call see with what library_item and number 1" in given["read_earlier_call"]["result"]
-    assert "call see to show the pictures" in given["look"]["result"]
+    assert "call see to show the pictures" in resumed
     assert given["see"]["pictures"]
     assert not ModelCall.objects.exclude(purpose="produce").exists()

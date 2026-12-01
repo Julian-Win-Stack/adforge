@@ -91,8 +91,9 @@ def recovery_hint(call: ToolCall | ToolUse) -> str:
 
 def saved_answer(tool: str, text: str) -> str:
     """Update the directions in a saved answer when it is shown to the Producer again."""
-    if tool == "look" and text.startswith("The look at "):
-        return "Earlier media inspection of " + text.removeprefix("The look at ")
+    if tool == "look":
+        text = re.sub(r"^look(?=[,:])", "Earlier media inspection", text)
+        return text.replace("The look at ", "Earlier media inspection of ", 1)
     if tool == "make_picture":
         return re.sub(
             r"Look at it \(look, library_item (\d+)\)",

@@ -343,10 +343,10 @@ def _work(agent: Agent, session: Session) -> int:
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
-        if agent.shows_each_picture_once:
-            conversation = each_picture_once(conversation)
         if agent.most_pictures is not None:
             conversation = picture_budget.fit(conversation, most_pictures=agent.most_pictures)
+        if agent.shows_each_picture_once:
+            conversation = each_picture_once(conversation)
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # Its last turn was given all of them, before a worker stopped past its reply.
             _read(steps, notes)
