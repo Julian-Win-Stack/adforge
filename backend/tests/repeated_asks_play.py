@@ -43,7 +43,16 @@ from gateway.types import ClipFailed, ToolUse, Turn, TurnReply, TurnRequest
 from jobs import notices, stale
 from jobs.models import Job, ProducedItem, SceneAgentRun, SceneStep
 
-from .conftest import NO_CHOICES, READABLE, HeldSteps, a_plan_with, broll, facts_ok, picture
+from .conftest import (
+    NO_CHOICES,
+    READABLE,
+    HeldSteps,
+    a_plan_with,
+    broll,
+    facts_ok,
+    keep_film_if_ready,
+    picture,
+)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
@@ -188,8 +197,8 @@ def _in_words(form: dict[str, Any], shop: Shop) -> dict[str, Any]:
 
 
 def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
-    """Every model but the producer: scene agents draw and film, or give up as the script
-    says; checks pass; Look answers the script's sentence."""
+    """Every model but the producer: scene agents draw, film and keep, or give up as
+    scripted; checks pass; Look answers the script's sentence."""
     shop = script.case.shop
     picture_form = _in_words(PICTURE_FORM, shop)
     film = _in_words(FILM, shop)
@@ -210,6 +219,8 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
                 raise ClipFailed(script.message.reason)
             if ending in ("gives_up", "breaks"):
                 return turn(calls=[("give_up", {"reason": script.message.reason})])
+        if (choice := keep_film_if_ready(request)) is not None:
+            return choice
         drawn = [
             event
             for event in request.handoff.conversation

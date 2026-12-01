@@ -106,16 +106,14 @@ def test_every_try_is_a_version_and_the_last_try_is_in_the_ad(failed_ad: Produce
     assert AgentFix.objects.get().kept == try_2
 
 
-def test_the_producer_is_told_the_agent_gave_up_and_the_last_try_is_in_the_ad(
+def test_the_producer_is_told_findings_for_a_historical_kept_clip(
     failed_ad: ProducedItem,
 ) -> None:
     step = SceneStep.objects.filter(kind="clip", scene__number=2).order_by("id").first()
     assert step is not None
-    assert (
-        "and the fixing agent gave up after 2 tries, so the last try is in the ad. Scene 2's card "
-        "shows the shop owner every try, so they can put one in the ad from it, for nothing. "
-        "Scene 2 is finished."
-    ) in step.result
+    assert "The kept clip has these findings" in step.result
+    assert SPINS in step.result
+    assert "Scene 2 is finished." in step.result
     assert "talking scene" not in step.result
 
 

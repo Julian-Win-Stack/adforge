@@ -40,6 +40,7 @@ def script_h3_scenes(fake: FakeModel, lines: list[str]) -> None:
             "scene_agent",
             turn(calls=[("draw_starting_picture", picture)]),
             turn(calls=[("film", FILM)]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         )
         fake.respond("transcribe_line", {"text": line})
 

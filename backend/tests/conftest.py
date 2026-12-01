@@ -39,6 +39,7 @@ from gateway.types import (
     BlockedBySafetyFilter,
     ModelReply,
     ModelRequest,
+    ToolUse,
     Turn,
     TurnReply,
     TurnRequest,
@@ -615,8 +616,28 @@ def fake_model() -> Iterator[FakeModel]:
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+    fake.answer_unscripted("scene_agent", keep_last_film)
     with use_model(fake):
         yield fake
+
+
+def keep_last_film(request: TurnRequest) -> Turn:
+    """A fixture with no more scripted turns completes the ordinary filming path."""
+    chosen = keep_film_if_ready(request)
+    assert chosen is not None, "No scripted model response left for 'scene_agent'"
+    return chosen
+
+
+def keep_film_if_ready(request: TurnRequest, *, retry_failure: bool = False) -> Turn | None:
+    last = next(
+        (item for item in reversed(request.handoff.conversation) if isinstance(item, ToolUse)), None
+    )
+    if last is None or last.tool not in {"film", "film_silent"}:
+        return None
+    found = re.match(r"Try (\d+)\.", last.result)
+    if found is None or (retry_failure and "\nIt fails." in last.result):
+        return None
+    return turn(calls=[("keep_clip", {"try": int(found.group(1)), "still_wrong": ""})])
 
 
 def copy_every_line(request: ModelRequest[Any]) -> dict[str, Any]:

@@ -148,4 +148,4 @@ def test_note_during_render_is_read_after_collecting_once_with_the_owners_exact_
             True,
         ]
     assert not AgentFixTry.objects.filter(fix_check__isnull=False).exists()
-    assert "passed" in str(handoffs("produce")[-1])
+    assert f"kept try {count}" in str(handoffs("produce")[-1])

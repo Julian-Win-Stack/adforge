@@ -9,6 +9,15 @@ from jobs.presenter_words import presenter_words
 SECOND_CLIP = (
     "If you film a second clip, change something, such as using a simpler action or a new picture."
 )
+KEEP_CLIP = (
+    "The clip judge only reports. Choose with keep_clip and say what is still wrong. "
+    "After your second clip, keep one. Use give_up if no clip could be made."
+)
+OWNER_REMAKE = (
+    "Compare the new clip with the owner's words and the change they asked for before deciding "
+    "whether it is fixed. You may keep the earlier clip as try 0.\n"
+    "If it isn't fixed and you film another clip, take a different approach."
+)
 
 
 def _opening(filming: str) -> str:
@@ -46,7 +55,11 @@ _FORM_INSTRUCTIONS = (
     "Use the picture check's findings to decide whether to film or try another picture.\n"
     "A run starts with six starting-picture tries, shared by drawing and editing. "
     "It has a separate budget of six end-picture tries. Each run can film up to two clips. "
-    "Every picture and film result says how many tries of the run are used.\n" + SECOND_CLIP + "\n"
+    "Every picture and film result says how many tries of the run are used.\n"
+    + SECOND_CLIP
+    + "\n"
+    + KEEP_CLIP
+    + "\n"
     "\n"
     "In picture mode H3 receives only the starting picture and its end picture when one exists. "
     "For a page-video scene, they go as Image 1 and Image 2 beside the page-video piece. "
@@ -91,15 +104,16 @@ MUSIC_ONLY_INSTRUCTIONS = (
 )
 
 
-def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
+def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
+    remake = (OWNER_REMAKE,) if owner_remake else ()
     if scene.kind == Scene.Kind.SILENT:
         from .silent import SILENT_INSTRUCTIONS
 
-        return "\n\n".join((SILENT_INSTRUCTIONS, playbooks.read("product-shot"), checking))
+        return "\n\n".join((SILENT_INSTRUCTIONS, *remake, playbooks.read("product-shot"), checking))
     if scene.sound == "music":
-        return "\n\n".join((MUSIC_ONLY_INSTRUCTIONS, playbooks.read("people"), checking))
+        return "\n\n".join((MUSIC_ONLY_INSTRUCTIONS, *remake, playbooks.read("people"), checking))
     advice: tuple[str, ...]
     if scene.kind == Scene.Kind.TALKING:
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
@@ -108,4 +122,4 @@ def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     else:
         advice = (playbooks.read("people"),)
     words = presenter_words(scene.job.person_gender)
-    return words.render("\n\n".join((INSTRUCTIONS, *advice, checking)))
+    return words.render("\n\n".join((INSTRUCTIONS, *remake, *advice, checking)))

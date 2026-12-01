@@ -7,6 +7,7 @@ import pytest
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 
+from .conftest import keep_film_if_ready
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
@@ -28,7 +29,9 @@ def part_scene_agent(fake_model: FakeModel) -> None:
 
     fake_model.answer_unscripted("transcribe_line", heard)
     scripted = turns()
-    fake_model.answer_unscripted("scene_agent", lambda _: next(scripted))
+    fake_model.answer_unscripted(
+        "scene_agent", lambda request: keep_film_if_ready(request) or next(scripted)
+    )
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
 

@@ -37,8 +37,8 @@ from jobs.pace import LONGEST_CLIP_SECONDS, SHORTEST_CLIP_SECONDS
 from . import lifecycle, page_views
 from . import still_shot as stills
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
-from .film import close_try, render_try, starting_picture, submit_try
-from .instructions import SECOND_CLIP
+from .film import render_try, starting_picture, submit_try
+from .instructions import KEEP_CLIP, SECOND_CLIP
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
 
@@ -66,6 +66,7 @@ moves. Keep the product's position and shape locked. Light or the background may
 For an action on a drawn starting picture, choose action: only that picture is pinned and \
 the scene's words say what happens. Avoid slowly or gently in an action shot. \
 Read the clip judge's answer and the frames. Each run can film two clips. {SECOND_CLIP} \
+{KEEP_CLIP} \
 Every picture and clip result says how many tries the run has used. \
 Call give_up with a plain reason, for the producer only, once nothing more can be tried. \
 Never ask the owner for anything. A turn must call a tool."""
@@ -307,7 +308,7 @@ class FilmSilent(Tool):
             row = submit_try(fixing, call, window, picture, prompt, sent)
         # A silent clip has no spoken words to read.
         window = render_try(fixing, row, transcribe=False)
-        return close_try(fixing, row, window)
+        return lifecycle._told(row, window)
 
     def _frames(
         self, scene: Scene, picture: ProducedItem, photos: list[SelectedPhoto]

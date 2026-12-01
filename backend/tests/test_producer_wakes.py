@@ -65,7 +65,7 @@ def test_the_last_running_step_finishing_wakes_the_producer_with_every_result(
     assert producer_turns() == two_scenes_running + 1
     told = step_results(producer_turns())
     assert len(told) == 2
-    assert all("agent passed" in result for result in told)
+    assert all("agent kept try 1" in result for result in told)
 
 
 def test_a_step_failing_while_another_runs_wakes_the_producer(

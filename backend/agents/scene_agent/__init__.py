@@ -13,8 +13,8 @@ from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
 from gateway.types import Happened, Said, Shown, ToolUse
-from jobs import cut_and_send, notices, owner_checks, owner_parts, stale, work
-from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs import cut_and_send, notices, owner_checks, owner_parts, work
+from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
@@ -27,6 +27,7 @@ from .film import Film
 from .give_up import GiveUp
 from .hand_back import HANDED_BACK, HandBack
 from .instructions import INSTRUCTIONS, instructions_for
+from .keep_clip import KeepClip, keep_latest, kept_before, restore_earlier
 from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
@@ -49,6 +50,7 @@ TOOLS: list[type[loop.Tool]] = [
     EditStartingPicture,
     MakeEndPicture,
     Film,
+    KeepClip,
     GiveUp,
     HandBack,
 ]
@@ -59,6 +61,7 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     UseRealPhoto,
     DrawSilentPicture,
     FilmSilent,
+    KeepClip,
     GiveUp,
 ]
 AGENT_SPEC = loop.Agent(
@@ -85,7 +88,7 @@ def started(step: SceneStep) -> AgentFix:
                 "is_scene_agent": True,
                 "door": AgentFix.Door.OWNER,
                 "goal": step.note,
-                "first_clip": step.shown_before(ProducedItem.Kind.CLIP),
+                "first_clip": kept_before(step),
                 "scene_before": {field: getattr(step.scene, field) for field in SNAPSHOT},
             },
         )
@@ -106,31 +109,24 @@ def started(step: SceneStep) -> AgentFix:
         return fixing
 
 
-def finish(fixing: AgentFix, reason: str) -> None:
+def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None) -> None:
     with transaction.atomic():
+        Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
-        if run.finished_at is not None:
+        if run.finished_at is not None or (expected is not None and expected.pk != run.pk):
             return
-        lifecycle.give_up(fixing, reason)
-        if run.asked_filing_id is None or fixing.kept_id is None:
-            lifecycle._put_back(fixing.step.scene, run.scene_before)
+        if keep_latest(fixing, run, reason):
+            return
+        fixing.gave_up = reason
+        fixing.finished_at = timezone.now()
+        fixing.save(update_fields=["gave_up", "finished_at"])
+        scene = Scene.objects.get(pk=fixing.step.scene_id)
         run.reason = reason
-        run.finished_at = timezone.now()
+        run.finished_at = fixing.finished_at
         run.save(update_fields=["reason", "finished_at"])
-        tries = work.clip_tries(fixing.step)
-        if tries:
-            fixing = work._ended(fixing.step)
-        elif fixing.first_clip_id is not None and fixing.kept_id is None:
-            fixing.kept = fixing.first_clip
-            fixing.save(update_fields=["kept"])
-            assert fixing.kept is not None
-            work.finish_with_clip(fixing.step.scene, fixing.kept)
-        if fixing.ended_by_cap:
-            work.say_the_agent_gave_up(fixing.step)
-            return
-        kept = fixing.kept is not None and not work.stale_clip_reason(
-            fixing.step.scene, fixing.kept
-        )
+        kept = restore_earlier(fixing, scene)
+        if not kept:
+            _leave_planned(scene)
         number = fixing.step.scene.number
         if run.asked_filing_id is not None:
             reported = f"Scene {number}'s remake ended."
@@ -153,7 +149,6 @@ def finish(fixing: AgentFix, reason: str) -> None:
                 Message.StepKind.CLIP,
                 Message.StepState.MADE if kept else Message.StepState.NOT_MADE,
             ),
-            tries_of=fixing.step_id if tries else None,
         )
 
 
@@ -307,6 +302,9 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
 
 def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = False) -> None:
     """Recover paid work in flight; a paused scene starts no untouched checkpoint."""
+    if call.tool == KeepClip.name and call.answer == "made" and call.result:
+        loop.settle(AGENT_SPEC, call, counted=False, restarted=True)
+        return
     recovering_paid = recovering and call.model_calls.exists()
     if (
         recovering
@@ -390,7 +388,9 @@ def run(step: SceneStep) -> ProducedItem | None:
                 session=step.tool_call.session,
                 job=step.scene.job,
                 purpose=PURPOSE,
-                instructions=instructions_for(step.scene, still_shot=still_shot),
+                instructions=instructions_for(
+                    step.scene, still_shot=still_shot, owner_remake=lifecycle.owner_asked(window)
+                ),
                 conversation=_conversation(fixing),
                 tools=[
                     presenter_words(step.scene.job.person_gender).tool(tool.spec())
@@ -431,6 +431,8 @@ def run(step: SceneStep) -> ProducedItem | None:
                 )
             else:
                 _settle_checkpoint(fixing, call)
+        if not calls:
+            finish(fixing, turn.says.strip() or "The scene agent stopped.", expected=window)
     fixing.refresh_from_db()
     return fixing.passed or fixing.kept
 
@@ -455,36 +457,39 @@ def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
 NO_USABLE_CLIP = "The scene has no usable clip and stays in the plan."
 
 
+def _leave_planned(scene: Scene) -> str:
+    """Leave the scene planned and explain when a saved version has stale inputs."""
+    clip = work._newest_clip(scene)
+    reason = work.stale_clip_reason(scene, clip) if clip is not None else ""
+    if reason:
+        notices.post_notice(
+            scene.job,
+            notices.SCENE_CLIP_NOT_CURRENT,
+            reason,
+            Message.Level.PROBLEM,
+            scene=scene.number,
+        )
+    elif clip is None and scene.status == Scene.Status.FINISHED:
+        work.finish_with_clip(scene, None)
+        return ""
+    scene.plan_again()
+    return reason
+
+
 def failed(step: SceneStep) -> tuple[bool, str]:
     """Close the failed run, undoing its unfilmed edits. Return clip availability and the result."""
     run = SceneAgentRun.objects.filter(agent_fix__step=step).order_by("number").last()
     scene = Scene.objects.get(pk=step.scene_id)
     if run is not None:
         fixing = run.agent_fix
-        if run.asked_filing_id is not None or stale.current_clip(scene) is None:
-            edits = list(
-                fixing.scene_runs.exclude(scene_edits={})
-                .order_by("-number")
-                .values_list("scene_edits", flat=True)
-            )
-            restored: dict[str, Any] = {}
-            for window_edits in edits:
-                for name, (original, last) in window_edits.items():
-                    if restored.get(name, getattr(scene, name)) == last:
-                        restored[name] = original
-            if restored:
-                Scene.objects.filter(pk=scene.pk).update(**restored)
-                scene.refresh_from_db()
-            elif (
-                not edits
-                and run.asked_filing_id is not None
-                and fixing.tool_calls.filter(
-                    tool=ChangeScene.name, result__startswith="The scene row changed:"
-                ).exists()
-            ):
-                # A pre-upgrade owner run can have changed the row before edits were logged.
-                lifecycle.keep_owner_clip(fixing, run)
-                scene.refresh_from_db()
+        if run.finished_at is None:
+            keep_latest(fixing, run, step.reason)
+        scene.refresh_from_db()
+        if run.kept_id is None and fixing.passed_id is None:
+            has_clip = restore_earlier(fixing, scene)
+        else:
+            clip = fixing.kept or fixing.passed
+            has_clip = clip is not None and work.says_the_line_as_it_stands(scene, clip)
         run.step_failed = True
         run.reason = step.reason
         run.finished_at = run.finished_at or step.finished_at
@@ -492,12 +497,29 @@ def failed(step: SceneStep) -> tuple[bool, str]:
         if fixing.finished_at is None:
             fixing.finished_at = step.finished_at
             fixing.save(update_fields=["finished_at"])
-    has_clip = stale.current_clip(scene) is not None
+    else:
+        has_clip = kept_before(step) is not None
+    stale_reason = _leave_planned(scene) if not has_clip else ""
     status = Scene.Status.FINISHED if has_clip else Scene.Status.PLANNED
     if scene.status != status:
         Scene.objects.filter(pk=scene.pk).update(status=status)
     missing_clip = f" {NO_USABLE_CLIP}" if not has_clip else ""
-    return has_clip, missing_clip + (asked_changes.run_ended(step, run) if run is not None else "")
+    findings = _findings(run) if run is not None else ""
+    return has_clip, (
+        missing_clip
+        + (f" {stale_reason}" if stale_reason else "")
+        + findings
+        + (asked_changes.run_ended(step, run) if run else "")
+    )
+
+
+def _findings(run: SceneAgentRun) -> str:
+    if not run.still_wrong:
+        return ""
+    return (
+        f" What is still wrong: {run.still_wrong} "
+        "Tell the shop owner what is still wrong and offer what to do next."
+    )
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
@@ -515,8 +537,14 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
             "with edit_scene. Otherwise, including readable tiny print or label letters, tell "
             "the owner once in plain words why, and offer the alternative."
         )
-    if fixing.passed_id is not None:
-        end = "passed"
+    if not fixing.paused_at and (run.kept is not None or fixing.passed_id is not None):
+        end = (
+            "passed"
+            if run.kept is None
+            else f"kept try {run.kept.remake}"
+            if run.kept_id != fixing.first_clip_id
+            else "kept the clip from before the owner's ask"
+        )
         messages.add(
             step.tool_call.session,
             role=Message.Role.NOTICE,
@@ -525,7 +553,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
             ),
         )
     clip = made or fixing.passed or fixing.kept
-    stale_reason = work.stale_clip_reason(step.scene, clip) if clip is not None else ""
+    newest = clip or work._newest_clip(step.scene)
+    stale_reason = work.stale_clip_reason(step.scene, newest) if newest is not None else ""
     if stale_reason:
         end += f" The old clip stays as a version. {stale_reason}"
     if not fixing.paused_at and (clip is None or stale_reason):
@@ -551,5 +580,5 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     asked = asked_changes.run_ended(step, run)
     return (
         f"Background step finished: scene {step.scene.number}'s agent {end}."
-        f"{asked or _cost(step)}{unchecked}"
+        f"{_findings(run)}{asked or _cost(step)}{unchecked}"
     )

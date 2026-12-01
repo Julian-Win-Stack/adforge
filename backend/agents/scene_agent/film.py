@@ -188,7 +188,7 @@ class Film(Tool):
             )
             row = submit_try(fixing, call, window, picture, prompt, sent)
         window = render_try(fixing, row, transcribe=speaks)
-        return close_try(fixing, row, window)
+        return lifecycle._told(row, window)
 
 
 def starting_picture(call: ToolCall, requested: int | None) -> ProducedItem:
@@ -274,9 +274,6 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
                         new_render_refusal=lifecycle.CLIP_LIMIT_REACHED if beyond_cap else "",
                     )
         except Exception as error:
-            # A render that failed, whatever stopped it, used up its try: the last one ends
-            # the run by the cap, as a last try that failed its check does.
-            _end_by_the_cap_after_its_last_try(fixing, window)
             if not isinstance(error, ClipFailed):
                 raise
             if sent.end_picture is not None:
@@ -338,32 +335,6 @@ def _note_failed_pictures(scene: Scene, row: AgentFixTry, sent: library.SentList
                 notices.post_notice(locked, kind, text, Message.Level.PROBLEM, scene=scene.number)
 
 
-def close_try(fixing: AgentFix, row: AgentFixTry, window: SceneAgentRun) -> ToolResult:
-    """Under the job's lock: a passing try finishes the scene, a failed last try ends the run
-    by the cap; what the agent is told about the try."""
-    from . import current_run, finish
-
-    scene = fixing.step.scene
-    with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
-        # An in-flight clip belongs to the window that submitted it. A newer note
-        # stays active, including when this old clip passed or used its last try.
-        if current_run(fixing).pk != window.pk:
-            return lifecycle._told(row)
-        if row.passed:
-            AgentFix.objects.filter(pk=fixing.pk).update(
-                passed=row.clip, finished_at=timezone.now()
-            )
-            SceneAgentRun.objects.filter(pk=window.pk).update(finished_at=timezone.now())
-            assert row.clip is not None
-            work.finish_with_clip(scene, row.clip)
-        elif lifecycle.clips_used_up(window):
-            fixing.ended_by_cap = True
-            fixing.save(update_fields=["ended_by_cap"])
-            finish(fixing, lifecycle.ENDED_BY_CAP)
-    return lifecycle._told(row)
-
-
 def _note_a_judge_failed_pair(
     scene: Scene, picture: ProducedItem, end_picture: ProducedItem | None
 ) -> None:
@@ -397,32 +368,3 @@ def _note_a_judge_failed_pair(
         Message.Level.PROBLEM,
         scene=scene.number,
     )
-
-
-# Why a run ended when the video model made none of its tries.
-NO_CLIP_RENDERED = "the video model couldn't make any of its {tries} tries."
-
-
-def _end_by_the_cap_after_its_last_try(fixing: AgentFix, window: SceneAgentRun) -> None:
-    """End `window`'s run by the cap when its last try is used and its run is still the
-    scene's current one."""
-    if lifecycle.clips_used_up(window):
-        _end_by_the_cap(fixing, window, NO_CLIP_RENDERED.format(tries=window.clips))
-
-
-def _end_by_the_cap(fixing: AgentFix, window: SceneAgentRun, no_clip: str) -> None:
-    """End `window`'s run by the cap, its tries for the owner to pick from, when its run is
-    still the scene's current one. With no clip made in this run, there are no tries of its
-    to pick from: the run ends for `no_clip` and the scene waits instead."""
-    from . import current_run, finish
-
-    with transaction.atomic():
-        Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
-        if current_run(fixing).pk != window.pk:
-            return
-        if not fixing.tries.filter(clip__isnull=False, sent__scene_run=window.pk).exists():
-            finish(fixing, no_clip)
-            return
-        fixing.ended_by_cap = True
-        fixing.save(update_fields=["ended_by_cap"])
-        finish(fixing, lifecycle.ENDED_BY_CAP)

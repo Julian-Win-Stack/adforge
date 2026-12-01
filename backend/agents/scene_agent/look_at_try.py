@@ -8,8 +8,8 @@ from . import media
 
 class LookAtTry(Tool):
     """See a try again: what its clip was sent (the pictures with their labels and the video
-    pieces' frames), then its clip's frames and the judge's words. Try 0 is the scene as it
-    failed in the ad."""
+    pieces' frames), then its clip's frames and the judge's words. Try 0 is the earlier clip
+    from before the current work."""
 
     name: ClassVar[str] = "look_at_try"
     number: int

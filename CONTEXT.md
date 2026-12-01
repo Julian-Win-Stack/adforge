@@ -96,7 +96,7 @@ A job that points at another job in the same session as the one it varies, so th
 _Avoid_: Version, copy, alternative
 
 **Run**:
-One window of a scene agent's work, opened by the producer's instruction and the owner's checked quotes, with its own caps on starting-picture tries, end-picture tries and clips. It ends when a clip passes, the agent gives up or its clips run out. A later note opens another run in the same chat.
+One window of a scene agent's work, opened by the producer's instruction and the owner's checked quotes, with its own caps on starting-picture tries, end-picture tries and clips. The scene agent ends it by choosing a clip or reporting why it could not make one. A later note opens another run in the same chat.
 _Avoid_: Session, fix, try
 
 **Idea**:

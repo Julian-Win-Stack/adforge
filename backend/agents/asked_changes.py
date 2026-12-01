@@ -251,7 +251,7 @@ def _unfinished_try_line(run: SceneAgentRun) -> str:
     from agents.scene_agent.hand_back import HANDED_BACK
 
     if (
-        (not run.step_failed and not run.reason)
+        (not run.step_failed and not run.reason and not run.still_wrong)
         or run.reason == SceneAgentRun.SUPERSEDED
         or run.reason.startswith(HANDED_BACK)
         or run.agent_fix.paused_at is not None
@@ -426,7 +426,7 @@ def _try_number(run: SceneAgentRun) -> int:
     )
 
 
-type Outcome = Literal["running", "passed", "gave_up", "failed", "superseded", "cancelled"]
+type Outcome = Literal["running", "passed", "kept", "gave_up", "failed", "superseded", "cancelled"]
 
 
 class RunRecord(TypedDict):
@@ -481,10 +481,14 @@ def _outcome(run: SceneAgentRun) -> tuple[Outcome, int | None]:
         outcome = "failed"
     elif run.agent_fix.step.status == SceneStep.Status.CANCELLED:
         outcome = "cancelled"
-    elif passed_clip is not None:
-        outcome = "passed"
     elif run.finished_at is None:
         outcome = "running"
+    elif run.kept is not None:
+        failed = (run.kept.ruling or {}).get("verdict") == "fail"
+        outcome = "kept" if run.still_wrong or run.reason or failed else "passed"
+        passed_clip = run.kept_id if outcome == "passed" else None
+    elif passed_clip is not None:
+        outcome = "passed"
     else:
         outcome = "gave_up"
     return outcome, passed_clip
@@ -495,7 +499,8 @@ def try_history(runs: Sequence[SceneAgentRun]) -> str:
     lines = []
     for number, run in enumerate(runs, 1):
         outcome, _ = _outcome(run)
-        detail = f" ({run.reason})" if run.reason else ""
+        said = run.still_wrong or run.reason
+        detail = f" ({said})" if said else ""
         lines.append(
             f"Try {number}: {run.instruction} · {outcome.replace('_', ' ')}{detail} "
             f"· {dollars(run_cost(run))}"
@@ -509,7 +514,7 @@ def _run_record(run: SceneAgentRun, number: int | None) -> RunRecord:
         instruction=run.instruction,
         try_number=number,
         outcome=outcome,
-        detail=run.reason,
+        detail=run.still_wrong or run.reason,
         cost_usd=float(run_cost(run)),
         passed_clip=passed_clip,
     )
@@ -518,6 +523,7 @@ def _run_record(run: SceneAgentRun, number: int | None) -> RunRecord:
 _ENDED = {
     "running": "is still running",
     "passed": "passed",
+    "kept": "kept a clip",
     "gave_up": "gave up",
     "failed": "failed",
     "superseded": "was superseded",
