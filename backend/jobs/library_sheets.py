@@ -89,10 +89,12 @@ def sheets_of(job: Job, *, drawn: bool = True, how_to: bool = False) -> Sheets:
     return _sheets_of(job, library, drawn=drawn, how_to=how_to)
 
 
-def sheets_for_producer(job: Job, *, from_library_number: int) -> tuple[Sheets, int | None]:
+def sheets_for_producer(
+    job: Job, *, from_library_number: int, most_sheets: int
+) -> tuple[Sheets, int | None]:
     """A range of numbered sheets and the first number beyond that range, if any."""
     library = [item for item in library_of(job) if item.number >= from_library_number]
-    sheets = _sheets_of(job, library, skip_unreadable=True)
+    sheets = _sheets_of(job, library, skip_unreadable=True, most_sheets=most_sheets)
     next_number = library[-sheets.not_shown].number if sheets.not_shown else None
     if next_number is not None:
         _tell_once(
@@ -112,6 +114,7 @@ def _sheets_of(
     drawn: bool = True,
     how_to: bool = False,
     skip_unreadable: bool = False,
+    most_sheets: int | None = None,
 ) -> Sheets:
     every_how_to = how_to_photos(library) if how_to else []
     whole = every_how_to[: MOST_PICTURES // 2]
@@ -122,7 +125,8 @@ def _sheets_of(
             f"The library has {len(every_how_to)} how-to photos; the planner is shown the first "
             f"{len(whole)} whole, so as many sheets still fit, and the rest on their sheets only.",
         )
-    shown = library[: (MOST_PICTURES - len(whole)) * per_sheet()]
+    room = MOST_PICTURES if most_sheets is None else most_sheets
+    shown = library[: (room - len(whole)) * per_sheet()]
     images: list[Image] = []
     numbers: dict[Image, list[int]] = {}
     entries = {item.number: item for item in shown}

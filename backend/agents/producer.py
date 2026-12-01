@@ -127,7 +127,6 @@ from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
 from .hard_limits import hard_limits
-from .look import Look
 from .loop import Agent
 from .loop import Failed as Failed
 from .loop import Refused as Refused
@@ -235,6 +234,7 @@ from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
+from .see import See
 from .shots_tools import ChooseAdStyle, MakeUpAPerson, PlanProductShots
 
 LEGACY_FIXING_AGENT = "fixing_agent"
@@ -342,7 +342,7 @@ For a drawn portrait, your instruction goes on top of the standard portrait prom
 Tell the owner the cost of refilming the scenes showing the presenter before
 calling their scene agents; use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
-Each says which steps the change made stale. Look at a newly drawn portrait or place with look
+Each says which steps the change made stale. Use see on a new portrait or place
 before making anything from it.
 """
 
@@ -425,11 +425,13 @@ When the owner corrects its looks with words or a photo, call correct_owner_part
 and carry on filming with the correction.
 """
 
-LOOK_RULES = """\
-You can't see pictures or videos yourself. When you need to know what a scene's clip, an \
-earlier version, a library picture or a try of a fix shows, call look with one question: it \
-is shown them, with what the clip was sent, and tells you in words what it sees, what is \
-wrong, its root cause and a direction. It decides nothing: you do. """
+SEE_RULES = """\
+When you need to inspect a clip, a try, a scene's version, the person, the place, or a \
+library picture, call see. Give the card's number when the owner names a starting or end \
+picture. The tool shows you the pictures or time-labelled frames directly. \
+Use what you see with the shop owner's words, the scene's plan and its check findings. \
+Call see again if a past answer's pictures are no longer in view.
+"""
 
 ATTACHMENT_RULES = """\
 If the owner names a person in an attached photo as the presenter, use create_person or \
@@ -539,7 +541,7 @@ a product link. Use the numbered chat pictures as whole \
 references, including an earlier picture the owner asks you to change. The tool also keeps \
 the picture in the library when one exists. For an ad's scene, send single pictures first. \
 Make a combined picture, such as several sides of the product in one, only when a scene's \
-references left out a picture it needs. Look at what you made with look on its library item \
+references left out a picture it needs. Use see on the library item you made \
 before you send it.
 """
 
@@ -586,7 +588,7 @@ INSTRUCTIONS = (
     + UNREADABLE_PAGE_RULES
     + FAILURE_RULES
     + DRAWN_PART_RULES
-    + LOOK_RULES
+    + SEE_RULES
     + ATTACHMENT_RULES
     + WORDS_ON_SCREEN_RULES
     + SCENE_NOTE_RULES
@@ -637,7 +639,7 @@ PRODUCER = Agent(
         CorrectOwnerPart,
         AssembleAd,
         CostSoFar,
-        Look,
+        See,
         ReadAd,
         ReadEarlierCall,
     ],
