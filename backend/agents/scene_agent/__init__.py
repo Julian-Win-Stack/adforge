@@ -9,6 +9,7 @@ from django.utils import timezone
 from agents import asked_changes, loop
 from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
+from agents.scene_forms import PULL_BACK, PUSH_IN
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
@@ -371,14 +372,14 @@ def run(step: SceneStep) -> ProducedItem | None:
         window = current_run(fixing)
         # change_scene saves its own copy of the scene: the rules follow its kind and place now.
         step.scene.refresh_from_db(fields=["kind", "number"])
+        still_shot = step.scene.kind == Scene.Kind.BROLL and _filming_as_still_shot(fixing, window)
         with charged_to(lifecycle._turns(fixing, window)):
-            conversation = _conversation(fixing)
             turn = loop.take_a_turn(
                 session=step.tool_call.session,
                 job=step.scene.job,
                 purpose=PURPOSE,
-                instructions=instructions_for(step.scene, conversation),
-                conversation=conversation,
+                instructions=instructions_for(step.scene, still_shot=still_shot),
+                conversation=_conversation(fixing),
                 tools=[
                     presenter_words(step.scene.job.person_gender).tool(tool.spec())
                     for tool in _tools_for(step.scene)
@@ -420,6 +421,26 @@ def run(step: SceneStep) -> ProducedItem | None:
                 _settle_checkpoint(fixing, call)
     fixing.refresh_from_db()
     return fixing.passed or fixing.kept
+
+
+def _filming_as_still_shot(fixing: AgentFix, window: SceneAgentRun) -> bool:
+    """A legacy B-roll plan leaves a worn showcase and a product-alone shot ambiguous."""
+    # Use the current run's explicit choice. A scene change or another film choice can
+    # replace it, and a new run may have a different instruction from the owner.
+    last = (
+        lifecycle._calls(fixing)
+        .filter(
+            tool__in=(ChangeScene.name, Film.name),
+            created_at__gte=window.created_at,
+            finished_at__isnull=False,
+        )
+        .last()
+    )
+    return (
+        last is not None
+        and last.tool == Film.name
+        and last.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
+    )
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:

@@ -1,12 +1,9 @@
 """The scene agent owns every scene and its H3 voice."""
 
-from collections.abc import Sequence
-
 from agents import playbooks
 from agents.hard_limits import hard_limits
 from agents.scene_agent.lifecycle import LADDER_STEPS
-from agents.scene_forms import CODE_LINES, PULL_BACK, PUSH_IN, WHOLE_PRODUCT_RULE
-from gateway.types import Happened, ToolUse
+from agents.scene_forms import CODE_LINES, WHOLE_PRODUCT_RULE
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.picture_rules import HOW_TO_METHOD_ONLY, NO_FACE_RULE, WORN_RULE
@@ -20,8 +17,6 @@ from jobs.presenter_words import presenter_words
 from jobs.product_shots import is_silent
 from jobs.scene_rules import scene_rules_of
 
-from .change_scene import ChangeScene
-from .film import Film
 from .silent import SILENT_INSTRUCTIONS
 
 NO_REVEAL_RULE = (
@@ -189,7 +184,7 @@ INSTRUCTIONS = (
 )
 
 
-def instructions_for(scene: Scene, conversation: Sequence[Happened]) -> str:
+def instructions_for(scene: Scene, *, still_shot: bool = False) -> str:
     """The scene agent's instructions and advice for the kind of scene it owns."""
     checking = playbooks.read("checking")
     if is_silent(scene):
@@ -201,26 +196,8 @@ def instructions_for(scene: Scene, conversation: Sequence[Happened]) -> str:
     )
     if scene.kind == Scene.Kind.TALKING:
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif _filming_as_still_shot(conversation):
+    elif still_shot:
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)
     return "\n\n".join((instructions, *advice, checking))
-
-
-def _filming_as_still_shot(conversation: Sequence[Happened]) -> bool:
-    # The old B-roll plan treats a worn showcase and a product-alone shot alike.
-    # Only the scene agent's film choice disambiguates them, until the scene changes.
-    last = next(
-        (
-            call
-            for call in reversed(conversation)
-            if isinstance(call, ToolUse) and call.tool in (ChangeScene.name, Film.name)
-        ),
-        None,
-    )
-    return (
-        last is not None
-        and last.tool == Film.name
-        and last.arguments.get("still_shot") in (PULL_BACK, PUSH_IN)
-    )
