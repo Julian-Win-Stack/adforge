@@ -79,6 +79,8 @@ TARGET_LENGTH_KEPT = _owner("target_length_kept", failure=False)
 PRODUCER_STOPPED = _owner("producer_stopped", failure=False)
 # The service's filter exhausted required work; its details are PRODUCER_GAVE_UP's.
 AD_BLOCKED_BY_FILTER = _owner("ad_blocked_by_filter", failure=False)
+# A required step in one of several ads is waiting for the owner's next message.
+AD_WAITING_AFTER_FILTER = _owner("ad_waiting_after_filter", failure=False, asks=True)
 
 # #345: the owner must see when an original stranger's face can reach the ad.
 FACE_SWAP_FAILED = _owner("face_swap_failed")
@@ -115,6 +117,8 @@ STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
+CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
+CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
 SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
@@ -213,6 +217,7 @@ TOOL_WITHOUT_A_WHY = _developer("tool_without_a_why")
 # An agent's tool raised: an outside service failed (a refused H3 render, say) or code broke.
 TOOL_FAILED = _developer("tool_failed")
 STEP_LINE_FAILED = _developer("step_line_failed")
+REQUIRED_AD_STEP_BLOCKED = _developer("required_ad_step_blocked")
 # Starting a late note failed after its completed scene was safely committed.
 PENDING_NOTE_FAILED = _developer("pending_note_failed")
 # The producer's make_picture made no picture: it failed its check, or couldn't be checked.

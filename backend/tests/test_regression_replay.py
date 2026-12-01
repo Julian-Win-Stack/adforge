@@ -16,7 +16,7 @@ from evals.regression.store import Store, read_json
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse, Turn, TurnRequest
 
-from .conftest import READABLE, facts_ok
+from .conftest import READABLE, facts_ok, keep_film_if_ready
 from .test_clip_judge import product
 from .test_h3_planning import h3_plan
 from .test_regression_full_runner import script_render
@@ -109,6 +109,8 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
 
 
 def repair_turn(request: TurnRequest) -> Turn:
+    if (choice := keep_film_if_ready(request, retry_failure=True)) is not None:
+        return choice
     calls = [event for event in request.handoff.conversation if isinstance(event, ToolUse)]
     last_draw = max(
         (number for number, call in enumerate(calls) if call.tool == "draw_starting_picture"),
@@ -380,6 +382,8 @@ def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
     script_render(fake_model, scenario, full=True)
 
     def chain(request: TurnRequest) -> Turn:
+        if (choice := keep_film_if_ready(request)) is not None:
+            return choice
         calls = {event.tool for event in request.handoff.conversation if isinstance(event, ToolUse)}
         if "draw_starting_picture" not in calls:
             return turn(calls=[("draw_starting_picture", PICTURE_FORM)])

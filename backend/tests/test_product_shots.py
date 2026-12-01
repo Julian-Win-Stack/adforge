@@ -127,6 +127,7 @@ def script_silent_scenes(fake: FakeModel, count: int) -> None:
             "scene_agent",
             turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
             turn(calls=[("film_silent", SILENT_FILM)]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         )
 
 
@@ -1092,11 +1093,13 @@ def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str
         "scene_agent",
         turn(calls=[("use_real_photo", {})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     fake.respond(
         "scene_agent",
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.told(
         f"Make a product-shots ad for {link}",

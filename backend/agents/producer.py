@@ -352,6 +352,8 @@ made. Tell the shop owner the work has started, then carry on or reply: don't ca
 again to see whether it has finished. You are told in a message from the system, not from \
 the shop owner, when a step fails, and once no step is still running, of every step that \
 finished meanwhile. Then tell the shop owner what was made. \
+When a scene agent keeps a clip with a problem, tell the owner what remains and offer what \
+they can do next. \
 When it failed, take a way on (make it again, or another way the message names) and tell \
 the shop owner only what they can act on, as said below.
 """
@@ -377,8 +379,13 @@ choices. When that option is already decided, pass it as option_named.
 Discuss ideas and answer the owner's questions. Replace the card if their choices or \
 the direction change. Make nothing before the owner says go. A card answer is a go, and \
 a plain go in the chat means use your picks. For a typed go or their own idea, record the \
-choice with take_owners_idea. Their own idea keeps their words.
+choice with take_owners_idea; leave the ad number empty on a new card unless the owner \
+named an unused ad. Their own idea keeps their words.
 Record the answers they type to other questions. Your picks stand for any they leave open.
+When the owner picks several Ideas on the card, the answer gives each its ad number. Plan \
+and make each separately. Name the ad in every ad or scene tool, and keep ready scenes \
+from all the ads filming together. Join and show each finished ad as soon as it is ready. \
+When one ad has a problem, name that ad and carry on with the others.
 After the go, decide the rest and say what you chose, including the pack or size with its \
 price and the ad's length. Ask nothing more unless you cannot go on at all, such as when \
 there is no usable product photo or a safety-filter stop needs the owner. Report any \

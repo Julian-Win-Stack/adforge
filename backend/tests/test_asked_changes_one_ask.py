@@ -85,7 +85,7 @@ def test_only_the_owner_can_ask_for_another_try_on_the_scene(playing: Playing) -
     assert "talking recovery" not in report
 
 
-def test_a_failed_remake_leaves_the_earlier_clip_in_the_ad(
+def test_an_agent_can_keep_the_earlier_clip_when_a_remake_fails(
     playing: Playing,  # noqa: F811
     fake_model: FakeModel,
     api: APIClient,
@@ -102,7 +102,7 @@ def test_a_failed_remake_leaves_the_earlier_clip_in_the_ad(
             "scene_agent",
             turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
             turn(calls=[("film", FILM)]),
-            turn(calls=[("give_up", {"reason": ask.reason})]),
+            turn(calls=[("keep_clip", {"try": 0, "still_wrong": ask.reason})]),
         )
         return turn(calls=[filed_note(2, ask.say, new_asked_change=ask.say)])
 
@@ -117,7 +117,9 @@ def test_a_failed_remake_leaves_the_earlier_clip_in_the_ad(
     assert record["error"] == ""
     (run,) = record["asks"][0]["runs"]
     assert run["clips"] == 1
-    assert "gave up" in run["ended"] or run["ended"] == ask.reason
+    assert not run["passed"]
+    assert "Kept the earlier clip" in results_of("keep_clip")[-1]
+    assert ask.reason in results_of("keep_clip")[-1]
     (kept,) = [clip for clip in cards(api, session_id)[2] if clip["in_ad"]]
     assert kept["url"] == earlier_url
 

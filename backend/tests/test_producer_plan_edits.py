@@ -174,7 +174,9 @@ def test_a_broll_scene_given_a_new_action_marks_only_its_clip_stale_and_makes_a_
     spent = ModelCall.objects.filter(
         created_at__gt=shown.created_at, created_at__lt=ad.created_at
     ).aggregate(cost=Sum("cost_usd"))["cost"]
-    assert spent == Decimal("0.536268")
+    # Drawing, filming, and explicitly keeping the new take each need a scene-agent turn.
+    assert paid.count("scene_agent") == 3
+    assert spent == Decimal("0.539268")
     assert "cost" not in answer_of("assemble_ad").lower()
     # The shop owner is shown the new ad.
     assert Attachment.objects.filter(file=ad.file).exists()

@@ -196,14 +196,13 @@ export type PlanCard = {
   pick_why?: string;
   longer?: string;
   state: "open" | "answered" | "replaced";
-  /** The index chosen in each question by key, the plans question's null when the shop owner
-   * typed their own idea instead, kept under "idea". */
-  answer: Record<string, number | string | null> | null;
+  /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
+  answer: Record<string, number | number[] | string | null> | null;
 };
 
 /** What the plan card sends: every pick at once, or the choice in each question by key. */
 export type PlanCardAnswer =
-  { use_picks: true } | { choices: Record<string, number>; idea?: string };
+  { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {

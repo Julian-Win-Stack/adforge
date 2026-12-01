@@ -72,13 +72,8 @@ PLACE_NAMES = {
 }
 
 
-ENDED_BY_CAP = (
-    "The scene agent filmed as many tries as it may at this scene, and none of them passed."
-)
-
-
 MOST_TRIES = 2
-CLIP_LIMIT_REACHED = "This run has used both of its clips."
+CLIP_LIMIT_REACHED = "This run has used both of its clips. Keep one, or give up if none was made."
 
 
 def tries_used(run: int | None) -> str:
@@ -166,7 +161,12 @@ def _parked_by_the_pause(fixing: AgentFix) -> bool:
         Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         fixing.paused_at = timezone.now()
         fixing.save(update_fields=["paused_at"])
-        give_up(fixing, PAUSED_BETWEEN_TRIES)
+        if fixing.is_scene_agent:
+            from . import finish
+
+            finish(fixing, PAUSED_BETWEEN_TRIES)
+        else:
+            give_up(fixing, PAUSED_BETWEEN_TRIES)
     return True
 
 
@@ -271,6 +271,7 @@ def passes(row: AgentFixTry) -> bool:
 
 def _told(
     row: AgentFixTry,
+    window: SceneAgentRun,
     *,
     changed: list[str] | None = None,
 ) -> ToolResult:
@@ -296,9 +297,26 @@ def _told(
             pictures.append(
                 Image(label=f"{label}'s starting picture {row.picture.pk}", key=row.picture.file)
             )
-    run = (row.sent or {}).get("scene_run")
-    words.append("It passes." if row.passed else "It fails.")
-    return ToolResult("\n".join(words) + tries_used(run), pictures)
+    if owner_asked(window):
+        change = (
+            window.asked_filing.coverage.change.description
+            if window.asked_filing is not None
+            else window.instruction
+        )
+        words.extend(
+            [
+                "Change the owner asked for: " + change,
+                "Owner's checked words: " + "\n".join(quote["text"] for quote in window.quotes),
+            ]
+        )
+    verdict = (row.clip.ruling or {}).get("verdict")
+    if verdict == "pass":
+        words.append("It passes.")
+    elif verdict == "fail":
+        words.append("It fails.")
+    else:
+        words.append("You may keep this clip.")
+    return ToolResult("\n".join(words) + tries_used(window.pk), pictures)
 
 
 def _refuse_a_missing_own_place(scene: Scene, person_shown: str) -> None:

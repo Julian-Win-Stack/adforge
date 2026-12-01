@@ -45,6 +45,7 @@ FOR_THE_OWNER = {
     "reply",
     "producer_stopped",
     "ad_blocked_by_filter",
+    "ad_waiting_after_filter",
     "face_swap_failed",
     "no_presenter_to_swap",
     "target_length_kept",

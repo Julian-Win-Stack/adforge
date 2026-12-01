@@ -1044,13 +1044,18 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
 
 
 class PlanCardAnswerSerializer(serializers.Serializer[None]):
-    """What the plan card sends: "Use the agent's picks", or the choice in each question by
-    its key, an index from 0, or for the plans question the shop owner's own idea ("Make
-    this ad"). Another question left out keeps the agent's pick."""
+    """The agent's picks, selected ideas by index, or the shop owner's own idea.
+
+    Other answers use a zero-based choice index by question key. A missing answer keeps
+    the agent's pick. The original choice keyed `plan` still accepts a single index.
+    """
 
     use_picks = serializers.BooleanField(required=False, default=False)
     choices = serializers.DictField(
         child=serializers.IntegerField(min_value=0), required=False, default=dict
+    )
+    ideas = serializers.ListField(
+        child=serializers.IntegerField(min_value=0), required=False, min_length=1, max_length=3
     )
     idea = serializers.CharField(
         required=False,
@@ -1076,7 +1081,12 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
-            message = plan_card.answer(card, choices, answering.validated_data["idea"])
+            message = plan_card.answer(
+                card,
+                choices,
+                answering.validated_data["idea"],
+                ideas=answering.validated_data.get("ideas"),
+            )
         except plan_card.Replaced:
             post_notice(
                 notices.product_for(found),

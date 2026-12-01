@@ -121,14 +121,20 @@ def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
 
 
 @pytest.mark.parametrize("purpose", ["check_page", "copy_page_text"])
+@pytest.mark.parametrize("ads", [1, 2])
 def test_a_blocked_page_read_stops_and_names_the_failed_step(
     purpose: str,
+    ads: int,
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
 ) -> None:
+    session = Session.objects.get(pk=session_id)
+    if ads > 1:
+        for _ in range(ads):
+            Job.start(session, product_url=product_page_url)
     if purpose != "check_page":
         fake_model.respond("check_page", READABLE)
 
@@ -137,12 +143,20 @@ def test_a_blocked_page_read_stops_and_names_the_failed_step(
 
     fake_model.answer_unscripted(purpose, blocked)
     fake_model.respond(
-        "produce", turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})])
+        "produce",
+        turn(
+            calls=[
+                ("read_page", {"link": product_page_url, "target_seconds": None}),
+                ("cost_so_far", {"ad": 1}),
+            ]
+        ),
     )
     say(product_page_url)
 
     assert chat(api, session_id) == [("user", product_page_url), ("notice", KIND_MESSAGE)]
     assert ModelCall.objects.filter(purpose="produce").count() == 1
+    cost = session.tool_calls.get(tool="cost_so_far")
+    assert cost.answer == "cant" and cost.job_id is None
     assert any(
         "read_page" in text and "sexual: medium" in text for _, text in recorded(api, session_id)
     )

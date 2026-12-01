@@ -21,7 +21,7 @@ from gateway.models import ModelCall
 from gateway.types import RefusedForMoney, ToolUse, Turn, TurnRequest
 from jobs.models import Job, ProducedItem
 
-from .conftest import NO_CHOICES, READABLE, facts_ok
+from .conftest import NO_CHOICES, READABLE, facts_ok, keep_film_if_ready
 from .test_h3_planning import h3_plan
 from .test_regression_runner import saved_scenario  # noqa: F401
 from .test_scene_film import FILM
@@ -31,6 +31,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def scene_turn(request: TurnRequest) -> Turn:
+    if (choice := keep_film_if_ready(request)) is not None:
+        return choice
     drawn = [
         event
         for event in request.handoff.conversation

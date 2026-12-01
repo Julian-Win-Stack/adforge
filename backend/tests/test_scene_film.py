@@ -181,7 +181,7 @@ def test_a_first_clip_is_judged_without_a_description(
 
     assert paid_for().count("make_broll_clip") == 1, results_of("film")
     assert "check_clip_motion" not in paid_for()
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 1" in str(handoffs("produce"))
     clip = ProducedItem.objects.get(kind="clip", scene__number=2)
     assert clip.ruling is not None and clip.ruling["answers"]["motion"] == []
     assert not [text for _, text in recorded(api, session_id) if "describe" in text]
@@ -254,7 +254,7 @@ def test_checked_picture_is_the_only_h3_input_and_judge_sees_its_sources(
     assert sent[0]["example_pictures"] == []
     assert sent[0].get("reference_videos", []) == []
     assert sent[0]["prompt_enhancement"] is False
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 1" in str(handoffs("produce"))
     from gateway.models import ModelCall
     from jobs.models import ProducedItem
 
@@ -311,7 +311,7 @@ def test_failed_clip_is_fixed_in_the_same_scene_chat(
     assert "passes" in str(results_of("film")[1]).lower()
     requests = handoffs("scene_agent")
     assert fault in str(requests[-1])
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 2" in str(handoffs("produce"))
 
 
 @pytest.mark.parametrize("failed_frame", ["starting", "end"])
@@ -380,7 +380,7 @@ def test_worker_restart_collects_the_in_flight_clip_with_its_failed_picture_noti
     tasks.carry_on_after_the_worker_starts()
     steps.run_held()
     assert paid_for().count("make_broll_clip") == 1
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 1" in str(handoffs("produce"))
     notices = [text for _, text in recorded(api, session_id) if "despite its failed check" in text]
     assert len(notices) == 1
     assert f"{failed_frame} picture {selected.pk} despite its failed check" in notices[0]
@@ -462,7 +462,7 @@ def test_positive_video_form_with_short_no_x_and_a_counted_beat_is_filmed(
     assert len(filmed) == 1, results_of("film")
     assert "no streak or edge left" in filmed[0]["prompt"]
     assert "after the third wipe" in filmed[0]["prompt"]
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 1" in str(handoffs("produce"))
 
 
 @pytest.mark.parametrize("at_cap", [False, True])
@@ -504,12 +504,9 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     ended = SceneStep.objects.get(kind="scene_agent")
     clips = work.clip_tries(ended)
     assert len(clips) == count
-    assert "gave up" in str(handoffs("produce"))
+    assert f"kept try {count}" in str(handoffs("produce"))
     visible = recorded(api, session_id)
-    if at_cap:
-        assert any("2 tries" in text for kind, text in visible)
-    else:
-        assert any("last clip stays" in text for kind, text in visible)
+    assert any("stopped without choosing" in text for _, text in visible)
 
 
 def test_a_refused_h3_render_is_told_to_the_agent_and_kept_in_the_warnings_report(
@@ -552,7 +549,7 @@ def test_a_refused_h3_render_is_told_to_the_agent_and_kept_in_the_warnings_repor
 
 
 @pytest.mark.parametrize("filmed", [1, 0], ids=["one filmed first", "none filmed"])
-def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
+def test_a_last_render_failure_leaves_the_agent_to_keep_what_it_has(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
@@ -563,7 +560,6 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
     filmed: int,
 ) -> None:
     from gateway.types import ClipFailed, RefusedForMoney
-    from jobs.models import AgentFix
 
     from .conftest import recorded
     from .test_producer_auto_fix import FLOATS, failing
@@ -573,7 +569,7 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
         "make_clip",
         *[{} for _ in range(filmed)],
         *[ClipFailed("Creatify rejected the render") for _ in range(1 - filmed)],
-        # A last render refused for money, not by the video model, ends the run too.
+        # A last render refused for money still counts against the filming limit.
         RefusedForMoney("Creatify is out of credits"),
     )
     fake_model.respond(
@@ -584,6 +580,9 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
             for call in (("draw_starting_picture", PICTURE_FORM), ("film", FILM))
         ],
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": FLOATS})])
+        if filmed
+        else turn(calls=[("give_up", {"reason": "The renderer made no clip."})]),
     )
     calling(
         fake_model,
@@ -592,19 +591,16 @@ def test_a_last_try_whose_render_fails_ends_the_run_by_the_cap(
     )
     run(fake_model, steps)
 
-    # The run ended on the second clip attempt, so the agent never tries a third clip.
-    assert fake_model.left("scene_agent") == 1
+    assert fake_model.left("scene_agent") == 0
+    assert "used both of its clips" in results_of("film")[-1]
     shown = [message["text"] for message in api.get(f"/api/sessions/{session_id}/messages/").json()]
     failed = [text for _, text in recorded(api, session_id) if "film tool failed" in text]
     assert len(failed) == 2 - filmed
     assert "RefusedForMoney: Creatify is out of credits" in failed[-1]
     if filmed:
-        # Its tries are the owner's to pick from, as when the second clip fails its check.
-        assert AgentFix.objects.get().ended_by_cap
-        assert any("None of the 1 tries" in text for text in shown)
+        assert "Kept try 1" in results_of("keep_clip")[-1]
     else:
         # No clip to pick from: the failed scene stays in the plan.
-        assert not AgentFix.objects.get().ended_by_cap
         assert any(
             "Scene 3 couldn't be filmed as planned" in text and "still in the plan" in text
             for text in shown

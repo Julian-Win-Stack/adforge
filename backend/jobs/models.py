@@ -1867,6 +1867,15 @@ class SceneAgentRun(models.Model):
     clips = models.PositiveSmallIntegerField(default=0)
     asked = models.BooleanField(default=False)
     reason = models.TextField(blank=True)
+    kept = models.ForeignKey(
+        ProducedItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The clip this run selected before any version was brought back.",
+    )
+    still_wrong = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 

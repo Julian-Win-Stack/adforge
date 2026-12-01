@@ -123,7 +123,7 @@ def test_photo_selections_are_refused_without_applying_exclusions(
     assert answer.startswith("Refused: the scene agent picks its photos")
     make_scene_clip(fake_model, steps, say)
     assert paid_for().count("make_broll_clip") == 1
-    assert "passed" in str(handoffs("produce"))
+    assert "kept try 1" in str(handoffs("produce"))
 
 
 def test_exclusions_are_a_set_and_null_keeps_the_owners_list(

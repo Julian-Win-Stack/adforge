@@ -83,9 +83,9 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
             assert allow_reply.wait(15)
         return turn(says="Paused; your clip is kept.")
 
-    def note_after_pass(sender: type[ToolCall], instance: ToolCall, **kwargs: Any) -> None:
+    def note_after_keep(sender: type[ToolCall], instance: ToolCall, **kwargs: Any) -> None:
         nonlocal sent
-        if sent or instance.tool != "film" or instance.finished_at is None:
+        if sent or instance.tool != "keep_clip" or instance.finished_at is None:
             return
         sent = True
         fake_model.respond(
@@ -127,8 +127,9 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
-    post_save.connect(note_after_pass, sender=ToolCall)
+    post_save.connect(note_after_keep, sender=ToolCall)
     post_save.connect(read_before_note_starts, sender=SceneStep)
     post_save.connect(note_outcome, sender=SceneAgentRun)
     fake_model.answer_unscripted("produce", reply)
@@ -136,7 +137,7 @@ def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
         steps.run_held()
     finally:
         allow_reply.set()
-        post_save.disconnect(note_after_pass, sender=ToolCall)
+        post_save.disconnect(note_after_keep, sender=ToolCall)
         post_save.disconnect(read_before_note_starts, sender=SceneStep)
         post_save.disconnect(note_outcome, sender=SceneAgentRun)
         for thread in producers:
