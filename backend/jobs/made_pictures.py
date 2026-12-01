@@ -38,6 +38,7 @@ def make_picture(
     prompt: str,
     references: list[LibraryEntry],
     chat_pictures: Sequence[tuple[int, str]],
+    chat_ancestry: Sequence[int],
     label: str,
     paid_under: int,
 ) -> MadePicture:
@@ -74,8 +75,9 @@ def make_picture(
     )
     if fields is None:
         raise PictureNotMade("saying what it shows for the library failed")
+    reference_numbers = [reference.number for reference in references]
     source = Made(
-        references=[reference.number for reference in references],
+        references=list(dict.fromkeys((*reference_numbers, *chat_ancestry))),
         chat_pictures=[number for number, _ in chat_pictures],
     )
     with one_job_at_a_time(LIBRARY_LOCK, job):

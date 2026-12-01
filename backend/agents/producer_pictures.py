@@ -11,10 +11,12 @@ from jobs import (
     owner_answers,
     owner_parts,
 )
-from jobs.library import library_of
+from jobs.library import LibraryEntry, library_of
 from jobs.library_items import library_line
 from jobs.made_pictures import PictureNotMade, make_picture
 from jobs.models import (
+    Job,
+    ProducedItem,
     Scene,
 )
 from jobs.notices import post_notice
@@ -22,6 +24,8 @@ from jobs.reference_photos import ReferencePhotoUnusable
 
 from . import (
     hard_list,
+    owner_quotes,
+    plan_card,
 )
 from .loop import Failed, Refused, Tool, post_notice_or_record
 from .models import ToolCall
@@ -35,6 +39,7 @@ from .producer_common import (
     listed_numbers,
     normalised_note,
 )
+from .scene_agent.photos import evidence_photos
 
 
 class MakePicture(Tool):
@@ -58,11 +63,21 @@ class MakePicture(Tool):
         "Use for owner photos and pictures already posted in this chat. Empty for none.",
     )
     label: str = Field(description="One sentence saying what the picture shows, for its label.")
+    standalone_request: str | None = Field(
+        default=None,
+        description="The owner's exact words in their latest message asking for only a picture. "
+        "Null when making a picture for an ad.",
+    )
 
     def run(self, call: ToolCall) -> str:
         if not self.prompt.strip() or not self.label.strip():
             raise Refused("a picture needs a prompt and a label.")
         job = _the_job(call)
+        if self.standalone_request is not None:
+            _check_standalone_request(call, self.standalone_request)
+        standalone = job is None or self.standalone_request is not None
+        if not standalone:
+            plan_card.hold(call)
         library_job = (
             job if job is not None and (_page_checked(job) or job.library.exists()) else None
         )
@@ -82,8 +97,13 @@ class MakePicture(Tool):
         if missing:
             raise Refused(f"the chat has no picture {listed_numbers(missing)}.")
         chat_references = [(number, attached[number - 1].file) for number in self.chat_pictures]
+        ancestry = []
+        if library_job is not None and chat_references:
+            ancestry = _library_ancestry(
+                library_job, library, {file for _, file in chat_references}
+            )
         if library_job is not None:
-            hard_list.refuse_how_to_photo(library_job, self.references)
+            hard_list.refuse_how_to_photo(library_job, [*self.references, *ancestry])
         try:
             made = make_picture(
                 call.session,
@@ -91,6 +111,7 @@ class MakePicture(Tool):
                 prompt=self.prompt,
                 references=[library[number] for number in self.references],
                 chat_pictures=chat_references,
+                chat_ancestry=ancestry,
                 label=self.label.strip(),
                 paid_under=call.pk,
             )
@@ -102,10 +123,16 @@ class MakePicture(Tool):
                 f"The producer's make_picture made no picture ({not_made}). The producer was "
                 "told and carries on.",
             )
+            if standalone:
+                _notice_picture_failed(call)
             raise Failed(
                 f"the picture wasn't stored, as {not_made}. Change the prompt or the "
                 "references and make it again, or go on without it."
             ) from not_made
+        except Exception:
+            if standalone:
+                _notice_picture_failed(call)
+            raise
         number = _show_made_picture(call.session, made.file)
         shown = f"Posted chat picture {number}: {self.label.strip()}"
         item = made.item
@@ -116,6 +143,47 @@ class MakePicture(Tool):
             f"{library_line(item)} Look at it (look, library_item {item.number}) before a "
             "scene's references name it."
         )
+
+
+def _check_standalone_request(call: ToolCall, quote: str) -> None:
+    """A standalone request must come from the owner message the Producer is answering."""
+    owner = call.session.messages.filter(role=Message.Role.USER, pasted_page=False)
+    if call.read_up_to is not None:
+        owner = owner.filter(seq__lte=call.read_up_to)
+    latest = owner.order_by("-seq")[:1]
+    try:
+        owner_quotes.check_quotes(latest, [quote])
+    except owner_quotes.QuoteNotFound as wrong:
+        raise Refused("quote the owner's latest request for a picture exactly.") from wrong
+
+
+def _library_ancestry(job: Job, library: dict[int, LibraryEntry], files: set[str]) -> list[int]:
+    """Keep the library ancestry when a posted picture is reused as a whole chat picture."""
+    found = {number for number, item in library.items() if item.file in files}
+    produced = ProducedItem.objects.filter(
+        job=job,
+        file__in=files,
+        scene__isnull=False,
+        kind__in=(ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE),
+    ).select_related("made_from")
+    for picture in produced:
+        inputs = evidence_photos(picture)
+        if picture.kind == ProducedItem.Kind.END_PICTURE and picture.made_from is not None:
+            inputs += evidence_photos(picture.made_from)
+        found.update(
+            photo.library_number
+            for photo in inputs
+            if photo.library_number is not None and photo.library_number in library
+        )
+    return sorted(found)
+
+
+def _notice_picture_failed(call: ToolCall) -> None:
+    text = "I couldn't make that picture."
+    if not call.session.messages.filter(
+        role=Message.Role.NOTICE, text=text, created_at__gte=call.created_at
+    ).exists():
+        notices.record(call.session, notices.OWNER_PICTURE_FAILED, text, Message.Level.PROBLEM)
 
 
 def _show_made_picture(session: Session, file: str) -> int:

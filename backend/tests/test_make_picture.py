@@ -186,13 +186,16 @@ def test_a_standalone_picture_failure_records_a_notice_without_creating_an_ad(
     fake_model.respond(
         "produce",
         turn(calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [1], "label": LABEL})]),
-        turn(says="I couldn't make that picture."),
+        turn(),
     )
 
     say("Make a picture from this bottle.", ("bottle.png", photo(81)))
 
     conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert not any(each["attachments"] for each in conversation if each["role"] == "agent")
+    assert [(each["level"], each["text"]) for each in conversation if each["role"] == "notice"] == [
+        ("problem", "I couldn't make that picture.")
+    ]
     assert not Job.objects.exists()
     assert any(
         event["tags"].get("kind") == "tool_failed"
@@ -336,6 +339,34 @@ def test_a_picture_made_from_chat_and_library_references_also_joins_the_library(
     assert made.source == Made(references=[1], chat_pictures=[1])
 
 
+@pytest.mark.plan_card
+def test_the_plan_card_holds_ad_pictures_but_allows_the_owners_picture_only_request(
+    fake_model: FakeModel, library: Job, say: Say
+) -> None:
+    args = {"prompt": PROMPT, "references": [1], "label": LABEL}
+    request = "Please make only that picture for me now."
+    fake_model.respond(
+        "produce",
+        turn(calls=[("make_picture", args)]),
+        turn(says="I'll wait for your plan choice."),
+        turn(calls=[("make_picture", {**args, "standalone_request": request})]),
+        turn(says="Here's your picture."),
+    )
+    fake_model.respond("check_made_picture", PASSES)
+
+    say("Make the ad.")
+
+    assert ToolCall.objects.filter(tool="make_picture").get().answer == "cant"
+    assert asked("make_picture") == []
+
+    say(request)
+
+    assert ToolCall.objects.filter(tool="make_picture").latest("pk").answer == "made"
+    assert len(asked("make_picture")) == 1
+    assert len(library_of(library)) == 3
+    assert not library.scenes.exists()
+
+
 def prepare_scenes(fake_model: FakeModel, say: Say, steps: HeldSteps, *scenes: Scene) -> None:
     """Prepare stored scene fixtures through the producer's real person/audio tools."""
     from .test_producer_broll import calling, run
@@ -464,8 +495,10 @@ def holding_the_part(job: Job, number: int, part: int) -> Scene:
 
 
 def test_a_picture_made_from_an_owner_part_is_drawn_only_by_a_scene_holding_that_part(
+    api: APIClient,
     fake_model: FakeModel,
     library: Job,
+    session_id: str,
     say: Say,
     in_the_ads_colour: None,
     steps: HeldSteps,
@@ -482,14 +515,51 @@ def test_a_picture_made_from_an_owner_part_is_drawn_only_by_a_scene_holding_that
     making(fake_model, say, references=[1, 3])
     made = library_of(library)[3]
     assert made.source == Made(references=[1, 3])
+
+    fake_model.respond("check_made_picture", PASSES)
+    fake_model.respond("label_photo", {**LABELLED, "colour": "amber"})
+    fake_model.respond(
+        "produce",
+        turn(calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [1], "label": LABEL})]),
+        turn(says="Here's the revision."),
+    )
+    say("Change the background of the picture you posted.")
+
+    derived = library_of(library)[4]
+    assert derived.source == Made(references=[made.number], chat_pictures=[1])
+    assert asked("make_picture")[-1].handoff["pictures"] == [made.file]
     holding, other = holding_the_part(library, 1, part=3), a_scene(library, 2)
     prepare_scenes(fake_model, say, steps, holding, other)
-    call, drawings = draw_for(fake_model, say, steps, other, made.number)
+    call, drawings = draw_for(fake_model, say, steps, other, derived.number)
     assert call.result.startswith("Refused:") and "shows an owner part" in call.result
     assert drawings == []
-    call, [drawing] = draw_for(fake_model, say, steps, holding, made.number)
+    call, [drawing] = draw_for(fake_model, say, steps, holding, derived.number)
     assert call.answer == "made"
-    assert made.file in drawing.handoff["pictures"]
+    assert derived.file in drawing.handoff["pictures"]
+    assert drawing.output is not None
+    starting_file = drawing.output["file"]
+    conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
+    urls = [
+        file["url"]
+        for message in conversation
+        for file in message["attachments"]
+        if file["kind"] == "picture"
+    ]
+    number = urls.index(file_store.url(starting_file)) + 1
+    fake_model.respond("check_made_picture", PASSES)
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[("make_picture", {"prompt": PROMPT, "chat_pictures": [number], "label": LABEL})]
+        ),
+        turn(says="Here's the changed scene picture."),
+    )
+
+    say("Make a picture with a new background from that scene's starting picture.")
+
+    newest = library_of(library)[-1]
+    assert newest.source == Made(references=[derived.number], chat_pictures=[number])
+    assert asked("make_picture")[-1].handoff["pictures"] == [starting_file]
 
 
 def test_a_reference_with_a_product_only_version_is_drawn_from_that_version(
