@@ -68,7 +68,7 @@ def shown(
 # --- The ad assembled by code -----------------------------------------------------------------
 
 
-def test_a_clip_with_no_fix_names_no_fix_cost_and_assembles_nothing(
+def test_a_clip_with_no_fix_keeps_its_result_and_assembles_nothing(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
@@ -82,7 +82,7 @@ def test_a_clip_with_no_fix_names_no_fix_cost_and_assembles_nothing(
         assert "fix" not in step.result
         if step.kind == "scene_agent":
             assert "agent kept try 1." in step.result
-            assert "It cost $" in step.result
+            assert "It cost $" not in step.result
         else:
             assert step.result.endswith("Tell the shop owner.")
     # Only the producer's assemble_ad made the ad.

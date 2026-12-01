@@ -396,7 +396,7 @@ def test_the_producer_keeps_a_try_for_nothing_and_assembles_the_ad(
 
     (answer,) = results_of("keep_try")
     assert answer.startswith(
-        "Scene 2's try 1 is in the ad now, as v4 back to v2: nothing was made or paid for. The "
+        "Scene 2's try 1 is in the ad now, as v4 back to v2. Nothing was made again. The "
         "ad was assembled again with it"
     )
     assert current_clip(2).file == try_1.file

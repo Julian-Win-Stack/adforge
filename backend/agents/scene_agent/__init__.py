@@ -559,8 +559,6 @@ def _findings(run: SceneAgentRun) -> str:
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
-    from agents.tasks import _cost
-
     fixing = AgentFix.objects.get(step=step)
     run = current_run(fixing)
     if fixing.finished_at is not None and run.created_at > fixing.finished_at:
@@ -619,5 +617,5 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     asked = asked_changes.run_ended(step, run)
     return (
         f"Background step finished: scene {step.scene.number}'s agent {end}."
-        f"{_findings(run)}{asked or _cost(step)}{unchecked}"
+        f"{_findings(run)}{asked}{unchecked}"
     )

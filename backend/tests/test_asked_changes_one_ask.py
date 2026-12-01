@@ -73,7 +73,7 @@ def test_only_the_owner_can_ask_for_another_try_on_the_scene(playing: Playing) -
     for call in first_ask["tool_calls"][1:]:
         assert "refused" in call["result"].lower()
         assert "clip" in call["result"].lower()
-        assert "cost" in call["result"].lower()
+        assert "cost" not in call["result"].lower()
     report = next(
         event["text"].lower()
         for handoff in handoffs("produce")

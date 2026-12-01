@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from agents import tasks
-from agents.money import dollars
 from gateway.catalog import MODEL_FOR_PURPOSE
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -97,7 +96,7 @@ def test_the_judges_cost_is_the_clip_steps(judged: ProducedItem) -> None:
     for check in ModelCall.objects.filter(purpose__startswith="check_clip_"):
         assert check.tool_call_id == step.tool_call_id
     parent = SceneStep.objects.get(kind="scene_agent", scene__number=2)
-    assert f"It cost {dollars(parent.cost_usd())}." in parent.result
+    assert "It cost $" not in parent.result
     assert parent.cost_usd() >= step.tool_call.cost_usd()
 
 

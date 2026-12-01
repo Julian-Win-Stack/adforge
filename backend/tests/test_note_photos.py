@@ -295,8 +295,8 @@ def test_an_unrelated_action_doesnt_let_the_photo_go(
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("cost_so_far", {})]),
-        turn(says="I checked the total."),
+        turn(calls=[("read_ad", {"scene": None})]),
+        turn(says="I checked the plan."),
         *scripted_turns(*filed(1), reply="Scene 2 uses your photo."),
     )
     sending_notes(api, session_id, NOTES, [2])

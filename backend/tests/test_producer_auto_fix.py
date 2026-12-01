@@ -243,7 +243,7 @@ def test_the_producer_is_told_once_when_the_scene_agent_picks_a_clip(
         and "scene 2's agent kept try 2" in event.get("text", "")
     ]
     assert len(ended) == 1
-    assert "cost" in ended[0]["text"].lower()
+    assert "cost" not in ended[0]["text"].lower()
 
 
 def test_a_first_clip_that_passes_can_be_kept_without_further_filming(
