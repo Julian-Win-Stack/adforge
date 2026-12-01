@@ -314,7 +314,15 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
     if not recovering_paid:
         lifecycle._parked_by_the_pause(fixing)
     if lifecycle._ended(fixing):
-        loop._refuse_unrun(call, loop.PAUSED if fixing.paused_at else "the run ended.")
+        if fixing.paused_at:
+            reason = loop.PAUSED
+        elif call.tool in {Film.name, FilmSilent.name} and lifecycle.clips_used_up(
+            current_run(fixing)
+        ):
+            reason = lifecycle.CLIP_LIMIT_REACHED
+        else:
+            reason = "the run ended."
+        loop._refuse_unrun(call, reason)
     else:
         if call.tool in {
             "draw_starting_picture",

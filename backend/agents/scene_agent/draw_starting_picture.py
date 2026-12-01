@@ -80,7 +80,7 @@ def make_picture(
         return result(old)
     scene = call.agent_fix.step.scene
     if window.starting_pictures >= window.starting_picture_limit:
-        raise Refused(lifecycle.picture_tries_used_up(scene, window, "starting"))
+        raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
     previous_picture = editing or current_picture(call)
     originals = {item.number: item for item in library_items.originals(scene.job)}
     photos: list[SelectedPhoto] = []
@@ -291,9 +291,6 @@ def keep_picture(
                     field: getattr(scene, field)
                     for field in ("line", "shows", "person_shown", "place_id")
                 },
-                # The scene's kind it was drawn for: a scene switched to talking films its
-                # closest failed picture past the pictures drawn while it was B-roll.
-                "kind": scene.kind,
             },
         )
         SceneAgentRun.objects.filter(pk=window.pk).update(

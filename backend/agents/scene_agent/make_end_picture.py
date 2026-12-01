@@ -58,7 +58,7 @@ class MakeEndPicture(EditForm, Tool):
             raise Refused("Write the action's result to change in the end picture.")
         window = current_run(call.agent_fix)
         if window.end_pictures >= window.end_picture_limit:
-            raise Refused(lifecycle.picture_tries_used_up(scene, window, "end"))
+            raise Refused(lifecycle.picture_tries_used_up(window, "end"))
         photos = evidence_photos(picture)
         sent = edit_photos(picture, photos, making="end picture")
         # Code adds every page view the picks leave out, to the image model and the check.

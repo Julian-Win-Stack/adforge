@@ -1,4 +1,4 @@
-"""A no-render hand-back to the producer, independent of the failed-try ladder."""
+"""A no-render hand-back to the producer for a hard limit."""
 
 from typing import ClassVar
 
@@ -36,8 +36,8 @@ class HandBack(Tool):
                 raise Refused("this run already ended.")
             if run.starting_pictures or run.end_pictures or run.clips:
                 raise Refused(
-                    "this early hand-back is only before drawing or filming; "
-                    "use give_up after the ladder."
+                    "this early hand-back is only before drawing or filming. "
+                    "Use give_up if you could not make the scene."
                 )
             lifecycle._put_back(fixing.step.scene, run.scene_before)
             run.reason = (
