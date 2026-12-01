@@ -592,7 +592,7 @@ def side_picker_refused(fake_model: FakeModel) -> None:
 
 
 @pytest.fixture
-def fake_model() -> Iterator[FakeModel]:
+def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
     fake = FakeModel()
     fake.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
     fake.answer_unscripted("copy_page_text", copy_every_line)
@@ -618,7 +618,7 @@ def fake_model() -> Iterator[FakeModel]:
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
-    with use_model(fake):
+    with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
 
@@ -643,16 +643,11 @@ def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
     }
 
 
-@pytest.fixture(autouse=True)
-def _product_card_workers(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[None]:
-    """Join background reads before Django clears this test's database."""
-    if _commits(request.node):
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            monkeypatch.setattr(product_card, "_reading", pool)
-            yield
-    else:
+@contextmanager
+def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Join the reads before the fake model exits and Django clears the test database."""
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+        patch.setattr(product_card, "_reading", pool)
         yield
 
 
@@ -1292,7 +1287,9 @@ def openai_turn(
 
 
 @pytest.fixture
-def openai_server(httpserver: HTTPServer, settings: Settings) -> Iterator[Callable[..., None]]:
+def openai_server(
+    httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., None]]:
     """Our real OpenAI code, talking to a stand-in OpenAI server on this machine.
     Call it with the replies the server should send, one per request, in order."""
     settings.OPENAI_API_KEY = "sk-test"
@@ -1304,7 +1301,7 @@ def openai_server(httpserver: HTTPServer, settings: Settings) -> Iterator[Callab
                 reply
             )
 
-    with use_model(OpenAIText()):
+    with use_model(OpenAIText()), _product_card_workers(monkeypatch):
         yield reply_with
 
 

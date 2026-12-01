@@ -15,8 +15,28 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 db_default="",
-                help_text="Whether the Product card was recorded or its read failed. Blank before either.",
-                max_length=6,
+                help_text="The Product card is pending, ready or failed. Blank before the page is kept.",
+                max_length=7,
+            ),
+        ),
+        migrations.AddField(
+            model_name="job",
+            name="product_card_screenshot",
+            field=models.CharField(
+                blank=True,
+                db_default="",
+                help_text="The accepted page's screenshot for the Product card, blank when none was kept.",
+                max_length=500,
+            ),
+        ),
+        migrations.AddField(
+            model_name="job",
+            name="product_card_attempts",
+            field=models.JSONField(
+                blank=True,
+                db_default=[],
+                default=list,
+                help_text="Checked sources already sent for a Product card, even if the worker stopped.",
             ),
         ),
     ]

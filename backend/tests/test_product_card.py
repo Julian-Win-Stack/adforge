@@ -9,13 +9,25 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
+from adforge.retry import OutsideServiceDown
+from agents.tasks import carry_on_after_the_worker_starts
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, UnusableReply
 from jobs import product_card
 from jobs.models import Job
 
-from .conftest import NO_CHOICES, READABLE, ScriptedProducer, chat, facts_ok, handoffs, recorded
+from .conftest import (
+    NO_CHOICES,
+    READABLE,
+    ScriptedProducer,
+    chat,
+    copy_every_line,
+    facts_ok,
+    handoffs,
+    recorded,
+)
+from .test_page_panel import FRONT, PASTE, paste, unreadable  # noqa: F401 (fixtures)
 from .test_producer_page import reading
 from .test_product_shots import CHOSEN, THREE_SCENES, plan
 
@@ -70,6 +82,8 @@ def test_the_page_read_replies_before_its_card_is_ready(
     reading(fake_model, product_page_url)
     say("Read the same page again.")
     assert ModelCall.objects.filter(purpose="write_product_card").count() == 1
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    assert all(value in snapshot for value in MUG_CARD.values() if isinstance(value, str))
 
 
 def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_started(
@@ -112,8 +126,9 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
     (scene_turn,) = handoffs("scene_agent")
     given = scene_turn["conversation"][0]["text"]
     assert all(value in given for value in MUG_CARD.values() if isinstance(value, str))
-    assert "an estimate" in given
-    assert Job.objects.get().product_name == "Stoneware Mug"
+    card = product_card.card_of(Job.objects.get())
+    assert card.estimated and card.size_words in given
+    assert card.name == "Stoneware Mug"
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
@@ -138,6 +153,7 @@ def test_the_card_reader_gets_the_checked_pages_screenshot(
     job = _written()
     read = ModelCall.objects.get(purpose=product_card.PURPOSE)
     assert job.product_name == "Detox Clarifying Hair Shampoo"
+    assert (read.job_id, read.session_id, read.tool_call_id) == (job.pk, job.session_id, None)
     assert [image["key"] for image in read.images] == [job.firecrawl["files"]["screenshot"]]
 
 
@@ -167,11 +183,115 @@ def test_a_failed_card_leaves_the_page_read_and_tells_the_producer_about_the_mis
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
+def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
+    fake_model: FakeModel,
+    unreadable: str,  # noqa: F811
+    paste: Callable[..., Any],  # noqa: F811
+) -> None:
+    fake_model.respond("check_page", READABLE, READABLE)
+    fake_model.respond("copy_page_text", *[OutsideServiceDown("temporarily unavailable")] * 3)
+    fake_model.respond(product_card.PURPOSE, {**MUG_CARD, "name": "Discarded Draft"}, MUG_CARD)
+
+    failed = paste(
+        "Discarded Draft\nThe early draft described a different mug.", ("front.png", FRONT)
+    )
+    assert failed.status_code == 201
+    _wait_for(lambda: ModelCall.objects.filter(purpose=product_card.PURPOSE).exists())
+    fake_model.respond("produce", turn(says="The corrected page is ready."))
+    accepted = paste(PASTE, ("front.png", FRONT))
+    assert accepted.status_code == 201
+
+    job = _written()
+    assert (job.product_url, job.product_name) == (unreadable, MUG_CARD["name"])
+    assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 2
+
+
+def test_worker_restart_resumes_an_accepted_page_whose_card_was_never_taken(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = Event()
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    reading(fake_model, product_page_url)
+
+    with ThreadPoolExecutor(max_workers=1) as interrupted, monkeypatch.context() as patch:
+        interrupted.submit(release.wait)
+        patch.setattr(product_card, "_reading", interrupted)
+        try:
+            say(product_page_url)
+            assert Job.objects.get().page_html_key
+            interrupted.shutdown(wait=False, cancel_futures=True)
+        finally:
+            release.set()
+
+    assert not ModelCall.objects.filter(purpose=product_card.PURPOSE).exists()
+    carry_on_after_the_worker_starts()
+
+    assert _written().product_name == MUG_CARD["name"]
+    assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
+
+
+def test_the_accepted_page_reuses_the_answer_prepared_during_its_read(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    def copy_after_the_card(request: ModelRequest[Any]) -> dict[str, Any]:
+        _wait_for(lambda: ModelCall.objects.filter(purpose=product_card.PURPOSE).exists())
+        assert not Job.objects.get().product_name
+        return copy_every_line(request)
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    fake_model.answer_unscripted("copy_page_text", copy_after_the_card)
+    reading(fake_model, product_page_url)
+
+    say(product_page_url)
+
+    assert _written().product_name == MUG_CARD["name"]
+    assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
+
+
+def test_a_card_interrupted_during_its_model_call_isnt_paid_for_again(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    started = Event()
+    release = Event()
+
+    def interrupted() -> dict[str, Any]:
+        started.set()
+        release.wait(15)
+        raise SystemExit
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, interrupted, MUG_CARD)
+    reading(fake_model, product_page_url)
+
+    try:
+        say(product_page_url)
+        assert started.wait(15)
+        assert Job.objects.get().page_html_key
+    finally:
+        release.set()
+
+    assert _written().product_card_status == product_card.FAILED
+    assert sum(request.purpose == product_card.PURPOSE for request in fake_model.asked) == 1
+
+
 def _written() -> Job:
+    _wait_for(
+        lambda: Job.objects.filter(
+            product_card_status__in=(product_card.READY, product_card.FAILED)
+        ).exists()
+    )
+    return Job.objects.get()
+
+
+def _wait_for(ready: Callable[[], bool]) -> None:
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        job = Job.objects.get()
-        if job.product_card_status:
-            return job
+        if ready():
+            return
         time.sleep(0.02)
     pytest.fail("The background page read never settled its Product card")

@@ -23,7 +23,7 @@ from chat.models import Attachment, Message, Session
 from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
-from jobs import notices, owner_answers, stale
+from jobs import notices, owner_answers, product_card, stale
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -1018,6 +1018,7 @@ def carry_on_after_the_worker_starts() -> None:
             # copy from before holds it.
             Session.objects.filter(pk=session.pk).update(producer_seen_at=None, **LET_GO)
             wake_producer(str(session.pk))
+    product_card.resume_interrupted()
 
 
 @worker_ready.connect

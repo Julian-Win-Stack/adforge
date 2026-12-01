@@ -302,7 +302,8 @@ def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
     assert "Video 2: page video 2, moment 1, 3-13 s (pieces_over_limit)" in scene
     assert "Left out: The garlic press, closed, seen from the top. (tier 4)" in scene
     # The whole ad: the plan in full and every scene.
-    assert "The product's name, said to camera: Stoneware Mug" in whole
+    for line in Job.objects.get().scenes.values_list("line", flat=True):
+        assert line in whole
     assert "Scene 3" in whole
 
 

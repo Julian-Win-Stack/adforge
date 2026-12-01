@@ -343,7 +343,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
-    assert second["input"][1:] == [
+    assert second["input"][1:-1] == [
         {"role": "assistant", "content": "I'll read your product page first."},
         {
             "type": "function_call",
@@ -354,9 +354,12 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         {"type": "function_call_output", "call_id": "call_a1", "output": ANY},
         {"role": "developer", "content": ANY},
     ]
-    dated, _, guidance = second["input"][-1]["content"].partition("\n\n")
+    guidance = second["input"][-1]["content"]
+    dated, _, _ = guidance.partition("\n\n")
     assert today in dated
-    assert guidance == "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
+    assert guidance.endswith(
+        "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
+    )
     # The tool's words, then its sheet of two product photos (ADR 0018).
     output = second["input"][3]["output"]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}

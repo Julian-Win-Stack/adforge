@@ -144,6 +144,7 @@ class ReadPage(Tool):
             # A read that stopped once the page was kept may have left photos out of the
             # job's library: they join it now.
             add_kept_photos(job)
+            product_card.resume(job)
             return (
                 f"{self.link} was already read for this ad, so nothing was read or paid for "
                 f"again. Reading it cost {dollars(_spent(job, self.name))}. The ad has "

@@ -134,7 +134,7 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
             ProductPhoto.objects.create(
                 job=job, position=position + offset, file=attached.file, has_face=has_face
             )
-        keep_page(job, kept.download, kept.product_page, kept.text)
+        keep_page(job, kept.download, kept.product_page, kept.text, pasted=True)
         count = len(kept.photos)
         job.photo_worry = (
             f"only {count} product photo was sent with the pasted page."

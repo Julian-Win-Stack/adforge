@@ -237,10 +237,22 @@ class Job(models.Model):
         help_text="The product's name as the ad says it, from the plan. At least one line says it.",
     )
     product_card_status = models.CharField(
-        max_length=6,
+        max_length=7,
         blank=True,
         db_default="",
-        help_text="Whether the Product card was recorded or its read failed. Blank before either.",
+        help_text="The Product card is pending, ready or failed. Blank before the page is kept.",
+    )
+    product_card_screenshot = models.CharField(
+        max_length=500,
+        blank=True,
+        db_default="",
+        help_text="The accepted page's screenshot for the Product card, blank when none was kept.",
+    )
+    product_card_attempts = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Checked sources already sent for a Product card, even if the worker stopped.",
     )
     end_card = models.JSONField(
         default=dict,

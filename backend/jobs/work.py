@@ -903,7 +903,12 @@ def _picker_images(
 
 
 def keep_page(
-    job: Job, download: page.Download, product_page: page.ProductPage, copied: PageCopy
+    job: Job,
+    download: page.Download,
+    product_page: page.ProductPage,
+    copied: PageCopy,
+    *,
+    pasted: bool = False,
 ) -> None:
     """Store the page's claims, reviews, selling facts, whole text and original HTML.
     Only for a page found to show its product, whose photos are kept."""
@@ -916,6 +921,7 @@ def keep_page(
     job.page_final_url = download.final_url[:2000]
     job.page_canonical_url = product_page.canonical[:2000]
     job.status = Job.Status.PAGE_READ
+    card_fields = product_card.pending_fields(job, pasted=pasted)
     job.save(
         update_fields=[
             "page_text",
@@ -926,8 +932,11 @@ def keep_page(
             "page_final_url",
             "page_canonical_url",
             "status",
+            *card_fields,
         ]
     )
+    if card_fields:
+        transaction.on_commit(lambda: product_card.resume(job))
 
 
 def check_page(job: Job, download: page.Download, product_page: page.ProductPage) -> PageCheck:
