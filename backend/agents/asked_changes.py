@@ -260,21 +260,6 @@ def _unfinished_try_line(run: SceneAgentRun) -> str:
     )
 
 
-def run_failed(step: SceneStep) -> str:
-    """Record a technical step failure on the active owner-asked run, and report it."""
-    from agents.scene_agent.lifecycle import keep_owner_clip
-
-    run = SceneAgentRun.objects.filter(agent_fix__step=step).order_by("number").last()
-    if run is None or run.asked_filing_id is None:
-        return ""
-    keep_owner_clip(run.agent_fix, run)
-    run.step_failed = True
-    run.reason = step.reason
-    run.finished_at = run.finished_at or step.finished_at
-    run.save(update_fields=["step_failed", "reason", "finished_at"])
-    return run_ended(step, run)
-
-
 def _clip_rows(run: SceneAgentRun) -> QuerySet[AgentFixTry]:
     return run.agent_fix.tries.filter(sent__scene_run=run.pk)
 

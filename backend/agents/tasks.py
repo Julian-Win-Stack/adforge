@@ -378,8 +378,7 @@ def _whats_left(session: Session) -> _Left | None:
 
 def _something_will_wake_it(session: Session, since: datetime) -> bool:
     """Whether running work, a missing page or product photo, an open plan card, pause or
-    the step limit will keep the producer from needing a nudge. No scene or planning
-    question waits."""
+    an unresolved scene choice will keep the producer from needing a nudge."""
     job = session.jobs.first()
     assert job is not None
     if SceneStep.objects.filter(scene__job=job, status=SceneStep.Status.RUNNING).exists():
@@ -392,7 +391,26 @@ def _something_will_wake_it(session: Session, since: datetime) -> bool:
         return True
     if job.page_text and not job.photos.filter(from_video=None).exists():
         return True
-    return False
+    failed_scene = (
+        SceneStep.objects.filter(
+            scene__job=job,
+            scene__removed_at__isnull=True,
+            scene__status=Scene.Status.PLANNED,
+            kind=SceneStep.Kind.SCENE_AGENT,
+            finished_at__gt=since,
+            producer_read_at__isnull=False,
+            result__contains=scene_agent.NO_USABLE_CLIP,
+        )
+        .order_by("-producer_read_at")
+        .first()
+    )
+    # A producer that acknowledged the failure can wait for the owner's choice.
+    return (
+        failed_scene is not None
+        and session.messages.filter(
+            role=Message.Role.AGENT, created_at__gt=failed_scene.producer_read_at, text__gt=""
+        ).exists()
+    )
 
 
 @contextmanager
@@ -748,18 +766,13 @@ def _finish(
         # fix ended, before the fix took it: the step runs again for it.
         if step.kind in (SceneStep.Kind.CLIP, SceneStep.Kind.SCENE_AGENT):
             owner_answers.run_with_a_late_answer(step)
-        # Recovery, its queued step and the producer wake commit with FINISHED. A worker
-        # restart can then resume RUNNING work or a producer whose dispatch was interrupted.
+        # The producer wake commits with FINISHED so an interrupted dispatch can be resumed.
         pending_note = (
             step.kind == SceneStep.Kind.SCENE_AGENT
             and scene_agent.current_run(step.agent_fix).finished_at is None
         )
-        if not pending_note:
-            from .scene_recovery import finish_recovery
-
-            finish_recovery(step)
-            if not _others_running(step):
-                wake_producer(str(session.pk))
+        if not pending_note and not _others_running(step):
+            wake_producer(str(session.pk))
     # A note's refused start must never roll back the clip and FINISHED above.
     from .scene_tools import start_pending_note
 
@@ -805,9 +818,9 @@ def _fail(
     step: SceneStep,
     reason: str,
     plainly: str | None,
-    ways_on: str = "",
     *,
     owner_can_help: bool = False,
+    ended_partway: bool = False,
 ) -> None:
     """End the step failed for `reason` with what the producer is told as a tool's can't is
     (spec #247 point 8): why, then its ways on from here, `ways_on`, and those of a clip the
@@ -816,16 +829,21 @@ def _fail(
     (step_signals.say_not_made). The run never stops on it."""
     step.status = SceneStep.Status.FAILED
     step.reason = reason
-    step.result = (
-        f"Background step failed: {_step_name(step)} couldn't be made: {reason} "
-        f"{ways_on}{_kept_clips_ways_on(step)}Take a way on; tell the shop owner only if they "
-        "can help."
-    )
     step.finished_at = timezone.now()
-    if step.kind == SceneStep.Kind.SCENE_AGENT:
-        from .asked_changes import run_failed
-
-        step.result += run_failed(step)
+    has_clip, scene_failure = (
+        scene_agent.failed(step) if step.kind == SceneStep.Kind.SCENE_AGENT else (True, "")
+    )
+    step.result = f"Background step failed: {_step_name(step)} couldn't be made: {reason}"
+    if has_clip:
+        ways_on = _ended_partway_ways_on(step) if ended_partway else ""
+        step.result += (
+            f" {ways_on}{_kept_clips_ways_on(step)}Take a way on; tell the shop owner only if they "
+            f"can help.{scene_failure}"
+        )
+    else:
+        step.result += (
+            f"{scene_failure} Offer to film it again or remove it, and wait for the owner's choice."
+        )
     step.save(update_fields=["status", "reason", "result", "finished_at"])
     if plainly is not None:
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help)
@@ -921,6 +939,8 @@ def _end_stopped(
     for step in steps:
         try:
             with transaction.atomic():
+                if step.kind == SceneStep.Kind.SCENE_AGENT:
+                    Job.objects.select_for_update().get(pk=step.scene.job_id)
                 if not _still_running(step):
                     continue
                 # A step run again with the shop owner's answer had finished, its clip in
@@ -929,20 +949,23 @@ def _end_stopped(
                     continue
                 # Before the step ends, so its scene is as the fixing agent's give-up
                 # leaves it.
-                end_the_agents_fixing(step)
+                if step.kind != SceneStep.Kind.SCENE_AGENT:
+                    end_the_agents_fixing(step)
                 if carries_its_fix_on(step):
                     _end_keeping_the_clip(step, reason)
                 else:
-                    _fail(step, reason, "it was stopped partway.", _ended_partway_ways_on(step))
+                    _fail(step, reason, "it was stopped partway.", ended_partway=True)
                 if tell is not None:
                     tell(step)
         except Exception:
             logger.exception("Scene step %s couldn't be ended", step.pk)
             try:
                 with transaction.atomic():
+                    if step.kind == SceneStep.Kind.SCENE_AGENT:
+                        Job.objects.select_for_update().get(pk=step.scene.job_id)
                     if not _still_running(step):
                         continue
-                    _fail(step, reason, "it was stopped partway.", _ended_partway_ways_on(step))
+                    _fail(step, reason, "it was stopped partway.", ended_partway=True)
                     post_notice(
                         step.scene.job,
                         notices.STEP_NOT_WRAPPED_UP,
@@ -988,6 +1011,7 @@ def carry_on_after_the_worker_starts() -> None:
     started while the worker was down."""
     with transaction.atomic():
         hold_one_at_a_time_lock()
+        step_lines.clear_abandoned_chat_lines()
         sessions = set(Session.objects.filter(producer_running=True).values_list("pk", flat=True))
         _scene_agent_children().filter(status=SceneStep.Status.RUNNING).update(
             status=SceneStep.Status.FINISHED

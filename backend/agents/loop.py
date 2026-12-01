@@ -1105,12 +1105,20 @@ def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
 
+_OLD_SCENE_RECOVERY_INSTRUCTION = (
+    " Give this scene one different idea through pass_note, owner_asked false; "
+    "after its one extra run, finish with the clip or the automatic talking recovery."
+)
+
 
 def _as_given(
     happened: Message | ToolCall | SceneStep | SystemNote, *, still_shown: bool = False
 ) -> Happened:
     if isinstance(happened, SceneStep):
-        return StepFinished(text=producer_history.step_answer(happened.result))
+        result = happened.result
+        if happened.kind == SceneStep.Kind.SCENE_AGENT:
+            result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
+        return StepFinished(text=producer_history.step_answer(result))
     if isinstance(happened, SystemNote):
         return StepFinished(text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}")
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:

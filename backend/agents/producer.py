@@ -323,9 +323,11 @@ in their own words is consent; no exact sentence is required. Only after that ag
 call it again with the approval request number and their full reply as confirmation, then
 refilm the scenes that use that voice and assemble. A no, question, unclear reply, silence
 or agreement to something else is not consent; answer or clarify and wait.
-For a new look, your instruction goes on top of the standard portrait prompt.
-When the owner asks to look like someone in a chat photo, give remake_person that photo's
-number. Ask whether to refilm the scenes showing the presenter before calling their scene
+When the owner gives you a chat photo to use as the presenter, give its photo number to
+create_person for the first portrait or remake_person to replace the current one. The photo
+itself becomes the ad's presenter picture. Name the ad by number when there is more than one.
+For a drawn portrait, your instruction goes on top of the standard portrait prompt.
+Ask whether to refilm the scenes showing the presenter before calling their scene
 agents. Use the new portrait for every later scene.
 set_place gives a scene a place of its own, drawn new or a small edit of the one it has.
 Each says which steps the change made stale. Use see on a new portrait or place
@@ -398,9 +400,10 @@ don't take facts from it: point them to the panel, which keeps it as the page.
 FAILURE_RULES = """\
 A failure a tool or step hands back is yours to work around. Explain what happened
 and what happens next in plain words for someone who isn't technical: no model, service
-or tool names, library item numbers, or request for photos, videos or permission. When
-the ad can't start because its page can't be read or no product photo exists, the app's
-notice asks for what it needs. Wait for the owner's approval before a voice change or a refilm.
+or tool names or library item numbers. Don't ask for photos or videos. Ask permission
+only when finishing requires changing or removing an approved scene. When the ad can't
+start because its page can't be read or no product photo exists, the app's notice asks
+for what it needs. Wait for the owner’s approval before a voice change or a refilm.
 """
 
 DRAWN_PART_RULES = """\
@@ -420,8 +423,10 @@ Call see again if a past answer's pictures are no longer in view.
 """
 
 ATTACHMENT_RULES = """\
-Before \
-the ad is planned, every photo they send is a product photo: if they send one of something \
+If the owner names a person in an attached photo as the presenter, use create_person or \
+remake_person with that photo number. It can be saved before the plan; do not add it as a \
+product photo or ask them to send it again. Before the ad is planned, other attached photos \
+are for the product: if they send one of something \
 else, don't add it, and tell them to send it with a note on a scene once the first version \
 is made. Once the ad is planned, put a photo or a video they send into the library with \
 add_to_library. A photo or video sent for a scene belongs in the library and in that scene's note.
@@ -506,16 +511,12 @@ owner exclusions in exclude and chooses a page-video moment in piece, or removes
 no_piece. The agent looks at that moment's frames and decides what to take from it.
 """
 
-SCENE_RECOVERY_RULES = """\
+SCENE_RESULTS = """\
 You are told when the latest scene run passes, gives up or reaches its cap.
-While making the first ad, give a scene that gives up one different idea of your own with
-pass_note, owner_asked false: a simpler action that proves the line, another safe setting or
-body area, or its result rather than the process. This extra run is allowed once per scene
-per owner message.
-After it, keep the clip the scene has and assemble the ad. If no clip was made, code starts
-a talking scene with the same line, even as the only B-roll scene; if that makes no clip,
-code removes the scene so the rest of the ad can finish. Tell the owner in one line what
-changed. Never offer a photo or video or relay a give-up as a request.
+If a scene has no usable clip, read why and decide how to film the approved scene.
+If finishing the ad requires changing or removing the scene, explain what went wrong and
+offer the owner the choices in the chat. Wait for their choice before changing or
+removing the scene. Assemble the ad once every scene has a usable clip.
 """
 
 PICTURE_RULES = """\
@@ -586,7 +587,7 @@ INSTRUCTIONS = (
     + PLAYBACK_RULES
     + CUT_RULES
     + REFERENCE_RULES
-    + SCENE_RECOVERY_RULES
+    + SCENE_RESULTS
     + PICTURE_RULES
     + REPLY_RULES
     + WHOLE_PLAN_RULES
