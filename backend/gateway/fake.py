@@ -1,8 +1,7 @@
 """A scripted stand-in for a model provider, for tests. Each call pops the next scripted
 outcome for its purpose: output data to return, a turn an agent takes, an error to raise,
-or a turn during which something else happens (see `meanwhile`). A video to watch is
-scripted as any other call, by its purpose, and what each was sent is kept in
-`videos_watched`.
+or a turn during which something else happens (see `meanwhile`). A video's frame sheets
+and transcript reach the fake in the same request as other text and vision calls.
 
 Pictures, voices and transcripts need no script: the fake draws a plain portrait, makes a
 plain picture of its own from other pictures, designs a numbered voice, speaks at
@@ -58,8 +57,6 @@ from .types import (
     Turn,
     TurnReply,
     TurnRequest,
-    UnusableReply,
-    VideoRequest,
     Word,
 )
 
@@ -190,8 +187,6 @@ class FakeModel:
         # The summary of its reasoning every agent's turn comes with, as a real model gives
         # one when asked: none unless a test sets it.
         self.reasoning = ""
-        # Every video the fake was asked to watch, as it was sent, video and all.
-        self.videos_watched: list[VideoRequest[Any]] = []
         # Every answer the fake was asked for, other than a turn or a watched video, as it was
         # sent: what the model was told and handed.
         self.asked: list[ModelRequest[Any]] = []
@@ -237,27 +232,8 @@ class FakeModel:
         self, request: ModelRequest[Out], *, on_openai: bool = False
     ) -> ModelReply[Out]:
         self.asked.append(request)
-        # As OpenAI's adapter does with a whole answer that breaks the output's rules.
-        return self._output(request, AnswerBrokeItsRules, provider=self._text_provider(on_openai))
-
-    def _text_provider(self, on_openai: bool) -> TextProvider:
-        return "azure" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
-
-    def watch[Out: BaseModel](self, request: VideoRequest[Out]) -> ModelReply[Out]:
-        self.videos_watched.append(request)
-        # As Gemini's adapter does with any answer it can't read.
-        return self._output(request, UnusableReply)
-
-    def _output[Out: BaseModel](
-        self,
-        request: ModelRequest[Out] | VideoRequest[Out],
-        unusable: type[UnusableReply],
-        *,
-        provider: TextProvider | None = None,
-    ) -> ModelReply[Out]:
-        unscripted = (
-            self._provider_unscripted.get((provider, request.purpose)) if provider else None
-        )
+        provider = self._text_provider(on_openai)
+        unscripted = self._provider_unscripted.get((provider, request.purpose))
         unscripted = unscripted or self._unscripted.get(request.purpose)
         script = self._script(request.purpose, provider)
         if unscripted is not None and not script:
@@ -268,7 +244,8 @@ class FakeModel:
         try:
             output = request.output.model_validate(outcome)
         except ValidationError as error:
-            raise unusable(
+            # Match the adapter's handling of an answer that breaks the output's rules.
+            raise AnswerBrokeItsRules(
                 f"{request.model} gave an answer for {request.purpose} that could not be "
                 f"read: {error}",
                 input_tokens=self.INPUT_TOKENS,
@@ -277,6 +254,9 @@ class FakeModel:
         return ModelReply(
             output=output, input_tokens=self.INPUT_TOKENS, output_tokens=self.OUTPUT_TOKENS
         )
+
+    def _text_provider(self, on_openai: bool) -> TextProvider:
+        return "azure" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         self.turns_taken.append(request)

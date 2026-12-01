@@ -71,6 +71,7 @@ from jobs.work import _paid_for_before, save_video_pictures
 logger = logging.getLogger(__name__)
 
 PURPOSE = "watch_video"
+FRAME_SHORT_SIDE = 480
 # Kept for reading videos watched before product-video transcription moved to ElevenLabs.
 MUSIC_ONLY = "music only"
 TRANSCRIPT_PURPOSE = "transcribe_product_video"
@@ -431,20 +432,19 @@ def _frame_parts(
 ) -> tuple[list[_FramePart], dict[float, Path]]:
     raw = folder / "video"
     raw.write_bytes(file_store.read(video.file))
-    side = settings.WATCH_VIDEO_SHORT_SIDE
     fps = clip_judge.FRAMES_PER_SECOND
     frames = clip_judge.cut_frames(
         raw,
         folder / "frames",
         fps,
         input_options=VIDEO_FILE_ONLY,
-        short_side=side,
+        short_side=FRAME_SHORT_SIDE,
         keep_timestamps=True,
     )
     samples = {second: path for path, second in frames if 0 <= second < seconds}
     sheets = frame_sheets.four_to_a_picture(
         [(path, (second,)) for second, path in samples.items()],
-        cache_scope=f"video-watcher-pts:{video.file}:{fps}:{side}",
+        cache_scope=f"video-watcher-pts:{video.file}:{fps}:{FRAME_SHORT_SIDE}",
     )
     if not sheets:
         raise ValueError("No frames could be sampled from the video.")

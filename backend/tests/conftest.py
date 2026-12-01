@@ -524,11 +524,6 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.FAL_KEY = ""
     settings.CREATIFY_API_ID = ""
     settings.CREATIFY_API_KEY = ""
-    # Videos are never watched by the real Gemini. A test that watches one points these at a
-    # stand-in.
-    settings.GEMINI_API_KEY = ""
-    settings.GEMINI_BASE_URL = "http://gemini.invalid"
-    settings.GEMINI_FILE_POLL_SECONDS = 0
     # The producer carries on by itself only in the tests of that (test_carries_on.py): every
     # other test scripts each of its turns, and a nudge or a retry would take one more. A test
     # of a refused turn sees it stop at once, as when its retries are used up.

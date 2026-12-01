@@ -9,8 +9,6 @@ import hashlib
 import io
 import json
 import logging
-import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
@@ -19,7 +17,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
-from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import PIL.ExifTags
@@ -31,7 +28,6 @@ from django.utils import timezone
 from pydantic import BaseModel
 
 from adforge import file_store, tracing
-from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
 from adforge.retry import OutsideServiceDown, with_retries
 from gateway import service_limits
 
@@ -55,7 +51,6 @@ from .types import (
     Judgement,
     LoadedImage,
     LoadedPiece,
-    LoadedVideo,
     ModelProvider,
     ModelReply,
     ModelRequest,
@@ -77,8 +72,6 @@ from .types import (
     TurnHandoff,
     TurnRequest,
     UnusableReply,
-    VideoProvider,
-    VideoRequest,
     Word,
     rules_broken,
 )
@@ -91,7 +84,6 @@ if TYPE_CHECKING:
     from .creatify_adapter import CreatifyProvider
     from .elevenlabs_adapter import ElevenLabsProvider
     from .fal_adapter import FalProvider
-    from .gemini_adapter import GeminiProvider
     from .openai_adapter import OpenAIProvider
 
 logger = logging.getLogger(__name__)
@@ -206,13 +198,6 @@ def _fal() -> FalProvider:
     return FalProvider()
 
 
-@cache
-def _gemini() -> GeminiProvider:
-    from .gemini_adapter import GeminiProvider
-
-    return GeminiProvider()
-
-
 def _provider() -> ModelProvider:
     return cast(ModelProvider, _override) if _override is not None else _openai()
 
@@ -242,10 +227,6 @@ _CLIP_SERVICES: dict[str, Callable[[], ClipCollector]] = {
 
 def _music() -> MusicProvider:
     return cast(MusicProvider, _override) if _override is not None else _fal()
-
-
-def _watchers() -> VideoProvider:
-    return cast(VideoProvider, _override) if _override is not None else _gemini()
 
 
 def _agents() -> AgentProvider:
@@ -639,127 +620,6 @@ def refused_by_filter[Picture](
 def _halves[Picture](pictures: list[Picture]) -> tuple[list[Picture], list[Picture]]:
     middle = (len(pictures) + 1) // 2
     return pictures[:middle], pictures[middle:]
-
-
-def watch_video[Out: BaseModel](
-    *,
-    job: Job | None,
-    purpose: str,
-    instructions: str,
-    handoff: Handoff,
-    video_key: str,
-    output: type[Out],
-) -> Out:
-    """Ask a model for `output` from the handoff and from what it sees and hears in the video
-    given by its key in the file store. The video is sent cut to WATCH_VIDEO_SHORT_SIDE px on
-    its short side, with its sound, looked at WATCH_VIDEO_FRAMES_PER_SECOND frames a second;
-    the cut is kept in the file store, and the call's record names it, so the record of what
-    was watched can't disagree with what was sent."""
-    # Validate again here rather than trusting the caller built the handoff properly.
-    handoff = type(handoff).model_validate(handoff.model_dump())
-    sent = _watchable(video_key)
-    request = VideoRequest(
-        purpose=purpose,
-        model=catalog.LEGACY_VIDEO_MODEL,
-        instructions=instructions,
-        handoff=handoff,
-        output=output,
-        video=LoadedVideo(key=sent, media_type="video/mp4", data=file_store.read(sent)),
-        frames_per_second=settings.WATCH_VIDEO_FRAMES_PER_SECOND,
-    )
-    provider = _watchers()
-
-    def watch() -> _Made[Out]:
-        reply = provider.watch(request)
-        return _Made(
-            result=reply.output,
-            output=reply.output.model_dump(mode="json"),
-            bill=_Bill(
-                cost_usd=catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
-                input_tokens=reply.input_tokens,
-                output_tokens=reply.output_tokens,
-            ),
-        )
-
-    return _recorded(
-        job,
-        purpose,
-        request.model,
-        provider.name,
-        handoff,
-        watch,
-        video=sent,
-        told=_Told(instructions),
-    )
-
-
-def _watchable(video_key: str) -> str:
-    """The video, given by its key in the file store, as it is sent to be watched: an MP4
-    cut to WATCH_VIDEO_SHORT_SIDE px on its short side, or as it is when smaller, with its
-    sound. Made once and kept beside it; returns its key."""
-    side = settings.WATCH_VIDEO_SHORT_SIDE
-    original = PurePosixPath(video_key)
-    name = str(original.with_name(f"{original.stem}.playback-audio.watched-{side}px.mp4"))
-    # The short side at most `side`, and even, as H.264 needs; the long one in proportion.
-    width = f"trunc(min({side},iw)/2)*2"
-    height = f"trunc(min({side},ih)/2)*2"
-    scale = f"scale='if(lt(iw,ih),{width},-2)':'if(lt(iw,ih),-2,{height})'"
-
-    def cut() -> bytes:
-        with tempfile.TemporaryDirectory() as folder:
-            given = Path(folder) / "given"
-            made = Path(folder) / "watched.mp4"
-            given.write_bytes(file_store.read(video_key))
-            try:
-                audio_stream = playback_audio_stream(given, timeout=600)
-                sound = ["-map", f"0:{audio_stream}"] if audio_stream is not None else ["-an"]
-                subprocess.run(
-                    [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error"]
-                    + [*VIDEO_FILE_ONLY, "-i", str(given), "-map", "0:v:0", *sound, "-vf", scale]
-                    + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"]
-                    + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k"]
-                    + ["-movflags", "+faststart", str(made)],
-                    check=True,
-                    capture_output=True,
-                    timeout=600,
-                )
-            except subprocess.CalledProcessError as error:
-                said = error.stderr.decode(errors="replace").strip()[-2000:]
-                raise VideoNotWatchable(
-                    f"ffmpeg couldn't cut the video {video_key} to be watched: {said}"
-                ) from error
-            except subprocess.TimeoutExpired as error:
-                raise VideoNotWatchable(
-                    f"ffmpeg took over {error.timeout:g} s to cut the video {video_key}"
-                ) from error
-            return made.read_bytes()
-
-    return file_store.save_once(name, cut, whole=_whole_mp4)
-
-
-class VideoNotWatchable(Exception):
-    """A video ffmpeg can't cut to be watched (no picture in it, a broken file, or too long a
-    cut), with what ffmpeg said."""
-
-
-def _whole_mp4(data: bytes) -> bool:
-    """Whether `data` is an MP4 written to its end: its top-level boxes run exactly to the
-    last byte. A cut a stopped worker left half-saved ends inside a box."""
-    at = 0
-    while at < len(data):
-        if at + 8 > len(data):
-            return False
-        size = int.from_bytes(data[at : at + 4], "big")
-        if size == 1:  # The size is the 64-bit one after the box's type.
-            if at + 16 > len(data):
-                return False
-            size = int.from_bytes(data[at + 8 : at + 16], "big")
-        elif size == 0:  # The last box, running to the end.
-            return True
-        if size < 8:
-            return False
-        at += size
-    return at == len(data) > 0
 
 
 def draw_picture(*, job: Job | None, purpose: str, prompt: str) -> str:
@@ -1361,7 +1221,6 @@ def _recorded[Result](
     make: Callable[[], _Made[Result]],
     images: list[dict[str, str]] | None = None,
     session: Session | None = None,
-    video: str = "",
     told: _Told | None = None,
     remake: bool = True,
     retry: bool = True,
@@ -1385,11 +1244,10 @@ def _recorded[Result](
         "model": model,
         "handoff": handoff.model_dump(mode="json"),
         "images": images or [],
-        "video": video,
     }
     attempts = 0
 
-    shown = _files_given(handoff, images) + ([video] if video else [])
+    shown = _files_given(handoff, images)
 
     def attempt() -> Result:
         nonlocal attempts

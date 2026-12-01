@@ -163,7 +163,6 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
         purpose="watch_video", handoff__transcript="Twist the lid."
     )
     assert transcription.pk < watched_demo.pk
-    assert fake_model.videos_watched == []
     (demo_request,) = [
         request
         for request in fake_model.asked
@@ -272,7 +271,6 @@ def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_withou
     read(fake_model, say, shampoo_page_url)
 
     first, second = [request for request in fake_model.asked if request.purpose == "watch_video"]
-    assert fake_model.videos_watched == []
     assert [len(request.images) for request in (first, second)] == [50, 3]
     assert [request.handoff.model_dump()["part"] for request in (first, second)] == [
         {"start": 0.0, "end": 40.0, "of_seconds": 42.0},
