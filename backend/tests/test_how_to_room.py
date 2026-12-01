@@ -11,6 +11,7 @@ from jobs.models import Scene
 @pytest.mark.parametrize(
     ("scene", "uses"),
     [
+        pytest.param(Scene(on_screen="using"), True, id="person using or wearing the product"),
         pytest.param(Scene(kind="broll", broll_kind="does a job"), True, id="B-roll doing a job"),
         pytest.param(
             Scene(kind="broll", broll_kind="showcase", usage="Fill it with the mix."),

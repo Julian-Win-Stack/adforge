@@ -26,20 +26,13 @@ PICTURE_FORM: dict[str, Any] = dict(
     anything_else="not needed here",
     picks=[{"item": 1, "take": "Copy the shape and glaze."}],
 )
-# The end picture's two answers; a starting picture adds the rest of PICTURE_PASSES.
 END_PICTURE_PASSES = {
     "product_same": {"passes": True, "says": "The product matches."},
     "physics": {"passes": True, "says": "Everything is possible."},
 }
-STARTING_PICTURE_PASSES = {
+PICTURE_PASSES = {
     **END_PICTURE_PASSES,
     "product_ready": {"passes": True, "says": "The mug is ready to pour into."},
-    "only_seen_parts": {"passes": True, "says": "Only the photographed side shows."},
-}
-# Scene 1's check also answers the hook question; other checks ignore it.
-PICTURE_PASSES = {
-    **STARTING_PICTURE_PASSES,
-    "hook": {"passes": True, "says": "The mug is in view."},
 }
 
 
@@ -86,7 +79,7 @@ def test_drawn_picture_and_check_share_the_selected_inputs(
     pick, view, room = (p["line"] for p in made.sent["photos"])
     assert check["photos"] == [pick + PAGE_SAYS, VIEW_2, room]
     assert "Copy the shape and glaze." in draw["prompt"]
-    assert made.ruling == {"status": "passed", "answers": STARTING_PICTURE_PASSES}
+    assert made.ruling == {"status": "passed", "answers": PICTURE_PASSES}
     assert paid_for().count("draw_scene_picture") == 1
     assert ("draw_scene_picture", "1152x2048") in fake_model.edits_asked
     assert set(check) == {
@@ -212,7 +205,7 @@ def test_failed_picture_can_be_edited_then_checked_with_same_picks(
     no_picture, empty_change, _ = results_of("edit_starting_picture")
     assert "There is no starting picture yet" in no_picture
     assert "Write the one change to the picture" in empty_change
-    assert pictures[1].ruling == {"status": "passed", "answers": STARTING_PICTURE_PASSES}
+    assert pictures[1].ruling == {"status": "passed", "answers": PICTURE_PASSES}
     assert paid_for().count("draw_scene_picture") == 2
 
 
@@ -315,7 +308,7 @@ def test_edited_picture_keeps_earlier_photos_for_its_check_and_clip_judge(
         # Photo 2 goes recoloured to the ad's colour, and says so.
         f"Image 2: Copy the handle's curve. (The page photo shows: {FRONT}, side: front; sent "
         "recoloured to sage-green.)",
-        "Image 3 shows the room alone; keep the same look and light.",
+        "Image 3 shows the room alone.",
     ]
     clip = ProducedItem.objects.get(kind="clip", scene__number=2)
     assert clip.sent is not None
@@ -418,7 +411,7 @@ def test_incomplete_edit_chain_keeps_found_photos_and_records_a_developer_notice
     assert [image["key"] for image in check.images] == [edited.file, a, shared, b]
     assert check.handoff["photos"] == [
         "Image 1: Copy the shape and glaze." + PAGE_SAYS,
-        "Image 2 shows the room alone; keep the same look and light.",
+        "Image 2 shows the room alone.",
         f"Image 3: Copy the handle. (The page photo shows: {FRONT}, side: front; sent "
         "recoloured to sage-green.)",
     ]
@@ -453,6 +446,79 @@ def test_sixteen_picks_are_refused_before_any_picture_is_paid_for(
     run(fake_model, steps)
     assert "15 at most" in str(handoffs("scene_agent")[-1])
     assert paid_for().count("draw_scene_picture") == 0
+
+
+@pytest.mark.parametrize(
+    ("item", "take", "excluded", "reason"),
+    [
+        (99, "Use its handle.", [], "Pick a library photo"),
+        (1, "  ", [], "say what to take from it"),
+        (1, "Use its handle.", [1], "An owner-excluded photo"),
+    ],
+)
+def test_a_draw_requires_an_allowed_library_photo_and_a_job_for_it(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    item: int,
+    take: str,
+    excluded: list[int],
+    reason: str,
+) -> None:
+    from .conftest import results_of
+
+    Scene.objects.filter(number=2).update(excluded=excluded)
+    picks = [{"item": item, "take": take}]
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
+        turn(calls=[("give_up", {"reason": "I need to find another photo."})]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show use.", "quotes": ["go on"]}),
+    )
+    run(fake_model, steps)
+
+    (answer,) = results_of("draw_starting_picture")
+    assert answer.startswith("Refused:")
+    assert reason in answer
+    assert not handoffs("draw_scene_picture")
+
+
+def test_a_provider_safety_refusal_does_not_make_a_starting_picture(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: Any,
+    session_id: str,
+) -> None:
+    from gateway.types import BlockedBySafetyFilter
+
+    from .conftest import recorded, results_of
+
+    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("Refused the reference."))
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("give_up", {"reason": "I need to find another photo."})]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show use.", "quotes": ["go on"]}),
+    )
+    run(fake_model, steps)
+
+    (answer,) = results_of("draw_starting_picture")
+    assert answer.startswith("Refused:")
+    assert "safety filter refused" in answer
+    assert any("no starting picture was drawn" in note for _, note in recorded(api, session_id))
+    assert not handoffs("check_scene_picture")
+    assert _rulings(2) == []
 
 
 @pytest.mark.parametrize("fallback", [False, True])
@@ -574,35 +640,21 @@ def _rulings(scene: int) -> list[Any]:
     )
 
 
-@pytest.mark.parametrize(
-    ("answers", "reason"),
-    [
-        pytest.param(
-            {"product_ready": {"passes": False, "says": "The stick pack is still sealed."}},
-            "The stick pack is still sealed.",
-            id="not-ready-for-its-action",
-        ),
-        pytest.param(
-            {"only_seen_parts": {"passes": False, "says": "A pump no photo shows is drawn."}},
-            "A pump no photo shows is drawn.",
-            id="a-part-no-photo-shows",
-        ),
-    ],
-)
-def test_a_starting_picture_failing_a_new_rule_is_redrawn_and_the_scene_goes_on(
+def test_a_plausible_part_unseen_in_the_photos_does_not_fail_the_picture(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    answers: dict[str, Any],
-    reason: str,
 ) -> None:
-    fake_model.respond("check_scene_picture", {**PICTURE_PASSES, **answers}, PICTURE_PASSES)
+    finding = "A pump no photo shows is drawn."
+    unseen = {"passes": False, "says": finding}
+    fake_model.respond(
+        "check_scene_picture", {**PICTURE_PASSES, "only_seen_parts": unseen}, PICTURE_PASSES
+    )
     _draw_twice_then_give_up(fake_model, say, steps, scene=2)
 
-    rulings = _rulings(2)
-    assert [ruling["status"] for ruling in rulings] == ["failed", "passed"]
-    assert reason in str(handoffs("scene_agent")[1])
+    assert _rulings(2) == [{"status": "passed", "answers": PICTURE_PASSES}] * 2
+    assert finding not in str(handoffs("scene_agent")[1])
     assert paid_for().count("draw_scene_picture") == 2
 
 

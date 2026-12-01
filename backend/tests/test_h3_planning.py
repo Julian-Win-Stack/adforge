@@ -638,7 +638,7 @@ def test_a_no_face_scene_may_show_her_feet_through_a_plan_and_its_fact_rewrite(
 ) -> None:
     """Round 12 Crocs scene 2: the rewrite, told "hands and product only", swapped feet
     walking in the clogs for a hand holding them. Any of her body but her face is no face."""
-    from jobs.picture_rules import NO_FACE_RULE
+    from jobs.planning import NO_FACE_RULE
 
     from .test_producer_checks import failing
 

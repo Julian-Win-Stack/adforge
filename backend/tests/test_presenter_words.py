@@ -58,7 +58,6 @@ def test_presenter_words_reach_the_scene_form_video_and_judge(
     from agents.scene_forms import LIP_SYNC_LINE, VideoForm
     from jobs.checks import FACT_CHECK_INSTRUCTIONS
     from jobs.clip_judge import TALKING_SCENE_CONTEXT
-    from jobs.plan_rules import STYLE_LOOKS
 
     facts = next(r for r in fake_model.asked if r.purpose == "fact_check")
     assert facts.instructions == words.render(FACT_CHECK_INSTRUCTIONS)
@@ -70,7 +69,7 @@ def test_presenter_words_reach_the_scene_form_video_and_judge(
     assert words.render(playbooks.read("people")) in request.instructions
     assert words.render(playbooks.read("talking-scene")) in request.instructions
     draw = handoffs("draw_scene_picture")[0]
-    assert words.render(STYLE_LOOKS["selfie"]) in draw["prompt"]
+    assert PICTURE_FORM["camera"] in draw["prompt"]
     film = next(tool for tool in request.tools if tool.name == "film")
     schema = film.arguments.model_json_schema()["$defs"]["VideoForm"]
     assert schema["description"] == words.render(VideoForm.__doc__ or "")

@@ -27,7 +27,7 @@ def started(fake_model: FakeModel, say: Callable[..., None], scene: int = 2) -> 
     )
 
 
-def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
+def test_a_starting_picture_can_use_a_reference_outside_the_plans_product_photos(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -36,7 +36,13 @@ def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
     Job.objects.update(product_photos=[1])
-    Product.objects.update(real_size="8 fl oz bottle", real_size_estimated=True)
+    Product.objects.update(
+        product_name="Stoneware Mug",
+        brand="Kiln & Co",
+        real_size="8 fl oz mug",
+        real_size_estimated=True,
+        product_behaviour="The mug holds hot or cold drinks.",
+    )
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     only_the_side = {**PICTURE_FORM, "picks": [{"item": 2, "take": "Copy the handle."}]}
     beside_the_side = {
@@ -53,16 +59,18 @@ def test_a_starting_picture_without_a_product_photo_is_refused_naming_them(
     run(fake_model, steps)
 
     intro = handoffs("scene_agent")[0]["conversation"][0]["text"]
-    assert "its photos are library item 1" in intro
-    assert "8 fl oz bottle (an estimate from the photos)" in intro
-    assert result_of(1).startswith(
-        "Refused: Pick at least one of the product photos, library item 1:"
-    )
-    # Refused before anything was drawn, and without using a try; other photos go beside it.
-    (made,) = ProducedItem.objects.filter(kind="starting_picture")
-    assert made.sent is not None
-    assert [photo.get("library_number") for photo in made.sent["photos"]][:2] == [2, 1]
-    assert paid_for().count("draw_scene_picture") == 1
+    assert "Name: Stoneware Mug." in intro
+    assert "Brand: Kiln & Co." in intro
+    assert "Product photos: library item 1." in intro
+    assert "8 fl oz mug (an estimate from the photos)" in intro
+    assert "The mug holds hot or cold drinks." in intro
+    pictures = list(ProducedItem.objects.filter(kind="starting_picture").order_by("version"))
+    assert len(pictures) == 2
+    first, second = pictures
+    assert first.sent is not None and second.sent is not None
+    assert first.sent["photos"][0]["library_number"] == 2
+    assert [photo.get("library_number") for photo in second.sent["photos"]][:2] == [2, 1]
+    assert paid_for().count("draw_scene_picture") == 2
 
 
 def mismatch(reason: str) -> dict[str, str]:

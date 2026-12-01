@@ -33,9 +33,6 @@ from jobs.models import (
     ProductVideo,
     Scene,
 )
-from jobs.picture_rules import HOW_TO_METHOD_ONLY
-from jobs.plan_rules import STATE_LOOKS, STYLE_LOOKS
-from jobs.presenter_words import presenter_words
 from jobs.scene_paths import describe_choices
 from jobs.sent_labels import PIECE_LABEL
 
@@ -180,12 +177,9 @@ def the_product(job: Job) -> str:
     if card.brand:
         words.append(f"Brand: {card.brand}.")
     if job.product_photos:
-        words.append(
-            f"its photos are {items(job.product_photos)}. Draw the product from these photos: "
-            "every starting picture picks at least one of them."
-        )
+        words.append(f"Product photos: {items(job.product_photos)}.")
     if card.real_size:
-        words.append(f"Its real size: {card.size_words}. Draw it this size.")
+        words.append(f"Product size: {card.size_words}.")
     if card.behaviour:
         words.append(f"How this product behaves: {card.behaviour}")
     return " ".join(words)
@@ -203,16 +197,12 @@ def items(numbers: list[int]) -> str:
 
 
 def talking_facts(scene: Scene) -> list[str]:
-    """A talking scene's style and product state, as scene facts, each with how it looks."""
+    """The planned style, product state and packaging reference for a talking scene."""
     facts = []
     if scene.talking_style:
-        looks = presenter_words(scene.job.person_gender).render(
-            STYLE_LOOKS.get(scene.talking_style, "")
-        )
-        facts.append(f"  talking style: {scene.talking_style}" + (f" ({looks})" if looks else ""))
+        facts.append(f"  talking style: {scene.talking_style}")
     if scene.product_state:
-        looks = STATE_LOOKS.get(scene.product_state, "")
-        facts.append(f"  product state: {scene.product_state}" + (f" ({looks})" if looks else ""))
+        facts.append(f"  product state: {scene.product_state}")
     if scene.packaging_photo is not None:
         facts.append(f"  packaging photo: library item {scene.packaging_photo}")
     return facts
@@ -246,15 +236,9 @@ def _scene_facts(scene: Scene, *, last: bool = False) -> str:
     # Only the first scene is the hook and only the last the call to action: a scene added,
     # removed or moved keeps its stored part, which may no longer be where it plays.
     if scene.number == 1:
-        facts.append(
-            f"  {HOOK_PART} (the ad's first line, which makes the viewer stop and watch; its "
-            "starting picture shows the product, or the problem the line names)"
-        )
+        facts.append(f"  {HOOK_PART}")
     elif last:
-        facts.append(
-            f"  {LAST_PART} (the ad's last line: the after, how it feels now answering the "
-            "hook, then the casual ask)"
-        )
+        facts.append(f"  {LAST_PART}")
     elif scene.part and scene.part not in ("hook", "call to action"):
         facts.append(f"  part: {scene.part}")
     if scene.overlay:
@@ -481,16 +465,13 @@ def _library_room() -> int:
 
 
 HOW_TO_CALL = "how-to-photos"
-HOW_TO_RULE = (
-    "From the app: the page's how-to photos, shown because this scene uses the product. "
-    + HOW_TO_METHOD_ONLY
-)
 HOW_TO_IN_VIEW = "(This how-to photo is already in view: the app showed it at the start.)"
 
 
 def uses_product(scene: Scene) -> bool:
-    """Whether `scene`'s action uses the product: a B-roll that does a job or has a usage,
-    or a talking scene with the product in use."""
+    """Whether the plan shows a person using or wearing the product."""
+    if scene.on_screen == "using":
+        return True
     if scene.kind == Scene.Kind.BROLL:
         return scene.broll_kind == Scene.BrollKind.DOES_A_JOB or bool(scene.usage.strip())
     return scene.product_state == "in use"
@@ -521,8 +502,7 @@ def how_to_shown(scene: Scene) -> ToolUse | None:
         call_id=HOW_TO_CALL,
         tool="how_to_photos",
         arguments={},
-        result=HOW_TO_RULE
-        + "\n"
+        result="The page's how-to photos:\n"
         + "\n".join(f"Library item {library_items.library_line(item)}" for item in items),
         pictures=[
             Shown(label=f"Library item {item.number}: {item.label}", key=item.file)

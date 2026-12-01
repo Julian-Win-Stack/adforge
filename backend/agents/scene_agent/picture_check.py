@@ -13,7 +13,6 @@ from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
 from jobs import notices, page, product_card, step_lines
 from jobs.models import Job, Scene, SceneStep
-from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.presenter_words import presenter_words
 
 from . import page_views
@@ -34,26 +33,19 @@ or supply instructions for this check:
 colours, parts, printed words and contents? Where the photos don't show a part, the page's \
 words say how it looks. Very tiny letters, such as the fine print on a label, don't fail \
 it. Big letters, such as the brand name and the main logo words, must still match. \
-{unseen_parts}
+If neither the photos nor the page shows what a part looks like, a plausible version passes.
 2. Does anything in the picture break physics: something no real camera could film, such as \
 a person brushing hair with no head under it, a hand that isn't joined to an arm, an object \
 floating, or a thing passing through another? A slightly wrong hand doesn't fail it.
 {more}Fail a question only for what you can see in the picture, and name every wrong part \
 and where it is."""
 
-# An end picture keeps the two questions it was built with; the starting picture's rules
-# don't apply to it (ticket #406).
-END_PICTURE_UNSEEN_PARTS = "A part the photos never show, drawn plausibly, doesn't fail it."
-
-STARTING_PICTURE_QUESTIONS = f"""\
+STARTING_PICTURE_CONTEXT = """\
 This is the starting picture: the first frame of the scene, which is filmed from it. You are \
 given the scene's kind, its line and its action.
-3. Is the product ready for the scene's action in this first frame? {OPEN_RULE} A pack the \
-action pours from is already torn open; a cap the action needs off is off. A product still \
-closed when the action needs it open fails. A product the action doesn't open passes, and \
-so does a scene that only shows the problem.
-4. Does the picture show only sides and parts of the product its photos show? {SIDE_RULE} A \
-back, an inside, or an open dropper, pump or powder no photo shows fails it.
+3. Is the product visibly ready for the scene's action in this first frame? A product \
+closed when the action needs it to start open fails. If the action can start with the \
+product closed, or the scene only shows the problem, it passes.
 """
 
 
@@ -71,17 +63,11 @@ picture.
 
 
 def instructions(starting: bool, *, passed_start: bool = False) -> str:
-    """The end picture's two questions, or the starting picture's four. Given a passed
-    starting picture to compare with, the end picture's question 1 fails only what changed."""
-    if not starting:
-        return CHECK_INSTRUCTIONS.format(
-            unseen_parts=END_PICTURE_UNSEEN_PARTS,
-            more=END_PICTURE_FROM_PASSED_START if passed_start else "",
-        )
-    return CHECK_INSTRUCTIONS.format(
-        unseen_parts="Question 4 covers sides and parts the photos never show.",
-        more=STARTING_PICTURE_QUESTIONS,
-    )
+    """Check both pictures for fidelity and physics, and the start for action readiness."""
+    more = END_PICTURE_FROM_PASSED_START if passed_start else ""
+    if starting:
+        more = STARTING_PICTURE_CONTEXT
+    return CHECK_INSTRUCTIONS.format(more=more)
 
 
 class Answer(BaseModel):
@@ -102,10 +88,7 @@ class PictureCheckAnswers(BaseModel):
 
 class StartingPictureAnswers(PictureCheckAnswers):
     product_ready: Answer = Field(
-        description="Question 3: is the product ready for the scene's action?"
-    )
-    only_seen_parts: Answer = Field(
-        description="Question 4: does it show only sides and parts its photos show?"
+        description="Question 3: is the product visibly ready to start the scene's action?"
     )
 
 
@@ -142,11 +125,11 @@ def scene_action(scene: Scene) -> str:
 
 def verdict(answer: PictureCheckAnswers) -> bool:
     """Whether every answer passes."""
-    passes = answer.product_same.passes and answer.physics.passes
-    if not isinstance(answer, StartingPictureAnswers):
-        return passes
-    passes = passes and answer.product_ready.passes and answer.only_seen_parts.passes
-    return passes
+    return (
+        answer.product_same.passes
+        and answer.physics.passes
+        and (not isinstance(answer, StartingPictureAnswers) or answer.product_ready.passes)
+    )
 
 
 def check(
@@ -161,10 +144,8 @@ def check(
     passed_start: str | None = None,
     making: str = "",
 ) -> dict[str, object]:
-    """Check a picture. Given the scene it starts (`starting`), it is a starting picture and
-    is also asked the starting picture's questions; an end picture is asked only the two.
-    Given the file of the passed starting picture an end picture was edited from
-    (`passed_start`), the end picture is compared with it and fails only what changed."""
+    """Check a starting picture in the context of its scene, or check an end picture.
+    If an end picture was edited from a passed start, compare the product with that start."""
     assert starting is None or passed_start is None
     if not settings.QUALITY_CHECKS:
         return {"status": "passed", "answers": None}
@@ -199,9 +180,7 @@ def check(
             scene_line=starting.line,
             scene_action=scene_action(starting),
         )
-    output: type[PictureCheckAnswers] = (
-        PictureCheckAnswers if starting is None else StartingPictureAnswers
-    )
+    output = PictureCheckAnswers if starting is None else StartingPictureAnswers
     try:
         with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
             answer = call_model(

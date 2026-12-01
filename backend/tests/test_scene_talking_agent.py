@@ -6,6 +6,7 @@ import pytest
 
 from agents import playbooks
 from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB, ROOM_JOB
+from agents.scene_forms import HOOK_PART, LAST_PART
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import Turn
@@ -65,6 +66,11 @@ def test_both_kinds_draw_from_their_shared_picture_through_the_chat(
     # Once drawing is chosen, the next turn sees the shared picture.
     assert "Shared person and room" in str(agents[1])
     assert "Shared room alone" in str(agents[2])
+    for request in (agents[1], agents[2]):
+        shared = next(
+            item for item in request["conversation"] if item.get("call_id") == "shared-picture"
+        )
+        assert shared["result"] == shared["pictures"][0]["label"]
     prompts = list(
         ModelCall.objects.filter(purpose="scene_agent")
         .order_by("id")
@@ -252,6 +258,6 @@ def test_the_opening_can_change_to_broll_and_keeps_its_place_in_the_plan(
     assert results_of("change_scene")[-1].startswith("The scene row changed:")
     # The scene agent knows which scene is the hook, to tell a problem hook from a result one.
     plan = str(handoffs("scene_agent")[-1])
-    assert "part: hook (the ad" in plan
+    assert HOOK_PART in plan
     # And which is the last, the after then the ask: only the scene playing last.
-    assert plan.count("part: call to action, the last scene (the ad") == 1
+    assert plan.count(LAST_PART) == 1
