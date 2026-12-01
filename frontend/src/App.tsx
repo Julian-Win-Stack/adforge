@@ -11,6 +11,7 @@ export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [multiAdSession, setMultiAdSession] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The copy just made with Make a copy, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
@@ -94,6 +95,7 @@ export function App() {
         copiedAfter={copiedAfter}
         folders={folders}
         openId={openId}
+        multipleAds={openId !== null && openId === multiAdSession}
         onOpen={go}
         onNew={() => go(null)}
         onSessionSaved={remember}
@@ -167,6 +169,7 @@ export function App() {
               : all;
           });
         }}
+        onMultipleAds={setMultiAdSession}
         onSent={(sent) => {
           remember(sent.session);
           setOpenId(sent.session.id);

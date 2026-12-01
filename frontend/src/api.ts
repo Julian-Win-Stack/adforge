@@ -3,6 +3,7 @@
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */
 export type Attachment = {
+  ad?: number;
   position: number;
   kind: "picture" | "sound" | "video";
   url: string;
@@ -80,6 +81,7 @@ export type SentList = {
  * message showing what it made, or a notice that it ended with nothing made. A scene's
  * picture or clip is being made from its "started" until the next message about it. */
 export type SceneStep = {
+  ad?: number;
   scene: number;
   kind: "starting_picture" | "clip";
   state: "started" | "made" | "not_made";
@@ -115,6 +117,7 @@ export type MessageTries = {
  * notices use the app's lime accent, with a green bar for a problem (the ad waits on the
  * owner). A message about a scene's picture or clip has its step. */
 export type Message = {
+  ad?: number;
   seq: number;
   change?: number;
   role: "user" | "agent" | "notice";
@@ -346,7 +349,12 @@ export async function removeWaitingMessage(sessionId: string, seq: number) {
 /** What a message is besides its words: the page panel's Done sends the page text and photos
  * as a `pastedPage`, never typed. The scene cards name the scene of each file's note,
  * with `photoScenes` and `videoScenes` each in its kind's file order. */
-export type SendAs = { pastedPage?: boolean; photoScenes?: number[]; videoScenes?: number[] };
+export type SendAs = {
+  ad?: number;
+  pastedPage?: boolean;
+  photoScenes?: number[];
+  videoScenes?: number[];
+};
 
 /** Say something in a session, with photos or videos when there are any. The server takes it
  * straight away, even while the agent is working. */
@@ -354,12 +362,13 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { pastedPage, photoScenes, videoScenes }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes }: SendAs = {},
 ): Promise<Sent> {
   let request: RequestInit;
   if (photos.length > 0 || pastedPage) {
     const form = new FormData();
     form.append("text", text);
+    if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
     for (const photo of photos)
       form.append(photo.type.startsWith("video/") ? "videos" : "photos", photo);
@@ -368,7 +377,7 @@ export async function sendMessage(
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {
-    request = jsonRequest("POST", { text });
+    request = jsonRequest("POST", { text, ad });
   }
   return readJson<Sent>(await fetch(`/api/sessions/${sessionId}/messages/`, request));
 }
@@ -423,7 +432,9 @@ export type CardStartingPicture = CardPicture & { ends: CardPicture[] };
 
 /** A scene's clips and saved pictures, as its card shows them. */
 export type SceneVersions = {
+  ad?: number;
   scene: number;
+  picture?: string;
   versions: CardVersion[];
   pictures?: CardStartingPicture[];
 };
@@ -440,12 +451,10 @@ export async function putVersionInAd(
   sessionId: string,
   scene: number,
   version: number,
+  ad?: number,
 ): Promise<SceneVersions> {
   return readJson<SceneVersions>(
-    await fetch(
-      `/api/sessions/${sessionId}/scenes/${scene}/use/`,
-      jsonRequest("POST", { version }),
-    ),
+    await fetch(sceneAction(sessionId, scene, "use", ad), jsonRequest("POST", { version })),
   );
 }
 
@@ -474,11 +483,16 @@ export async function checkClip(
   clip: number,
   choice: OwnerCheck,
   note: string,
+  ad?: number,
 ): Promise<SceneVersions & { sent: Sent | null }> {
   return readJson(
     await fetch(
-      `/api/sessions/${sessionId}/scenes/${scene}/check/`,
+      sceneAction(sessionId, scene, "check", ad),
       jsonRequest("POST", { clip, choice, note }),
     ),
   );
+}
+
+function sceneAction(sessionId: string, scene: number, action: "use" | "check", ad?: number) {
+  return `/api/sessions/${sessionId}/scenes/${scene}/${action}/${ad === undefined ? "" : `?ad=${ad}`}`;
 }

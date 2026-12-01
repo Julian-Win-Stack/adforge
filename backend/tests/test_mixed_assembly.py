@@ -19,7 +19,9 @@ from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: float) -> None:
+def _finished_clip(
+    scene: Scene, source: Path, seconds: float, *, last_word: float, version: int = 1
+) -> None:
     # Filming lies before the assembly seam. Give the chat the clips that step would keep,
     # including a soundtrack and overheard words even in a shot planned for music only.
     job = scene.job
@@ -30,7 +32,7 @@ def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: flo
         job=job,
         agent="producer",
         tool="start_scene_agent",
-        call_id=f"film-{scene.number}",
+        call_id=f"film-{job.pk}-{scene.number}-{version}",
         arguments={},
         finished_at=timezone.now(),
     )
@@ -43,7 +45,7 @@ def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: flo
             **SceneStep.snapshot(scene),
         ),
         kind=ProducedItem.Kind.CLIP,
-        version=1,
+        version=version,
         file=file_store.save(source.name, source.read_bytes()),
         seconds=seconds,
     )
@@ -58,7 +60,7 @@ def _finished_clip(scene: Scene, source: Path, seconds: float, *, last_word: flo
             **SceneStep.snapshot(scene),
         ),
         kind=ProducedItem.Kind.TRANSCRIPT,
-        version=1,
+        version=version,
         made_from=made,
         text=" ".join(words),
         words=[
