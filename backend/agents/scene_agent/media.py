@@ -36,6 +36,7 @@ from jobs.models import (
 from jobs.picture_rules import HOW_TO_METHOD_ONLY
 from jobs.plan_rules import STATE_LOOKS, STYLE_LOOKS
 from jobs.presenter_words import presenter_words
+from jobs.scene_paths import describe_choices
 from jobs.sent_labels import PIECE_LABEL
 
 REMINDER = "Answer with a tool call: a look, a move or give_up."
@@ -220,13 +221,24 @@ def talking_facts(scene: Scene) -> list[str]:
 def _scene_facts(scene: Scene, *, last: bool = False) -> str:
     """The scene as the scene agent reads it in the whole plan; `last` for the last scene of
     an ad of two or more."""
-    if scene.on_screen == "using" and scene.starts_from == "drawn" and scene.sound == "music":
-        return (
-            f"Scene {scene.number}\n"
-            f"  shows: {scene.shows}\n"
-            "  sound: music only\n"
-            f"  the saved person appears: {'yes' if scene.saved_person_in_shot else 'no'}"
-        )
+    if scene.on_screen:
+        facts = [
+            f"Scene {scene.number}",
+            f"  {describe_choices(scene)}",
+            f"  shows: {scene.shows}",
+            f"  the saved person appears: {'yes' if scene.saved_person_in_shot else 'no'}",
+        ]
+        if scene.seconds is not None:
+            facts.append(f"  planned length: {scene.seconds:g} s")
+        if scene.start_photo is not None:
+            facts.append(f"  starting photo: library item {scene.start_photo}")
+        if scene.line:
+            facts.append(f'  line: "{scene.line}"')
+        if scene.owner_words:
+            facts.append("  Owner’s checked words to keep: " + "\n".join(scene.owner_words))
+        if scene.overlay:
+            facts.append(f'  overlay: "{scene.overlay}" (code draws this on the finished ad)')
+        return "\n".join(facts)
     facts = [f"Scene {scene.number}", f'  line: "{scene.line}"']
     facts.append(f"  scene kind: {scene.kind}")
     if scene.owner_words:

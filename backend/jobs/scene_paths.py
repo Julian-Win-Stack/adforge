@@ -46,3 +46,10 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
     if sound == "voice_over":
         return "Voice-over on a shot starting from a shop photo cannot be filmed yet."
     return "This combination of shot, starting picture and sound cannot be filmed yet."
+
+
+def describe_choices(scene: Scene) -> str:
+    """The plan form's choices, in the words the agents read."""
+    starts = scene.starts_from.replace("_", " ")
+    sound = scene.sound.replace("_", " ")
+    return f"on screen: {scene.on_screen}; starts from: {starts}; sound: {sound}"
