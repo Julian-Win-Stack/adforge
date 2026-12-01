@@ -16,14 +16,14 @@ from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.library import PictureRef, SentList, sent_list_of
-from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.product_shots import is_silent
 from jobs.scene_paths import describe_choices
 
 from . import playbooks
 from .loop import TOTAL_COST
 from .money import cost_of, dollars
-from .page_for_producer import PAGE_HEADING
+from .page_for_producer import PAGE_HEADING, page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -34,45 +34,67 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
-    """Today's date, the ad's state and numbered chat pictures the Producer has read."""
+    """Today's date, the shared page and the work kept for each ad."""
     today = f"Today's date: {timezone.localdate().isoformat()}."
-    pictures = _chat_picture_list(session, read_up_to)
-    job = session.jobs.first()
-    if job is None:
-        return "\n\n".join(section for section in (today, pictures) if section)
-    scenes = list(job.scenes.order_by("number"))
+    jobs = list(session.jobs.select_related("product").order_by("number"))
+    pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
+    plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
     # The first tool answer that shows the page starts planning. Its full result stays
     # on the row after folding, so advice travels with later planning turns too.
     planning = (
         (playbooks.read("planning"), playbooks.read("starting-guide"))
-        if (not scenes or job.status == Job.Status.PLANNED)
+        if (
+            not plans
+            or any(not scenes or job.status == Job.Status.PLANNED for job, scenes in plans)
+        )
         and session.tool_calls.filter(
-            job=job,
             tool__in=("read_page", "see_page", "use_photos"),
             result__contains=f"\n\n{PAGE_HEADING}",
         ).exists()
         else ()
     )
-    if not scenes:
-        return "\n\n".join(section for section in (today, *planning, pictures) if section)
-    name = "The plan"
-    if not any(scene.on_screen for scene in scenes):
-        name += f" ({job.get_ad_style_display().lower()})"
-    lines = [AD_AS_IT_STANDS, today, f"{name}: {len(scenes)} scenes."]
-    lines += [_planned(scene) for scene in scenes]
-    versions = [(scene, work.versions(scene)) for scene in scenes]
-    for scene, found in versions:
-        lines.append(f"Scene {scene.number}: {_versions(found)} It cost {dollars(_cost(scene))}.")
+    multi = len(plans) > 1
+    product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
+    shared = (
+        page_words(product) if product is not None and product.page_text and len(jobs) != 1 else []
+    )
+    if not multi and not any(scenes for _, scenes in plans):
+        sections = (today, "\n".join(shared), *planning, pictures)
+        return "\n\n".join(section for section in sections if section)
+    lines = [AD_AS_IT_STANDS, today, *shared]
+    edit_pending = False
+    for job, scenes in plans:
+        title = _idea_title(job)
+        if multi:
+            lines.append(f"\nAd {job.number}" + (f" ({title})" if title else ""))
+        elif title:
+            lines.append(f"Idea: {title}.")
+        if not scenes:
+            lines.append("The plan has not been written yet.")
+            continue
+        name = "The plan"
+        if not any(scene.on_screen for scene in scenes):
+            name += f" ({job.get_ad_style_display().lower()})"
+        lines.append(f"{name}: {len(scenes)} scenes.")
+        lines += [_planned(scene) for scene in scenes]
+        versions = [(scene, work.versions(scene)) for scene in scenes]
+        for scene, found in versions:
+            lines.append(
+                f"Scene {scene.number}: {_versions(found)} It cost {dollars(_cost(scene))}."
+            )
+        if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
+            lines.append(f"The latest joined ad is version {finished.version}.")
+        edit_pending = edit_pending or _edit_pending(session, job, versions)
     lines.append(
         f"Spent in this chat so far, your own turns included: {dollars(_spent(session))}. To "
         f"tell the shop owner the total, write {TOTAL_COST}."
     )
-    edit = (playbooks.read("edit"),) if _edit_pending(session, job, versions) else ()
+    edit = (playbooks.read("edit"),) if edit_pending else ()
     sections = ("\n".join(lines), *planning, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
 
 
-def _chat_picture_list(session: Session, read_up_to: int) -> str:
+def _chat_picture_list(session: Session, read_up_to: int, *, multi: bool) -> str:
     """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
     lines = []
     for number, picture in chat_pictures(session, through=read_up_to).items():
@@ -80,12 +102,23 @@ def _chat_picture_list(session: Session, read_up_to: int) -> str:
             origin = f"owner photo {owner_photo_number(picture)}"
         elif picture.scene is not None:
             origin = f"scene {picture.scene}"
+            if multi and (ad := picture.ad or picture.message.step_ad) is not None:
+                origin = f"Ad {ad}, {origin}"
             if picture.version:
                 origin += f", {picture.version}"
         else:
             origin = "posted by the app"
         lines.append(f"Chat picture {number}: {origin}, message {picture.message.seq}.")
     return "\n".join(["From the app, pictures available as references:", *lines]) if lines else ""
+
+
+def _idea_title(job: Job) -> str:
+    chosen = job.chosen_plan or {}
+    idea = chosen.get("idea")
+    if isinstance(idea, dict) and isinstance(title := idea.get("title"), str):
+        return title
+    owner_idea = chosen.get("owner_idea")
+    return owner_idea if isinstance(owner_idea, str) else ""
 
 
 def _edit_pending(

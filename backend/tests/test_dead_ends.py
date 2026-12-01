@@ -353,7 +353,7 @@ def test_a_step_whose_worker_was_killed_is_failed_and_its_scene_made_again(
     assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
         api, session_id
     )
-    assert ("", {"scene": 2, "kind": "clip", "state": "not_made"}) in [
+    assert ("", {"ad": 1, "scene": 2, "kind": "clip", "state": "not_made"}) in [
         (text, step) for _, _, text, step in step_messages(api, session_id)
     ]
     assert ToolCall.objects.filter(tool="start_scene_agent").count() == 1
@@ -479,7 +479,7 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
     ended = [
         step for _, _, _, step in step_messages(api, session_id) if step["state"] == "not_made"
     ]
-    assert ended == [{"scene": 1, "kind": "clip", "state": "not_made"}]
+    assert ended == [{"ad": 1, "scene": 1, "kind": "clip", "state": "not_made"}]
     not_made = [text for _, text in recorded(api, session_id) if "couldn't be made" in text]
     assert not_made == ["Scene 1's clip couldn't be made: it was stopped partway."]
 

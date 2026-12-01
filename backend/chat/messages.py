@@ -49,6 +49,7 @@ class StepSignal(NamedTuple):
     scene: int
     kind: Message.StepKind
     state: Message.StepState
+    ad: int | None = None
 
 
 class SuggestedNote(NamedTuple):
@@ -65,6 +66,7 @@ def add(
     text: str = "",
     level: Message.Level | None = None,
     carrying: Sequence[AttachedFile] = (),
+    ad: int | None = None,
     step: StepSignal | None = None,
     suggested: SuggestedNote | None = None,
     tries_of: int | None = None,
@@ -80,7 +82,8 @@ def add(
 ) -> Message:
     """Say something in a session, with any files it carries, and name the session from
     the first thing the user types. A notice carries its `level`; nothing else does. A
-    message about a scene's starting picture or clip carries its `step`, and one may
+    message and its files can name the `ad` they belong to. A message about a scene's
+    starting picture or clip carries its `step`, and one may
     suggest a note on a scene. One showing every
     try of a clip the judge failed names its clip step, `tries_of`, and the shop owner's tap
     on one of them names the try chosen, `chosen_clip`. A notice asking the owner to watch
@@ -100,6 +103,8 @@ def add(
     """
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
+        if step is not None and step.ad is not None:
+            ad = step.ad
         last = locked.messages.aggregate(last=Max("seq"))["last"] or 0
         message = Message.objects.create(
             session=locked,
@@ -107,6 +112,7 @@ def add(
             role=role,
             level=level or "",
             text=text,
+            step_ad=ad,
             step_scene=step.scene if step else None,
             step_kind=step.kind if step else "",
             step_state=step.state if step else "",
@@ -129,6 +135,7 @@ def add(
                 position=position,
                 kind=attached.kind,
                 file=attached.file,
+                ad=_attachment_ad(attached, ad),
                 scene=attached.scene,
                 version=attached.version,
                 clip=attached.clip,
@@ -142,6 +149,14 @@ def add(
             locked.name = name_from(text)
             locked.save(update_fields=["name"])
     return message
+
+
+def _attachment_ad(attached: AttachedFile, ad: int | None) -> int | None:
+    if attached.note_for is not None:
+        return attached.note_for.job.number
+    if attached.clip is not None:
+        return attached.clip.job.number
+    return ad
 
 
 def as_read(message: Message, *, numbered: bool = False) -> str:
@@ -262,11 +277,15 @@ def _with_their_notes(message: Message, kind: str, name: str) -> str:
     """Each owner file of `kind`, numbered through the session, with its note's scene."""
     first = _owner_files_before(message, kind) + 1
     files = [each for each in message.attachments.all() if each.kind == kind]
-    return "; ".join(
-        f"owner {name} {number}"
-        + (f", sent with the Scene {file.note_scene} note" if file.note_scene else "")
-        for number, file in enumerate(files, start=first)
-    )
+    multi = any(file.note_scene is not None for file in files) and message.session.jobs.count() > 1
+    labels = []
+    for number, file in enumerate(files, start=first):
+        label = f"owner {name} {number}"
+        if file.note_scene is not None:
+            ad = f"Ad {file.ad or 1}, " if multi else ""
+            label += f", sent with the {ad}Scene {file.note_scene} note"
+        labels.append(label)
+    return "; ".join(labels)
 
 
 def owner_photo_number(photo: Attachment) -> int:

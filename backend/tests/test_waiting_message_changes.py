@@ -14,7 +14,7 @@ from agents.models import SystemNote, ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
-from jobs.models import OwnerQuestion, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, OwnerQuestion, Scene, SceneAgentRun, SceneStep
 
 from .conftest import (
     MUG_FRONT,
@@ -35,17 +35,28 @@ pytestmark = pytest.mark.django_db(transaction=True)
 READ = "The agent has already read this message. Send a new message."
 
 
+@pytest.mark.parametrize("ad", [None, 2])
 def test_the_producer_reads_only_the_edited_interrupt_with_its_original_photo(
-    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None], ad: int | None
 ) -> None:
     url = f"/api/sessions/{session_id}/messages/"
+    if ad is not None:
+        session = Session.objects.get(pk=session_id)
+        parent = Job.start(session)
+        assert Job.start(session).number == ad and parent.number == 1
 
     def edit_during_the_first_turn() -> None:
-        say("Make it ten seconds.", ("front.png", MUG_FRONT))
+        data = {
+            "text": "Make it ten seconds.",
+            "photos": [SimpleUploadedFile("front.png", MUG_FRONT, content_type="image/png")],
+        }
+        sent = api.post(url, {**data, **({"ad": ad} if ad is not None else {})}, format="multipart")
+        assert sent.status_code == 201
         original = api.get(url, {"after": 1}).json()[0]
         edited = api.patch(f"{url}2/", {"text": "Make it fifteen seconds."}, format="json")
         assert edited.status_code == 200
         assert edited.json()["attachments"] == original["attachments"]
+        assert edited.json().get("ad") == original.get("ad") == ad
         assert edited.json()["text"] == "Make it fifteen seconds."
 
     def try_to_change_the_message_the_agent_has_now_read() -> None:
@@ -64,13 +75,19 @@ def test_the_producer_reads_only_the_edited_interrupt_with_its_original_photo(
 
     say("Make an ad for my mug.")
 
-    assert what_the_user_said(given_to_the_producer(2)) == [
+    heard = given_to_the_producer(2)
+    assert what_the_user_said(heard) == [
         "Make an ad for my mug.",
         "Make it fifteen seconds.\n\n[Attached 1 picture: owner photo 1]",
     ]
     assert ("user", "Make it fifteen seconds.") in chat(api, session_id)
     [edited] = api.get(url, {"after": 3, "changed_after": 0}).json()
     assert (edited["seq"], edited["text"]) == (2, "Make it fifteen seconds.")
+    assert edited.get("ad") == ad
+    if ad is not None:
+        assert any(
+            each["kind"] == "step_finished" and f"ad {ad}" in each["text"].lower() for each in heard
+        )
 
 
 def test_removing_a_waiting_message_keeps_other_media_numbers(

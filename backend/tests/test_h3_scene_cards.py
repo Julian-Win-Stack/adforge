@@ -94,5 +94,5 @@ def test_a_marked_talking_card_shows_its_starting_picture_before_any_clip(api: A
 
     assert response.status_code == 200
     assert response.json() == [
-        {"scene": 1, "picture": file_store.url(picture.file), "versions": []}
+        {"ad": 1, "scene": 1, "picture": file_store.url(picture.file), "versions": []}
     ]

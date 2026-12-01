@@ -41,7 +41,7 @@ from gateway.gateway import running_tool
 from gateway.models import ModelCall
 from gateway.types import ClipFailed, ToolUse, Turn, TurnReply, TurnRequest
 from jobs import notices, stale
-from jobs.models import Job, ProducedItem, SceneAgentRun, SceneStep
+from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import NO_CHOICES, READABLE, HeldSteps, a_plan_with, broll, facts_ok, picture
 from .test_scene_film import FILM
@@ -98,7 +98,8 @@ class Before:
     note: int
     run: int
     model_call: int
-    warnings: int
+    shared_warnings: int
+    ad_warnings: dict[int, int]
     produced: int
 
 
@@ -307,14 +308,16 @@ def _last(model: Any) -> int:
 
 def _before(session: Session) -> Before:
     seq = session.messages.order_by("-seq").values_list("seq", flat=True).first() or 0
-    warnings = session.jobs.values_list("ad_warnings", flat=True).first() or []
     return Before(
         seq=seq,
         tool_call=_last(ToolCall),
         note=_last(SystemNote),
         run=_last(SceneAgentRun),
         model_call=_last(ModelCall),
-        warnings=len(warnings),
+        shared_warnings=len(_shared_warnings(session)),
+        ad_warnings={
+            ad: len(warnings) for ad, warnings in session.jobs.values_list("number", "ad_warnings")
+        },
         produced=_last(ProducedItem),
     )
 
@@ -392,6 +395,16 @@ def _ask(session: Session, number: int, said: str, before: Before) -> dict[str, 
         .exclude(reason="Superseded by a new owner note.")
         .order_by("pk")
     )
+    stopped = [
+        message
+        for message in messages
+        if message.role == Message.Role.NOTICE and message.text == STOPPED
+    ]
+    ads = {message.step_ad for message in stopped if message.step_ad is not None} or {
+        message.step_ad
+        for message in messages
+        if message.role == Message.Role.USER and message.step_ad is not None
+    }
     return {
         "number": number,
         "said": said,
@@ -408,14 +421,7 @@ def _ask(session: Session, number: int, said: str, before: Before) -> dict[str, 
         "system_notes": [{"kind": note.kind, "text": note.text} for note in notes],
         "runs": [_run(run) for run in runs],
         "restored": _restored(session, before, calls),
-        "cut_offs": (
-            _cut_off_reasons(session, before)
-            if any(
-                message.role == Message.Role.NOTICE and message.text == STOPPED
-                for message in messages
-            )
-            else []
-        ),
+        "cut_offs": _cut_off_reasons(session, before, ads) if stopped else [],
     }
 
 
@@ -451,14 +457,27 @@ def _restored(session: Session, before: Before, calls: list[ToolCall]) -> list[d
     return restored
 
 
-def _cut_off_reasons(session: Session, before: Before) -> list[str]:
-    warnings = session.jobs.values_list("ad_warnings", flat=True).first() or []
+def _shared_warnings(session: Session) -> list[dict[str, str]]:
+    found: list[dict[str, str]] = (
+        Product.objects.filter(session=session).values_list("warnings", flat=True).first() or []
+    )
+    return found
+
+
+def _cut_off_reasons(session: Session, before: Before, ads: set[int]) -> list[str]:
+    jobs = session.jobs.filter(number__in=ads) if ads else session.jobs.all()
+    own = list(jobs.values_list("number", "ad_warnings"))
+    warnings = _shared_warnings(session)[before.shared_warnings :]
+    # Older single-ad sessions stored a generic Producer stop against their only job.
+    if ads or len(own) == 1:
+        for ad, records in own:
+            warnings.extend(records[before.ad_warnings.get(ad, 0) :])
     reasons = [
         str(warning["text"])
-        for warning in warnings[before.warnings :]
+        for warning in sorted(warnings, key=lambda one: one.get("at", ""))
         if warning.get("kind") == notices.PRODUCER_GAVE_UP.name
     ]
-    return reasons or ["The developer reason is missing from the job's notices."]
+    return reasons or ["The developer reason is missing from the session's notices."]
 
 
 def _run(run: SceneAgentRun) -> dict[str, Any]:

@@ -81,6 +81,7 @@ class CreatePerson(AdTool):
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
+                ad=job.number,
                 carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, portrait.file)],
             )
         if photo is not None:
@@ -222,7 +223,7 @@ class RemakePerson(AdTool):
             if changed:
                 Job.objects.filter(pk=job.pk).update(**changed)
             if shown:
-                messages.add(call.session, role=Message.Role.AGENT, carrying=shown)
+                messages.add(call.session, role=Message.Role.AGENT, ad=job.number, carrying=shown)
             voice_changes.checkpoint(call, voice_changed=voice, text="")
             if voice:
                 job.scenes.exclude(sound="music").update(status=Scene.Status.PLANNED)

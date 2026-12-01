@@ -594,8 +594,12 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
 def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
     """Show a finished ad when it differs from the last one shown for this job."""
     files = ad.job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).values("file")
+    same_ad = Q(ad=ad.job.number)
+    if ad.job.number == 1:
+        same_ad |= Q(ad__isnull=True)
     shown = (
         Attachment.objects.filter(
+            same_ad,
             message__session=session,
             message__role=Message.Role.AGENT,
             kind=Attachment.Kind.VIDEO,
@@ -609,6 +613,7 @@ def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
         messages.add(
             session,
             role=Message.Role.AGENT,
+            ad=ad.job.number,
             text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
             carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
         )
