@@ -4,8 +4,8 @@ import { FinishedAdTop } from "./FinishedAd";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 
-/** What a picture or clip is shown as: its scene and version ("Scene 3 · v2 black toilet"),
- * or, for the old and new version a failed fix check shows side by side, which is which. The
+/** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
+ * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
  * check's notice carries them with no scene, so the scene's card keeps its newest: the scene is
  * the suggested note's, and the old one comes first. Null for any other file. */
 export function attachmentLabel(
@@ -17,7 +17,8 @@ export function attachmentLabel(
   const prefix = multiAd ? `Ad ${attachmentAd(message, attachment)} · ` : "";
   if (attachment.note_scene) return `${prefix}Scene ${attachment.note_scene}`;
   if (attachment.scene !== null) {
-    return `${prefix}Scene ${attachment.scene}${attachment.version ? ` · ${attachment.version}` : ""}`;
+    const what = { picture: " picture", video: " clip", sound: "" }[attachment.kind];
+    return `${prefix}Scene ${attachment.scene}${what}`;
   }
   const pair = message.role === "notice" && message.suggested_note !== null;
   if (!pair || message.attachments.length !== 2) return null;
