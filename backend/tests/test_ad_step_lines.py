@@ -1,5 +1,6 @@
 """The waiting bubble follows the work of making an ad through chat."""
 
+import json
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any, Never
@@ -172,6 +173,26 @@ def test_the_waiting_bubble_names_the_ad_for_each_operation(
             assert _line(api, session_id) == _step("Fetching the page")
         assert _line(api, session_id) == _step("Joining ad 1")
     assert _line(api, session_id) is None
+
+
+def test_old_tabs_still_get_a_string_while_new_tabs_get_place_and_action(
+    api: APIClient, session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    Job.start(session)
+    second = Job.start(session)
+    scene = second.scenes.create(number=2)
+    url = f"/api/sessions/{session_id}/messages/?after=0"
+
+    with step_lines.showing(second, "filming clip 1", scene=scene):
+        old = api.get(url)
+        assert json.loads(old.headers["X-Step-Line"]) == "Ad 2 · scene 2: filming clip 1"
+        assert "X-Step-Line-Format" in old.headers["Vary"]
+        assert _line(api, session_id) == _step("Filming clip 1", "Ad 2 · scene 2")
+
+    with step_lines.showing(second, "Making the music"):
+        assert json.loads(api.get(url).headers["X-Step-Line"]) == "Ad 2 · making the music"
+        assert _line(api, session_id) == _step("Making the music", "Ad 2")
 
 
 @pytest.mark.parametrize("claim_ended", ["heartbeat expired", "stopped", "replaced"])

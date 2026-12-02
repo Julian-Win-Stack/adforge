@@ -54,9 +54,12 @@ async function session(
   scenePlanVersion = "0",
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
-  vi.stubGlobal("fetch", async (url: string) => {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
     const line = stepLine();
+    if (line && url.includes("/messages/")) {
+      expect(new Headers(init?.headers).get("X-Step-Line-Format")).toBe("parts");
+    }
     return Response.json(
       numbered.filter((message) => message.seq > after),
       {

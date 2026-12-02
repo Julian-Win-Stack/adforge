@@ -324,7 +324,9 @@ export async function getMessagesSince(
   changedAfter: number | null = null,
 ): Promise<Polled> {
   const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
-  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`);
+  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`, {
+    headers: { "X-Step-Line-Format": "parts" },
+  });
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
   const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as

@@ -33,7 +33,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _line(api: APIClient, session_id: str, *, after: int = 0) -> dict[str, str] | None:
-    response = api.get(f"/api/sessions/{session_id}/messages/?after={after}")
+    response = api.get(
+        f"/api/sessions/{session_id}/messages/?after={after}",
+        headers={"X-Step-Line-Format": "parts"},
+    )
     header = response.headers.get("X-Step-Line")
     return cast(dict[str, str], json.loads(header)) if header is not None else None
 

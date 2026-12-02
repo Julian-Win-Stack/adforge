@@ -1468,6 +1468,15 @@ button:disabled {
   }
 }
 
+@media (forced-colors: active) {
+  .working-action {
+    color: CanvasText;
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
 @keyframes blink {
   0%,
   80%,

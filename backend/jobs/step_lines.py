@@ -4,8 +4,8 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
-from typing import TypedDict
 from uuid import UUID
 
 from django.conf import settings
@@ -102,9 +102,11 @@ def showing(
             _clear(scope, line)
 
 
-class StepLineText(TypedDict):
+@dataclass(frozen=True)
+class StepLineText:
     place: str
     action: str
+    legacy: str
 
 
 def current(session: Session) -> StepLineText | None:
@@ -154,19 +156,26 @@ def current(session: Session) -> StepLineText | None:
         return None
     action, scene_number, ad_number = latest
     place = ""
+    display_action = legacy = action[:1].upper() + action[1:]
     if ad_number is not None and session.jobs.exclude(number=ad_number).exists():
         if scene_number is not None:
             place = f"Ad {ad_number} · scene {scene_number}"
+            legacy = f"{place}: {action}"
         elif action == JOINING_AD:
-            action = f"Joining ad {ad_number}"
+            display_action = legacy = f"Joining ad {ad_number}"
         else:
             place = f"Ad {ad_number}"
+            legacy = f"{place} · {action[:1].lower()}{action[1:]}"
     elif scene_number is not None:
         place = f"Scene {scene_number}"
-    action = action[:1].upper() + action[1:]
-    if len(action) > MAX_DISPLAY_LENGTH:
-        action = action[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
-    return {"place": place, "action": action}
+        legacy = f"{place}: {action}"
+    return StepLineText(place=place, action=_shorten(display_action), legacy=_shorten(legacy))
+
+
+def _shorten(text: str) -> str:
+    if len(text) > MAX_DISPLAY_LENGTH:
+        return text[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
+    return text
 
 
 def clear_abandoned_chat_lines() -> None:

@@ -51,6 +51,7 @@ PAUSED_HEADER = "X-Session-Paused"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
+STEP_LINE_FORMAT_HEADER = "X-Step-Line-Format"
 MESSAGE_CHANGE_HEADER = "X-Message-Change"
 REMOVED_MESSAGES_HEADER = "X-Removed-Messages"
 TAKEN_MESSAGES_HEADER = "X-Taken-Messages"
@@ -653,6 +654,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     )
     poll_headers = {
         **headers,
+        "Vary": STEP_LINE_FORMAT_HEADER,
         SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
@@ -661,8 +663,11 @@ def session_messages(request: Request, session_id: str) -> Response:
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     if (line := step_lines.current(found)) is not None:
-        # JSON keeps the place and action separate and escapes non-ASCII text in the header.
-        poll_headers[STEP_LINE_HEADER] = json.dumps(line)
+        # Already-open tabs still expect a JSON string.
+        parts = request.headers.get(STEP_LINE_FORMAT_HEADER) == "parts"
+        poll_headers[STEP_LINE_HEADER] = json.dumps(
+            {"place": line.place, "action": line.action} if parts else line.legacy
+        )
     return Response(shown, headers=poll_headers)
 
 
