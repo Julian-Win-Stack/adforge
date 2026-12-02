@@ -1359,7 +1359,9 @@ def _verified_master(raw: Path, normalization: str) -> tuple[Path | None, str]:
     gain = 0.0
     ceiling = float(audio_loudness.ENCODING_PEAK_DBTP)
     filters = normalization
-    for attempt in range(3):
+    # Allow three corrections after the first encode. Lowering the peak ceiling can
+    # pull loudness down, and the AAC encoder can overshoot after either correction.
+    for attempt in range(4):
         candidate = raw.with_name(f"master-{attempt}.mp4")
         try:
             _mux(raw, candidate, filters)

@@ -102,12 +102,20 @@ def test_a_high_crest_factor_mix_meets_both_targets_after_aac_encoding(tmp_path:
     original_level, original_peak = measured(tune)
     assert original_peak - original_level > 20
     out = tmp_path / "ad.mp4"
+    problems: list[str] = []
 
-    assembly.join([(None, replace(one_scene(5), sounded=False))], out, music=tune, drawn=[])
+    assembly.join(
+        [(None, replace(one_scene(5), sounded=False))],
+        out,
+        music=tune,
+        drawn=[],
+        loudness_problem=problems.append,
+    )
 
     loudness, peak = measured(out)
     assert loudness == pytest.approx(-14, abs=1)
     assert peak <= -1
+    assert problems == []
 
 
 @pytest.mark.real_ffmpeg
