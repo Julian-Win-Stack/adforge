@@ -239,22 +239,29 @@ def test_a_page_with_no_selling_facts_shows_they_are_missing(
     assert "Prices in the shop's own record of the product:\n24.00 USD" in given
 
 
-def test_the_producer_sees_option_prices_before_trailing_product_data(
+def test_the_producer_sees_only_the_matched_products_option_prices_with_trailing_data(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
     html = (
         PRODUCT_PAGE.format(side="/cdn/mug-side.png")
         .replace(
+            '"name": "Stoneware Mug",', '"name": "Stoneware Mug", "url": "/products/selling-facts",'
+        )
+        .replace(
             '"offers": {"@type": "Offer", "price": "24.00", "priceCurrency": "USD",\n'
             '                  "availability": "https://schema.org/InStock"}',
-            '"offers": [{"@type": "Offer", "name": "Sage", "price": "24.00", '
+            '"offers": [{"@type": "Offer", "name": "Sale offer", "price": "24.00", '
+            '"itemOffered": {"name": "Sage"}, '
             '"priceCurrency": "USD", "priceValidUntil": "2027-01-03"}, '
             '{"@type": "Offer", "name": "Cream", "price": 35, "priceCurrency": "USD"}]',
         )
         .replace(
             "</script>",
             '{"@type": "Product", "name": "Trailing product", "offers": {"price": 99}}\n'
-            " shopDataReady();\n</script>",
+            " shopDataReady();\n</script>"
+            '<script type="application/ld+json">'
+            '{"@type": "Product", "name": "Different product", "url": "/products/another", '
+            '"offers": {"price": 77, "priceCurrency": "USD"}}</script>',
             1,
         )
     )
@@ -268,6 +275,7 @@ def test_the_producer_sees_option_prices_before_trailing_product_data(
     given = ToolCall.objects.get(tool="read_page").result
     assert f"{PRICES_HEADING}24.00 USD: Sage\n35.00 USD: Cream" in given
     assert "Trailing product" not in given and "shopDataReady" not in given
+    assert "77.00 USD" not in given and "Different product" not in given
     assert "2027-01-03" not in given
     assert "2027-01-03" not in handoffs("check_page")[0]["page_text"]
 
@@ -286,6 +294,7 @@ def test_another_products_explicit_url_excludes_its_structured_selling_facts(
             '"availability": "https://schema.org/InStock"',
             '"availability": "https://schema.org/InStock", "priceValidUntil": "2027-01-03"',
         )
+        .replace('"price": "24.00"', '"price": "77.00"')
     )
     link = _serve_mug(httpserver, html)
     reading(fake_model, link)
@@ -298,6 +307,7 @@ def test_another_products_explicit_url_excludes_its_structured_selling_facts(
         assert f"{heading}:\nnot on the page" in given
     assert "3.1" not in given
     assert "InStock" not in given
+    assert "77.00 USD" not in given and PRICES_HEADING not in given
 
 
 def test_product_group_offers_name_a_single_sold_out_sku_without_changing_price_selection(

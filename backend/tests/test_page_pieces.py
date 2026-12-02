@@ -237,10 +237,9 @@ def test_declared_data_keeps_everything_but_its_prices_and_buyer_reviews() -> No
     ]
 
 
-def declaring(*offers: Any) -> str:
+def declaring(*offers: Any) -> list[dict[str, Any]]:
     """Product data a page declares: one product for each of `offers`, its offers field."""
-    products = [{"@type": "Product", "name": "Mug", "offers": given} for given in offers]
-    return DECLARED_DATA_HEADING + "\n".join(json.dumps(product) for product in products)
+    return [{"@type": "Product", "name": "Mug", "offers": given} for given in offers]
 
 
 @pytest.mark.parametrize(
@@ -279,9 +278,37 @@ def declaring(*offers: Any) -> str:
             id="a real range",
         ),
         pytest.param(
+            declaring(
+                {
+                    "@type": "AggregateOffer",
+                    "lowPrice": 19,
+                    "highPrice": 24,
+                    "priceCurrency": "USD",
+                    "offers": [
+                        {"price": 19, "name": "Sage"},
+                        {"price": 24, "name": "Sale", "itemOffered": {"name": "Cream"}},
+                    ],
+                }
+            ),
+            "19.00 USD: Sage\n24.00 USD: Cream",
+            id="exact options nested inside a range",
+        ),
+        pytest.param(
             declaring({"@type": "AggregateOffer", "lowPrice": 19}),
             "",
             id="a range with no top",
+        ),
+        pytest.param(
+            declaring(
+                {
+                    "@type": "AggregateOffer",
+                    "lowPrice": 19,
+                    "highPrice": 24,
+                    "offers": {"price": 19, "name": "Sage"},
+                }
+            ),
+            "",
+            id="one exact option does not replace a range",
         ),
         pytest.param(
             declaring(
@@ -324,11 +351,11 @@ def declaring(*offers: Any) -> str:
             id="one amount in two currencies",
         ),
         pytest.param(declaring({"price": "ask us"}, None, "x"), "", id="no price that is a number"),
-        pytest.param("", "", id="no declared data"),
+        pytest.param([], "", id="no declared data"),
     ],
 )
 def test_with_no_record_the_page_gives_prices_it_declares_unambiguously(
-    declared: str, price: str
+    declared: list[dict[str, Any]], price: str
 ) -> None:
     assert prices(None, declared) == (f"{PRICES_HEADING}{price}" if price else "")
     # A record with no price for any of its options is the same as none.
