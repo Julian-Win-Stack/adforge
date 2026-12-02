@@ -166,13 +166,33 @@ def _next_change(session: Session) -> int:
     return (session.messages.aggregate(last=Max("change"))["last"] or 0) + 1
 
 
+def name_if_automatic(locked: Session, name: str) -> None:
+    """Give the session `name` while it still has the automatic one, made from the owner's
+    first words (or blank before any), never over a name the owner typed or a copy's name.
+    The caller holds the Session lock."""
+    if _is_automatic(locked.name, _first_words(_said(locked))):
+        locked.name = name
+        locked.save(update_fields=["name"])
+
+
+def _is_automatic(name: str, first_words: str) -> bool:
+    return name == name_from(first_words)
+
+
+def _said(session: Session) -> QuerySet[Message]:
+    return session.messages.filter(role=Message.Role.USER).exclude(text="")
+
+
+def _first_words(said: QuerySet[Message]) -> str:
+    return said.order_by("seq").values_list("text", flat=True).first() or ""
+
+
 def _refresh_automatic_name(session: Session, seq: int, before: str) -> None:
-    said = session.messages.filter(role=Message.Role.USER).exclude(text="")
+    said = _said(session)
     other = said.exclude(seq=seq).order_by("seq").values_list("seq", "text").first()
     previous = before if before and (other is None or seq < other[0]) else other[1] if other else ""
-    if session.name == name_from(previous):
-        first = said.order_by("seq").values_list("text", flat=True).first() or ""
-        session.name = name_from(first)
+    if _is_automatic(session.name, previous):
+        session.name = name_from(_first_words(said))
         session.save(update_fields=["name"])
 
 
