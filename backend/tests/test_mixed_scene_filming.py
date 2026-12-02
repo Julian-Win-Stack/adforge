@@ -361,6 +361,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
         product_page_url,
         plan(scenes=[scene], voice=None, **({} if saved_person else {"person": None})),
     )
+    assert results_of("write_plan")[0].startswith("Saved"), results_of("write_plan")
     fake_model.respond("fact_check", facts_ok(1))
     draw = {**PICTURE_FORM, "person_and_room": action, "pose": action}
     film = {"form": {**FILM["form"], "frame_shows": action}}
@@ -394,6 +395,11 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     [drawing] = handoffs("draw_scene_picture")
     assert action in drawing["prompt"]
     assert clip.sent and action in clip.sent["prompt"]
+    [picture_check] = handoffs("check_scene_picture")
+    assert picture_check["scene_action"] == action
+    [clip_check] = handoffs("check_clip_pass_through")
+    assert clip_check["order"] == action
+    assert "transcribe_line" not in paid_for()
     shared = [
         item
         for item in first.handoff.conversation
