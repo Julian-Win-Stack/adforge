@@ -49,7 +49,9 @@ def test_a_clip_is_given_back_for_the_agent_to_keep(
             is None
         )
         assert Scene.objects.get(number=2).status != Scene.Status.FINISHED
-        return turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})])
+        saved = ProducedItem.objects.get(kind="clip", scene__number=2)
+        section = {"clean_start": 0, "clean_end": saved.seconds} if quality_checks else {}
+        return turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", **section})])
 
     fake_model.respond(
         "scene_agent",
