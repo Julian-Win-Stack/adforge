@@ -300,6 +300,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     tools = {tool["name"]: tool for tool in first["tools"]}
     assert list(tools) == [
         "read_page",
+        "compare_product_pages",
         "use_photos",
         "see_page",
         "correct_product_card",
