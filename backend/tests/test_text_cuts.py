@@ -90,7 +90,8 @@ def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
     assert all(110 < channel < 240 for channel in corner)
     assert _rgb(middle, 1060, 1900) == corner
     assert any(
-        min(pixel) > 240 for pixel in middle.crop((140, 680, 1000, 810)).get_flattened_data()
+        isinstance(pixel, tuple) and min(pixel) > 240
+        for pixel in middle.crop((140, 680, 1000, 810)).get_flattened_data()
     )
     assert max(_rgb(picture_at(data, 3.1), 10, 10)) < 15
 

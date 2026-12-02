@@ -1214,18 +1214,10 @@ def _draw_movie(
                     raise ValueError(_DRAW_SPACE_PROBLEM)
 
                 async def draw_frames(stdin: asyncio.StreamWriter) -> None:
-                    previous = None
-                    pixels = b""
-
                     async def write_frame(number: int, frame: bytes) -> None:
-                        nonlocal previous, pixels
-                        if frame is not previous:
-                            with Image.open(io.BytesIO(frame)) as picture:
-                                pixels = picture.convert("RGBA").tobytes()
-                            previous = frame
                         if number in sample_indices:
                             frames[number / frame_rate] = _rgba_png(frame)
-                        stdin.write(pixels)
+                        stdin.write(frame)
                         await stdin.drain()
 
                     await _draw(
@@ -1278,13 +1270,11 @@ async def _encode(
         "error",
         "-nostdin",
         "-f",
-        "rawvideo",
-        "-pixel_format",
-        "rgba",
-        "-video_size",
-        f"{FRAME_WIDTH}x{FRAME_HEIGHT}",
+        "image2pipe",
         "-framerate",
         str(frame_rate),
+        "-c:v",
+        "png",
         "-i",
         "pipe:0",
         "-c:v",

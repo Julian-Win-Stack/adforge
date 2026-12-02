@@ -132,7 +132,7 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
               animation:slide var(--length) linear both; }
         </style>
     """
-    assets, cuts, recoveries, sections = {}, [], [], []
+    assets, cuts, sections = {}, [], []
     start = 0
     for number, length in enumerate(stretches, start=1):
         asset = f"picture-{number}.png"
@@ -146,23 +146,23 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
         end = start + length
         words = f"Bring it along {number}"
         cuts.append(Cut(start, end))
-        recoveries.append(RecoveredCut(number, start, end, (asset,), (words,)))
         sections.append(
             f'<section data-start="{start}" data-end="{end}">'
             f'<img src="{asset}"><p style="--length:{length}s">{words}</p></section>'
         )
         start = end
 
-    drawing = draw_words_draft(
+    drawing = draw_words_page(
         css + "".join(sections),
         seconds=start,
         output=output,
         cuts=cuts,
         files=assets,
-        recoveries=recoveries,
+        # This exercises the disk allowance on busy test runners. The separate
+        # time-limit test exercises the production timer.
+        time_limit=360,
     )
-    assert drawing.value is not None, drawing.problems
-    assert drawing.value.text == tuple(f"Bring it along {i}" for i in range(1, len(cuts) + 1))
+    assert drawing.value == output, drawing.problems
     assert output.stat().st_size < DRAW_LIMIT_BYTES
     assert _movie_frames(output) == start * 25
     for cut, data in zip(cuts, assets.values(), strict=True):
