@@ -1,5 +1,7 @@
 /* Shared AdForge colors, type sizes and corners. */
 
+@import "./video-captions.css";
+
 :root {
   color-scheme: dark;
 
@@ -224,7 +226,7 @@ button:disabled {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--radius-s);
   color: var(--text-3);
   transition:
     background 120ms,
@@ -1353,6 +1355,11 @@ label.plan-card-chip {
   opacity: 0.45;
 }
 
+.plan-card-go:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
 .plan-card-summary,
 .plan-card-replaced {
   min-width: 0;
@@ -1536,7 +1543,7 @@ label.plan-card-chip {
 .working-place {
   display: block;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   line-height: 1.55;
   letter-spacing: 0.02em;
@@ -1545,7 +1552,7 @@ label.plan-card-chip {
 .working-action {
   display: block;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--font-size-14);
   line-height: 1.55;
   overflow-wrap: anywhere;
   background: linear-gradient(
@@ -1574,7 +1581,7 @@ label.plan-card-chip {
 
 .working-clock {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   line-height: 22px;
   font-variant-numeric: tabular-nums;
 }
@@ -2703,20 +2710,6 @@ label.plan-card-chip {
   object-fit: contain;
 }
 
-/* Same 84/1920 type size, white bold words and outline as assembly's Caption style. */
-.scene-clip-player video::cue {
-  color: white;
-  background: transparent;
-  font-family: "DejaVu Sans", sans-serif;
-  font-size: min(4.375cqh, 7.7778cqw);
-  font-weight: 700;
-  text-shadow:
-    max(-0.26cqh, -0.463cqw) max(-0.26cqh, -0.463cqw) 0 black,
-    min(0.26cqh, 0.463cqw) max(-0.26cqh, -0.463cqw) 0 black,
-    max(-0.26cqh, -0.463cqw) min(0.26cqh, 0.463cqw) 0 black,
-    min(0.26cqh, 0.463cqw) min(0.26cqh, 0.463cqw) 0 black;
-}
-
 .scene-fullscreen {
   position: absolute;
   top: 8px;
@@ -3533,11 +3526,11 @@ label.plan-card-chip {
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-s);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   line-height: 1.6;
   border: 1px solid var(--border-strong);
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface);
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
@@ -3558,7 +3551,7 @@ label.plan-card-chip {
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   opacity: 0.85;
 }
 
@@ -3651,7 +3644,7 @@ label.plan-card-chip {
 
 .message.notice-message.notice-action .needs-you {
   max-width: 100%;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--text);
 }
 
@@ -3923,7 +3916,7 @@ label.plan-card-chip {
 }
 
 .ad-bar-part.on {
-  border-color: var(--accent);
+  border-color: var(--text-3);
 }
 
 .ad-bar-part.on span {
