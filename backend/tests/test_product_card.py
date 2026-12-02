@@ -498,7 +498,7 @@ def test_a_card_attempt_can_start_while_a_notice_updates_the_product(
     claiming = Event()
 
     def before_attempt_save(*, update_fields: frozenset[str] | None, **kwargs: Any) -> None:
-        if update_fields == {"product_card_attempts"}:
+        if update_fields == frozenset({"product_card_attempts"}):
             claiming.set()
 
     pre_save.connect(before_attempt_save, sender=Product)
