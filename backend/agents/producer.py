@@ -648,7 +648,7 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-_ONE_AGENT_PLAN_TOOLS = {
+_ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
     WritePlan.name: OneAgentWritePlan,
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,

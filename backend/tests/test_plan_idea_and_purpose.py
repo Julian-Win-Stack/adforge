@@ -80,7 +80,8 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     write_through_chat(producer, fake_model, product_page_url, a_plan())
     new_scene = {**MIXED_SCENES[2], "shows": "Hands set the mug on a folded cloth."}
     new_purpose = "Let the viewer see the scale against a familiar object."
-    changed_scene = {**MIXED_SCENES[0], "shows": "The presenter leans towards the light."}
+    changed_showing = "The presenter leans towards the light."
+    changed_scene = {**MIXED_SCENES[0], "shows": changed_showing}
     changed_purpose = "Make the opening action recognisable before the first word."
 
     producer.told(
@@ -99,7 +100,7 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     assert refused.startswith("Refused:") and "purpose" in refused
     assert added.startswith("Changed the plan:")
     before, after, added_scene = results_of("read_ad")
-    assert changed_scene["shows"] in before and PURPOSES[0] in before
+    assert changed_showing in before and PURPOSES[0] in before
     assert changed_purpose in after and PURPOSES[0] not in after
     assert new_purpose in added_scene
 
