@@ -33,12 +33,12 @@ from jobs import (
     step_lines,
     work,
 )
-from jobs.library import LibraryEntry
+from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.presenter_words import presenter_words
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
-from jobs.scene_paths import is_silent
+from jobs.scene_paths import can_redraw_shop_model, is_silent
 
 from . import lifecycle, page_views, product_logo
 from .photos import MOST_EDIT_PHOTOS, SelectedPhoto, edit_photos, evidence_photos
@@ -48,6 +48,11 @@ from .picture_check import check
 class Pick(BaseModel):
     item: int = Field(description="A library photo number you have looked at.")
     take: str = Field(description="One line on what to take from this photo.")
+    whole_shop_model: bool = Field(
+        default=False,
+        description="True only when redrawing the shop model from the original shop photo "
+        "named in this drawn using shot, to keep the person, clothes, setting and product.",
+    )
 
 
 class DrawStartingPicture(PictureForm, Tool):
@@ -97,6 +102,21 @@ def make_picture(
     if any(pick.item not in originals or not pick.take.strip() for pick in picks):
         raise Refused("Pick a library photo and say what to take from it.")
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
+    shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
+    if shop_models and (
+        not can_redraw_shop_model(scene)
+        or any(
+            not (
+                isinstance(photo.source, PagePhoto)
+                or (isinstance(photo.source, OwnerPhoto) and photo.file == photo.source.original)
+            )
+            for photo in shop_models
+        )
+    ):
+        raise Refused(
+            "Use a whole shop model reference only from an original shop photo for a "
+            "drawn scene of someone using the product without the ad's saved person."
+        )
     if editing is None:
         _note_missing_product_photos(scene, originals)
     packaging = _packaging_photo(scene, originals, picks)
@@ -116,7 +136,11 @@ def make_picture(
         )
     for number, pick in enumerate(picks, 2 if editing else 1):
         original = originals[pick.item]
-        item = swapped(scene, list(originals.values()), original)
+        item = (
+            original
+            if pick.whole_shop_model
+            else swapped(scene, list(originals.values()), original)
+        )
         photos.append(
             SelectedPhoto(
                 file=item.file,
@@ -137,8 +161,8 @@ def make_picture(
         )
     # The shared place's pictures go last, after the product photos and page views.
     place: list[tuple[str, str]] = []
-    # A silent scene has no presenter and no shared place: it is drawn from the photos alone.
-    if editing is None and not is_silent(scene):
+    # Silent scenes and shop model redraws take their settings from their own scene photos.
+    if editing is None and not is_silent(scene) and not shop_models:
         drawn, shared = work.scene_place(scene, scene.person_shown)
         if shared is None:
             raise Refused("The shared picture must be drawn first.")
@@ -215,9 +239,14 @@ def make_picture(
         notices.post_refused_by_the_filter(
             scene.job, "the scene's selected photos", "no starting picture was drawn"
         )
-        raise Refused(
-            "The picture model's safety filter refused these photos or this picture."
-        ) from None
+        refusal = "The picture model's safety filter refused these photos or this picture."
+        if shop_models:
+            refusal += (
+                " Draw the same shot with a hand or a faceless person using other product "
+                "references. Leave out the shop model photo. If you keep that alternate, "
+                "report the substitution to the Producer in keep_clip."
+            )
+        raise Refused(refusal) from None
     ruling = check(
         scene.job,
         key,
