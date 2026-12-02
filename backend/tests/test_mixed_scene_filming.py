@@ -359,7 +359,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
         producer,
         fake_model,
         product_page_url,
-        plan(scenes=[scene], **({} if saved_person else {"person": None})),
+        plan(scenes=[scene], voice=None, **({} if saved_person else {"person": None})),
     )
     fake_model.respond("fact_check", facts_ok(1))
     draw = {**PICTURE_FORM, "person_and_room": action, "pose": action}
