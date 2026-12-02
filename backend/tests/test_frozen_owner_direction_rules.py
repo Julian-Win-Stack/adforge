@@ -41,13 +41,15 @@ def test_the_producer_gets_the_retained_app_limits(rule: str) -> None:
 
 
 def test_the_music_forms_allow_an_owner_to_describe_the_music() -> None:
-    # a2-203: the Producer can describe the requested music beyond its mood.
-    assert "instrumental" not in CreateMusic.spec().description.casefold()
-    music = CreateMusic.model_json_schema()["properties"]["mood"]["description"]
-    assert "only the mood" not in music.casefold()
-    assert "instrumental" not in music.casefold()
-    music = PlanForm.model_json_schema()["properties"]["music_mood"]["description"]
-    assert "instrumental" not in music
+    # #942 supplies a full default brief while retaining the owner's choice (a2-203).
+    creation = CreateMusic.model_json_schema()["properties"]["mood"]["description"].casefold()
+    planned = PlanForm.model_json_schema()["properties"]["music_mood"]["description"].casefold()
+    for brief in (creation, planned):
+        for concept in ("tempo", "instruments", "build", "lift", "instrumental", "vocals", "avoid"):
+            assert concept in brief
+    assert "length" in creation
+    assert "duration" in planned
+    assert "owner" in creation
 
 
 @pytest.mark.parametrize("rule", OWNER_RULES.values(), ids=OWNER_RULES)
