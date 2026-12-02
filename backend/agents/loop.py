@@ -407,7 +407,12 @@ def _work(
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
-            if before_reply is not None and turn.says and not turn.calls:
+            held_open = (
+                not turn.calls
+                and agent.holds_the_turn is not None
+                and agent.holds_the_turn(session)
+            )
+            if before_reply is not None and turn.says and not turn.calls and not held_open:
                 before_reply(session)
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
@@ -440,7 +445,7 @@ def _work(
                     for asked in turn.calls
                 ]
             if not calls:
-                if agent.holds_the_turn is not None and agent.holds_the_turn(session):
+                if held_open:
                     continue
                 return WorkEnd(read_up_to)
             for call in calls:
