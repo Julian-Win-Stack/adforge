@@ -72,6 +72,19 @@ PLACE_NAMES = {
 }
 
 
+END_PICTURE_CASES = (
+    "Film from one starting picture by default. Use an end picture for a product-only zoom "
+    "that must land on a real detail cut from the photo, or when the last frame must be "
+    "exact, such as a readable label or a result shown on the page. On a retry, also use "
+    "one if the first clip changed the product's shape or drifted near the end."
+)
+
+CLIP_FIX_ORDER = (
+    "Fix where the shot first goes wrong. Redraw a bad starting picture. Simplify a motion "
+    "that goes wrong during the action. Use an end picture when the product changes shape "
+    "or drifts near the end."
+)
+
 MOST_TRIES = 2
 CLIP_LIMIT_REACHED = "This run has used both of its clips. Keep one, or give up if none was made."
 

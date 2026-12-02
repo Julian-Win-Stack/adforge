@@ -322,11 +322,12 @@ class SilentVideoForm(BaseModel):
     action_beats: list[str] = Field(
         default_factory=list,
         description="For a drawn action, describe the visible events in order so they fill "
-        "the clip. Leave empty for a pinned shot.",
+        "the clip. With a shop photo of a person, describe their natural movements in order. "
+        "Leave empty for a pinned zoom.",
     )
     lock_line: str = Field(
         description="One closing line saying the product keeps its exact shape, colour and "
-        "details. In a pinned shot say it lies still.",
+        "details. In a pinned zoom say it lies still.",
     )
     soundscape: str = Field(
         default="room tone",

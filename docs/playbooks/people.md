@@ -53,7 +53,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Alternate product shots with people-only shots, where people move more naturally.
 - Cut people-only shots on the action. Give them two to three seconds and a specific, lively prompt.
 - Show tension with what the body does, such as leaning in, gripping a sleeve or covering her mouth.
-- People filmed between two fixed frames go stiff. Give them a strong action.
+- Film people from one starting picture. Keep them alive with a breath, a shift of weight, or a natural movement of the hands or hair. Give them a bigger action when the shot calls for it.
 - Match the energy the owner asked for.
 
 ## When the product is in view

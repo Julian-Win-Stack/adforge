@@ -3,7 +3,7 @@
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Start from the shop's real photo whenever one fits the shot. Draw a starting picture when the shot needs someone or the product to act, or when no photo shows the setting.
-- A clip with nothing moving tends to look frozen. Pin the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
+- Film from one starting picture by default so people and backgrounds can move naturally. Use an end picture when a product-only zoom must land on a real detail, the last frame must be exact, or the first clip changed the product's shape or drifted near the end. For a pinned zoom, set the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
 - Name the camera move, where it opens, how it travels, and where it ends. Name the movement of light across the product or of something in the background. For an action on a drawn picture, describe the visible events in order so they fill the clip. The product keeps its exact shape. In a pinned shot it also lies still.
 - Leave out words that weaken visible movement. The model already tends to make it too subtle. A camera move may be slow or smooth. Describe only the quiet sound of the place. Code specifies no speech or music for a music-only shot.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
@@ -28,10 +28,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Camera movement and action
 
-- For shots in a row in the same place, use the last frame of one as the first frame of the next.
-- Pin arcs and tilts at both ends with a last frame you trust.
-- For a push-in, choose the detail the camera ends on. Say that the product does not move or change during the push-in.
-- Distance is what reads as motion. Start on the whole product, end on the detail and spread the move over the whole clip.
+- For shots in a row in the same place, the last frame of one can be the first frame of the next.
+- For a pinned product push-in, choose the detail the camera ends on. Keep the product still as the camera, light and background move.
+- For a product-only zoom, spread the move between the whole product and the detail over the whole clip.
 - A still with a digital zoom reads as a photo. Use a digital move only to add punch to filmed motion.
 - Keep something moving in every third of the shot.
 - Let the move play beyond the first second. If it lands early, start a light sweep or bring in a hand before it stops.
