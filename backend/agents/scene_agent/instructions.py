@@ -7,11 +7,19 @@ from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
 
 SECOND_CLIP = (
-    "If you film a second clip, change something, such as using a simpler action or a new picture."
+    "Change what caused the problem on a retry. After two failed starting pictures of the same "
+    "kind or two failed clips of the same action, switch approaches. Try a simpler action, "
+    "make the product larger, change the framing, fix the end picture after drift, or use "
+    "the shop's photo. Never make a third try the same way."
 )
 KEEP_CLIP = (
-    "The clip judge only reports. Choose with keep_clip and say what is still wrong. "
-    "After your second clip, keep one. Use give_up if no clip could be made."
+    "The clip judge reports what it sees. Decide from the frames. Keep a clip when at least "
+    "two clean seconds visibly move and show what the shot is for, even if that part is "
+    "shorter than planned. Film again only when the fault is in the main beat, the product "
+    "looks wrong anywhere, or fewer than two clean seconds remain. With keep_clip, mark the "
+    "clean seconds and say what is wrong outside them, or say it is clean all the way. "
+    "The Producer will cut it and make up any time. If no usable clip or other approach "
+    "remains, use give_up and suggest another way to make the same shot."
 )
 OWNER_REMAKE = (
     "Compare the new clip with the owner's words and the change they asked for before deciding "
@@ -94,7 +102,8 @@ _CLOSING_INSTRUCTIONS = (
     "When code refuses a tool, read its reason and correct the call. "
     "Call give_up with a plain reason that names what you tried when no workable approach "
     "remains or when the owner's own words rule out the remaining approaches. "
-    "The producer offers a way out. A turn must call a tool.\n"
+    "Suggest a drawn shot from the same photo, another photo, or a different action that "
+    "serves the same idea. A turn must call a tool.\n"
 )
 
 INSTRUCTIONS = (

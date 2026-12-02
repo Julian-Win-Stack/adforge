@@ -73,7 +73,10 @@ PLACE_NAMES = {
 
 
 MOST_TRIES = 2
-CLIP_LIMIT_REACHED = "This run has used both of its clips. Keep one, or give up if none was made."
+CLIP_LIMIT_REACHED = (
+    "This run has used both of its clips. Keep any usable clip. If neither can be saved by "
+    "a cut, give up and suggest a different way to make the same shot."
+)
 
 
 def tries_used(run: int | None) -> str:

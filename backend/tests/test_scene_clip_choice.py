@@ -49,7 +49,7 @@ def test_a_clip_is_given_back_for_the_agent_to_keep(
             is None
         )
         assert Scene.objects.get(number=2).status != Scene.Status.FINISHED
-        return turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})])
+        return turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", "clean_seconds": None})])
 
     fake_model.respond(
         "scene_agent",
@@ -70,10 +70,83 @@ def test_a_clip_is_given_back_for_the_agent_to_keep(
     )
     verdict = "pass" if quality_checks else "not_checked"
     assert [(clip["verdict"], clip["status"]) for clip in card["versions"]] == [(verdict, "kept")]
+    assert "Clean all the way." in results_of("keep_clip")[-1]
+    assert "Clean all the way." in str(handoffs("produce")[-1])
     if not quality_checks:
         assert "You may keep this clip." in results_of("film")[-1]
         assert "It passes." not in results_of("film")[-1]
         assert AgentFixTry.objects.get().passed
+
+
+def test_the_producer_gets_a_kept_clips_clean_seconds_before_cutting(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    outside = "The first and last moments show the hand covering the handle."
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0, 1.5]})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0, 99]})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": None})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", "clean_seconds": [0.5, 3.5]})]),
+        turn(
+            calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0.5, 3.5]})]
+        ),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+
+    too_short, outside_clip, missing, no_explanation, kept = results_of("keep_clip")
+    assert "at least 2 clean seconds" in too_short
+    assert "within the clip" in outside_clip
+    assert "mark the clean seconds" in missing
+    assert "what is wrong outside" in no_explanation
+    assert "Clean from 0.5 to 3.5 s." in kept and outside in kept
+    producer = str(handoffs("produce")[-1])
+    assert "Clean from 0.5 to 3.5 s." in producer and outside in producer
+    assert "After the owner's go, decide what to do next and report the change once" in producer
+    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
+    assert paid_for().count("make_broll_clip") == 1
+
+
+def test_a_give_up_hands_back_an_unusable_take_with_a_replacement(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    reason = "The product changes shape during the pour."
+    alternative = "Film a drawn shot from the same photo with the product larger in frame."
+    fake_model.respond("check_clip_product", failing(reason))
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(calls=[("film", FILM)]),
+        turn(calls=[("give_up", {"reason": reason, "alternative": alternative})]),
+    )
+    calling(
+        fake_model,
+        say,
+        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    )
+    run(fake_model, steps)
+
+    assert alternative in results_of("give_up")[-1]
+    producer = str(handoffs("produce")[-1])
+    assert reason in producer and alternative in producer
+    assert "The scene has no usable clip and stays in the plan." in producer
+    assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
+    assert ProducedItem.objects.filter(scene__number=2, kind=ProducedItem.Kind.CLIP).count() == 1
 
 
 @pytest.mark.parametrize("agent_chooses", [True, False])
@@ -184,11 +257,12 @@ def test_a_kept_clip_checkpoint_is_recovered_even_while_paused(
     say: Callable[..., None],
     session_id: str,
 ) -> None:
+    outside = "The camera stalls at the start."
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [1, 4]})]),
     )
     calling(
         fake_model,
@@ -211,6 +285,7 @@ def test_a_kept_clip_checkpoint_is_recovered_even_while_paused(
     chosen.refresh_from_db()
     assert chosen.finished and chosen.answer == "made"
     assert chosen.result == result
+    assert "Clean from 1 to 4 s." in chosen.result and outside in chosen.result
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
     assert paid_for().count("make_broll_clip") == 1
 

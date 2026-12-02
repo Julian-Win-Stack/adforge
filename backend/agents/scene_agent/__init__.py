@@ -33,7 +33,7 @@ from .film import Film
 from .give_up import GiveUp
 from .hand_back import HANDED_BACK, HandBack
 from .instructions import INSTRUCTIONS, instructions_for
-from .keep_clip import KeepClip, keep_latest, kept_before, restore_earlier
+from .keep_clip import KeepClip, keep_latest, kept_before, kept_note, restore_earlier
 from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
@@ -167,14 +167,19 @@ def started(step: SceneStep) -> AgentFix:
 
 
 def finish(
-    fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None, finding: str = ""
+    fixing: AgentFix,
+    reason: str,
+    *,
+    expected: SceneAgentRun | None = None,
+    retain_latest: bool = True,
+    finding: str = "",
 ) -> None:
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
         if run.finished_at is not None or (expected is not None and expected.pk != run.pk):
             return
-        if keep_latest(fixing, run, reason, finding=finding):
+        if retain_latest and keep_latest(fixing, run, reason, finding=finding):
             return
         fixing.gave_up = reason
         fixing.finished_at = timezone.now()
@@ -624,12 +629,19 @@ def failed(step: SceneStep) -> tuple[bool, str]:
 
 
 def _findings(run: SceneAgentRun) -> str:
+    note = kept_note(run) if run.kept_id is not None else ""
     if not run.still_wrong:
-        return ""
-    return (
-        f" What is still wrong: {run.still_wrong} "
-        "Tell the shop owner what is still wrong and offer what to do next."
-    )
+        return f" {note}" if note else ""
+    note = note or f"What is still wrong: {run.still_wrong}"
+    if run.asked_filing_id is not None or lifecycle.owner_asked(run):
+        return f" {note} Tell the shop owner what is still wrong and offer what to do next."
+    return f" {note} {REPORT_WITH_VIDEO}"
+
+
+REPORT_WITH_VIDEO = (
+    "After the owner's go, decide what to do next and report the change once with the "
+    "finished video. Before go, tell the owner what is still wrong and offer what to do next."
+)
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
@@ -640,26 +652,33 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     end = "parked for the owner's pause" if fixing.paused_at else f"gave up: {fixing.gave_up}"
     handed_back = run.reason.startswith(HANDED_BACK)
     if handed_back:
+        report = (
+            "Tell the owner once in plain words why, and offer the alternative."
+            if run.asked_filing_id is not None or lifecycle.owner_asked(run)
+            else REPORT_WITH_VIDEO
+        )
         if step.scene.on_screen:
             end = (
                 run.reason + " Save requested on-screen words, including readable label letters, "
-                "with write_words_page once the clips and music are ready. For other requests, "
-                "tell the owner once in plain words why, and offer the alternative."
+                "with write_words_page once the clips and music are ready. " + report
             )
         else:
             end = (
                 run.reason + " If the owner asked for words shown on screen, set them as the "
-                "overlay with edit_scene. Otherwise, including readable tiny print or label "
-                "letters, tell the owner once in plain words why, and offer the alternative."
+                "overlay with edit_scene. For requests to make tiny print or label letters "
+                "readable, explain the limit in plain words. " + report
             )
     if not fixing.paused_at and (run.kept is not None or fixing.passed_id is not None):
-        end = (
-            "passed"
-            if run.kept is None
-            else f"kept try {run.kept.remake}"
-            if run.kept_id != fixing.first_clip_id
-            else "kept the clip from before the owner's ask"
-        )
+        if not handed_back:
+            end = (
+                "passed"
+                if run.kept is None
+                else f"kept try {run.kept.remake}"
+                if run.kept_id != fixing.first_clip_id
+                else "kept the clip from before the owner's ask"
+            )
+            if run.reason and run.reason not in run.still_wrong:
+                end += f". {run.reason}"
         messages.add(
             step.tool_call.session,
             role=Message.Role.NOTICE,

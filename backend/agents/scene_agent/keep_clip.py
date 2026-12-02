@@ -6,7 +6,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
-from pydantic import Field
+from pydantic import Field, FiniteFloat
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
@@ -27,7 +27,16 @@ class KeepClip(Tool):
 
     name: ClassVar[str] = "keep_clip"
     try_number: int = Field(alias="try", ge=0, description="The filmed try number, or 0 as above.")
-    still_wrong: str = Field(description="What is still wrong with that clip. Empty if nothing.")
+    still_wrong: str = Field(description="What is wrong outside the clean part. Empty if nothing.")
+    clean_seconds: list[FiniteFloat] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=2,
+        description=(
+            "Start and end in source seconds of one clean stretch that moves and shows what "
+            "the shot is for. At least 2 seconds. Null when clean all the way."
+        ),
+    )
 
     def run(self, call: ToolCall) -> str:
         from . import current_run
@@ -57,14 +66,39 @@ class KeepClip(Tool):
                 clip = filmed.clip
                 snapshot = filmed.scene_row
             words = self.still_wrong.strip()
+            note = self._clean_note(clip, words)
             _keep(fixing, window, clip, snapshot=snapshot, still_wrong=words)
             label = "the earlier clip" if self.try_number == 0 else f"try {self.try_number}"
-            call.result = f"Kept {label} for scene {fixing.step.scene.number}."
-            if words:
-                call.result += f" What is still wrong: {words}"
+            call.result = f"Kept {label} for scene {fixing.step.scene.number}.\n{note}"
+            call.scene_run = window
             call.answer = "made"
-            call.save(update_fields=["result", "answer"])
+            call.save(update_fields=["result", "answer", "scene_run"])
         return call.result
+
+    def _clean_note(self, clip: ProducedItem, words: str) -> str:
+        if self.clean_seconds is None:
+            # Old calls and an owner's earlier take can report findings without timings.
+            if words and self.try_number != 0 and "clean_seconds" in self.model_fields_set:
+                raise Refused("mark the clean seconds when keeping a clip with findings.")
+            return f"What is still wrong: {words}" if words else "Clean all the way."
+        start, end = self.clean_seconds
+        if clip.seconds is None or not 0 <= start < end <= clip.seconds:
+            raise Refused("give clean seconds within the clip's actual length.")
+        if end - start < 2:
+            raise Refused("choose a stretch with at least 2 clean seconds.")
+        if not words:
+            raise Refused("say what is wrong outside the clean seconds.")
+        return f"Clean from {start:g} to {end:g} s. {words}"
+
+
+def kept_note(run: SceneAgentRun) -> str:
+    """Read the selected clip's note from the same checkpoint that kept it."""
+    result = (
+        run.charged_tools.filter(tool=KeepClip.name, answer="made")
+        .values_list("result", flat=True)
+        .last()
+    )
+    return result.partition("\n")[2] if result else ""
 
 
 def _tries(window: SceneAgentRun) -> QuerySet[AgentFixTry]:

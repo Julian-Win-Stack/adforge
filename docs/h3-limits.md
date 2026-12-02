@@ -171,6 +171,7 @@ limits. [Creator recipe](playbooks/ad-types.md#recipes)
 
 - **What H3 does:** A render can fail or be refused. Creatify sends back the reason.
 - **How we get around it:** Two clip attempts per run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). If Creatify's reply is lost after a paid request, we can't tell if it was charged, so it isn't asked for again, and a clip already paid for is collected after a restart (`gateway/creatify_adapter.py`, `jobs/work.py:_clip_asked_for`). A 429 is retried (`docs/rate-limits.md`).
+- The scene agent retries a filmed take only if its main beat fails, the product looks wrong, or under two clean moving seconds remain. After two failures of the same action or kind of starting picture, it changes approach. If the shot needs to be made another way, it suggests one to the Producer.
 - **Status:** In code.
 
 ## 15. It copies a presenter who looks pasted onto the room

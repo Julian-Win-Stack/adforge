@@ -21,7 +21,9 @@ class HandBack(Tool):
 
     name: ClassVar[str] = "hand_back"
     reason: str = Field(min_length=1, description="Plain can't, because reason.")
-    alternative: str = Field(min_length=1, description="What can be done instead.")
+    alternative: str = Field(
+        min_length=1, description="A workable replacement for the same shot idea."
+    )
 
     def run(self, call: ToolCall) -> str:
         from . import current_run, lifecycle
