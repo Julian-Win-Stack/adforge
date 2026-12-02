@@ -470,7 +470,7 @@ def _assemble_current(
             card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
             for ad in job.produced.filter(
-                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
+                kind=ProducedItem.Kind.FINISHED_AD, made_from=music, audio_mastering_attempted=True
             ).order_by("-version"):
                 if (
                     ad.music_mix == mix_record
@@ -488,6 +488,7 @@ def _assemble_current(
                             captions=ad.captions,
                             end_card=ad.end_card,
                             music_mix=ad.music_mix,
+                            audio_mastering_attempted=True,
                         )
                     if show_now:
                         _show(session, ad, made_for)

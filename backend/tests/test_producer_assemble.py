@@ -525,6 +525,21 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     )
 
 
+def test_an_unchanged_legacy_ad_is_mastered_once_when_joined_again(
+    fake_model: FakeModel, finished: None, say: Callable[..., None]
+) -> None:
+    assemble(fake_model, say, review=True)
+    (old,) = ads()
+    # Versions saved before audio mastering have no record of it.
+    ProducedItem.objects.filter(pk=old.pk).update(audio_mastering_attempted=False)
+
+    assemble(fake_model, say)
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2,")
+    assemble(fake_model, say)
+    assert "already assembled" in results_of("assemble_ad")[-1]
+    assert [ad.version for ad in ads()] == [1, 2]
+
+
 def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
     fake_model: FakeModel, finished: None, say: Callable[..., None]
 ) -> None:

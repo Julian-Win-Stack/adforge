@@ -1557,6 +1557,10 @@ class ProducedItem(models.Model):
         help_text="For a finished ad, the music levels used in this version. Blank uses the "
         "starting levels.",
     )
+    audio_mastering_attempted = models.BooleanField(
+        default=False,
+        help_text="This finished ad went through audio mastering, including any reported fallback.",
+    )
     end_card = models.JSONField(
         null=True,
         blank=True,

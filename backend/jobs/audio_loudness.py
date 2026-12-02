@@ -12,12 +12,13 @@ from statistics import median
 from django.conf import settings
 
 TARGET_LUFS = -14
+LOUDNESS_TOLERANCE_LU = 1
 FINAL_PEAK_DBTP = -1
 # Leave half a dB for the AAC encode, whose decoded peaks can overshoot.
-_ENCODING_HEADROOM_DB = 0.5
-_ENCODING_PEAK_DBTP = FINAL_PEAK_DBTP - _ENCODING_HEADROOM_DB
+AAC_HEADROOM_DB = 0.5
+ENCODING_PEAK_DBTP = FINAL_PEAK_DBTP - AAC_HEADROOM_DB
 MAX_VOICE_GAIN_DB = 12
-_NORMALIZE = f"loudnorm=I={TARGET_LUFS}:TP={_ENCODING_PEAK_DBTP}:LRA=11"
+_NORMALIZE = f"loudnorm=I={TARGET_LUFS}:TP={ENCODING_PEAK_DBTP}:LRA=11"
 
 
 class MeasurementFailed(Exception):
@@ -35,6 +36,10 @@ class Loudness:
     @property
     def audible(self) -> bool:
         return math.isfinite(self.integrated)
+
+    @property
+    def silent(self) -> bool:
+        return self.true_peak == -math.inf
 
     def normalization(self) -> str:
         """Apply the measured gain, with limiting if the gain would exceed the peak."""
@@ -92,7 +97,7 @@ def measure(media: Path, *, audio_filter: str = "") -> Loudness:
         )
     except (ValueError, KeyError, TypeError) as invalid:
         raise MeasurementFailed("ffmpeg returned an unreadable loudness measurement") from invalid
-    if measured.integrated == -math.inf:
+    if measured.integrated == -math.inf and (measured.silent or math.isfinite(measured.true_peak)):
         return measured
     if not all(
         math.isfinite(value)
@@ -117,3 +122,12 @@ def matching_voice_gains(levels: Sequence[float | None]) -> list[float]:
     return [
         min(target - level, MAX_VOICE_GAIN_DB) if level is not None else 0.0 for level in levels
     ]
+
+
+def peak_limited_gain(gain_db: float, peak_dbtp: float) -> str:
+    """Apply a loudness correction with a limiter on the oversampled waveform."""
+    limit = 10 ** (peak_dbtp / 20)
+    return (
+        f"aresample=192000,volume={gain_db:.3f}dB,"
+        f"alimiter=limit={limit:.9f}:level=0:latency=1,aresample=48000"
+    )

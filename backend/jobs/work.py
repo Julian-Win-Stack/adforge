@@ -4958,6 +4958,7 @@ def assemble_ad(
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=card_record,
         music_mix=music_mix.record(),
+        audio_mastering_attempted=True,
     )
     if page is None and job.scenes.exclude(on_screen="").exists():
         post_notice(

@@ -1168,6 +1168,11 @@ def _voice_gains(
                     f"measured. {failed}."
                 )
             return [0.0] * len(parts)
+        if not measured.audible and not measured.silent and loudness_problem is not None:
+            loudness_problem(
+                f"Kept scene {cut.scene}'s original voice level because its audio fell below "
+                "the loudness meter's gate."
+            )
         levels.append(measured.integrated if measured.audible else None)
     return audio_loudness.matching_voice_gains(levels)
 
@@ -1328,35 +1333,58 @@ def join(
 
 
 def _finish_sound(raw: Path, into: Path, loudness_problem: Callable[[str], None] | None) -> None:
-    normalization = ""
+    mastered = None
     try:
         levels = audio_loudness.measure(raw)
     except audio_loudness.MeasurementFailed as failed:
-        if loudness_problem is not None:
-            loudness_problem(f"Kept the ad's mix at its original level: {failed}.")
+        problem = str(failed)
     else:
         if levels.audible:
-            normalization = levels.normalization()
-    _mux(raw, into, normalization)
-    if normalization:
-        _check_encoded_peak(raw, into, normalization, loudness_problem)
+            mastered, problem = _verified_master(raw, levels.normalization())
+        else:
+            problem = "" if levels.silent else "its audio fell below the loudness meter's gate"
+    if mastered is None:
+        _mux(raw, into, "")
+        kept = "Kept the ad's mix at its original level"
+    else:
+        mastered.replace(into)
+        kept = "Kept the closest measured mix within the peak ceiling"
+    if problem and loudness_problem is not None:
+        loudness_problem(f"{kept}: {problem.rstrip('.')}.")
 
 
-def _check_encoded_peak(
-    raw: Path, into: Path, normalization: str, loudness_problem: Callable[[str], None] | None
-) -> None:
-    try:
-        peak = audio_loudness.measure(into).true_peak
-    except audio_loudness.MeasurementFailed as failed:
-        if loudness_problem is not None:
-            loudness_problem(f"Could not verify the finished ad's encoded peak. {failed}.")
-        return
-    if peak > audio_loudness.FINAL_PEAK_DBTP:
-        # Encode again from the original PCM mix, applying the additional headroom.
-        gain = audio_loudness.FINAL_PEAK_DBTP - peak - 0.5
-        corrected = raw.with_name("corrected.mp4")
-        _mux(raw, corrected, f"{normalization},volume={gain:.3f}dB")
-        corrected.replace(into)
+def _verified_master(raw: Path, normalization: str) -> tuple[Path | None, str]:
+    """Encode from the original PCM each time, and measure what a player will hear."""
+    best, best_error = None, math.inf
+    gain = 0.0
+    ceiling = float(audio_loudness.ENCODING_PEAK_DBTP)
+    filters = normalization
+    for attempt in range(3):
+        candidate = raw.with_name(f"master-{attempt}.mp4")
+        try:
+            _mux(raw, candidate, filters)
+            measured = audio_loudness.measure(candidate)
+        except (AssemblyFailed, audio_loudness.MeasurementFailed) as failed:
+            return best, f"FFmpeg could not verify a mastered audio encode. {failed}"
+        if not measured.audible:
+            return best, "the encoded audio fell below the loudness meter's gate"
+        difference = audio_loudness.TARGET_LUFS - measured.integrated
+        peak_excess = measured.true_peak - audio_loudness.FINAL_PEAK_DBTP
+        if peak_excess <= 0:
+            if abs(difference) <= audio_loudness.LOUDNESS_TOLERANCE_LU:
+                return candidate, ""
+            if abs(difference) < best_error:
+                best, best_error = candidate, abs(difference)
+        gain += difference
+        if peak_excess > 0:
+            ceiling -= peak_excess + audio_loudness.AAC_HEADROOM_DB
+        limits = audio_loudness.peak_limited_gain(gain, ceiling)
+        filters = f"{normalization},{limits}"
+    return (
+        best,
+        f"the encoded mix missed the loudness or peak target after correction "
+        f"({measured.integrated:g} LUFS, {measured.true_peak:g} dBTP)",
+    )
 
 
 def _mux(raw: Path, into: Path, normalization: str) -> None:

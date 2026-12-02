@@ -65,6 +65,52 @@ def test_voice_matching_limits_the_gain_on_near_silent_audio() -> None:
 
 
 @pytest.mark.real_ffmpeg
+@pytest.mark.parametrize("amplitude", [0.0, 0.00005], ids=["silent", "below-the-gate"])
+def test_only_nonzero_audio_below_the_loudness_gate_records_a_fallback(
+    tmp_path: Path, amplitude: float
+) -> None:
+    tune = generate(
+        tmp_path / "music.wav", f"aevalsrc={amplitude}*sin(2*PI*110*t):s=48000", seconds=3
+    )
+    out = tmp_path / "ad.mp4"
+    problems: list[str] = []
+
+    assembly.join(
+        [(None, replace(one_scene(3), sounded=False))],
+        out,
+        music=tune,
+        drawn=[],
+        loudness_problem=problems.append,
+    )
+
+    assert out.exists()
+    if amplitude:
+        (problem,) = problems
+        assert "fell below the loudness meter's gate" in problem
+    else:
+        assert problems == []
+
+
+@pytest.mark.real_ffmpeg
+def test_a_high_crest_factor_mix_meets_both_targets_after_aac_encoding(tmp_path: Path) -> None:
+    # A quiet bed with brief, sharp transients has plenty of peak level and little loudness.
+    tune = generate(
+        tmp_path / "music.wav",
+        "aevalsrc='0.031*sin(2*PI*110*t)+if(lt(mod(t,0.31),0.002),0.94*sin(2*PI*5100*t),0)':s=48000",
+        seconds=5,
+    )
+    original_level, original_peak = measured(tune)
+    assert original_peak - original_level > 20
+    out = tmp_path / "ad.mp4"
+
+    assembly.join([(None, replace(one_scene(5), sounded=False))], out, music=tune, drawn=[])
+
+    loudness, peak = measured(out)
+    assert loudness == pytest.approx(-14, abs=1)
+    assert peak <= -1
+
+
+@pytest.mark.real_ffmpeg
 def test_normalization_keeps_the_chosen_music_levels_relative_to_each_other(tmp_path: Path) -> None:
     tune = generate(tmp_path / "music.wav", f"sine=f={MUSIC_HERTZ}:r=48000", seconds=4)
     out = tmp_path / "ad.mp4"
