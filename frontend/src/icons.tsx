@@ -169,7 +169,7 @@ export function CopyIcon({ size = 16 }: IconProps) {
 }
 
 /** The message box's pause: a filled, rounded square. */
-export function SquareIcon({ size = 14 }: IconProps) {
+export function SquareIcon({ size = 18 }: IconProps) {
   return (
     <svg {...base(size)} fill="currentColor" stroke="none">
       <rect x="4" y="4" width="16" height="16" rx="4.5" />
