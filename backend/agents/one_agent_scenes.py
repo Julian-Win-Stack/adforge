@@ -147,6 +147,10 @@ class DrawScenePicture(AdTool):
             ancestry = library_ancestry(
                 scene.job, library, {item.file for item in by_number.values()}
             )
+            if scene_references.excluded_among(scene, ancestry):
+                raise Refused(
+                    "The owner excluded a photo used to make that picture. Use another picture."
+                )
             hard_list.refuse_part_picture_elsewhere(scene, ancestry)
             hard_list.refuse_how_to_photo(scene.job, ancestry)
         if any(not pick.take.strip() for pick in self.picks):
