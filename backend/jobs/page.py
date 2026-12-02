@@ -317,9 +317,10 @@ def _without_deadline(obj: dict[str, Any]) -> dict[str, Any]:
 def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
     """Schema.org Product and ProductGroup objects from the page's JSON-LD blocks."""
     products: list[dict[str, Any]] = []
+    decoder = json.JSONDecoder(object_hook=_without_deadline)
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.get_text(), object_hook=_without_deadline)
+            data, _ = decoder.raw_decode(script.get_text().lstrip())
         except json.JSONDecodeError:
             continue
         products.extend(_products(data))
