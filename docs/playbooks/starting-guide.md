@@ -2,6 +2,14 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- Name the buyer's main doubt and pick an ad that answers it.
+- Build the idea on what makes this product sell.
+- Pick the mix of talking and product shots from the idea.
+- Around 15 seconds is a starting length. Tell the owner the length first.
+- Take every word on screen from the page or the owner.
+
 ## Which ad fits which product
 
 - First name the buyer's main doubt, then pick the ad that answers it. "Do I want it?" gets

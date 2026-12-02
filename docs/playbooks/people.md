@@ -2,6 +2,16 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- When a person uses the product, give them one clear action unless the owner asks for a sequence.
+- Draw the starting picture so it sets up that action.
+- Count the hands in frame and say which arms they join.
+- Use shop photos for the parts, fit and styling you show.
+- A blink, breath or shift of weight can keep a person from looking frozen.
+
+## Directing people
+
 - Problems the viewer cannot see at a glance tend to film as nothing, so show a page-backed visible problem as it already looks before use. In a problem scene nobody touches the product.
 - A hand only holding, placing, setting down, standing up or pointing at the product does not demonstrate its use. For a shot about where the product fits or how it looks, a still shot can work. For contents used on the body, the product held next to its result can work.
 - Always draw a starting picture: the starting picture is an order the clip must follow.
@@ -72,3 +82,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - For a product with parts, such as a lid, make one picture per state from the product photo and the previous picture.
 - Compare the first and last frames for colour drift. Describe the colours you want to keep.
 - When you want no speech, say "no speech, no voices, no voiceover" and check that no words are heard.
+
+## Two people in one picture
+
+- Give each person a different job. Say whose hands are in view, which arm joins to each hand and which hands are out of frame. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most and inspect the picture at full size before filming.
+- When a face appears in several scenes, start with one plain portrait in soft, even light. Use it for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.
