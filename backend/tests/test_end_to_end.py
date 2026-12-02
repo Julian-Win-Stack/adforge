@@ -493,14 +493,15 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
 ) -> None:
     first_ad_from_one_link(producer, fake_model, product_page_url)
     assert not ToolCall.objects.exclude(fold_line="").exists()
-    # The fold point is set where the whole first ad, given in full, just reaches it, as a
-    # small setting stands in for half the model's window.
+    # Take an ordinary follow-up after the Producer's media review and delivery. Its
+    # settled conversation is the baseline for modelling half the window.
+    producer.told("Is my ad ready?", "Your ad is ready.")
     point = last_turn_tokens()
     fold_past(settings, point)
     said_before = producer.said()
 
-    producer.told("Is my ad ready?", "Your ad is ready.")
     producer.told("Does it include three scenes?", "Yes, it includes three scenes.")
+    producer.told("Does it have music?", "Yes, it has music.")
 
     # The oldest calls folded to one line each, kept on the row: the page read and the plan
     # among them.
@@ -525,8 +526,8 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # The shop owner sees nothing of it.
     assert producer.said() == [
         *said_before,
-        "Your ad is ready.",
         "Yes, it includes three scenes.",
+        "Yes, it has music.",
     ]
 
 
