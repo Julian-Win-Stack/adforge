@@ -77,13 +77,20 @@ def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
     )
 
     assert answered.status_code == 201, answered.json()
-    writing_plan, checking_plan, making_music, done = handoffs("produce")[2:]
-    assert planning in writing_plan["snapshot"]
-    assert planning in checking_plan["snapshot"]
-    assert ad_types in making_music["snapshot"]
-    assert ad_types not in done["snapshot"]
+    writing_plan, checking_plan, making_music, _ = handoffs("produce")[2:]
     assert Job.objects.get().status == Job.Status.READY_TO_RENDER
     assert len(handoffs("make_music")) == 1
+
+    producer.told(
+        "Replace the music with something quieter.",
+        ("create_music", {"mood": "A quiet instrumental track with soft guitar and brushes."}),
+        "The replacement track is ready.",
+    )
+
+    replacing_music = handoffs("produce")[-2]
+    assert len(handoffs("make_music")) == 2
+    for decision in (writing_plan, checking_plan, making_music, replacing_music):
+        assert decision["snapshot"].count(planning) == 1
 
 
 @pytest.mark.real_ffmpeg

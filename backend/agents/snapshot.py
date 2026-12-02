@@ -35,29 +35,21 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     jobs = list(session.jobs.select_related("product").order_by("number"))
     pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    # The first tool answer that shows the page starts planning. Its full result stays
-    # on the row after folding, so advice travels with later planning turns too.
-    page_shown = session.tool_calls.filter(
-        Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
-        tool__in=("read_page", "see_page", "use_photos"),
-        result__contains=f"\n\n{PAGE_HEADING}",
-    ).exists()
-    guidance: tuple[str, ...] = ()
-    if page_shown:
-        if not plans or any(
-            not scenes or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
-            for job, scenes in plans
-        ):
-            guidance = (
-                playbooks.read("planning"),
-                playbooks.read("starting-guide"),
-                playbooks.read("ad-types"),
-            )
-        elif any(
-            not job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists() for job, _ in plans
-        ):
-            # A checked plan may still need its first music request.
-            guidance = (playbooks.read("ad-types"),)
+    # The full page answer stays on its row after folding. Keep the guides together
+    # from that first view because later turns can plan another ad or replace its music.
+    guidance = (
+        (
+            playbooks.read("planning"),
+            playbooks.read("starting-guide"),
+            playbooks.read("ad-types"),
+        )
+        if session.tool_calls.filter(
+            Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
+            tool__in=("read_page", "see_page", "use_photos"),
+            result__contains=f"\n\n{PAGE_HEADING}",
+        ).exists()
+        else ()
+    )
     multi = len(plans) > 1
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []

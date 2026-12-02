@@ -237,8 +237,9 @@ def test_a_saved_silent_ad_films_with_no_person_and_no_spoken_line(
     assert edit not in page["snapshot"]
     assert edit not in later[-2]["snapshot"]
     assert edit in later[-1]["snapshot"]
-    assert planning not in later[-1]["snapshot"]
-    assert starting not in later[-1]["snapshot"]
+    assert planning in later[-1]["snapshot"]
+    assert starting in later[-1]["snapshot"]
+    assert playbooks.read("ad-types") in later[-1]["snapshot"]
     for words in (
         ModelCall.objects.filter(purpose="produce")
         .values_list("system_prompt__instructions", flat=True)

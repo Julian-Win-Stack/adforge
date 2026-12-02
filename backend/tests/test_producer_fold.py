@@ -124,7 +124,7 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"] == folded.result
     assert len(read["pictures"]) == 1
-    assert playbooks.read("planning") not in snapshot_given(producer_turns())
+    assert snapshot_given(producer_turns()).count(playbooks.read("planning")) == 1
     (plan,) = [each for each in given if each.get("tool") == "write_plan"]
     assert plan["result"].startswith(call("write_plan").fold_line)
     (person,) = [each for each in given if each.get("tool") == "create_person"]
@@ -159,6 +159,7 @@ def test_a_folded_page_keeps_one_copy_of_each_planning_playbook_while_planning(
     given = snapshot_given(producer_turns())
     assert given.count(playbooks.read("planning")) == 1
     assert given.count(playbooks.read("starting-guide")) == 1
+    assert given.count(playbooks.read("ad-types")) == 1
     assert playbooks.read("edit") not in given
 
 
