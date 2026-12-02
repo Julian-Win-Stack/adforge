@@ -67,8 +67,8 @@ class CreateMusic(AdTool):
         default=None,
         min_length=1,
         description="The full music brief: length, tempo, instruments, structure including "
-        "where the music lifts, instrumental only, and what to avoid. Leave empty to use the "
-        "brief from the plan.",
+        "where the music lifts, whether to leave out vocals, and what to avoid. "
+        "Leave empty to use the brief from the plan.",
     )
 
     def run(self, call: ToolCall) -> str:
