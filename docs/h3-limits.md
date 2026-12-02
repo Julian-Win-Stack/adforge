@@ -42,7 +42,7 @@ line can still be filmed in a five-second clip. The spoken maximum remains 14 se
 
 The Producer can plan a 20- to 30-second creator ad by spreading the hook, product
 demonstration and call to action across several shots. Each clip still follows H3's length
-limits. [Creator recipe](playbooks/ad-types.md#recipes)
+limits. [Creator example](playbooks/ad-types.md#examples)
 
 ## 1. It copies whatever is in the pictures
 
