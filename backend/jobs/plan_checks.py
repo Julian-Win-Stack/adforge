@@ -31,10 +31,14 @@ class CheckedPlan:
 def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     """The scene row fields shared by writing and editing a checked plan."""
     return {
-        **scene.model_dump(),
+        **scene.model_dump(exclude={"photo_check"}),
         "line": scene.line or "",
         "kind": path.kind,
-        "person_shown": path.person_shown,
+        "person_shown": (
+            Scene.PersonShown.NO_FACE
+            if path.kind == Scene.Kind.BROLL and not scene.saved_person_in_shot
+            else path.person_shown
+        ),
         "silent": (
             {"start": path.silent_start, "photo": scene.start_photo, "seconds": scene.seconds}
             if path.silent_start is not None
@@ -188,7 +192,7 @@ def _scene_problems(
             f"An only-text scene needs at least one video frame ({1 / FRAME_RATE:g} seconds)."
         )
     if not scene.shows:
-        problems.append("Say who is in the shot and what happens.")
+        problems.append("Say who is in the shot, what visibly happens and where.")
     if scene.saved_person_in_shot and plan.person is None:
         problems.append("This shot shows the saved person, but the plan has no saved person.")
     if scene.on_screen == "talking" and not scene.saved_person_in_shot:

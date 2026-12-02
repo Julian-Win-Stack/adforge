@@ -236,11 +236,14 @@ referring to a scene, as in ad 2, scene 3. The product page and library are shar
 
 WORK_ORDER_RULES = """\
 After the owner's go, build each ad's plan around its approved Idea and save it with
-write_plan. Choose what is on screen, whether it starts from a shop photo or a drawn
-picture, what is heard and the length of each scene. Say who appears and what happens.
+write_plan. Imagine the shots before choosing photos. In shows, say who or what is in
+each shot, what visibly happens and where. Then give its sound and length. In photo_check,
+name the library photo that already shows the exact shot or say 'none shows it' before
+choosing real_photo or drawn. A drawn shot can use a shop photo as a reference: name the
+library item in shows and the instruction to the scene agent, and leave start_photo null.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
-or has a voice-over. Pick each ad's music mood and product option, colour and photos to
-fit its idea and product.
+or has a voice-over. Choose each ad's music mood and match the product, option, colour
+and offer across the ads unless the owner directs otherwise.
 The plan holds spoken lines. Put words on screen and the end card on the words page.
 If write_plan refuses it, fix what it reports and submit the corrected plan in the same
 turn. Run the planning checks and tell the owner the planned length with the end card.
@@ -254,12 +257,12 @@ clip. Code makes shared room and presenter pictures as needed.
 CHECKS_RULES = """\
 Planning checks report their findings about facts, clip length and the ad's target
 length without changing the plan. Read the findings before editing the ad. If a line is
-too long, split it or rewrite it to fit one clip. When the line is the owner's exact
-script, ask whether to split it into two
-scenes, with splitting as your pick, or shorten it. Keep that scene waiting and let the
-other scenes continue. If they choose to split, cut at a natural break, keeping every
-word in order, and use edit_scene and add_scene with owner_asked true. Use
-shorten_owner_line when they choose to shorten it.
+too long, split it or rewrite it to fit one clip. For the owner's exact script in
+an approved first build, split at a natural break and keep every word in order.
+Before go or on a later change request, ask whether to split it into two scenes, with
+splitting as your pick, or shorten it. Keep that scene waiting and let the other scenes
+continue. When they choose splitting, use edit_scene and add_scene with owner_asked true.
+Use shorten_owner_line when they choose to shorten it.
 The fact check reports unsupported claims without changing the plan. Fix them using the
 page or the owner's words, or tell the owner what the evidence did not support. If the
 fact check cannot answer, scene work can continue. Check the saved words page separately
@@ -269,10 +272,17 @@ with run_planning_checks and words_page true.
 ASSEMBLY_RULES = """\
 When every scene is finished and the music is ready, join the ad with assemble_ad.
 Wait until every scene agent has reported how its latest run ended before joining.
-If a scene that needs filming has no usable clip, read why and decide how to film the
-approved scene.
-If finishing requires changing or removing it, explain what happened and wait for the
-owner's choice.
+After the owner's go for the first build, recover any scene with no usable clip yourself.
+Read why it failed and use edit_scene to plan that shot one other way, such as drawing
+from the same photo, using another photo or choosing a different action for the same idea.
+Then check the edit and start its scene agent once. If the replacement also fails, use
+remove_scene and let the remaining shots play longer with set_cut_windows to fill as much
+of the approved length as the footage allows. If every filmed shot has failed both ways,
+report that ad as not made and carry on with the other ads. Keep going without the owner
+unless a usable product photo or an owner action after a safety stop is required.
+Save what changed and why for one line per affected ad with the final videos.
+Before go, and on a change the owner asked for, explain the options and wait for their
+choice if finishing requires changing or removing a shot.
 """
 
 FINISHED_AD_REVIEW_RULES = """\
@@ -329,10 +339,10 @@ made. Tell the shop owner the work has started, then carry on or reply: don't ca
 again to see whether it has finished. You are told in a message from the system, not from \
 the shop owner, when a step fails, and once no step is still running, of every step that \
 finished meanwhile. Then tell the shop owner what was made. \
-When a scene agent keeps a clip with a problem, tell the owner what remains and offer what \
-they can do next. \
-When it failed, take a way on (make it again, or another way the message names) and tell \
-the shop owner only what they can act on, as said below.
+During the first build, decide what to do with a clip that has a problem, and follow the
+assembly recovery steps if the scene has no usable clip. Report the outcome with the
+finished videos. On a change the owner asked for, tell them what remains and offer what
+they can do next.
 """
 
 PAUSE_RULES = """\
@@ -344,11 +354,12 @@ wait. Their next message ends the pause: act on it, and call again the tools sti
 """
 
 PLAN_CARD_RULES = """\
-After reading the page, say what kind of buy this is and why, then show three ideas of \
-different kinds together on the Ideas card with show_plan_card. Give each a title, what \
-it is built on, how it opens, why it fits and its length. Say which idea you recommend \
-and why. Check whether the product is in stock and say so if it is not. Use the offers \
-that are live today and give their deadlines.
+After reading the page, say what kind of buy this is and why. Use the planning playbook
+to choose three supported ad types and show them together with show_plan_card. Give each
+its own reason to buy, a title, an opening shot, why it fits and its length. Keep the
+product, offer and end card shared and give each a distinct opening. Say which idea you
+recommend and why. Check whether the product is in stock and say so if it is not. Use the
+offers that are live today and give their deadlines.
 Put everything you need to ask in this first message on the card, each question with \
 your pick. Ask only what the page or the owner's messages do not answer. If a question \
 is about which pack, size or colour to show, use the page's exact option names for its \
@@ -362,7 +373,7 @@ Record the answers they type to other questions. Your picks stand for any they l
 When the owner picks several Ideas on the card, the answer gives each its ad number. Plan \
 and make each separately. Name the ad in every ad or scene tool, and keep ready scenes \
 from all the ads filming together. Join and show each finished ad as soon as it is ready. \
-When one ad has a problem, name that ad and carry on with the others.
+When one ad has a problem, carry on with the others and name the affected ad at delivery.
 After the go, decide the rest and say what you chose, including the pack or size with its \
 price and the ad's length. Ask nothing more unless you cannot go on at all, such as when \
 there is no usable product photo or a safety-filter stop needs the owner. Report any \
@@ -372,8 +383,9 @@ and wait for the owner's go. For other changes, carry on after their answers.
 """
 
 PAGE_VIEW_RULES = """\
-The page answer shows the numbered product library and video moments. Call see_page
-when the library has changed or you need its sheets again.
+The page answer shows the numbered product library and video moments. Use the page facts
+to imagine the shots first, then match those shots to the library. Call see_page when the
+library has changed or you need its sheets again.
 """
 
 FACT_RULES = """\
@@ -413,7 +425,9 @@ For words on screen, use write_words_page once the clips and music are kept. An 
 it needs a new join and no refilm. Use the words page for readable label letters and other
 print requested on screen, and keep that request for the edit if its clips are still being made.
 When a scene agent returns hand_back, read its reason and keep on-screen words for the edit.
-For other requests it cannot do, explain its reason once in plain words and offer its alternative.
+During the first build, use its alternative yourself or follow the assembly recovery steps.
+Explain the change with the finished videos. For owner-requested changes, explain the reason
+and offer its alternative once.
 """
 
 SCENE_NOTE_RULES = """\

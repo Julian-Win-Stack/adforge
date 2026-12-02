@@ -34,10 +34,10 @@ _NO_PHOTO_NEXT = (
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
-    kind: str = Field(description="What kind of ad this is, in your own words.")
+    kind: str = Field(description="The ad type from the planning playbook.")
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
-    built_on: str = Field(description="What about this product the idea is built on.")
+    built_on: str = Field(description="The idea's one reason to buy the product.")
     opens: str = Field(description="What the ad's first seconds show.")
     why: str = Field(description="Why this idea fits the product and its buyer.")
 
@@ -73,7 +73,7 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description="The first sentence or two of your message above the ideas.")
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
-    ideas: list[Idea] = Field(description="Three ideas for different kinds of ad.")
+    ideas: list[Idea] = Field(description="Three ideas, each a different reason to buy.")
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     questions: list[Question] = Field(description="All your questions, each with your pick.")

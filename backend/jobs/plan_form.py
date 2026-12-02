@@ -15,23 +15,27 @@ class ScenePlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
+    shows: str = Field(description="Who is in the shot, what visibly happens and where.")
     on_screen: OnScreen = Field(
         description='"talking": a person talking. "using": a person using or wearing the '
-        'product. "product": the product alone. "text": only text.'
-    )
-    starts_from: StartsFrom = Field(
-        description='A shop photo ("real_photo") or a drawn picture. For only text, use "drawn" '
-        "and leave the starting photo empty. The words page draws the scene."
+        'product. "product": a product shot, which can show a hand. "text": only text.'
     )
     sound: Sound = Field(
         description='A person speaking on screen ("speaking"), a "voice_over", or only "music".'
     )
     seconds: float | None = Field(default=None, description="The scene's length in seconds.")
-    shows: str = Field(description="One line on who is in the shot and what happens.")
+    line: str | None = Field(default=None, description="The spoken words, or null for music only.")
     saved_person_in_shot: bool = Field(
         description="Whether the ad's saved person appears. Always true for a talking scene."
     )
-    line: str | None = Field(default=None, description="The spoken words, or null for music only.")
+    photo_check: str = Field(
+        default="",
+        description="The library photo that already shows this exact shot, or 'none shows it'.",
+    )
+    starts_from: StartsFrom = Field(
+        description='A shop photo ("real_photo") or a drawn picture. For only text, use "drawn" '
+        "and leave the starting photo empty. The words page draws the scene."
+    )
     start_photo: int | None = Field(
         default=None, description="The starting shop photo's library number, or null when drawn."
     )

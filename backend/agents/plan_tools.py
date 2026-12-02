@@ -1,14 +1,17 @@
 """The Producer's tool for saving a checked plan."""
 
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime
 
 from django.db import transaction
+from django.db.models import QuerySet
 from pydantic import Field, field_validator
 
 from chat.models import Message
 from jobs import colours, notices, plan_edits, work
 from jobs.library import LibraryEntry, library_of
-from jobs.models import Job, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
@@ -18,6 +21,41 @@ from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .producer_common import AdTool, _with_its_page
+from .scene_agent import NO_USABLE_CLIP
+
+
+def first_build(job: Job) -> bool:
+    """The owner has approved the Idea and its first ad is still being made."""
+    return (
+        bool((job.chosen_plan or {}).get("idea"))
+        and not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+    )
+
+
+def failed_shots(job: Job) -> QuerySet[SceneStep]:
+    """Unusable results from the scene agent, including scenes the Producer removed."""
+    return (
+        SceneStep.objects.filter(
+            scene__job=job,
+            kind=SceneStep.Kind.SCENE_AGENT,
+            finished_at__isnull=False,
+            result__contains=NO_USABLE_CLIP,
+        )
+        .exclude(agent_fix__scene_runs__asked_filing__isnull=False)
+        .order_by("finished_at", "id")
+    )
+
+
+def all_shots_failed(scenes: Sequence[Scene], failures: Sequence[SceneStep]) -> bool:
+    """A first build with failures and no filmed or replaceable shot left."""
+    if not failures:
+        return False
+    attempts = Counter(step.scene_id for step in failures)
+    return all(
+        scene.status != Scene.Status.FINISHED and attempts[scene.pk] >= 2
+        for scene in scenes
+        if scene.kind != Scene.Kind.TEXT
+    )
 
 
 class ReplannedScene(ScenePlan):
