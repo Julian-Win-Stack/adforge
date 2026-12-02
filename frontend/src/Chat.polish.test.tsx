@@ -130,13 +130,22 @@ test("only an unread owner message waits, until a poll says the Producer read it
     />,
   );
 
-  const waiting = await screen.findByText("waiting");
-  expect(screen.getAllByText("waiting")).toHaveLength(1);
-  expect(waiting.closest("li")?.textContent).toContain("Keep it to ten seconds.");
+  // Dimmed, with no word beside it; a screen reader is told it waits.
+  const waiting = (await screen.findByText("Waiting for the agent")).closest("li")!;
+  expect(screen.getAllByText("Waiting for the agent")).toHaveLength(1);
+  expect(waiting.textContent).toContain("Keep it to ten seconds.");
+  expect(waiting.classList.contains("message-waiting")).toBe(true);
+  expect(screen.queryByText("waiting")).toBeNull();
 
   readUpTo = 3;
-  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  await waitFor(() => expect(screen.queryByText("Waiting for the agent")).toBeNull(), {
+    timeout: 3000,
+  });
   expect(screen.getAllByText("Keep it to ten seconds.")).toHaveLength(1);
+  // Read: bright again, with the short fade.
+  expect(waiting.classList.contains("message-waiting")).toBe(false);
+  expect(waiting.classList.contains("message-waiting-read")).toBe(true);
+  expect(screen.getByText("Make an ad for my mug.").closest("li")!.className).toBe("message user");
 });
 
 test("waiting owner messages can be edited or removed and lose their controls when read", async () => {
@@ -187,6 +196,9 @@ test("waiting owner messages can be edited or removed and lose their controls wh
   const first = (await screen.findByText("The ad is for a mug.")).closest("li")!;
   expect(within(first).queryByRole("button", { name: "Edit waiting message" })).toBeNull();
   const second = screen.getByText("Keep it to ten seconds.").closest("li")!;
+  // A tap on the dimmed message keeps its Edit and Remove showing on a touch screen.
+  await userEvent.click(screen.getByText("Keep it to ten seconds."));
+  expect(second.classList.contains("message-waiting-open")).toBe(true);
   await userEvent.click(within(second).getByRole("button", { name: "Edit waiting message" }));
   const editor = within(second).getByRole("textbox", { name: "Edit message" });
   fireEvent.change(editor, { target: { value: "Keep it to fifteen seconds." } });
@@ -198,7 +210,9 @@ test("waiting owner messages can be edited or removed and lose their controls wh
   await userEvent.click(within(third).getByRole("button", { name: "Remove waiting message" }));
   await waitFor(() => expect(screen.queryByText("Actually, forget this note.")).toBeNull());
 
-  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  await waitFor(() => expect(screen.queryByText("Waiting for the agent")).toBeNull(), {
+    timeout: 3000,
+  });
   expect(screen.queryByRole("button", { name: "Edit waiting message" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Remove waiting message" })).toBeNull();
 });
@@ -228,12 +242,14 @@ test("a pasted page waits for its check even if the Producer read a later messag
     />,
   );
 
-  const waiting = await screen.findByText("waiting");
-  expect(screen.getAllByText("waiting")).toHaveLength(1);
+  const waiting = await screen.findByText("Waiting for the agent");
+  expect(screen.getAllByText("Waiting for the agent")).toHaveLength(1);
   expect(waiting.closest("li")?.textContent).toContain("Your product page");
 
   pendingPastes = "";
-  await waitFor(() => expect(screen.queryByText("waiting")).toBeNull(), { timeout: 3000 });
+  await waitFor(() => expect(screen.queryByText("Waiting for the agent")).toBeNull(), {
+    timeout: 3000,
+  });
   expect(screen.getByRole("group", { name: "Your product page" })).toBeTruthy();
 });
 
@@ -1002,4 +1018,181 @@ test("agent replies draw paragraphs, headings, lists, tables, bold and italics",
   expect(prose.querySelector("b, script, em, strong, a, code")).toBeNull();
   expect(thread.getByText(owner).textContent).toBe(owner);
   expect(thread.getByText(notice).textContent).toBe(notice);
+});
+
+/** A chat whose server holds `messages` and says whether the agent works and the pause holds.
+ * Sending adds the owner's message, unread; pausing turns the pause on. A held send or pause
+ * waits for the returned `release`. */
+async function boxSession({
+  messages,
+  stepLine = null,
+  paused = false,
+  failWith = null,
+}: {
+  messages: Omit<Message, "seq">[];
+  stepLine?: string | null;
+  paused?: boolean;
+  failWith?: string | null;
+}) {
+  const held = messages.map((message, index) => ({ ...message, seq: index + 1 }));
+  const state = { paused, readUpTo: held.length, requests: [] as string[] };
+  let hold: Promise<void> | null = null;
+  let release = () => {};
+  vi.stubGlobal("fetch", async (raw: string, init?: RequestInit) => {
+    const url = new URL(raw, "http://x");
+    if (init?.method === "POST") {
+      state.requests.push(`POST ${url.pathname}`);
+      if (hold) await hold;
+      if (failWith) return Response.json({ detail: failWith }, { status: 400 });
+      if (url.pathname.endsWith("/pause/")) {
+        state.paused = true;
+        return Response.json({ paused: true });
+      }
+      const { text } = JSON.parse(String(init.body)) as { text: string };
+      const message = { ...said("user", text), seq: held.length + 1 };
+      held.push(message);
+      return Response.json({ message, session: { id: "session-1", paused: false } });
+    }
+    const after = Number(url.searchParams.get("after") ?? 0);
+    return Response.json(
+      held.filter((message) => message.seq > after),
+      {
+        headers: {
+          "X-Producer-Read-Up-To": String(state.readUpTo),
+          "X-Session-Paused": state.paused ? "true" : "false",
+          ...(stepLine === null
+            ? {}
+            : { "X-Step-Line": JSON.stringify({ place: "", action: stepLine }) }),
+        },
+      },
+    );
+  });
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+  await screen.findByText(held[0].text);
+  return {
+    state,
+    holdRequests() {
+      hold = new Promise((done) => (release = done));
+      return () => release();
+    },
+  };
+}
+
+/** The message box's one round button on the right. */
+function boxButton() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>(".composer-row > button");
+  expect(buttons).toHaveLength(2);
+  return buttons[1];
+}
+
+test("the message box has a + button for photos and no hint or second button", async () => {
+  await boxSession({ messages: [said("user", "Make an ad for my mug.")] });
+
+  expect(screen.queryByText("Enter to send")).toBeNull();
+  const [plus] = document.querySelectorAll<HTMLButtonElement>(".composer-row > button");
+  expect(plus.getAttribute("aria-label")).toBe("Attach photos");
+  const photos = screen.getByLabelText<HTMLInputElement>("Photos");
+  await userEvent.upload(photos, new File(["x"], "mug.png", { type: "image/png" }));
+  expect(within(plus).getByText("1")).toBeTruthy();
+  expect(screen.getByText("mug.png")).toBeTruthy();
+});
+
+test("idle with something typed: a white up arrow that sends", async () => {
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug."), said("agent", "Here it is.")],
+  });
+  const box = screen.getByRole("textbox", { name: "Message" });
+
+  await userEvent.type(box, "Make it shorter");
+  expect(boxButton().getAttribute("aria-label")).toBe("Send");
+  expect(boxButton().dataset.look).toBe("send");
+  expect(boxButton().disabled).toBe(false);
+  await userEvent.click(boxButton());
+
+  await screen.findByText("Make it shorter");
+  expect(state.requests).toEqual(["POST /api/sessions/session-1/messages/"]);
+});
+
+test("idle with an empty box: a grey up arrow that cannot be pressed", async () => {
+  await boxSession({
+    messages: [said("user", "Make an ad for my mug."), said("agent", "Here it is.")],
+  });
+
+  expect(boxButton().getAttribute("aria-label")).toBe("Send");
+  expect(boxButton().dataset.look).toBe("send");
+  expect(boxButton().disabled).toBe(true);
+});
+
+test("working with an empty box: a square that pauses, and the spinner while it goes", async () => {
+  const { state, holdRequests } = await boxSession({
+    messages: [said("user", "Make an ad for my mug.")],
+    stepLine: "Writing the ideas",
+  });
+
+  expect(boxButton().getAttribute("aria-label")).toBe("Pause");
+  expect(boxButton().title).toBe("Stop starting new work until you write");
+  expect(boxButton().dataset.look).toBe("pause");
+  const release = holdRequests();
+  await userEvent.click(boxButton());
+  expect(boxButton().disabled).toBe(true);
+  expect(boxButton().querySelector(".spinner")).toBeTruthy();
+  await userEvent.click(boxButton());
+  release();
+
+  await waitFor(() => expect(boxButton().getAttribute("aria-label")).toBe("Send"));
+  expect(state.requests).toEqual(["POST /api/sessions/session-1/pause/"]);
+});
+
+test("working: typing turns the square into the return arrow, which sends a dimmed message", async () => {
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug.")],
+    stepLine: "Writing the ideas",
+  });
+  const box = screen.getByRole("textbox", { name: "Message" });
+
+  await userEvent.type(box, "M");
+  expect(boxButton().getAttribute("aria-label")).toBe("Send, the agent reads it next");
+  expect(boxButton().dataset.look).toBe("queue");
+  await userEvent.clear(box);
+  expect(boxButton().getAttribute("aria-label")).toBe("Pause");
+  await userEvent.type(box, "Make it blue");
+  await userEvent.click(boxButton());
+
+  const sent = (await screen.findByText("Make it blue")).closest("li")!;
+  expect(state.requests).toEqual(["POST /api/sessions/session-1/messages/"]);
+  expect(sent.classList.contains("message-waiting")).toBe(true);
+  expect(within(sent).getByText("Waiting for the agent")).toBeTruthy();
+  expect(boxButton().getAttribute("aria-label")).toBe("Pause");
+});
+
+test("working with the pause not offered and an empty box: a grey up arrow, off", async () => {
+  await boxSession({
+    messages: [said("user", "Make an ad for my mug.")],
+    stepLine: "Making scene 1's picture",
+    paused: true,
+  });
+
+  expect(boxButton().getAttribute("aria-label")).toBe("Send");
+  expect(boxButton().dataset.look).toBe("send");
+  expect(boxButton().disabled).toBe(true);
+});
+
+test("a pause that fails says why in the box", async () => {
+  await boxSession({
+    messages: [said("user", "Make an ad for my mug.")],
+    stepLine: "Writing the ideas",
+    failWith: "Nothing is running to pause.",
+  });
+
+  await userEvent.click(boxButton());
+
+  expect((await screen.findByRole("alert")).textContent).toBe("Nothing is running to pause.");
 });

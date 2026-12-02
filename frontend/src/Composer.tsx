@@ -9,16 +9,19 @@ import {
 import { ApiError, type PassageReply, type SendAs } from "./api";
 import { MAX_PASSAGES, ReplyToSelection } from "./Passages";
 import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
-import { ArrowUpIcon, CloseIcon, ImageIcon } from "./icons";
+import { ArrowUpIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The one box the whole app is driven from: free text, and photos when there are any.
- * It stays open while the agent works, so the user is never locked out of answering. */
+ * It stays open while the agent works, so the user is never locked out of answering. Its one
+ * round button sends, or, while the agent works and the box is empty, pauses; a message sent
+ * while the agent works waits for it, so the button shows a return arrow then. */
 export function Composer({
   thread,
   text,
   onChange,
   onSend,
   onPause,
+  working,
   placeholder,
 }: {
   thread: RefObject<HTMLDivElement | null>;
@@ -27,6 +30,8 @@ export function Composer({
   onSend: (text: string, photos: File[], as?: SendAs) => Promise<void>;
   /** Offered while there is work to pause; the button stays until the pause notice lands. */
   onPause?: () => Promise<void>;
+  /** Whether the agent is working, as the chat's status line says. */
+  working: boolean;
   placeholder: string;
 }) {
   const [photos, setPhotos] = useState<File[]>([]);
@@ -46,11 +51,20 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
+  const hasSomething = text.trim().length > 0 || photos.length > 0 || passages.length > 0;
   const canSend =
     !sending &&
     (passages.length > 0
       ? passages.every(({ comment }) => Boolean(comment.trim()))
       : text.trim().length > 0 || photos.length > 0);
+  const look: "send" | "pause" | "queue" = hasSomething
+    ? working
+      ? "queue"
+      : "send"
+    : onPause
+      ? "pause"
+      : "send";
+  const busy = sending || pausing;
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -181,7 +195,7 @@ export function Composer({
           title="Attach photos or videos"
           onClick={() => photoInput.current?.click()}
         >
-          <ImageIcon />
+          <PlusIcon />
           {photos.length > 0 && <span className="count">{photos.length}</span>}
         </button>
         <div className="chips">
@@ -198,21 +212,35 @@ export function Composer({
             </span>
           ))}
         </div>
-        <span className="composer-hint">Enter to send</span>
-        {onPause && (
+        {look === "pause" ? (
           <button
             type="button"
-            className="pause"
+            className="send"
+            data-look="pause"
+            aria-label="Pause"
             title="Stop starting new work until you write"
             onClick={pause}
-            disabled={pausing}
+            disabled={busy}
           >
-            Pause
+            {pausing ? <span className="spinner" /> : <SquareIcon />}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="send"
+            data-look={look}
+            aria-label={look === "queue" ? "Send, the agent reads it next" : "Send"}
+            disabled={busy || !canSend}
+          >
+            {sending ? (
+              <span className="spinner" />
+            ) : look === "queue" ? (
+              <ReturnIcon />
+            ) : (
+              <ArrowUpIcon />
+            )}
           </button>
         )}
-        <button type="submit" className="send" aria-label="Send" disabled={!canSend}>
-          {sending ? <span className="spinner" /> : <ArrowUpIcon />}
-        </button>
       </div>
     </form>
   );
