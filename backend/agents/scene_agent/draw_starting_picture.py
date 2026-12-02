@@ -230,10 +230,9 @@ def make_picture(
     jobs = [photo.line for photo in photos]
     if scene.piece is not None:
         jobs.append(f"Draw the product in the page video's colour: {colour}.")
+    drawing_calls = call.model_calls.filter(purpose="draw_scene_picture")
     previous = (
-        ModelCall.objects.filter(
-            tool_call=call, purpose="draw_scene_picture", outcome=ModelCall.Outcome.SUCCEEDED
-        )
+        drawing_calls.filter(outcome=ModelCall.Outcome.SUCCEEDED)
         .order_by("created_at", "pk")
         .first()
     )
@@ -243,6 +242,15 @@ def make_picture(
             prompt = str(previous.handoff["prompt"])
             logo_record = previous.handoff.get("details", {}).get("logo")
         else:
+            if (
+                shop_models
+                and drawing_calls.filter(
+                    error__startswith=f"{BlockedBySafetyFilter.__name__}:"
+                ).exists()
+            ):
+                # The worker stopped after the provider recorded its refusal. Settle
+                # this tool so the agent gets the alternate-shot instruction on resume.
+                raise BlockedBySafetyFilter("the earlier draw was refused")
             if isinstance(form, EditForm):
                 prompt = edit_prompt(form, jobs)
             elif isinstance(form, SilentPictureForm):

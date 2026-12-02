@@ -695,7 +695,7 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     )
     substitution = (
         " This clip uses a drawn substitute for the shop model because the picture safety "
-        "filter refused the original photo."
+        "filter refused the redraw."
         if picture is not None
         and not stale_reason
         and (picture.sent or {}).get(SHOP_MODEL_FALLBACK)

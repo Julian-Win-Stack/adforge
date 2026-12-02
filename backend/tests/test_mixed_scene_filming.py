@@ -326,7 +326,7 @@ def test_imagined_shots_with_a_hand_and_a_faceless_person_film_without_a_present
         assert clip.ruling and clip.ruling["verdict"] == "pass"
 
 
-@pytest.mark.parametrize("case", ["redraw", "fallback", "resume"])
+@pytest.mark.parametrize("case", ["redraw", "fallback", "resume_tool", "resume_refusal"])
 def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -411,11 +411,12 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
             ),
         )
     frame = shows if case == "redraw" else alternate
+    resumed = case.startswith("resume_")
     fake_model.respond(
         "scene_agent",
         turn(calls=[("film", {"form": {**FILM["form"], "frame_shows": frame}})]),
         turn("The scene is filmed.")
-        if case == "resume"
+        if resumed
         else turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.told(
@@ -424,7 +425,7 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
         ("start_scene_agent", {"scene": 1, "instruction": shows, "quotes": ["Go ahead"]}),
         "The scene is on its way.",
     )
-    if case == "resume":
+    if case == "resume_tool":
         after_refusal = the_worker_stops(
             post_save,
             ToolCall,
@@ -432,6 +433,18 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
             after_commit=True,
         )
         with after_refusal, pytest.raises(WorkerStopped):
+            producer.steps.run_held()
+        tasks.carry_on_after_the_worker_starts()
+    if case == "resume_refusal":
+        after_model_refusal = the_worker_stops(
+            post_save,
+            ModelCall,
+            when=lambda call: (
+                call.purpose == "draw_scene_picture" and call.outcome == ModelCall.Outcome.FAILED
+            ),
+            after_commit=True,
+        )
+        with after_model_refusal, pytest.raises(WorkerStopped):
             producer.steps.run_held()
         tasks.carry_on_after_the_worker_starts()
     producer.steps_run("The scene is filmed.")
@@ -453,7 +466,7 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
         assert clip.picture is not None and clip.picture.sent is not None
         assert [entry["library_number"] for entry in clip.picture.sent["photos"]] == [2]
         assert "uses a drawn substitute for the shop model" in str(handoffs("produce")[-1])
-        if case == "resume":
+        if resumed:
             assert not ToolCall.objects.filter(tool="keep_clip").exists()
 
 
