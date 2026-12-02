@@ -51,6 +51,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
                 or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
                 or (
                     job.status == Job.Status.READY_TO_RENDER
+                    and (job.chosen_plan or {}).get("idea")
                     and not job.produced.filter(
                         kind__in=(ProducedItem.Kind.MUSIC, ProducedItem.Kind.FINISHED_AD)
                     ).exists()
