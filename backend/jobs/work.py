@@ -57,6 +57,7 @@ from gateway.types import (
     Handoff,
     Image,
     Judgement,
+    ModelRequestFailed,
     MusicHandoff,
     NotSetUp,
     ReferenceVideo,
@@ -1343,7 +1344,13 @@ def note_face(job: Job, source: str, key: str, *, remember_failure: bool = False
             pay_once=True,
             images_may_move=True,
         )
-    except (UnusableReply, OutsideServiceDown, UnreadableImage, BlockedBySafetyFilter) as error:
+    except (
+        UnusableReply,
+        OutsideServiceDown,
+        UnreadableImage,
+        BlockedBySafetyFilter,
+        ModelRequestFailed,
+    ) as error:
         logger.warning("Job %s: photo %s's face note failed (%s)", job.pk, source, error)
         post_notice(
             job,

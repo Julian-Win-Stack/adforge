@@ -24,7 +24,7 @@ from agents.tasks import restart_dead_producers
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import ModelRequest, UnusableReply
+from gateway.types import ModelRequest, ModelRequestFailed, UnusableReply
 from jobs.library import PagePhoto, library_of
 from jobs.models import Job, LibraryItem, Product, ProductPhoto
 from jobs.notices import warnings_for_ad
@@ -282,6 +282,7 @@ def test_a_photo_the_shop_owner_attaches_gets_its_own_face_note(
             id="an answer that can't be used",
         ),
         pytest.param(OutsideServiceDown("503 from the provider"), id="the provider stays down"),
+        pytest.param(ModelRequestFailed("Invalid image dimensions"), id="the request was refused"),
         # Told why and asked again inside read_page, the note breaks its rule again.
         pytest.param({"has_face": "maybe"}, id="an answer that breaks its rule twice"),
     ],

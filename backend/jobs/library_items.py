@@ -43,6 +43,7 @@ from gateway.types import (
     AnswerTookTooLong,
     BlockedBySafetyFilter,
     Image,
+    ModelRequestFailed,
     UnusableReply,
 )
 
@@ -85,6 +86,7 @@ WHY_IT_FAILED: dict[type[Exception], str] = {
     UnreadableImage: "the photo couldn't be read",
     BlockedBySafetyFilter: "the AI model's safety filter refused the photo",
     AnswerTookTooLong: "the AI model took too long to answer",
+    ModelRequestFailed: "the AI model couldn't process the photo",
 }
 
 
