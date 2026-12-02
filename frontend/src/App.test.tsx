@@ -953,6 +953,11 @@ test.each([
   ["http://localhost:8080/products/mug", "Mug · localhost", " · localhost"],
   ["http://[::1]:8080/products/mug", "Mug · [::1]", " · [::1]"],
   ["https://shop.example/", "shop.example", null],
+  [
+    "https://shop.example/products/mug · Fits the cup holder",
+    "Mug · Fits the cup holder · shop.example",
+    " · shop.example",
+  ],
   ["Campaign · v2.0", "Campaign · v2.0", null],
 ])(
   "shows the session named %s with the original title parts in the chat",
