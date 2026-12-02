@@ -47,6 +47,7 @@ MAX_PHOTOS_PER_NOTE = 3
 # As much as the page panel's message may say: a whole product page pasted in one go.
 MAX_PASTED_PAGE_CHARACTERS = 200_000
 MAX_PASSAGES = 10
+ADD_A_NOTE = "Add a note to a reply, or type a message."
 _COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator())
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
@@ -620,9 +621,10 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     f"Keep each passage to {Passage.MAX_TEXT_CHARACTERS:,} characters."
                 )
-            comment = selected.get("comment")
-            if not isinstance(comment, str) or not comment.strip():
-                raise serializers.ValidationError("Write a comment for each passage.")
+            # A note may be blank: the message then needs other words, checked in `validate`.
+            comment = selected.get("comment", "")
+            if not isinstance(comment, str):
+                raise serializers.ValidationError("Send each reply's note as text.")
             for validate in _COMMENT_VALIDATORS:
                 validate(comment)
             passages.append(
@@ -696,7 +698,16 @@ class SendSerializer(serializers.Serializer[None]):
             raise serializers.ValidationError(
                 {"video_ads": "Say which ad's scene each video goes with."}
             )
-        if not text and not data["photos"] and not data["videos"] and not data.get("passages"):
+        passages: list[PassageInput] = data.get("passages") or []  # type: ignore[assignment]
+        if (
+            passages
+            and not text.strip()
+            and not data["photos"]
+            and not data["videos"]
+            and not any(passage.comment for passage in passages)
+        ):
+            raise serializers.ValidationError({"passages": [ADD_A_NOTE]})
+        if not text and not data["photos"] and not data["videos"] and not passages:
             raise serializers.ValidationError({"text": "Type something, or attach a photo."})
         return {**data, "text": text}
 
