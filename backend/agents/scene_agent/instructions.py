@@ -9,11 +9,23 @@ from jobs.presenter_words import presenter_words
 from .lifecycle import CLIP_FIX_ORDER, END_PICTURE_CASES
 
 SECOND_CLIP = (
-    f"If you film a second clip, change the input that caused the problem. {CLIP_FIX_ORDER}"
+    "Keep the clip whenever a clean, moving section still shows what the shot is for. "
+    "Film again only if the defect is in that essential moment, the product looks wrong "
+    "somewhere, or fewer than 2 clean seconds remain. A shorter usable shot goes to the "
+    "Producer to make up the time in the edit. "
+    f"If you film again, change the input that caused the problem. {CLIP_FIX_ORDER}"
+)
+CHANGE_APPROACH = (
+    "After two failed tries of the same approach, change what you are doing. Try a simpler move, "
+    "a larger product, another framing, an end picture for drift, or the real photo when the "
+    "plan allows it. Once no other approach is available, return the shot to the Producer "
+    "with the reason and what could work instead."
 )
 KEEP_CLIP = (
-    "The clip judge only reports. Choose with keep_clip and say what is still wrong. "
-    "After your second clip, keep one. Use give_up if no clip could be made."
+    "The clip judge reports and you choose. Use keep_clip to report the clean moving interval "
+    "in source seconds and explain what is wrong outside it. A clip that is clean all the way "
+    "uses the full source duration. After the second clip, choose a usable take or use give_up "
+    "if no take can be used."
 )
 OWNER_REMAKE = (
     "Compare the new clip with the owner's words and the change they asked for before deciding "
@@ -64,6 +76,8 @@ _FORM_INSTRUCTIONS = (
     "A run starts with six starting-picture tries, shared by drawing and editing. "
     "It has a separate budget of six end-picture tries. Each run can film up to two clips. "
     "Every picture and film result says how many tries of the run are used.\n"
+    + CHANGE_APPROACH
+    + "\n"
     + SECOND_CLIP
     + "\n"
     + KEEP_CLIP

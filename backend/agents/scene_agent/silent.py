@@ -41,7 +41,7 @@ from . import still_shot as stills
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
 from .film import render_try, starting_picture, submit_try
 from .give_up import REPLACEMENT_SHOT
-from .instructions import KEEP_CLIP, SECOND_CLIP
+from .instructions import CHANGE_APPROACH, KEEP_CLIP, SECOND_CLIP
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
 
@@ -59,11 +59,14 @@ _VOICE_OVER = (
 )
 _MUSIC_ONLY = "H3 films without speech. The app adds the music to the joined ad."
 _REAL_PHOTO_START = """\
-A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
-of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
-to the tall frame and keeps its pixels, so the buyer sees the exact product. Supply one short \
-line each for what continues above and below the photo. If a check fails, try fixing the crop \
-or the bands once. After two failed fits of this photo, the scene goes back to the Producer.\
+For a real-photo scene, look at the planned photo and choose its fit in use_real_photo. \
+Crop first when the whole product and everything the shot needs fit in the tall crop. Centre \
+it with focus_x and focus_y, as percentages of the original picture. The crop uses its own \
+pixels without drawing anything. Extend only if the crop would cut a needed part and the \
+background can continue cleanly. Give one short line each for what continues above and \
+below. If cropping would cut a needed part and the background is busy, call hand_back and \
+suggest drawing the shot instead. If two fitted pictures of this photo fail their checks, \
+code returns the scene to the Producer.\
 """
 _DRAWN_START = """\
 Call draw_silent_picture with product photos you pick from the library and the picture form. \
@@ -83,12 +86,18 @@ just the detail. Less than about 1.8 times closer can read as a still photo. If 
 product won't fit at that distance, push in to the detail or pull back from it. \
 Name the camera move and what moves as plain visible events. The product keeps its shape. \
 The camera, light and background move. A person already in a shop photo can breathe, shift \
-a hand or move their hair naturally. For a larger action on a drawn picture, describe the \
-visible events in order so they fill the clip. In a pinned product zoom keep the product \
-where it is. Leave out movement-weakening words such as restrained, faint, subtle, barely, \
+a hand or move their hair naturally. Describe the visible events in order so they fill the \
+whole source clip at real speed. An action too short for its clip tends to stall or stretch \
+out. The Producer can cut to the clean part when the shot plays shorter. In a pinned \
+product zoom keep the product where it is. For hands or a person doing an action, request \
+0.5 to 1 second of spare footage to trim a poor opening or ending. For a held moment, such \
+as light moving across the product, allow 1 second or more. A pinned zoom already has a fixed \
+landing: leave spare seconds at zero and let the edit take time from the moving start. A \
+shot playing 4 seconds or less already has spare footage in the 5-second minimum clip. \
+Leave out movement-weakening words such as restrained, faint, subtle, barely, \
 slight, modest and minimal. A camera move may be slow or smooth. \
-Read the clip judge's answer and the frames. Each run can film two clips. {SECOND_CLIP} \
-{KEEP_CLIP} \
+Read the clip judge's answer and the frames. Each run can film two clips. {CHANGE_APPROACH} \
+{SECOND_CLIP} {KEEP_CLIP} \
 Every picture and clip result says how many tries the run has used. \
 Call give_up with a plain reason, for the producer only, once nothing more can be tried. \
 Never ask the owner for anything. A turn must call a tool."""
@@ -147,12 +156,14 @@ def starts_on(scene: Scene) -> str:
     return REAL_PHOTO if scene.starts_from == "real_photo" else AI_SCENE
 
 
-def clip_seconds(scene: Scene) -> int:
-    """Film a voice-over at the speaking pace, or round up a music-only shot's length."""
+def clip_seconds(scene: Scene, spare_seconds: float = 0) -> int:
+    """Round the base clip and any spare footage to H3's supported whole seconds."""
     if scene.sound == "voice_over":
-        return h3_clip_seconds(len(scene.line.split()))
-    seconds = scene.seconds if scene.seconds is not None else float((scene.silent or {})["seconds"])
-    return h3_planned_clip_seconds(seconds)
+        base = h3_clip_seconds(len(scene.line.split()))
+    else:
+        planned = scene.seconds if scene.seconds is not None else (scene.silent or {})["seconds"]
+        base = h3_planned_clip_seconds(float(planned))
+    return h3_planned_clip_seconds(base + spare_seconds)
 
 
 class DrawSilentPicture(Tool):
@@ -176,6 +187,12 @@ class UseRealPhoto(Tool):
     extended above and below. The picture check answers; you see the picture."""
 
     name: ClassVar[str] = "use_real_photo"
+    fit_method: real_photo.FitMethod | None = Field(
+        default=None,
+        description='Choose "cropped" if the whole product and the planned framing fit. '
+        'Choose "extended" only when the crop would cut something needed and the background '
+        "can continue cleanly.",
+    )
     focus_x: int = Field(
         default=50, ge=0, le=100, description="The product's centre: percent of width from left."
     )
@@ -238,6 +255,7 @@ class UseRealPhoto(Tool):
                     self.focus_x,
                     self.focus_y,
                     extended=str(drawn.output["file"]) if drawn and drawn.output else None,
+                    fit_method=self.fit_method,
                     above=self.above,
                     below=self.below,
                 )
@@ -415,6 +433,15 @@ class FilmSilent(CloseFrame):
         description="Use the ID returned by make_end_picture only for an exact last frame "
         "or to correct drift on a retry.",
     )
+    spare_seconds: float = Field(
+        default=0,
+        ge=0,
+        le=2,
+        allow_inf_nan=False,
+        description="Seconds of extra source footage for an edit, rounded up to H3's whole "
+        "seconds within its 5–15-second limit. Leave at zero for pinned zooms, or when a "
+        "shot of 4 seconds or less already has spare time in its 5-second source.",
+    )
     form: SilentVideoForm
 
     def run(self, call: ToolCall) -> ToolResult:
@@ -429,7 +456,7 @@ class FilmSilent(CloseFrame):
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
             try:
-                seconds = clip_seconds(scene)
+                seconds = clip_seconds(scene, self.spare_seconds)
             except ValueError as error:
                 raise Refused(str(error)) from error
             voice = work.voice_words(scene.job) if scene.sound == "voice_over" else None

@@ -4,6 +4,7 @@ from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
 
 from . import media
+from .keep_clip import clean_section_words
 
 
 class LookAtTry(Tool):
@@ -30,4 +31,14 @@ class LookAtTry(Tool):
             if sent
             else f"{label}."
         )
-        return ToolResult(f"{said} {media.judge_words(ruling)}", shown)
+        duration = (
+            f" Source clip: {clip.seconds:g} seconds."
+            if clip is not None and clip.seconds is not None
+            else ""
+        )
+        clean = (
+            f" {clean_section_words(clip)}"
+            if clip is not None and "clean_section" in (clip.ruling or {})
+            else ""
+        )
+        return ToolResult(f"{said}{duration} {media.judge_words(ruling)}{clean}", shown)

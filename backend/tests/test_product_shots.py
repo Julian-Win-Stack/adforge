@@ -664,7 +664,7 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         fake_model,
         product_page_url,
         {**REAL_PHOTO_SCENE, "move": move},
-        turn(calls=[("use_real_photo", bands)]),
+        turn(calls=[("use_real_photo", {"fit_method": "extended", **bands})]),
         turn(calls=[("preview_close_frame", wrong_crop)]),
         turn(calls=[("film_silent", {"move": move, "form": form, **crop})]),
         *film_silent({"move": move, "form": form, **crop}),
@@ -759,7 +759,7 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
         producer,
         fake_model,
         product_page_url,
-        {**THREE_SCENES[0], "shows": action, "move": "action"},
+        {**THREE_SCENES[0], "shows": action, "move": "action", "seconds": 5},
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(
             calls=[
@@ -768,6 +768,7 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
                     {
                         **SILENT_FILM,
                         "move": "action",
+                        "spare_seconds": 0.5,
                         "form": {**SILENT_FILM["form"], "action_beats": [action]},
                     },
                 )
@@ -780,6 +781,7 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
     starting = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert sent["starting_picture"] == starting.file
     assert sent.get("end_picture") is None
+    assert sent["seconds"] == 6
     assert action in sent["prompt"]
 
 

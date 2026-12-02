@@ -4,7 +4,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Start from the shop's real photo whenever one fits the shot. Draw a starting picture when the shot needs someone or the product to act, or when no photo shows the setting.
 - Film from one starting picture by default so people and backgrounds can move naturally. Use an end picture when a product-only zoom must land on a real detail, the last frame must be exact, or the first clip changed the product's shape or drifted near the end. For a pinned zoom, set the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
-- Name the camera move, where it opens, how it travels, and where it ends. Name the movement of light across the product or of something in the background. For an action on a drawn picture, describe the visible events in order so they fill the clip. The product keeps its exact shape. In a pinned shot it also lies still.
+- Name the camera move, where it opens, how it travels, and where it ends. Name the movement of light across the product or of something in the background. For an action on a drawn picture, describe the visible events in order so they fill the whole source clip at real speed. A shorter action can stall or look like slow motion. The product keeps its exact shape. In a pinned shot it also lies still.
 - Leave out words that weaken visible movement. The model already tends to make it too subtle. A camera move may be slow or smooth. Describe only the quiet sound of the place. Code specifies no speech or music for a music-only shot.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
 - Never show a side or part no photo shows. The model tends to invent what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen.
@@ -44,7 +44,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Keep made footage from passing as the shop's own place, staff or customers.
 - Use the shop photo as the first frame when it already gives you the shot.
-- For a shop photo with bands to fill, describe what continues above and below it. Where something touches an edge and two fits fail, return the shot to the Producer and name the part that touches the edge.
+- Crop a shop photo first when the whole product and planned framing fit. Extend only when cropping would lose something needed and the background can continue cleanly. If cropping would cut something needed and the background is busy, return to the Producer with a drawn alternative. For an extension, describe what continues above and below. Where something touches an edge and two fits fail, return the shot to the Producer and name the part that touches the edge.
 - For a product in a new place, give the product photo first when drawing the starting picture.
 - Describe each part of the product and its printed words in the drawing prompt, ending with "Do not alter the product design."
 - Look at every starting picture before filming from it.

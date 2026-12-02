@@ -2,7 +2,7 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
-- The video model tends to make the same mistake from the same start and end pictures, so change an input when trying a failed clip again.
+- Change the cause of a failed picture or clip. After two failures of the same approach, try a simpler action, a larger product, different framing or an end picture for drift. Use a shop photo when it already fits the shot. If the plan leaves no workable approach, return to the Producer with what failed and what might work.
 - Small edits tend to preserve a failed picture's underlying problem, so redraw a wrong shape or assembly. Bring a needed non-text mark closer while keeping the whole product in frame.
 - The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.
 - The same broken move tends to fail when shortened or slowed, so try a physically possible version, a different action that leaves the breaking part alone, or the result at the spot the product touched.
@@ -17,7 +17,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Judge each clip yourself from a sheet of its frames. Check the person and product stay the same, the clip follows the prompt, and the pacing works.
 - Read the clip's real length. It can differ from what you asked for by half a second.
 - For motion, morphs and lips, look at every frame of the stretch.
-- Name the correction in the remake's prompt. Remake only the shot that needs it, keep the best try and say which you kept.
+- Keep a moving section that still delivers the shot. Give its clean start and end in source seconds and describe the problem outside it. Film again only if the defect is in the moment the shot needs, the product looks wrong somewhere, or fewer than 2 clean seconds remain. The Producer can shift time to the other shots when the clean section plays shorter than planned.
 - Crop the label at full size from three frames of every product shot, including the last frame. Put each crop beside the real label to check it.
 - If a product drifts, make it bigger in the frame, paste in real pixels or film shorter clips with both ends fixed.
 - Keep the owner's ask and clean craft ahead of adding more motion.

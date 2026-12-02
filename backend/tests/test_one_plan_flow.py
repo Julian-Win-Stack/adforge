@@ -184,7 +184,9 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
         ("assemble_ad", {}),
         "Here's your ad.",
     )
-    assert results_of("keep_clip") == [f"Kept try 1 for scene {number}." for number in (1, 2, 3)]
+    assert [result.partition(".")[0] for result in results_of("keep_clip")] == [
+        f"Kept try 1 for scene {number}" for number in (1, 2, 3)
+    ]
 
     job = Job.objects.get()
     assert (job.chosen_plan or {})["idea"] == approved

@@ -134,22 +134,25 @@ def fit(
     focus_y: int = 50,
     extended: str | None = None,
     *,
+    fit_method: FitMethod | None = None,
     above: str = "",
     below: str = "",
 ) -> Fitted:
-    """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
-    (percent of its width and height) when a crop keeps enough of it, else extended (with
-    `extended`, the picture model's bands already drawn for it, not paid for again)."""
+    """Fit a photo with the selected crop or extension. Tall photos only need a crop.
+    Earlier calls with no choice use the width heuristic. Reuse a previously drawn band image
+    when supplied in `extended`."""
     try:
         picture = _opened(photo)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
     width, height = picture.size
     left, _, right, _ = box = _crop_box(picture.size, focus_x, focus_y)
-    if width / height <= TALL:
-        return Fitted(_tall(picture.crop(box)), "cropped")
     kept = right - left
-    if kept >= width * LEAST_WIDTH_KEPT:
+    if (
+        width / height <= TALL
+        or fit_method == "cropped"
+        or (fit_method is None and kept >= width * LEAST_WIDTH_KEPT)
+    ):
         return Fitted(_tall(picture.crop(box)), "cropped")
     prompt = EXTEND_PROMPT.format(
         above=(above.strip().rstrip(".") or "Continue what reaches the upper edge") + ".",
