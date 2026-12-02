@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
-import type { Attachment, Message } from "./api";
+import type { Attachment, DrawingPicture, Message } from "./api";
 import { AdReady } from "./FinishedAd";
+import { ArrivingPicture } from "./PictureProgress";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 
@@ -35,12 +36,14 @@ export function AttachmentView({
   label,
   cover,
   finished = null,
+  arriving,
 }: {
   attachment: Attachment;
   role: Message["role"];
   label: string | null;
   cover: string | undefined;
   finished?: Omit<ComponentProps<typeof AdReady>, "attachment"> | null;
+  arriving?: DrawingPicture;
 }) {
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
@@ -54,14 +57,12 @@ export function AttachmentView({
     );
 
   if (attachment.kind === "picture") {
+    const alt = `${described} (${attachment.position})`;
+    if (arriving)
+      return labelled(<ArrivingPicture url={attachment.url} alt={alt} picture={arriving} />);
     return labelled(
       <a href={attachment.url} target="_blank" rel="noreferrer">
-        <img
-          className="picture"
-          src={attachment.url}
-          alt={`${described} (${attachment.position})`}
-          loading="lazy"
-        />
+        <img className="picture" src={attachment.url} alt={alt} loading="lazy" />
       </a>,
     );
   }

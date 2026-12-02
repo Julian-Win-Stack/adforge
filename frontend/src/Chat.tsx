@@ -28,6 +28,8 @@ import { AttachmentView, attachmentLabel } from "./ChatAttachment";
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
+import { PictureProgressFrames } from "./PictureProgress";
+import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon, SparkIcon } from "./icons";
 
@@ -79,6 +81,7 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const [taken, setTaken] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
@@ -217,6 +220,10 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        const observedAt = performance.now();
+        setPictureActivity((previous) =>
+          updatePictureActivity(previous, polled.pictureProgress, observedAt),
+        );
         setTaken(polled.taken);
         setPollError(null);
       } catch {
@@ -443,6 +450,7 @@ export function Chat({
         role={message.role}
         label={attachmentLabel(message, attachment, index, work.multiAd)}
         cover={covers.get(attachment)?.url}
+        arriving={pictureActivity.landed.get(message.seq)}
         finished={
           finished
             ? {
@@ -590,6 +598,19 @@ export function Chat({
                   );
                 })}
               </ol>
+
+              {pictureActivity.active.length + pictureActivity.departing.length > 0 && (
+                <PictureProgressFrames
+                  active={pictureActivity.active}
+                  departing={pictureActivity.departing}
+                  onDeparted={(key) =>
+                    setPictureActivity((current) => ({
+                      ...current,
+                      departing: current.departing.filter((picture) => picture.key !== key),
+                    }))
+                  }
+                />
+              )}
 
               {producerHasTheFloor && waitingOnOwner && (
                 <div className="working-waiting" aria-live="polite">
