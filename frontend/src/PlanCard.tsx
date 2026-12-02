@@ -207,6 +207,7 @@ export function PlanCardView({
               {plans.choices.map((choice, index) => (
                 <IdeaRow
                   key={index}
+                  place={`${plans.key}:${index}`}
                   choice={choice}
                   why={
                     index === plans.pick ? card.pick_why || ("why" in choice ? choice.why : "") : ""
@@ -272,6 +273,7 @@ export function PlanCardView({
 }
 
 function IdeaRow({
+  place,
   choice,
   why,
   several,
@@ -281,6 +283,8 @@ function IdeaRow({
   disabled,
   onChoose,
 }: {
+  /** The row's place on the card: its question and choice. */
+  place: string;
   choice: CardPlan;
   /** Why the agent picked it: only on the agent's pick. */
   why: string;
@@ -298,34 +302,49 @@ function IdeaRow({
         {picked && <CheckIcon size={11} />}
       </span>
       <span className="plan-card-row-head">
-        <span className="plan-card-title" data-passage-text={choice.title}>
-          <PickedWords text={choice.title} inButton={!readOnly} />
+        <span
+          className="plan-card-title"
+          data-passage-text={choice.title}
+          data-passage-place={`${place}:title`}
+        >
+          <PickedWords text={choice.title} place={`${place}:title`} inButton={!readOnly} />
         </span>
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
       </span>
       <span className="plan-card-kind">
         {"kind" in choice ? (
-          <span data-passage-text={choice.kind}>
-            <PickedWords text={choice.kind} inButton={!readOnly} />
+          <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
+            <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
           </span>
         ) : (
           choice.style
         )}{" "}
         · {choice.seconds} s
       </span>
-      <span className="plan-card-opens" data-passage-text={choice.opens}>
-        <PickedWords text={choice.opens} inButton={!readOnly} />
+      <span
+        className="plan-card-opens"
+        data-passage-text={choice.opens}
+        data-passage-place={`${place}:opens`}
+      >
+        <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
       </span>
       {why && (
-        <span className="plan-card-why" data-passage-text={why}>
-          <PickedWords text={why} inButton={!readOnly} />
+        <span className="plan-card-why" data-passage-text={why} data-passage-place={`${place}:why`}>
+          <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />
         </span>
       )}
       {"kind" in choice && choice.different_from_video?.trim() && (
         <span className="plan-card-difference">
           <strong>Different from your video</strong>{" "}
-          <span data-passage-text={choice.different_from_video}>
-            <PickedWords text={choice.different_from_video} inButton={!readOnly} />
+          <span
+            data-passage-text={choice.different_from_video}
+            data-passage-place={`${place}:different`}
+          >
+            <PickedWords
+              text={choice.different_from_video}
+              place={`${place}:different`}
+              inButton={!readOnly}
+            />
           </span>
         </span>
       )}
@@ -368,8 +387,13 @@ function Question({
   const name = useId();
   return (
     <>
-      <p id={name} className="plan-card-question" data-passage-text={question.asks}>
-        <PickedWords text={question.asks} />
+      <p
+        id={name}
+        className="plan-card-question"
+        data-passage-text={question.asks}
+        data-passage-place={`${question.key}:asks`}
+      >
+        <PickedWords text={question.asks} place={`${question.key}:asks`} />
       </p>
       <div
         role={readOnly ? undefined : "radiogroup"}
@@ -384,8 +408,16 @@ function Question({
                 {picked && <CheckIcon size={11} />}
               </span>
               <span className="plan-card-row-head">
-                <span className="plan-card-title" data-passage-text={choice}>
-                  <PickedWords text={choice} inButton={!readOnly} />
+                <span
+                  className="plan-card-title"
+                  data-passage-text={choice}
+                  data-passage-place={`${question.key}:${index}`}
+                >
+                  <PickedWords
+                    text={choice}
+                    place={`${question.key}:${index}`}
+                    inButton={!readOnly}
+                  />
                 </span>
                 {index === question.pick && <span className="plan-card-pick">Agent's pick</span>}
               </span>

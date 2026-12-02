@@ -26,6 +26,8 @@ export type Reply = {
   message: number;
   /** The stored text the words were picked from: the message's, or one text of its card. */
   source: string;
+  /** Which text of its card, when the card has several: the same words can be in two. */
+  place: string;
   start: number;
   end: number;
   note: string;
@@ -184,6 +186,7 @@ function selectedIn(thread: HTMLElement, selection: Selection | null): Selected 
   if (!field || field !== fieldAt(range.endContainer) || !thread.contains(field)) return null;
   const message = field.closest<HTMLElement>("[data-passage-message]")?.dataset.passageMessage;
   const source = field.dataset.passageText;
+  const place = field.dataset.passagePlace ?? "";
   if (!message || !source) return null;
 
   // Both endpoints belong to this exact text. Use their offsets in the original words,
@@ -199,7 +202,7 @@ function selectedIn(thread: HTMLElement, selection: Selection | null): Selected 
   const [first, last] = lineBoxes(range);
   const visible = thread.getBoundingClientRect();
   if (last.bottom <= visible.top || first.top >= visible.bottom) return null;
-  return { pick: { message: Number(message), source, start, end }, first, last };
+  return { pick: { message: Number(message), source, place, start, end }, first, last };
 }
 
 /** Where a floating thing goes: above `first`, or under `last` without room above, and
@@ -391,14 +394,15 @@ export function markedPieces(stretches: readonly Span[], picks: readonly Span[])
 
 type Numbered = Reply & { number: number };
 
-/** The replies picked from one text of the message being drawn, with their numbers. */
-export function usePicksIn(source: string, message?: number): Numbered[] {
+/** The replies picked from one text of the message being drawn, with their numbers. A card's
+ * text is also told apart by its place on the card. */
+export function usePicksIn(source: string, message?: number, place = ""): Numbered[] {
   const replies = useContext(RepliesContext)?.replies ?? [];
   const fromContext = useContext(MessageContext);
   const seq = message ?? fromContext;
   return replies
     .map((reply, index) => ({ ...reply, number: index + 1 }))
-    .filter((reply) => reply.message === seq && reply.source === source);
+    .filter((reply) => reply.message === seq && reply.source === source && reply.place === place);
 }
 
 /** A reply's numbered badge at the end of its words; a press opens its note. Inside a
@@ -453,9 +457,18 @@ export function MarkedStretch({
   ));
 }
 
-/** One plain text of an Ideas card, with the marks of its replies. */
-export function PickedWords({ text, inButton = false }: { text: string; inButton?: boolean }) {
-  const picks = usePicksIn(text);
+/** One plain text of an Ideas card, with the marks of its replies. `place` names the text on
+ * its card, as its field's `data-passage-place` does. */
+export function PickedWords({
+  text,
+  place,
+  inButton = false,
+}: {
+  text: string;
+  place: string;
+  inButton?: boolean;
+}) {
+  const picks = usePicksIn(text, undefined, place);
   if (!picks.length) return text;
   const [pieces] = markedPieces([{ start: 0, end: text.length }], picks);
   return (

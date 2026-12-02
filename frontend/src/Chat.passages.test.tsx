@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
-import type { Message, PlanCard } from "./api";
+import type { CardPlan, Message, PlanCard } from "./api";
 
 const SOURCE = "For the opening:\nShow the  handle first. Then pour the coffee.";
 const PASSAGE = "Show the  handle first.";
@@ -419,6 +419,33 @@ test("replies to texts of the Ideas card, which carry marks too", async () => {
     },
   ]);
   expect(forms[0].get("photos")).toBe(file);
+});
+
+test("a reply to one idea's words marks only that idea, not another with the same words", async () => {
+  const [idea] = CARD.questions[0].choices as CardPlan[];
+  const questions: PlanCard["questions"] = [
+    {
+      key: "plan",
+      asks: "Which idea?",
+      pick: 0,
+      choices: [idea, { ...idea, title: "The evening pour" }],
+    },
+  ];
+  const { posted } = mockChat({
+    messages: [{ ...message(1, "agent", ""), plan_card: { ...CARD, questions } }],
+  });
+  render(chat("session-1"));
+  const card = await screen.findByRole("form", { name: "Ideas card" });
+  selectWords(within(card).getAllByText("Product demo")[1], "Product demo");
+  await reply("This format.");
+
+  const kinds = [...card.querySelectorAll('[data-passage-text="Product demo"]')];
+  expect(kinds.map((kind) => kind.querySelector("mark") !== null)).toEqual([false, true]);
+  expect(card.querySelectorAll(".passage-badge")).toHaveLength(1);
+  await userEvent.click(send());
+  expect(posted[0].passages).toEqual([
+    { message: 1, text: "Product demo", comment: "This format." },
+  ]);
 });
 
 test("offers nothing for notices, owner words, crossed texts and selections over the limit", async () => {
