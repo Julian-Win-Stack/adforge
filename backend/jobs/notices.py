@@ -121,6 +121,9 @@ CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
 CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
 SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
+# The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
+# seam may show there (the starting picture's check still looks at it).
+REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")

@@ -1,11 +1,14 @@
 """Film and rejoin historical silent scenes through the current Producer tools."""
 
 import io
+import random
 from collections.abc import Callable
 from typing import Any
 
 import PIL.Image
 import PIL.ImageChops
+import PIL.ImageDraw
+import PIL.ImageFilter
 import pytest
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
@@ -672,6 +675,53 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
     assert PIL.ImageChops.difference(opened(detail), expected).getbbox() is None
     for field in ("camera_move", "light", "background", "lock_line"):
         assert form[field].casefold() in sent["prompt"].casefold()
+
+
+def detailed_photo(width: int, height: int) -> bytes:
+    """A photo full of detail: soft blobs of many colours."""
+    rng = random.Random(3)
+    picture = PIL.Image.new("RGB", (width, height), (180, 170, 150))
+    draw = PIL.ImageDraw.Draw(picture)
+    for _ in range(800):
+        x, y, r = rng.randrange(width), rng.randrange(height), rng.randrange(10, 50)
+        colour = (rng.randrange(60, 240), rng.randrange(60, 240), rng.randrange(60, 240))
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=colour)
+    out = io.BytesIO()
+    picture.filter(PIL.ImageFilter.GaussianBlur(2)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    httpserver: HTTPServer,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    from .conftest import recorded
+
+    # The shop's side photo is full of detail; the picture model's drawing (a plain colour,
+    # as the fake draws) holds no copy of it to line the bands up by.
+    httpserver.expect_oneshot_request("/cdn/mug-side.png").respond_with_data(
+        detailed_photo(1600, 1200), content_type="image/png"
+    )
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    assert paid_for().count("extend_real_photo") == 1
+    assert any(
+        "Scene 1: library item 2's drawn background couldn't be lined up under the photo "
+        "along its top and bottom edges" in text
+        for _, text in recorded(api, session_id)
+    )
 
 
 def test_a_large_real_photo_keeps_its_native_detail_in_the_close_frame(
