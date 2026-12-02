@@ -96,6 +96,7 @@ class Fitted:
     how: FitMethod
     unaligned: tuple[Edge, ...] = ()
     prompt: str = ""
+    feather: int | None = None
 
 
 @dataclass(frozen=True)
@@ -106,9 +107,12 @@ class DetailSource:
     how: FitMethod
     focus_x: int
     focus_y: int
+    feather: int | None = None
 
 
-def detail_source(key: str, how: FitMethod, focus_x: int, focus_y: int) -> DetailSource | None:
+def detail_source(
+    key: str, how: FitMethod, focus_x: int, focus_y: int, *, feather: int | None = None
+) -> DetailSource | None:
     """Use native pixels in the close frame when the source has more pixels than the frame."""
     try:
         original = _opened(key)
@@ -116,7 +120,7 @@ def detail_source(key: str, how: FitMethod, focus_x: int, focus_y: int) -> Detai
         raise OriginalNotReadable(str(error)) from error
     if original.width * original.height <= FRAME_WIDTH * FRAME_HEIGHT:
         return None
-    return DetailSource(original, how, focus_x, focus_y)
+    return DetailSource(original, how, focus_x, focus_y, feather)
 
 
 def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
@@ -140,7 +144,8 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
 
     shown_height = _shown_height(picture)
     shown_top = (FRAME_HEIGHT - shown_height) // 2
-    feather = feather_rows(shown_height)
+    # Saved extensions without a feather width used the old fixed-row mask.
+    feather = source.feather if source.feather is not None else min(24, shown_height // 10)
     photo_top = max(top, shown_top + feather)
     photo_bottom = min(bottom, shown_top + shown_height - feather)
     if photo_top >= photo_bottom:
@@ -191,7 +196,13 @@ def fit(
     if continues_above and continues_below:
         prompt += f"\nAbove the photo: {continues_above}\nBelow the photo: {continues_below}"
     file, unaligned = _extended(job, picture, extended, prompt)
-    return Fitted(file, "extended", unaligned=unaligned, prompt=prompt)
+    return Fitted(
+        file,
+        "extended",
+        unaligned=unaligned,
+        prompt=prompt,
+        feather=feather_rows(_shown_height(picture)),
+    )
 
 
 def _extended(

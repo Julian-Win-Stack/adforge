@@ -71,7 +71,7 @@ def _tries(window: SceneAgentRun) -> QuerySet[AgentFixTry]:
     return window.agent_fix.tries.filter(sent__scene_run=window.pk).select_related("clip", "step")
 
 
-def keep_latest(fixing: AgentFix, window: SceneAgentRun, reason: str) -> bool:
+def keep_latest(fixing: AgentFix, window: SceneAgentRun, reason: str, *, finding: str = "") -> bool:
     """Keep the last saved clip of this run, even if its check was interrupted."""
     filmed = (
         _tries(window)
@@ -101,18 +101,19 @@ def keep_latest(fixing: AgentFix, window: SceneAgentRun, reason: str) -> bool:
                 filmed.save(update_fields=["clip", "passed"])
                 if filmed.step is not None and filmed.step.finished_at is None:
                     lifecycle._done(filmed.step)
+            clip_finding = (
+                UNFINISHED_CHECK
+                if incomplete
+                else judge_words(clip.ruling)
+                if verdict == "fail"
+                else ""
+            )
             _keep(
                 fixing,
                 window,
                 clip,
                 snapshot=filmed.scene_row,
-                still_wrong=(
-                    UNFINISHED_CHECK
-                    if incomplete
-                    else judge_words(clip.ruling)
-                    if verdict == "fail"
-                    else ""
-                ),
+                still_wrong=" ".join(part for part in (clip_finding, finding) if part),
                 reason=reason,
             )
     except Refused:

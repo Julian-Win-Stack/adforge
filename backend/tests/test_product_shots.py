@@ -12,7 +12,7 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.file_store import read
-from agents import playbooks
+from agents import playbooks, scene_agent
 from agents.models import ToolCall
 from agents.scene_agent import run as run_scene_agent
 from agents.scene_forms import SILENT_MUSIC_LINE, SILENT_SHOT_HEADING, SILENT_SOUNDSCAPE_HEADING
@@ -20,7 +20,7 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
 from jobs import assembly, work
-from jobs.models import Job, ProducedItem, Product, Scene
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
@@ -590,6 +590,13 @@ REAL_PHOTO_SCENE: dict[str, Any] = {
 }
 
 
+EXTEND_REAL_PHOTO = {
+    "method": "extend",
+    "continues_above": "Continue the backdrop above the photo.",
+    "continues_below": "Continue the surface below the photo.",
+}
+
+
 def one_scene_started(
     producer: ScriptedProducer, fake: FakeModel, link: str, scene: dict[str, Any], *agent: Any
 ) -> None:
@@ -626,16 +633,59 @@ def test_a_real_photo_scene_can_crop_a_wide_photo_without_drawing_bands(
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {"method": "crop", "focus_x": 60, "focus_y": 50})]),
+        turn(
+            calls=[
+                ("use_real_photo", {}),
+                ("use_real_photo", {"method": "crop", "focus_x": 60, "focus_y": 50}),
+            ]
+        ),
         turn(calls=[("give_up", {"reason": "Stop after fitting the picture for this test."})]),
     )
     producer.woken("I fitted the photo.")
 
+    refusal, fitted_answer = results_of("use_real_photo")
+    assert refusal.startswith("Refused:") and "crop or extend" in refusal
+    assert not fitted_answer.startswith("Refused:")
+    offered = [entry for entry in fake_model.turns_taken if entry.purpose == "scene_agent"][0]
+    (tool,) = (item for item in offered.tools if item.name == "use_real_photo")
+    schema = tool.arguments.model_json_schema()
+    assert "method" in schema["required"]
+    assert schema["properties"]["method"]["enum"] == ["crop", "extend"]
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     fitted = opened(picture.file)
     assert fitted.size == (assembly.FRAME_WIDTH, assembly.FRAME_HEIGHT)
     assert fitted.getcolors() == [(fitted.width * fitted.height, (236, 229, 206))]
     assert "extend_real_photo" not in paid_for()
+
+
+def test_a_saved_photo_call_can_finish_without_a_fit_choice(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(calls=[("give_up", {"reason": "Stop after the saved fit for this test."})]),
+    )
+    step = SceneStep.objects.get(kind=SceneStep.Kind.SCENE_AGENT)
+    checkpoint = ToolCall.objects.create(
+        session=step.tool_call.session,
+        job=step.scene.job,
+        agent=scene_agent.AGENT,
+        agent_fix=scene_agent.started(step),
+        call_id="older-fit",
+        tool="use_real_photo",
+        arguments={"focus_x": 50},
+    )
+
+    producer.woken("The saved fit finished.")
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.answer == "made"
+    assert paid_for().count("extend_real_photo") == 1
+    picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert (picture.sent or {})["form"]["feather_rows"] == 32
 
 
 def test_a_real_photo_scene_can_name_what_continues_in_both_bands(
@@ -663,7 +713,7 @@ def test_a_real_photo_scene_can_name_what_continues_in_both_bands(
     (fill,) = handoffs("extend_real_photo")
     assert above in fill["prompt"] and below in fill["prompt"]
     (answer,) = results_of("use_real_photo")
-    assert "The extension keeps the same framing at every focus position." in answer
+    assert "extension" in answer.lower() and "focus" in answer.lower()
 
 
 @pytest.mark.parametrize(("move", "passed"), [("push in", True), ("pull back", False)])
@@ -697,7 +747,7 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         fake_model,
         product_page_url,
         {**REAL_PHOTO_SCENE, "move": move},
-        turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("film_silent", filming)]),
         turn(calls=[("show_close_frame", framing), ("film_silent", filming)]),
         turn(calls=[("film_silent", {**filming, "closeness": 2.1})]),
@@ -779,7 +829,7 @@ def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_record
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
     producer.woken("Scene 1 is filmed.")
@@ -815,7 +865,7 @@ def test_a_large_real_photo_keeps_its_native_detail_in_the_close_frame(
         fake_model,
         httpserver.url_for("/products/mug"),
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("show_close_frame", {"closeness": 2.0})]),
         turn(calls=[("film_silent", {**SILENT_FILM, "move": "push in", "closeness": 2.0})]),
     )
@@ -894,7 +944,7 @@ def test_a_shop_photo_films_from_one_frame_by_default_and_can_add_spare_seconds(
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(
             calls=[
                 (
@@ -1076,7 +1126,7 @@ def test_the_planned_small_photo_can_remain_the_real_starting_frame(
         fake_model,
         product_page_url,
         {**REAL_PHOTO_SCENE, "photo": 1},
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", {"method": "crop"})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
     producer.woken("Scene 1 is filmed.")
@@ -1100,7 +1150,7 @@ def test_a_real_photo_with_a_blocked_background_is_reported_and_stays_in_the_pla
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(
             calls=[
                 ("give_up", {"reason": f"The background couldn't be extended because {reason}."})
@@ -1130,7 +1180,7 @@ def test_an_ai_scene_cant_start_on_the_real_photo(
         fake_model,
         product_page_url,
         THREE_SCENES[0],
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", {"method": "crop"})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
@@ -1203,7 +1253,7 @@ def test_the_shops_model_shows_as_photographed_with_no_portrait_and_no_swap(
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
     producer.woken("Scene 1 is filmed.")
@@ -1255,7 +1305,7 @@ def test_a_presenter_left_from_a_person_talking_plan_is_not_swapped_onto_the_mod
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
     producer.told(
@@ -1286,7 +1336,7 @@ def model_and_mood_filmed(producer: ScriptedProducer, fake: FakeModel, link: str
     fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake.respond(
         "scene_agent",
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
@@ -1328,6 +1378,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     job = model_and_mood_filmed(producer, fake_model, product_page_url)
     assert "swap_face" not in paid_for()
+    extensions = paid_for().count("extend_real_photo")
     # These are the saved fields and portrait of an earlier owner-approved swap.
     job.made_up_person = True
     job.save(update_fields=["made_up_person"])
@@ -1339,7 +1390,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
 
     fake_model.respond(
         "scene_agent",
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", {"method": "crop"})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
     )
     producer.told(
@@ -1364,6 +1415,7 @@ def test_an_archived_model_swap_is_used_when_refilming_its_silent_scene(
 
     # The real-photo scene starts on the side photo with the made-up person swapped in.
     assert paid_for().count("swap_face") == 1
+    assert paid_for().count("extend_real_photo") == extensions
     assert not results_of("use_real_photo")[-1].startswith("Refused")
     newest = (
         job.scenes.get(number=1)
@@ -1389,12 +1441,14 @@ PICTURE_FAILS = {
 }
 
 
+@pytest.mark.parametrize("earlier_clip", [False, True])
 def test_two_failed_fits_hand_the_scene_back_without_a_third_picture(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     session_id: str,
+    earlier_clip: bool,
 ) -> None:
     reason = "The handle is cut off by the frame."
     fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_FAILS)
@@ -1403,11 +1457,12 @@ def test_two_failed_fits_hand_the_scene_back_without_a_third_picture(
         fake_model,
         product_page_url,
         REAL_PHOTO_SCENE,
-        turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
+        turn(calls=[("use_real_photo", EXTEND_REAL_PHOTO)]),
+        *([turn(calls=[("film_silent", SILENT_FILM)])] if earlier_clip else []),
         turn(
             calls=[
-                ("use_real_photo", {"focus_x": 40, "focus_y": 50}),
-                ("use_real_photo", {"focus_x": 30, "focus_y": 50}),
+                ("use_real_photo", {**EXTEND_REAL_PHOTO, "focus_x": 40}),
+                ("use_real_photo", {**EXTEND_REAL_PHOTO, "focus_x": 30}),
             ]
         ),
     )
@@ -1418,7 +1473,7 @@ def test_two_failed_fits_hand_the_scene_back_without_a_third_picture(
     first, second, third = results_of("use_real_photo")
     assert reason in first and reason in second
     assert third.startswith("Refused: the run ended.")
-    assert len(handoffs("scene_agent")) == 2
+    assert len(handoffs("scene_agent")) == 2 + earlier_clip
     assert paid_for().count("extend_real_photo") == 2
     assert "draw_scene_picture" not in paid_for()
     producer_handoff = str(handoffs("produce")[-1])

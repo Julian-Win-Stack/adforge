@@ -88,6 +88,19 @@ def test_the_pasted_photo_fades_softly_into_each_band_over_four_percent() -> Non
     assert alpha[4] - alpha[0] < alpha[22] - alpha[18]
 
 
+def test_close_frames_respect_the_feather_used_when_a_photo_was_saved() -> None:
+    photo = PIL.Image.new("RGB", (1800, 1800), "red")
+    old = real_photo.DetailSource(photo, "extended", 50, 50)
+    current = real_photo.DetailSource(photo, "extended", 50, 50, feather=43)
+    close = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), "blue")
+    box = (100, 450, 500, 530)
+
+    assert real_photo.sharpen_detail(close.copy(), box, old).getpixel((0, 0)) == (255, 0, 0)
+    sharp = real_photo.sharpen_detail(close, box, current)
+    assert sharp.getpixel((0, 0)) == (0, 0, 255)
+    assert sharp.getpixel((0, FRAME_HEIGHT - 1)) == (255, 0, 0)
+
+
 def test_an_unreadable_photo_cannot_be_fitted() -> None:
     photo = file_store.save("unreadable.png", b"not a photo")
     with pytest.raises(real_photo.PhotoNotFitted, match="photo file could not be opened"):
@@ -208,8 +221,8 @@ def test_an_extended_photo_shows_no_seam_where_the_model_drew_its_copy_off_place
     for edge in (PHOTO_TOP, PHOTO_BOTTOM):
         for chain in (LEFT_CHAIN, RIGHT_CHAIN):
             assert biggest_step(start, range(edge - 60, edge + 60), chain) <= 3
-    # The photo's own pixels are kept in the middle.
-    middle = (0, PHOTO_TOP + 30, FRAME_WIDTH, PHOTO_BOTTOM - 30)
+    # Beyond the 4% feather at each edge, the photo's own pixels are kept.
+    middle = (0, PHOTO_TOP + 50, FRAME_WIDTH, PHOTO_BOTTOM - 50)
     assert (
         PIL.ImageChops.difference(start.crop(middle), frame_of(truth).crop(middle)).getbbox()
         is None

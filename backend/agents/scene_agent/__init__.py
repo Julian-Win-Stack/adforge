@@ -115,14 +115,19 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
 @cache
 def _tool_spec(tool: type[loop.Tool]) -> ToolSpec:
     """Offer a step line alongside the arguments the tool needs to do its work."""
-    arguments = create_model(tool.__name__, __base__=tool, step_line=(str | None, None))
-    return replace(tool.spec(), arguments=arguments)
+    spec = tool.spec()
+    arguments = create_model(tool.__name__, __base__=spec.arguments, step_line=(str | None, None))
+    return replace(spec, arguments=arguments)
 
 
-def _call_fields(arguments: dict[str, Any]) -> dict[str, Any]:
+def _call_fields(arguments: dict[str, Any], *, tool: str) -> dict[str, Any]:
     """Keep the full line on the checkpoint, apart from the tool's arguments and history."""
     tool_arguments = arguments.copy()
     line = step_line_text(tool_arguments.pop("step_line", None))
+    if tool == UseRealPhoto.name:
+        # A missing choice on a new call stays invalid even if this checkpoint restarts.
+        # Older checkpoints were written without a method field at all.
+        tool_arguments.setdefault("method", None)
     return {"arguments": tool_arguments, "why": line or ""}
 
 
@@ -161,13 +166,15 @@ def started(step: SceneStep) -> AgentFix:
         return fixing
 
 
-def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None) -> None:
+def finish(
+    fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None, finding: str = ""
+) -> None:
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
         if run.finished_at is not None or (expected is not None and expected.pk != run.pk):
             return
-        if keep_latest(fixing, run, reason):
+        if keep_latest(fixing, run, reason, finding=finding):
             return
         fixing.gave_up = reason
         fixing.finished_at = timezone.now()
@@ -522,7 +529,7 @@ def run(step: SceneStep) -> ProducedItem | None:
                     else None,
                     tool=asked.tool,
                     call_id=asked.call_id,
-                    **_call_fields(asked.arguments),
+                    **_call_fields(asked.arguments, tool=asked.tool),
                 )
                 for asked in turn.calls
             ]

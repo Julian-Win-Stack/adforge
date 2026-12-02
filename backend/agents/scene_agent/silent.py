@@ -4,9 +4,10 @@ Film from one picture by default. Pinned zooms use a previewed crop as their oth
 The usual scene try (film.py) makes, judges and settles the clip.
 """
 
+from dataclasses import replace
 from typing import ClassVar, Literal
 
-from pydantic import Field
+from pydantic import Field, create_model
 
 from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
@@ -20,7 +21,7 @@ from agents.scene_forms import (
 )
 from chat.models import Message
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, ToolSpec
 from jobs import (
     colours,
     cut_and_send,
@@ -59,7 +60,8 @@ _MUSIC_ONLY = "H3 films without speech. The app adds the music to the joined ad.
 _REAL_PHOTO_START = """\
 For a real-photo scene, look at the planned photo before calling use_real_photo. Choose crop \
 when there is room for a tall frame around the whole product and everything the shot needs. \
-Set focus_x and focus_y on the product to position the crop. If a crop would cut off something \
+Set focus_x and focus_y at the centre of the intended crop, allowing room for the product \
+and everything else the shot needs. If a crop would cut off something \
 the shot needs, choose extend when the background can continue cleanly and name what continues \
 above and below. If the background is too busy to extend, use give_up with the reason so the \
 Producer can plan a drawn shot. Code fits the shop's own photo to the tall frame and keeps \
@@ -182,10 +184,10 @@ class UseRealPhoto(Tool):
         "Choose extend if they would be cut off and the background can continue cleanly.",
     )
     focus_x: int = Field(
-        default=50, ge=0, le=100, description="The product's centre: percent of width from left."
+        default=50, ge=0, le=100, description="Crop centre as a percent of the width from the left."
     )
     focus_y: int = Field(
-        default=50, ge=0, le=100, description="The product's centre: percent of height from top."
+        default=50, ge=0, le=100, description="Crop centre as a percent of the height from the top."
     )
     continues_above: str | None = Field(
         default=None, description="For extend, one short line on what continues above the photo."
@@ -193,6 +195,20 @@ class UseRealPhoto(Tool):
     continues_below: str | None = Field(
         default=None, description="For extend, one short line on what continues below the photo."
     )
+
+    @classmethod
+    def spec(cls, *, asks_why: bool = False) -> ToolSpec:
+        # The agent must choose. Older saved calls still settle with their original arguments.
+        offered = super().spec(asks_why=asks_why)
+        arguments = create_model(
+            cls.__name__,
+            __base__=offered.arguments,
+            method=(
+                real_photo.FitChoice,
+                Field(description=cls.model_fields["method"].description),
+            ),
+        )
+        return replace(offered, arguments=arguments)
 
     def run(self, call: ToolCall) -> ToolResult:
         from . import current_run
@@ -205,6 +221,8 @@ class UseRealPhoto(Tool):
         ).first()
         if old is not None:
             return self._result(call, window, old)
+        if self.method is None and "method" in call.arguments:
+            raise Refused("choose crop or extend for this photo.")
         if starts_on(scene) != REAL_PHOTO:
             raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
         if window.starting_pictures >= window.starting_picture_limit:
@@ -325,6 +343,7 @@ class UseRealPhoto(Tool):
                 "how": fitted.how,
                 "focus_x": self.focus_x,
                 "focus_y": self.focus_y,
+                **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
                 **({"saved_person_portrait": portrait_key} if scene.saved_person_in_shot else {}),
             },
             previous_picture=current_picture(call),
@@ -374,7 +393,7 @@ class UseRealPhoto(Tool):
             notices.post_once(
                 scene.job, notices.REAL_PHOTO_NOT_FITTED, f"Scene {scene.number}. {reason}"
             )
-            finish(call.agent_fix, reason, expected=window)
+            finish(call.agent_fix, reason, expected=window, finding=reason)
             text += f"\n{reason}"
         return ToolResult(text=text, pictures=answer.pictures)
 
