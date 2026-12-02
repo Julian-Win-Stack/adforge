@@ -241,34 +241,36 @@ def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:
 
 
 def prices(record: dict[str, Any] | None, declared: str) -> str:
-    """PRICES_HEADING and the product's prices: its `record`'s, else the one price the page
-    `declared` for it; "" if neither gives one."""
+    """Use the product record's prices first, then the page's unambiguous prices."""
     return (record_prices(record) if record is not None else "") or declared_price(declared)
 
 
 def declared_price(declared: str) -> str:
-    """PRICES_HEADING and the one price the product data a page `declared` gives, as
-    "24.99 USD": every offer's price, and an AggregateOffer's lowPrice when it is its
-    highPrice too. "" when it gives none, or more than one, as one product's options at
-    several prices or several products; and when it declares several products and one of
-    them gives no price, as that one may be this product: which price is this product's
-    can't be told."""
+    """Use a shared price across offers or one product's clearly named option prices.
+
+    Several product declarations must agree on a single price so that an offer from
+    a different product cannot be taken as the current product's price.
+    """
     if not declared:
         return ""
     found: set[str] = set()
     products = declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
     for line in products:
         priced = _declared_prices(json.loads(line))
-        if priced is None or (not priced and len(products) > 1):
+        if not priced:
             return ""
-        found |= priced
+        if len(products) == 1 and len(priced) > 1:
+            names = [name for options in priced.values() for name in options]
+            if not all(names) or len(names) != len(set(names)):
+                return ""
+            return _price_lines(priced, max_names=None)
+        found.update(priced)
     return f"{PRICES_HEADING}{found.pop()}" if len(found) == 1 else ""
 
 
-def _declared_prices(product: dict[str, Any]) -> set[str] | None:
-    """The prices one declared product's offers give, each as "24.99 USD"; None when one of
-    them is a real range, from one price to another."""
-    found: set[str] = set()
+def _declared_prices(product: dict[str, Any]) -> dict[str, list[str]] | None:
+    """Group one product's offers by exact price, or return None for a price range."""
+    found: dict[str, list[str]] = {}
     offers = product.get("offers")
     for offer in offers if isinstance(offers, list) else [offers]:
         if not isinstance(offer, dict):
@@ -281,8 +283,19 @@ def _declared_prices(product: dict[str, Any]) -> set[str] | None:
         else:
             amount = _number(offer.get("price"))
         if amount is not None:
-            found.add(_written(amount, offer.get("priceCurrency")))
+            names = found.setdefault(_written(amount, offer.get("priceCurrency")), [])
+            name = _offer_name(offer)
+            if name not in names:
+                names.append(name)
     return found
+
+
+def _offer_name(offer: dict[str, Any]) -> str:
+    item = offer.get("itemOffered")
+    for name in (offer.get("name"), item.get("name") if isinstance(item, dict) else None):
+        if isinstance(name, str) and (label := " ".join(name.split())):
+            return label
+    return ""
 
 
 def record_prices(record: dict[str, Any]) -> str:
@@ -305,13 +318,17 @@ def record_prices(record: dict[str, Any]) -> str:
         name = str(variant.get("title") or "")
         if name and name not in names:
             names.append(name)
+    return _price_lines(options, max_names=OPTIONS_NAMED)
+
+
+def _price_lines(options: dict[str, list[str]], *, max_names: int | None) -> str:
     if not options:
         return ""
     lines = []
     for price, names in options.items():
-        named = "; ".join(names[:OPTIONS_NAMED])
-        if len(names) > OPTIONS_NAMED:
-            named += f"; and {len(names) - OPTIONS_NAMED} more"
+        named = "; ".join(names[:max_names])
+        if max_names is not None and len(names) > max_names:
+            named += f"; and {len(names) - max_names} more"
         lines.append(f"{price}: {named}" if named else price)
     return PRICES_HEADING + "\n".join(lines)
 

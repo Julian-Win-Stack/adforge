@@ -192,6 +192,7 @@ line can still be filmed in a five-second clip. The spoken maximum remains 14 se
 - **How we get around it:**
   - Lines use everyday words from her side, a setup then a payoff, facts and names unchanged; her own opinion needs no source (`jobs/planning.py:SPOKEN_LINE_RULE`, `NOT_A_CLAIM`, `jobs/work.py:_rewrite_scene`). The hook (about 20 words, at most 26) is her problem, then the product as her answer (`HOOK_RULE`, `HOOK_WORDS`). The last line recommends it casually, with price and brand as planned (`PLAN_INSTRUCTIONS`).
   - The closing scene may be talking or B-roll, in the first plan and later scene changes; a product-shot ending is allowed (`jobs/plan_rules.py`, #556).
+  - The Producer gets the shop's option names beside their declared prices when the page provides different prices. Firecrawl's product record takes precedence when it has prices (`jobs/page_text.py:prices`, #952).
   - The talking-scene playbook suggests conversational delivery, a small relaxed cue in the hook, natural movement while speaking and a few concrete sounds. The video form lets the agent describe the delivery, expression, product movement and sounds for its clip.
   - `video_prompt` sets the order (delivery, line, lip sync, product move, feeling, after-last-word, references, lock line, sound) and ends the sound on "her clear close voice. No music."
 - **Proof:** Prototype grades only: 8 of 8 re-filmed talking scenes felt real; 5 of 5 calm hooks passed (round 13's acted hooks looked fake).
