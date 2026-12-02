@@ -1033,11 +1033,11 @@ class Scene(models.Model):
         (spec #247 point 9: a new line makes its audio, transcript and clip stale), and so does
         a new reference list, which only a clip is sent. Scene-agent B-roll pictures instead
         track the line, action, place and selected photos recorded when they were drawn."""
-        if self.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, step__kind=SceneStep.Kind.SCENE_AGENT
-        ).exists():
-            from . import scene_pictures
+        from . import scene_pictures
 
+        if self.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, step__kind__in=scene_pictures.DRAWING_STEPS
+        ).exists():
             return scene_pictures.current(self)
         return (
             self.produced.filter(
@@ -1103,6 +1103,7 @@ class SceneStep(models.Model):
 
     class Kind(models.TextChoices):
         STARTING_PICTURE = "starting_picture"
+        DRAW_SCENE_PICTURE = "draw_scene_picture"
         LINE_AUDIO = "line_audio"
         TRANSCRIPT = "transcript"
         CLIP = "clip"
