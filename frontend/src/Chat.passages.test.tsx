@@ -265,10 +265,50 @@ test("ignores notices, owner words, crossed fields and selections over the limit
     selectWords(screen.getByText(words), words);
     expect(reply()).toBeNull();
   }
-  const builtOn = screen.getByText("A spill-proof lid.").firstChild as Text;
   const open = screen.getByText("Start on the ceramic handle.").firstChild as Text;
-  select(builtOn, 2, open, 5);
+  const why = screen.getByText(CARD.pick_why!).firstChild as Text;
+  select(open, 2, why, 5);
   expect(reply()).toBeNull();
+});
+
+test("replies to words in the card's opening and rows, and a selecting press ticks nothing", async () => {
+  const opening = "My advice:\n- **Which mug.** The tall one, for its handle.";
+  const { posted } = mockChat({
+    messages: [
+      message(1, "agent", SOURCE),
+      { ...message(2, "agent", ""), plan_card: { ...CARD, opening } },
+    ],
+  });
+  render(chat("session-1"));
+  await screen.findByText(/For the opening/);
+  const card = screen.getByRole("form", { name: "Ideas card" });
+  const tall = screen.getByText(/The tall one/);
+  expect(card.contains(tall)).toBe(false);
+  selectWords(tall, "The tall one");
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+  const row = within(card).getByRole("button", { name: "The morning pour", pressed: true });
+  selectWords(within(row).getByText(CARD.pick_why!), "easy to show");
+  fireEvent.click(row, { detail: 1 });
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment on passage 1" }), {
+    target: { value: "Yes, the tall one." },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment on passage 2" }), {
+    target: { value: "Show it." },
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(posted).toEqual([
+    {
+      text: "",
+      passages: [
+        { message: 2, text: "The tall one", comment: "Yes, the tall one." },
+        { message: 2, text: "easy to show", comment: "Show it." },
+      ],
+    },
+  ]);
 });
 
 test("keeps the draft when the server refuses it and starts another session without it", async () => {
