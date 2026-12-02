@@ -1,12 +1,14 @@
 import io
 import subprocess
 from pathlib import Path
+from random import Random
 
 import pytest
 from django.conf import settings
 from PIL import Image
 
 from jobs.words_page import (
+    DRAW_LIMIT_BYTES,
     Cut,
     RecoveredCut,
     draw_words_draft,
@@ -94,6 +96,85 @@ def _picture(png: bytes | None) -> Image.Image:
         return picture.convert("RGBA")
 
 
+def _movie_frames(movie: Path) -> int:
+    return int(
+        subprocess.check_output(
+            [
+                settings.FFPROBE,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=nb_frames",
+                "-of",
+                "csv=p=0",
+                str(movie),
+            ],
+            timeout=20,
+        )
+    )
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize(
+    "stretches", [(3,), (6,), (3, 3)], ids=["three-seconds", "six-seconds", "two-photos"]
+)
+def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
+    tmp_path: Path, stretches: tuple[int, ...]
+) -> None:
+    output = tmp_path / "words.mov"
+    css = """
+        <style>
+          @keyframes slide { to { transform: translateX(420px) } }
+          img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+          p { position:absolute; top:560px; left:20px; font:bold 80px Inter; color:white;
+              animation:slide var(--length) linear both; }
+        </style>
+    """
+    assets, cuts, recoveries, sections = {}, [], [], []
+    start = 0
+    for number, length in enumerate(stretches, start=1):
+        asset = f"picture-{number}.png"
+        with io.BytesIO() as image:
+            # The detailed area makes each old lossless frame several MB.
+            detail = Image.frombytes("RGB", (1080, 900), Random(number).randbytes(1080 * 900 * 3))
+            photo = Image.new("RGB", (1080, 1920), (30, 40 * number, 70))
+            photo.paste(detail.point([value // 2 for value in range(256)] * 3), (0, 420))
+            photo.save(image, format="PNG")
+            assets[asset] = image.getvalue()
+        end = start + length
+        words = f"Bring it along {number}"
+        cuts.append(Cut(start, end))
+        recoveries.append(RecoveredCut(number, start, end, (asset,), (words,)))
+        sections.append(
+            f'<section data-start="{start}" data-end="{end}">'
+            f'<img src="{asset}"><p style="--length:{length}s">{words}</p></section>'
+        )
+        start = end
+
+    drawing = draw_words_draft(
+        css + "".join(sections),
+        seconds=start,
+        output=output,
+        cuts=cuts,
+        files=assets,
+        recoveries=recoveries,
+    )
+    assert drawing.value is not None, drawing.problems
+    assert drawing.value.text == tuple(f"Bring it along {i}" for i in range(1, len(cuts) + 1))
+    assert output.stat().st_size < DRAW_LIMIT_BYTES
+    assert _movie_frames(output) == start * 25
+    for cut, data in zip(cuts, assets.values(), strict=True):
+        middle = _frame(output, (cut.start + cut.end) / 2)
+        assert middle.size == (1080, 1920)
+        assert (
+            middle.crop((1040, 1800, 1080, 1920)).tobytes()
+            == _picture(data).crop((1040, 1800, 1080, 1920)).tobytes()
+        )
+        assert (255, 255, 255, 255) in middle.crop((200, 580, 950, 800)).get_flattened_data()
+
+
 @pytest.mark.real_words_page
 def test_the_words_only_cover_the_video_during_their_time(tmp_path: Path) -> None:
     output = tmp_path / "words.mov"
@@ -104,22 +185,7 @@ def test_the_words_only_cover_the_video_during_their_time(tmp_path: Path) -> Non
     )
     assert not drawing.problems
     assert drawing.value == output
-    frames = subprocess.check_output(
-        [
-            settings.FFPROBE,
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=nb_frames",
-            "-of",
-            "csv=p=0",
-            str(output),
-        ],
-        timeout=20,
-    )
-    assert frames.strip() == b"100"
+    assert _movie_frames(output) == 100
     assert _frame(output, 0.5).getbbox() is None
     visible = _frame(output, 2)
     assert visible.size == (1080, 1920)
