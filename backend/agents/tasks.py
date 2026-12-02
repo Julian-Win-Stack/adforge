@@ -279,6 +279,8 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
         # A copy another took over from leaves the session to it.
         if session.producer_copy != copy:
             return True
+        if not end.withdrawn_wake and not loop.paused(session):
+            _report_recoveries(session)
         # Let go of the session in the same statement, so the next copy sent can take it.
         Session.objects.filter(pk=session_id).update(producer_running=False, **LET_GO)
         return True
@@ -308,16 +310,17 @@ def _nudge(session: Session) -> bool:
     if _chat_is_waiting(session, since):
         return False
     active_recoveries = _active_recoveries(session, since)
-    left = _whats_left(session, since, active_recoveries)
+    left = _whats_left(session, since)
     if left is None:
         return False
     # Give each completed filming attempt its own chance to move the plan on. A reply
     # alone does not resolve an unfilmable shot in an approved first build.
-    progress = max([since, *(end for end in active_recoveries.values())])
+    progress = max([since, left.join_progress or since, *active_recoveries.values()])
     nudges = list(session.system_notes.filter(kind=SystemNote.Kind.NUDGE, created_at__gt=progress))
     if (
         nudges
         and not active_recoveries
+        and left.join_progress is None
         and not session.tool_calls.filter(
             agent=PRODUCER.name, created_at__gt=nudges[-1].created_at
         ).exists()
@@ -336,7 +339,7 @@ def _nudge(session: Session) -> bool:
                 "still unmade, so it is left stopped.",
                 Message.Level.INFO,
             )
-            if active_recoveries:
+            if active_recoveries or left.join_progress is not None:
                 loop.say_it_stopped(
                     session,
                     f"I couldn't finish {left.for_producer}.",
@@ -378,11 +381,10 @@ class _Left(NamedTuple):
     for_producer: str
     for_owner: str
     many: bool
+    join_progress: datetime | None = None
 
 
-def _whats_left(
-    session: Session, since: datetime, active_recoveries: dict[UUID, datetime]
-) -> _Left | None:
+def _whats_left(session: Session, since: datetime) -> _Left | None:
     """Unmade work the Producer can start in each ad."""
     jobs = list(session.jobs.order_by("number"))
     if not jobs:
@@ -412,11 +414,7 @@ def _whats_left(
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
         and not _awaiting_replan_go(job, session)
-        and (
-            part := _left_for_ad(
-                job, numbered_ads=len(jobs) > 1, needs_join=job.pk in active_recoveries
-            )
-        )
+        and (part := _left_for_ad(job, numbered_ads=len(jobs) > 1))
     ]
     if not left:
         return None
@@ -426,19 +424,33 @@ def _whats_left(
         _listed([part.for_producer for part in left]),
         _listed([part.for_owner for part in left]),
         many=True,
+        join_progress=max(
+            (part.join_progress for part in left if part.join_progress is not None), default=None
+        ),
     )
 
 
-def _left_for_ad(job: Job, *, numbered_ads: bool, needs_join: bool) -> _Left | None:
+def _left_for_ad(job: Job, *, numbered_ads: bool) -> _Left | None:
     scenes = list(job.scenes.order_by("number"))
     ad = f"ad {job.number}" if numbered_ads else "the ad"
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
     if not unmade:
-        # A successful replacement or the words-page fallback still needs its ad joined.
-        if needs_join:
-            return _Left(f"{ad}'s finished video", f"{ad} was joined", many=False)
+        if (approved := _production_since(job)) is not None and not _joined_since(job, approved):
+            finished = (
+                SceneStep.objects.filter(scene__job=job, finished_at__gte=approved)
+                .exclude(status=SceneStep.Status.CANCELLED)
+                .order_by("-finished_at")
+                .values_list("finished_at", flat=True)
+                .first()
+            )
+            return _Left(
+                f"{ad}'s finished video",
+                f"{ad} was joined",
+                many=False,
+                join_progress=finished or approved,
+            )
         return None
     prefix = f"{ad}, " if numbered_ads else ""
     if len(unmade) == 1:
@@ -503,6 +515,23 @@ def failed_approaches(scene: Scene) -> list[SceneStep]:
     return _failed_approaches(scene, since)
 
 
+def fallback_scenes(job: Job) -> dict[int, Scene]:
+    """The text cuts standing in for failed filming until the ad reaches the owner."""
+    scenes = list(job.scenes.filter(kind=Scene.Kind.TEXT))
+    if not scenes:
+        return {}
+    since = _production_since(job)
+    if since is None or (job.session is not None and _shown_since(job, job.session, since)):
+        return {}
+    return {scene.number: scene for scene in scenes if len(_failed_approaches(scene, since)) >= 3}
+
+
+def fallback_signatures(scenes: dict[int, Scene]) -> dict[str, str]:
+    return {
+        str(scene.pk): "\n".join([scene.shows, *scene.owner_words]) for scene in scenes.values()
+    }
+
+
 def _failed_approaches(scene: Scene, since: datetime) -> list[SceneStep]:
     steps = (
         _missing_clip_steps(scene.steps.filter(started_at__gte=since))
@@ -542,8 +571,7 @@ def recovery_state(session: Session, through: int) -> str:
         started = _production_since(job)
         if started is None or notices.asked_since(job.ad_warnings, since):
             continue
-        joined = _joined_since(job, started)
-        if joined and not _joined_since(job, since):
+        if _joined_since(job, started):
             continue
         for scene in job.scenes.order_by("number"):
             failed = _failed_approaches(scene, started)
@@ -551,13 +579,12 @@ def recovery_state(session: Session, through: int) -> str:
                 continue
             last = failed[-1]
             name = f"Ad {job.number}, scene {scene.number}"
-            if joined:
-                change = (
-                    "a photo and moving words" if scene.kind == Scene.Kind.TEXT else scene.shows
+            if scene.kind == Scene.Kind.TEXT:
+                words = " ".join(scene.owner_words)
+                suffix = f" Keep the owner's exact words: {words}" if words else ""
+                lines.append(
+                    f"{name} needs its shop photo and moving words on the words page.{suffix}"
                 )
-                lines.append(f"{name} was replaced with {change}. Why: {last.result}")
-            elif scene.kind == Scene.Kind.TEXT:
-                lines.append(f"{name} needs its shop photo and moving words on the words page.")
             elif (
                 scene.status == Scene.Status.PLANNED
                 and not scene.steps.filter(status=SceneStep.Status.RUNNING).exists()
@@ -569,6 +596,63 @@ def recovery_state(session: Session, through: int) -> str:
                 )
                 lines.append(f"{name}: {next_action}. Last filming result: {last.result}")
     return "\n\nShot recovery:\n" + "\n".join(lines) if lines else ""
+
+
+def _report_recoveries(session: Session) -> None:
+    """Report recovered shots once, after the videos are delivered and no filming is running."""
+    if SceneStep.objects.filter(
+        scene__job__session=session, status=SceneStep.Status.RUNNING
+    ).exists():
+        return
+    lines = []
+    for job in session.jobs.order_by("number"):
+        since = _production_since(job)
+        if since is None or not _shown_since(job, session, since):
+            continue
+        if session.messages.filter(
+            role=Message.Role.AGENT,
+            created_at__gt=since,
+            text__regex=rf"(^|\n)Ad {job.number} — ",
+        ).exists():
+            continue
+        changes = []
+        for scene in job.scenes.order_by("number"):
+            failures = _failed_approaches(scene, since)
+            if not failures:
+                continue
+            first = failures[0]
+            run = SceneAgentRun.objects.filter(agent_fix__step=first).order_by("number").last()
+            why = " ".join((first.reason or (run.reason if run else "")).split()).rstrip(".")
+            if scene.kind == Scene.Kind.TEXT:
+                change = "uses a shop photo with moving words"
+            elif scene.start_photo is not None:
+                change = f"was refilmed from shop photo {scene.start_photo}"
+            else:
+                change = (
+                    f"was refilmed with a drawn starting picture showing {scene.shows.rstrip('.')}"
+                )
+            reason = f" {why}." if why else ""
+            changes.append(f"Scene {scene.number} {change} after filming failed.{reason}")
+        if changes:
+            lines.append(f"Ad {job.number} — {' '.join(changes)}")
+    if lines:
+        messages.add(session, role=Message.Role.AGENT, text="\n".join(lines))
+
+
+def _shown_since(job: Job, session: Session, since: datetime) -> bool:
+    files = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, created_at__gt=since)
+    same_ad = Q(ad=job.number)
+    if job.number == 1:
+        same_ad |= Q(ad__isnull=True)
+    return Attachment.objects.filter(
+        same_ad,
+        message__session=session,
+        message__created_at__gt=since,
+        message__role=Message.Role.AGENT,
+        kind=Attachment.Kind.VIDEO,
+        scene__isnull=True,
+        file__in=files.values("file"),
+    ).exists()
 
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
@@ -1050,7 +1134,7 @@ def _fail(
     elif recover:
         step.result += (
             f"{scene_failure} Re-plan this shot and carry on without asking. Keep its length "
-            "and use the next replacement step in Shot recovery. Report with the videos."
+            "and use the next replacement step in Shot recovery."
         )
     else:
         step.result += (

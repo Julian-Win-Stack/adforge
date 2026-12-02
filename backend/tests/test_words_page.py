@@ -6,7 +6,14 @@ import pytest
 from django.conf import settings
 from PIL import Image
 
-from jobs.words_page import Cut, draw_words_frame, draw_words_page, frame_count
+from jobs.words_page import (
+    Cut,
+    RecoveredCut,
+    draw_words_draft,
+    draw_words_frame,
+    draw_words_page,
+    frame_count,
+)
 
 
 def test_frame_count_includes_every_frame_start_before_the_end() -> None:
@@ -14,6 +21,43 @@ def test_frame_count_includes_every_frame_start_before_the_end() -> None:
     assert frame_count(0.29, 25) == 8
     with pytest.raises(ValueError, match="positive length"):
         frame_count(0, 25)
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize("problem", ["", "missing_photo", "static_words", "wrong_words"])
+def test_recovered_cut_has_a_product_photo_throughout_and_animated_owner_words(
+    tmp_path: Path, problem: str
+) -> None:
+    image = io.BytesIO()
+    Image.new("RGB", (20, 20), "green").save(image, "PNG")
+    asset = "picture-1.png"
+    image_end = ' data-end="0.08"' if problem == "missing_photo" else ""
+    move = "" if problem == "static_words" else ' style="animation:enter 0.08s both"'
+    words = "Made-up slogan" if problem == "wrong_words" else "Bring it along"
+    html = (
+        "<style>@keyframes enter {from {opacity:0} to {opacity:1}}</style>"
+        f'<img src="{asset}"{image_end}><p{move}>{words}</p>'
+    )
+    result = draw_words_draft(
+        html,
+        seconds=0.24,
+        output=tmp_path / "recovered.mov",
+        cuts=(Cut(0, 0.24),),
+        files={asset: image.getvalue()},
+        recoveries=(RecoveredCut(1, 0, 0.24, (asset,), ("Bring it along",)),),
+    )
+    if problem:
+        assert result.value is None
+        assert not result.technical_failure
+        expected = {
+            "missing_photo": "product photo throughout",
+            "static_words": "animated words",
+            "wrong_words": "owner's exact words",
+        }
+        assert any(expected[problem] in issue for issue in result.problems)
+    else:
+        assert result.value is not None
+        assert result.value.text == (words,)
 
 
 def _frame(video: Path, second: float) -> Image.Image:

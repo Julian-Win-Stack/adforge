@@ -280,9 +280,8 @@ If that fails, try a second different approach. Keep the slot and its planned le
 If both replacements fail, change that same scene to text with music, its planned
 seconds and no spoken line or starting photo. Choose the best usable shop product photo
 for the moment and name its library number in the changed scene. Use that photo as the
-background for the entire cut on the words page, with moving words over it. Put the shot's
-message in those words. Join the ad. Report what changed and why in one line per ad with
-the videos, once, with no separate progress report about the failed shot.
+background for the entire cut on the words page, with moving words over it. Keep any exact
+words the owner gave for the shot. Join the ad. The app reports the changes with the videos.
 Ask only if work cannot continue at all, such as when no usable product photo remains or
 the safety filter needs the owner to act. Keep making the other ads. Before go, and on a
 change the owner asked for, explain the problem and wait for their choice if you need to
@@ -345,7 +344,8 @@ the shop owner, when a step fails, and once no step is still running, of every s
 finished meanwhile. After go, carry on with the other work. When the clip is usable, keep \
 it and report any remaining problem with the video. For a shot with no usable clip, use \
 the replacement steps in Assembly. Before go and on a change the owner asked for, explain \
-what remains and offer a choice if you need the owner to decide.
+what remains and offer a choice if you need the owner to decide. During work, tell the shop owner \
+only what they can act on.
 """
 
 PAUSE_RULES = """\

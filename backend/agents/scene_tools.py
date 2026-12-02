@@ -1,6 +1,7 @@
 """The producer's doors into the scene agent; expanded beside today's B-roll path."""
 
 import logging
+import re
 from typing import Any
 
 from django.db import transaction
@@ -52,65 +53,113 @@ class StartSceneAgent(AdTool):
         except QuoteNotFound as error:
             raise Refused(str(error)) from error
         scene = _a_checked_scene(call, self.scene, ad=self.ad)
-        silent = is_silent(scene)
-        speaks = scene.sound != "music" if scene.sound else not silent
-        if speaks:
-            try:
-                h3_clip_seconds(len(scene.line.split()))
-            except ValueError as error:
-                raise Refused(
-                    f"Scene {scene.number} cannot be filmed in one clip. {error} Shorten it first."
-                ) from error
         if not self.instruction.strip():
             raise Refused("say what this scene must do in the producer's instruction.")
-        needs_person = (
-            scene.saved_person_in_shot if scene.saved_person_in_shot is not None else not silent
-        )
-        if needs_person and work.latest(scene.job, ProducedItem.Kind.PORTRAIT) is None:
-            raise Refused("the presenter hasn't been made yet. Create the person first.")
-        for kind in (
-            SceneStep.Kind.STARTING_PICTURE,
-            SceneStep.Kind.LINE_AUDIO,
-            SceneStep.Kind.TRANSCRIPT,
-            SceneStep.Kind.CLIP,
-        ):
-            if scene.steps.filter(kind=kind, status=SceneStep.Status.RUNNING).exists():
-                raise Refused(
-                    f"scene {scene.number}'s {producer.STEP_NAMES[kind]} is still being made."
-                )
         with transaction.atomic():
             if call.tool != "pass_note":
                 Job.objects.select_for_update().get(pk=scene.job_id)
-                if not Scene.objects.filter(pk=scene.pk, number=self.scene).exists():
+                current = _a_checked_scene(call, self.scene, ad=self.ad)
+                if current.pk != scene.pk:
                     raise Refused(
                         f"scene {self.scene} changed in the plan while this step was starting. "
                         "Read the current plan and start the scene still needed."
                     )
+                scene = current
                 asked_changes.require_producer_start(call, scene)
-            if not owner_asked:
-                failed = failed_approaches(scene)
-                if len(failed) >= 3:
-                    raise Refused("both replacements failed. Keep the shot on the words page.")
-                if any(
-                    step.shows == scene.shows
-                    and all(
-                        step.plan_choices.get(field) == getattr(scene, field)
-                        for field in PICTURE_PLAN_CHOICES
-                    )
-                    for step in failed
-                ):
-                    raise Refused("change how you plan to film this shot with edit_scene first.")
-            producer._start_step(
-                call,
-                scene,
-                SceneStep.Kind.SCENE_AGENT,
-                busy=f"scene {scene.number}'s agent is already working.",
-                note=self.instruction.strip(),
-            )
+            running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
+            if running is not None:
+                if running.kind == SceneStep.Kind.SCENE_AGENT:
+                    raise Refused(f"scene {scene.number}'s agent is already working.")
+                step_name = producer.STEP_NAMES[SceneStep.Kind(running.kind)]
+                raise Refused(f"scene {scene.number}'s {step_name} is still being made.")
+            prior_block = call.scene_steps.filter(
+                scene=scene, status=SceneStep.Status.FAILED
+            ).first()
+            if prior_block is not None:
+                raise Refused(prior_block.reason)
+            failed = [] if owner_asked else failed_approaches(scene)
+            if len(failed) >= 3:
+                raise Refused("both replacements failed. Keep the shot on the words page.")
+            if any(_same_approach(step, scene) for step in failed):
+                raise Refused("change how you plan to film this shot with edit_scene first.")
+            blocker = _filming_blocker(scene)
+            if blocker:
+                if failed:
+                    if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
+                        raise Refused(producer.loop.PAUSED)
+                    _record_blocked_approach(call, scene, self.instruction.strip(), blocker)
+            else:
+                producer._start_step(
+                    call,
+                    scene,
+                    SceneStep.Kind.SCENE_AGENT,
+                    busy=f"scene {scene.number}'s agent is already working.",
+                    note=self.instruction.strip(),
+                )
+        if blocker:
+            raise Refused(blocker)
         return (
             f"Started scene {scene.number}'s agent in the background; "
             "you will be told how it ended."
         )
+
+
+def _same_approach(step: SceneStep, scene: Scene) -> bool:
+    def words(action: str) -> list[str]:
+        return re.findall(r"\w+", action.casefold())
+
+    return (
+        words(step.shows) == words(scene.shows)
+        and all(
+            step.plan_choices.get(field) == getattr(scene, field)
+            for field in (*PICTURE_PLAN_CHOICES, "sound")
+        )
+        and step.scene_pictures == scene.scene_pictures
+        and step.piece == scene.piece
+        and step.excluded == scene.excluded
+        and step.place_id == scene.place_id
+    )
+
+
+def _filming_blocker(scene: Scene) -> str:
+    silent = is_silent(scene)
+    speaks = scene.sound != "music" if scene.sound else not silent
+    if speaks:
+        try:
+            h3_clip_seconds(len(scene.line.split()))
+        except ValueError as error:
+            return f"Scene {scene.number} cannot be filmed in one clip. {error} Shorten it first."
+    needs_person = (
+        scene.saved_person_in_shot if scene.saved_person_in_shot is not None else not silent
+    )
+    if needs_person and work.latest(scene.job, ProducedItem.Kind.PORTRAIT) is None:
+        return "the presenter hasn't been made yet. Create the person before trying this shot."
+    return ""
+
+
+def _record_blocked_approach(call: ToolCall, scene: Scene, note: str, reason: str) -> None:
+    from .scene_agent import NO_USABLE_CLIP
+
+    ended = timezone.now()
+    SceneStep.objects.create(
+        scene=scene,
+        tool_call=call,
+        kind=SceneStep.Kind.SCENE_AGENT,
+        status=SceneStep.Status.FAILED,
+        finished_at=ended,
+        producer_read_at=ended,
+        reason=reason,
+        result=f"{reason} {NO_USABLE_CLIP}",
+        note=note,
+        **SceneStep.snapshot(scene),
+    )
+    notices.post_notice(
+        scene.job,
+        notices.SCENE_RECOVERY_BLOCKED,
+        f"Scene {scene.number}'s replacement could not start: {reason}",
+        Message.Level.PROBLEM,
+        scene=scene.number,
+    )
 
 
 class SceneNote(BaseModel):

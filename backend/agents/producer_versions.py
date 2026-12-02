@@ -390,7 +390,7 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
 
 
 def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[ProducedItem, bool]:
-    from .tasks import failed_approaches
+    from .tasks import fallback_scenes, fallback_signatures
 
     try:
         with transaction.atomic():
@@ -399,11 +399,13 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
             job = Job.objects.select_for_update().get(pk=job.pk)
             scenes, music = assembly_inputs(job)
             assert music is not None
-            if job.words_page is None and any(
-                cut.scene.kind == Scene.Kind.TEXT and failed_approaches(cut.scene) for cut in scenes
+            timeline = work.ad_timeline(scenes, music, job=job)
+            if (fallbacks := fallback_scenes(job)) and (
+                job.words_page is None
+                or job.words_page.get("recovered_scenes") != fallback_signatures(fallbacks)
+                or job.words_page["timings"] != ad_words.timings_of(timeline)
             ):
                 raise Refused("write the words page with the replacement shot's photo and words.")
-            timeline = work.ad_timeline(scenes, music, job=job)
             layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
             card_key = "words_page" if layer is not None else "card"

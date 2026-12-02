@@ -435,8 +435,11 @@ class EditScene(_SceneFields):
                 raise Refused("give the whole changed scene with scene_plan.")
 
             def edit() -> plan_edits.Edited:
-                if self.scene_plan is not None and not self.owner_asked:
-                    _keep_replacement_length(scene, self.scene_plan)
+                fallback = (
+                    self.scene_plan is not None
+                    and not self.owner_asked
+                    and _check_replacement(scene, self.scene_plan)
+                )
                 return plan_edits.edit_form_scene(
                     scene.job,
                     self.scene,
@@ -446,6 +449,7 @@ class EditScene(_SceneFields):
                     person=self.person,
                     voice=self.voice,
                     through=call.read_up_to,
+                    recovery_fallback=fallback,
                 )
 
             return _run_form_edit(call, scene.job, edit)
@@ -472,13 +476,13 @@ class EditScene(_SceneFields):
         return _plan_edited(scene.job, edited)
 
 
-def _keep_replacement_length(scene: Scene, replacement: ScenePlan) -> None:
+def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
     from .tasks import failed_approaches
 
     Job.objects.select_for_update().get(pk=scene.job_id)
     failed = failed_approaches(scene)
     if not failed:
-        return
+        return False
     length = failed[0].plan_choices.get("seconds", scene.seconds)
     if length is not None and replacement.seconds != length:
         raise Refused(f"keep scene {scene.number} at its planned {length:g} seconds.")
@@ -486,6 +490,7 @@ def _keep_replacement_length(scene: Scene, replacement: ScenePlan) -> None:
         raise Refused("first try two different filming approaches for this shot.")
     if replacement.on_screen != "text" and len(failed) >= 3:
         raise Refused("replace this shot with a text-only cut and use the words page.")
+    return replacement.on_screen == "text"
 
 
 def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:

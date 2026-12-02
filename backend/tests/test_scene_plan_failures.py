@@ -55,14 +55,11 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     shot_id = Scene.objects.get().pk
     settings.PRODUCER_MOST_NUDGES = 2
 
-    def given_recovery(expected: str) -> None:
-        assert expected in fake_model.turns_taken[-1].handoff.snapshot
-
     first = "The hand hid the product in the shop photo."
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": first})]))
 
     def first_replacement() -> Turn:
-        given_recovery("replacement attempt 1 of 2")
+        assert first in fake_model.turns_taken[-1].handoff.snapshot
         return turn(calls=[edit(starts_from="drawn", start_photo=None)])
 
     producer.woken(
@@ -76,7 +73,7 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     fake_model.respond("scene_agent", ClipFailed("The video service stopped."))
 
     def second_replacement() -> Turn:
-        given_recovery("replacement attempt 2 of 2")
+        assert "The video service stopped." in fake_model.turns_taken[-1].handoff.snapshot
         return turn(calls=[edit(on_screen="product", start_photo=1, shows="Steam rises.")])
 
     producer.woken(second_replacement, film("Film the mug alone with steam rising."), turn())
@@ -85,6 +82,9 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
 
     def draft(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
         drawn.append((html, options["cuts"]))
+        if html == "<p>End card</p>":
+            assert len(options["recoveries"]) == 1
+            return words_page.Drawing(None, ("Scene 1 needs a shop product photo.",))
         output.write_bytes(b"the words layer")
         return words_page.Drawing(words_page.Draft(output, {}, ("Take it anywhere",)))
 
@@ -97,7 +97,7 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": last})]))
 
     def fallback() -> Turn:
-        given_recovery("both replacement attempts failed")
+        assert last in fake_model.turns_taken[-1].handoff.snapshot
         return turn(
             calls=[
                 edit(
@@ -115,15 +115,16 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
         '<section data-start="cut:1:start" data-end="cut:1:end">'
         '<img src="picture-1.png"><p>Take it anywhere</p></section>'
     )
-    report = "Ad 1: I used a shop photo with moving words after the filmed shots hid the mug."
     producer.woken(
         film("Try one more film version."),
         edit(on_screen="text", starts_from="drawn", start_photo=None, seconds=2.5),
         fallback,
         ("assemble_ad", {}),
+        ("write_words_page", {"html": "<p>End card</p>"}),
+        ("assemble_ad", {}),
         ("write_words_page", {"html": html}),
         ("assemble_ad", {}),
-        report,
+        "Here's the ad.",
     )
 
     scene = Scene.objects.get()
@@ -133,10 +134,11 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     assert "words page" in results_of("start_scene_agent")[-1]
     assert "keep" in results_of("remove_scene")[0].lower()
     assert "3.5" in results_of("edit_scene")[-2]
-    [(actual_html, [cut])] = drawn
+    [(actual_html, [cut])] = [entry for entry in drawn if entry[0] == html]
     assert actual_html == html
     assert (cut.scene, cut.start, cut.end) == (1, 0, 3.5)
     assert "write the words page" in results_of("assemble_ad")[0]
+    assert "write the words page" in results_of("assemble_ad")[1]
     ad = scene.job.produced.get(kind="finished_ad")
     messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert (
@@ -147,13 +149,70 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
         )
         == 1
     )
-    assert producer.said().count(report) == 1
+    assert sum("shop photo with moving words" in line for line in producer.said()) == 1
+    producer.told("Thanks.", "You're welcome.")
+    assert sum("shop photo with moving words" in line for line in producer.said()) == 1
     assert all(
         "couldn't be filmed as planned" not in text for _, text in chat(api, producer.session_id)
     )
     assert any(
         "couldn't be filmed as planned" in text for _, text in recorded(api, producer.session_id)
     )
+
+
+def test_a_blocked_second_replacement_preserves_the_exact_owner_words(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: SettingsWrapper,
+) -> None:
+    settings.PRODUCER_MOST_NUDGES = 0
+    exact = "Bring your coffee along."
+    go = f'Go ahead. Use this exact script: "{exact}"'
+    shot = {**MIXED_SCENES[1], "line": exact}
+
+    def film(instruction: str) -> tuple[str, dict[str, Any]]:
+        return "start_scene_agent", {"scene": 1, "instruction": instruction, "quotes": [go]}
+
+    def edit(**changes: Any) -> tuple[str, dict[str, Any]]:
+        return "edit_scene", {"scene": 1, "scene_plan": shot | changes}
+
+    _card_shown(producer, product_page_url)
+    producer.told(
+        go,
+        ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
+        ("write_plan", plan(scenes=[shot], person=None)),
+        film("Film the product by the window."),
+        "I'll make the ad.",
+    )
+    original = Scene.objects.get()
+    assert original.line == exact
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "The glaze is wrong."})]))
+    producer.woken(edit(shows="The mug on a shelf."), film("Show the mug on a shelf."), turn())
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "The handle is bent."})]))
+    presenter = {
+        "on_screen": "talking",
+        "sound": "speaking",
+        "saved_person_in_shot": True,
+        "shows": "The presenter lifts the mug.",
+    }
+    second = edit(**presenter)
+    second[1]["person"] = {"looks": "Short dark hair", "gender": "woman"}
+    producer.woken(
+        second,
+        film("Film the presenter lifting the mug."),
+        edit(on_screen="text", sound="music", line=None, shows="The shop photo of the mug."),
+        turn(),
+    )
+
+    original.refresh_from_db()
+    assert original.kind == Scene.Kind.TEXT
+    assert original.seconds == shot["seconds"]
+    assert original.owner_words == [exact]
+    assert original.line == ""
+    assert original.steps.filter(kind=SceneStep.Kind.SCENE_AGENT).count() == 3
+    assert SceneAgentRun.objects.filter(agent_fix__step__scene=original).count() == 2
+    assert "owner_line_changed" not in {warning["kind"] for warning in original.job.ad_warnings}
 
 
 def test_failed_scene_stays_in_the_plan_and_blocks_assembly(
