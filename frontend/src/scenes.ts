@@ -187,24 +187,37 @@ export function sceneCards(messages: Message[]): SceneCard[] {
   return [...cards.values()].sort((a, b) => a.scene - b.scene);
 }
 
-/** The owner's notes as the one message that carries them: a "Scene N: ..." entry per scene
- * with a note, in scene order, each note kept whole (its line breaks too). Blank notes are
- * left out; no notes at all is an empty message. */
-export function notesMessage(notes: ReadonlyMap<number, string>): string {
-  return nonBlankNotes(notes)
-    .sort(([a], [b]) => a - b)
-    .map(([scene, note]) => `${notePrefix(scene)}${note.trim()}`)
-    .join("\n");
+/** A note the owner added on one scene of one ad, waiting in the message box to be sent.
+ * `id` says when it was added: a later note has a larger one. */
+export type ListedNote = { id: number; ad: number; scene: number; text: string };
+
+/** The notes in the order the message box lists and sends them: by ad, then scene, then when
+ * they were added. */
+export function notesInOrder<Note extends ListedNote>(notes: readonly Note[]): Note[] {
+  return [...notes].sort((x, y) => x.ad - y.ad || x.scene - y.scene || x.id - y.id);
 }
 
-/** The notes that say something: blank ones are dropped. */
-export function nonBlankNotes(notes: ReadonlyMap<number, string>): [number, string][] {
-  return [...notes].filter(([, note]) => note.trim() !== "");
+/** Where a note is, as its row in the message box names it: "Ad 1 · Scene 2", or "Scene 2"
+ * in a chat with one ad. */
+export function noteWhere({ ad, scene }: ListedNote, multiAd: boolean): string {
+  return multiAd ? `Ad ${ad} · Scene ${scene}` : `Scene ${scene}`;
 }
 
-/** How a note on a scene starts in the notes message. */
-function notePrefix(scene: number | string) {
-  return `Scene ${scene}: `;
+/** The words of a message that carries notes: one line per note, in the list's order, each
+ * kept whole (its line breaks too) and written "Ad 2, scene 3: ..." or, in a chat with one
+ * ad, "Scene 3: ..."; then a blank line and the typed words when there are any. */
+export function notesMessage(
+  notes: readonly ListedNote[],
+  typed: string,
+  multiAd: boolean,
+): string {
+  const lines = notesInOrder(notes).map(
+    ({ ad, scene, text }) =>
+      `${multiAd ? `Ad ${ad}, scene ${scene}` : `Scene ${scene}`}: ${text.trim()}`,
+  );
+  const words = typed.trim();
+  if (lines.length === 0) return typed;
+  return words ? `${lines.join("\n")}\n\n${words}` : lines.join("\n");
 }
 
 /** A note suggested for a scene's card, and the message that suggested it. */
