@@ -156,7 +156,9 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
             " When the plan and instruction name a shop model photo to redraw, pick it with "
             "whole_shop_model true. Draw it tall, keeping the person, clothes, setting and "
             "product. Keep the face out of frame when possible and film from the starting "
-            "picture alone."
+            "picture alone. If the picture safety filter refuses that redraw, leave the model "
+            "photo out and draw the same action with a hand or faceless person using other "
+            "product references."
         )
     instructions = "\n\n".join((fixed, STEP_LINE, *remake, *advice, checking))
     if scene.kind == Scene.Kind.SILENT:
