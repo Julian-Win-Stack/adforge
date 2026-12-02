@@ -1,9 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { ScenePanel } from "./ScenePanel";
+import { AdsPanel, type PanelAd } from "./AdsPanel";
 import { useSceneWork } from "./sceneWork";
-import { adFinished } from "./scenes";
 import { SessionList, sessionTitle } from "./SessionList";
 import type {
   Attachment,
@@ -51,22 +50,36 @@ const SCENES = [
   said([file("picture", "/p2.png", 2)]),
   said([file("video", "/c2.mp4", 2, "v1")]),
 ];
-const FINISHED_AD = said([file("video", "/ad.mp4", null)]);
-
-/** The panel as the chat holds it, its notes and clips kept beside it. */
-function Panel({ sessionId, messages }: { sessionId: string | null; messages: Message[] }) {
+/** The ads panel as the chat holds it, opened on `scene` of an ad still being made, as when
+ * the app asks the owner about that scene; its notes and clips kept beside it. */
+function Panel({
+  sessionId,
+  messages,
+  scene = 1,
+}: {
+  sessionId: string | null;
+  messages: Message[];
+  scene?: number;
+}) {
   const work = useSceneWork({ sessionId, messages, watch: null, onSend: async () => {} });
   const first = work.byAd.get(1);
-  return first ? <ScenePanel finished={adFinished(messages)} work={first} /> : null;
+  if (!first) return null;
+  const ad: PanelAd = { ad: 1, label: "Your ad", work: first, videos: [], cut: true };
+  return (
+    <AdsPanel
+      id="ads"
+      ads={[ad]}
+      shown={ad}
+      onChoose={() => {}}
+      onClose={() => {}}
+      ask={{ ad: 1, scene, clip: null, request: scene }}
+      earlier={null}
+    />
+  );
 }
 
-function showPanel(messages: Message[], width = 1400) {
-  vi.stubGlobal("innerWidth", width);
-  return render(<Panel sessionId={null} messages={messages} />);
-}
-
-function toggle() {
-  return screen.getByRole("button", { name: /scene by scene/ });
+function showPanel(messages: Message[], scene = 1) {
+  return render(<Panel sessionId={null} messages={messages} scene={scene} />);
 }
 
 test("kept starting and end pictures reach their scene during a remake without a new message", async () => {
@@ -198,49 +211,8 @@ test("remake progress has its own line while the old clip and replacement pictur
   expect(frame?.contains(progress)).toBe(false);
 });
 
-test("on a phone, the scene cards start folded once the ad is finished, with each scene's picture small in the bar", async () => {
-  showPanel([...SCENES, FINISHED_AD], 390);
-
-  expect(toggle().getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryAllByRole("article")).toEqual([]);
-  const thumbs = [...toggle().querySelectorAll("img")].map((one) => one.getAttribute("src"));
-  expect(thumbs).toEqual(["/p1.png", "/p2.png"]);
-
-  await userEvent.click(toggle());
-  expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual([
-    "Scene 1",
-    "Scene 2",
-  ]);
-});
-
-test("on a phone, the scene cards stay open while the ad is still being made, a fix check's clips included", () => {
-  // The fix check shows the old and the new clip without their scene, beside its suggestion.
-  const fixCheck = said(
-    [file("video", "/c1.mp4", null), file("video", "/c1-b.mp4", null)],
-    { scene: 1, text: "Show the brush touching the shoe" },
-    "notice",
-  );
-  showPanel([...SCENES, fixCheck], 390);
-  expect(toggle().getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getAllByRole("article")).toHaveLength(2);
-});
-
-test("on a phone, the ad landing while the owner writes a note leaves the cards open", async () => {
-  const shown = showPanel(SCENES, 390);
-  await userEvent.type(screen.getByRole("textbox", { name: "Note for scene 1" }), "Brighter");
-  shown.rerender(<Panel sessionId={null} messages={[...SCENES, FINISHED_AD]} />);
-  const box = screen.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement;
-  expect(box.value).toBe("Brighter");
-  expect(document.activeElement).toBe(box);
-});
-
-test("on a wide screen, the scene cards stay open after the ad is finished", () => {
-  showPanel([...SCENES, FINISHED_AD]);
-  expect(toggle().getAttribute("aria-expanded")).toBe("true");
-});
-
-test("each clip has a dedicated fullscreen button even in a narrow sidebar", async () => {
-  showPanel(SCENES);
+test("each clip has a dedicated fullscreen button even in a narrow panel", async () => {
+  showPanel(SCENES, 2);
   const card = screen.getByRole("article", { name: "Scene 2" });
   const player = within(card).getByLabelText("Scene 2's clip").parentElement!;
   const request = vi.fn().mockResolvedValue(undefined);
@@ -408,81 +380,6 @@ test("the sidebar carries each version's own timed captions when the owner previ
   expect(previousTrack).not.toContain("The new mug.");
 });
 
-test("the folded bar shows no pictures while the cards are open", () => {
-  showPanel(SCENES);
-  expect(toggle().querySelectorAll("img")).toHaveLength(0);
-});
-
-test("dragging the left border right closes the scenes and reopening keeps the owner's note and photo", async () => {
-  showPanel(SCENES);
-  const user = userEvent.setup();
-  await user.type(screen.getByRole("textbox", { name: "Note for scene 1" }), "Brighter");
-  const photo = new File(["photo"], "reference.png", { type: "image/png" });
-  const card = within(screen.getByRole("article", { name: "Scene 1" }));
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = () => "blob:reference";
-      static revokeObjectURL = () => {};
-    },
-  );
-  await user.upload(card.getByLabelText("Photos or videos for scene 1"), photo);
-  const border = screen.getByRole("button", { name: "Close scenes" });
-  // jsdom has no pointer capture; real capture is exercised in the browser too.
-  border.setPointerCapture = vi.fn();
-  await user.pointer([
-    { target: border, keys: "[MouseLeft>]", coords: { clientX: 1000 } },
-    { coords: { clientX: 1140 } },
-    { keys: "[/MouseLeft]", coords: { clientX: 1140 } },
-  ]);
-  expect(toggle().getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryAllByRole("article")).toEqual([]);
-
-  await user.click(toggle());
-  expect(
-    (screen.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement).value,
-  ).toBe("Brighter");
-  expect(screen.getByRole("button", { name: /Remove reference.png/ })).toBeTruthy();
-});
-
-test("short, leftward, and cancelled border drags leave the scenes open", async () => {
-  showPanel(SCENES);
-  const user = userEvent.setup();
-  const border = screen.getByRole("button", { name: "Close scenes" });
-  border.setPointerCapture = vi.fn();
-  for (const end of [1020, 850]) {
-    await user.pointer([
-      { target: border, keys: "[MouseLeft>]", coords: { clientX: 1000 } },
-      { coords: { clientX: end } },
-      { keys: "[/MouseLeft]", coords: { clientX: end } },
-    ]);
-    expect(toggle().getAttribute("aria-expanded")).toBe("true");
-  }
-  await user.pointer([
-    { target: border, keys: "[MouseLeft>]", coords: { clientX: 1000 } },
-    { coords: { clientX: 1140 } },
-  ]);
-  fireEvent.pointerCancel(border);
-  await user.pointer({ keys: "[/MouseLeft]", coords: { clientX: 1140 } });
-  expect(toggle().getAttribute("aria-expanded")).toBe("true");
-
-  border.blur();
-  await user.pointer([
-    { target: border, keys: "[MouseLeft>]", coords: { clientX: 1000 } },
-    { coords: { clientX: 1140 } },
-  ]);
-  await user.keyboard("{Escape}");
-  await user.pointer({ keys: "[/MouseLeft]", coords: { clientX: 1140 } });
-  expect(toggle().getAttribute("aria-expanded")).toBe("true");
-});
-
-test("the border also closes scenes from the keyboard", async () => {
-  showPanel(SCENES);
-  screen.getByRole("button", { name: "Close scenes" }).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(toggle().getAttribute("aria-expanded")).toBe("false");
-});
-
 test("a long version name stays on one line, its full name a hover away", () => {
   const long = "v2 He should actually be holding the brush in his left hand";
   showPanel([
@@ -513,16 +410,18 @@ test("the note box grows to fit what is typed", async () => {
 });
 
 test("a note the agent suggested is marked as suggested, until the owner writes their own", async () => {
-  showPanel([...SCENES, said([], { scene: 2, text: "Show the brush touching the shoe" })]);
+  const suggested = [...SCENES, said([], { scene: 2, text: "Show the brush touching the shoe" })];
+  const shown = showPanel(suggested, 1);
+  expect(
+    within(screen.getByRole("article", { name: "Scene 1" })).queryByText("Suggested"),
+  ).toBeNull();
+  shown.rerender(<Panel sessionId={null} messages={suggested} scene={2} />);
   const card = screen.getByRole("article", { name: "Scene 2" });
   const box = within(card).getByRole("textbox", {
     name: "Note for scene 2",
   }) as HTMLTextAreaElement;
   expect(box.value).toBe("Show the brush touching the shoe");
   expect(within(card).getByText("Suggested")).toBeTruthy();
-  expect(
-    within(screen.getByRole("article", { name: "Scene 1" })).queryByText("Suggested"),
-  ).toBeNull();
 
   await userEvent.type(box, " please");
   expect(within(card).queryByText("Suggested")).toBeNull();
@@ -634,7 +533,7 @@ function asked(open = true): Message {
 }
 
 test.each([true, false])("old scene questions never appear on the card (open: %s)", (open) => {
-  showPanel([...SCENES, asked(open)]);
+  showPanel([...SCENES, asked(open)], 2);
   const card = screen.getByRole("article", { name: "Scene 2" });
   expect(within(card).queryByRole("note", { name: "Question for you" })).toBeNull();
   expect(within(card).queryByText(QUESTION)).toBeNull();

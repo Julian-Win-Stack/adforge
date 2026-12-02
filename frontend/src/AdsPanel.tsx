@@ -1,0 +1,387 @@
+import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import type { Attachment, SceneTime } from "./api";
+import { clock } from "./FinishedAd";
+import { CloseIcon } from "./icons";
+import { SceneCardView } from "./ScenePanel";
+import { fixLabel, wordlessHint, type SceneAsk, type SceneWork, type WatchClip } from "./sceneWork";
+
+/** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
+ * first (none while it is still being made). `cut` says whether the newest video's scene times
+ * still match the ad's scenes, so a press on a scene can jump to it. */
+export type PanelAd = {
+  ad: number;
+  label: string;
+  work: SceneWork;
+  videos: Attachment[];
+  cut: boolean;
+};
+
+/** The owner asked from the chat for an ad's earlier versions; each press is a new request. */
+export type EarlierAsk = { ad: number; request: number };
+
+/** Below this width the panel covers the chat instead of sitting beside it (styles.css says
+ * the same). */
+export const NARROW_PANEL = "(max-width: 1099.98px)";
+
+export function isNarrow(): boolean {
+  return window.matchMedia?.(NARROW_PANEL).matches ?? false;
+}
+
+/** The right side of a chat: this chat's ads (spec #1006). One tab per ad when there are
+ * several. A finished ad shows its newest video, Download, its earlier videos, and a bar with
+ * a button per scene in play order: a press plays the ad from that scene and opens it, to
+ * preview and swap in its versions and write a note. "Fix N scenes" sends the notes. An ad
+ * still being made shows only when the app asks the owner about one of its scenes. On a
+ * narrow screen it covers the chat, and a swipe to the right closes it. */
+export function AdsPanel({
+  id,
+  ads,
+  shown,
+  onChoose,
+  onClose,
+  ask,
+  earlier,
+}: {
+  id: string;
+  ads: PanelAd[];
+  shown: PanelAd;
+  onChoose: (ad: number) => void;
+  onClose: () => void;
+  ask: SceneAsk | null;
+  earlier: EarlierAsk | null;
+}) {
+  const [drag, setDrag] = useState<{ pointer: number; x: number; y: number; by: number } | null>(
+    null,
+  );
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const work = shown.work;
+  const hint = wordlessHint(work.wordless);
+
+  function onTabKey(event: KeyboardEvent, index: number) {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = (index + step + ads.length) % ads.length;
+    onChoose(ads[next].ad);
+    tabs.current[next]?.focus();
+  }
+
+  return (
+    <section
+      id={id}
+      className={`ads-panel${drag ? " dragging" : ""}`}
+      aria-label="Your ads"
+      style={drag ? ({ "--ads-panel-drag": `${drag.by}px` } as CSSProperties) : undefined}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && isNarrow()) onClose();
+      }}
+      onPointerDown={(event) => {
+        const target = event.target as HTMLElement;
+        if (!isNarrow() || !event.isPrimary || target.closest("video, textarea, input")) return;
+        setDrag({ pointer: event.pointerId, x: event.clientX, y: event.clientY, by: 0 });
+      }}
+      onPointerMove={(event) => {
+        if (!drag || drag.pointer !== event.pointerId) return;
+        const by = event.clientX - drag.x;
+        // A swipe mostly down is the panel scrolling, not closing.
+        if (Math.abs(event.clientY - drag.y) > Math.abs(by) && drag.by === 0) setDrag(null);
+        else setDrag({ ...drag, by: Math.max(0, by) });
+      }}
+      onPointerUp={(event) => {
+        if (!drag || drag.pointer !== event.pointerId) return;
+        setDrag(null);
+        if (event.clientX - drag.x >= 80) onClose();
+      }}
+      onPointerCancel={() => setDrag(null)}
+    >
+      <div className="ads-panel-head">
+        <h2>Your ads</h2>
+        <button
+          type="button"
+          className="icon-button ads-panel-close"
+          aria-label="Close your ads"
+          title="Close"
+          onClick={onClose}
+        >
+          <CloseIcon size={14} />
+        </button>
+      </div>
+      {ads.length > 1 && (
+        <div className="ads-panel-tabs" role="tablist" aria-label="Ads">
+          {ads.map((one, index) => (
+            <button
+              key={one.ad}
+              ref={(button) => {
+                tabs.current[index] = button;
+              }}
+              type="button"
+              role="tab"
+              id={`${id}-tab-${one.ad}`}
+              aria-selected={one.ad === shown.ad}
+              aria-controls={`${id}-ad`}
+              tabIndex={one.ad === shown.ad ? 0 : -1}
+              onClick={() => onChoose(one.ad)}
+              onKeyDown={(event) => onTabKey(event, index)}
+            >
+              {one.label}
+              {one.work.noted.length > 0 && (
+                <i className="ads-panel-tab-noted" aria-label=", has notes" />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+      <div
+        className="ads-panel-body"
+        id={`${id}-ad`}
+        role={ads.length > 1 ? "tabpanel" : undefined}
+        aria-labelledby={ads.length > 1 ? `${id}-tab-${shown.ad}` : undefined}
+      >
+        <AdView
+          key={`${shown.ad}:${shown.work.revision}`}
+          entry={shown}
+          ask={ask?.ad === shown.ad ? ask : null}
+          earlier={earlier?.ad === shown.ad ? earlier : null}
+        />
+      </div>
+      <div className="ad-fix">
+        {work.error && (
+          <p role="alert" className="notice info inline">
+            {work.error}
+          </p>
+        )}
+        <p className="ad-fix-hint">
+          {hint ??
+            "Write notes on as many scenes as you like, then fix them together. The other scenes stay as they are."}
+        </p>
+        <button
+          type="button"
+          className="scene-send-button"
+          disabled={work.sending || !work.sendable}
+          onClick={() => void work.send()}
+        >
+          {fixLabel(work.noted.length)}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** One ad's tab: its video and the way to keep it, or the line that it is still being made;
+ * the scene bar; and the scene the owner opened. */
+function AdView({
+  entry,
+  ask,
+  earlier,
+}: {
+  entry: PanelAd;
+  ask: SceneAsk | null;
+  earlier: EarlierAsk | null;
+}) {
+  const { work, videos, label } = entry;
+  const video = useRef<HTMLVideoElement>(null);
+  const [now, setNow] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  // Which video plays: the newest, or an earlier one the owner chose (its index in `videos`).
+  const [chosenVideo, setChosenVideo] = useState<number | null>(null);
+  const [list, setList] = useState<{ open: boolean; request?: number } | null>(null);
+  const listOpen =
+    earlier && list?.request !== earlier.request ? true : (list?.open ?? false);
+  const showList = (open: boolean) => setList({ open, request: earlier?.request });
+
+  const newest = videos.at(-1) ?? null;
+  const older = videos.slice(0, -1);
+  const showing =
+    chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
+  const isNewest = showing === newest;
+  // The scene times of the video playing; the newest one's only while they match the scenes.
+  const times = showing && (!isNewest || entry.cut) ? (showing.scene_times ?? []) : [];
+  const parts =
+    times.length > 0
+      ? times.flatMap((time) => {
+          const scene = currentScene(time);
+          return scene === null ? [] : [{ scene, time }];
+        })
+      : work.cards.map((card) => ({ scene: card.scene, time: null as SceneTime | null }));
+
+  // The scene the owner opened, unless the app asked about another since.
+  const chosen = work.opened;
+  const opened = ask && chosen?.request !== ask.request ? ask.scene : (chosen?.scene ?? null);
+  const watch: WatchClip | null =
+    ask && ask.clip !== null && opened === ask.scene ? { ...ask, clip: ask.clip } : null;
+  const noted = new Set(work.noted);
+  const card = opened === null ? null : work.cards.find((one) => one.scene === opened);
+  const openedTime = parts.find((part) => part.scene === opened)?.time ?? null;
+
+  function press(scene: number, time: SceneTime | null) {
+    if (opened === scene) {
+      work.open(null, ask?.request);
+      return;
+    }
+    work.open(scene, ask?.request);
+    const player = video.current;
+    if (!time || !player) return;
+    player.currentTime = time.start;
+    // A browser that won't play without a tap first still shows the scene's first frame.
+    void player.play()?.catch(() => undefined);
+  }
+
+  function play(index: number | null) {
+    setChosenVideo(index);
+    setNow(0);
+  }
+
+  return (
+    <div className="ads-panel-ad">
+      {showing ? (
+        <>
+          <video
+            ref={video}
+            key={showing.url}
+            className="ads-panel-video"
+            controls
+            playsInline
+            src={showing.url}
+            autoPlay={!isNewest}
+            aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+            onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
+          />
+          {!isNewest && (
+            <p className="ads-panel-earlier-on" role="status">
+              <span>Playing an earlier version.</span>
+              <button type="button" onClick={() => play(null)}>
+                Back to the newest
+              </button>
+            </p>
+          )}
+          <div className="ads-panel-actions">
+            <a className="ads-panel-download" href={newest?.url} download>
+              Download
+            </a>
+            {older.length > 0 && (
+              <button
+                type="button"
+                className="ads-panel-earlier-button"
+                aria-expanded={listOpen}
+                onClick={() => showList(!listOpen)}
+              >
+                Earlier versions
+              </button>
+            )}
+          </div>
+          {listOpen && older.length > 0 && (
+            <ol className="ads-panel-earlier" aria-label="Earlier versions">
+              {older
+                .map((one, index) => ({ one, index }))
+                .reverse()
+                .map(({ one, index }) => (
+                  <li key={one.url} aria-current={showing === one ? "true" : undefined}>
+                    <span>Version {index + 1}</span>
+                    <button
+                      type="button"
+                      aria-label={`Play version ${index + 1}`}
+                      onClick={() => play(index)}
+                    >
+                      Play
+                    </button>
+                    <a href={one.url} download aria-label={`Download version ${index + 1}`}>
+                      Download
+                    </a>
+                  </li>
+                ))}
+            </ol>
+          )}
+        </>
+      ) : (
+        <p className="ads-panel-making">This ad is still being made.</p>
+      )}
+      {parts.length > 0 && (
+        <div className="ad-bar" role="group" aria-label={`${label}'s scenes`}>
+          {parts.map(({ scene, time }) => {
+            const playsNow =
+              playing && time !== null && now >= time.start && now < time.end;
+            return (
+              <button
+                key={scene}
+                type="button"
+                className={`ad-bar-part${playsNow ? " playing" : ""}${noted.has(scene) ? " noted" : ""}`}
+                aria-pressed={opened === scene}
+                aria-label={
+                  time
+                    ? `Scene ${scene}, ${clock(time.start)} to ${clock(time.end)}`
+                    : `Scene ${scene}`
+                }
+                title={`Scene ${scene}`}
+                onClick={() => press(scene, time)}
+              >
+                {scene}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {card ? (
+        <div className="ad-scene" key={`${work.ad}:${work.revision}:${card.scene}`}>
+          {showing && (
+            <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />
+          )}
+          <SceneCardView
+            card={card}
+            watch={watch?.scene === card.scene ? watch : null}
+            work={work}
+            layout={showing ? "row" : "card"}
+          />
+        </div>
+      ) : (
+        parts.length > 0 && (
+          <p className="ads-panel-hint">Tap a scene to jump to it and write what to change.</p>
+        )
+      )}
+    </div>
+  );
+}
+
+/** The opened scene's head: a small picture, its name and times, what it says or shows, and
+ * whether it is being fixed or has a note. */
+function SceneHead({
+  work,
+  scene,
+  time,
+  noted,
+}: {
+  work: SceneWork;
+  scene: number;
+  time: SceneTime | null;
+  noted: ReadonlySet<number>;
+}) {
+  const card = work.cards.find((one) => one.scene === scene);
+  const inAd = work.versions.get(scene)?.find((one) => one.in_ad);
+  const says = inAd?.line ? `“${inAd.line}”` : (inAd?.shows ?? "");
+  const picture = inAd?.picture ?? card?.picture?.url ?? null;
+  return (
+    <div className="ad-scene-row">
+      {picture ? <img src={picture} alt="" loading="lazy" /> : <i />}
+      <span className="ad-scene-name">
+        Scene {scene}{" "}
+        {time && (
+          <small>
+            {clock(time.start)}–{clock(time.end)}
+          </small>
+        )}
+      </span>{" "}
+      <span className="ad-scene-says">{says}</span>{" "}
+      {card?.busy ? (
+        <span className="ad-scene-mark busy">Being fixed</span>
+      ) : noted.has(scene) ? (
+        <span className="ad-scene-mark">Note</span>
+      ) : null}
+    </div>
+  );
+}
+
+function currentScene(time: SceneTime): number | null {
+  return time.current_scene === undefined ? time.scene : time.current_scene;
+}

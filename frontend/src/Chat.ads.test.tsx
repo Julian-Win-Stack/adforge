@@ -49,21 +49,40 @@ function clip(ad: number, number: number): CardVersion {
   };
 }
 
-test("each ad keeps its own finished player and versions of scene 1", async () => {
+/** The ads panel on the right. */
+function panel() {
+  return within(screen.getByRole("region", { name: "Your ads" }));
+}
+
+/** Chooses ad `ad`'s tab and opens its scene `scene`, unless it is open, and gives it. */
+function openScene(ad: number, scene: number) {
+  const tab = panel().getByRole("tab", { name: new RegExp(`^Ad ${ad}\\b`) });
+  if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
+  const bar = panel().getByRole("group", { name: `Ad ${ad}'s scenes` });
+  const button = within(bar).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
+  if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
+  return within(panel().getByRole("article", { name: `Scene ${scene}` }).parentElement!);
+}
+
+function finished(seq: number, ad: number) {
+  return message(seq, {
+    ad,
+    attachments: [{ ad, kind: "video", position: 1, scene: null, url: `/media/ad${ad}.mp4` }],
+  });
+}
+
+test("three finished ads make three tabs, each with its own video and versions of scene 1", async () => {
   const conversation = [
-    message(1, { role: "user", text: "Make two ads for my mug." }),
-    ...[1, 2].flatMap((ad) => [
+    message(1, { role: "user", text: "Make three ads for my mug." }),
+    ...[1, 2, 3].flatMap((ad) => [
       message(2 * ad, {
         ad,
         attachments: [{ ad, kind: "video", position: 1, scene: 1, url: clip(ad, 1).url }],
       }),
-      message(2 * ad + 1, {
-        ad,
-        attachments: [{ ad, kind: "video", position: 1, scene: null, url: `/media/ad${ad}.mp4` }],
-      }),
+      finished(2 * ad + 1, ad),
     ]),
   ];
-  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
+  const scenes = [1, 2, 3].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
   const swaps: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://test");
@@ -80,36 +99,44 @@ test("each ad keeps its own finished player and versions of scene 1", async () =
     return Response.json(conversation.filter((one) => one.seq > after));
   });
   await renderChat();
-  const first = within(screen.getByLabelText("Ad 1"));
-  const second = within(screen.getByLabelText("Ad 2"));
-  expect(first.getByLabelText("Video the agent made").getAttribute("src")).toBe("/media/ad1.mp4");
-  expect(second.getByLabelText("Video the agent made").getAttribute("src")).toBe("/media/ad2.mp4");
 
-  fireEvent.click(second.getByRole("button", { name: /^Scene 1.*Ad 2's version 1/ }));
+  expect(screen.getByRole("button", { name: "Your ads · 3" })).toBeTruthy();
+  const tabs = panel().getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["Ad 1", "Ad 2", "Ad 3"]);
+  // It opens on the ad finished last.
+  expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+  expect(panel().getByLabelText("Ad 3's video").getAttribute("src")).toBe("/media/ad3.mp4");
+  fireEvent.click(tabs[0]);
+  expect(panel().getByLabelText("Ad 1's video").getAttribute("src")).toBe("/media/ad1.mp4");
+  expect(panel().queryByLabelText("Ad 3's video")).toBeNull();
+
+  const second = openScene(2, 1);
+  expect(panel().getByLabelText("Ad 2's video").getAttribute("src")).toBe("/media/ad2.mp4");
+  await screen.findByText("“Ad 2's version 1.”");
   fireEvent.click(second.getByRole("button", { name: /v2/ }));
   await act(async () => {
     fireEvent.click(second.getByRole("button", { name: "Use this in the ad" }));
   });
 
-  expect(second.getByRole("button", { name: /^Scene 1.*Ad 2's version 2/ })).toBeTruthy();
+  expect(openScene(2, 1).getByText("“Ad 2's version 2.”")).toBeTruthy();
   expect(swaps).toEqual([{ ad: 2, version: 2 }]);
-  expect(first.getByRole("button", { name: /^Scene 1.*Ad 1's version 1/ })).toBeTruthy();
+  expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
 });
 
-test("the notice, scene versions and attached note reach the same ad", async () => {
+test("a notice's link to a clip of an ad still being made opens the panel there, and its note reaches that ad", async () => {
   const conversation = [
     message(1, { role: "user", text: "Make two ads for my mug." }),
     message(2, {
       ad: 1,
-      role: "notice",
-      step: { scene: 1, ad: 1, kind: "clip", state: "started" },
+      attachments: [{ ad: 1, kind: "video", position: 1, scene: 1, url: clip(1, 1).url }],
     }),
-    message(3, {
+    finished(3, 1),
+    message(4, {
       ad: 2,
       role: "notice",
       step: { scene: 1, ad: 2, kind: "clip", state: "started" },
     }),
-    message(4, {
+    message(5, {
       ad: 2,
       role: "notice",
       level: "info",
@@ -143,16 +170,27 @@ test("the notice, scene versions and attached note reach the same ad", async () 
   });
 
   await renderChat();
-  const panel = within(screen.getByRole("region", { name: "Scenes" }));
-  const first = within(panel.getByRole("list", { name: "Ad 1 scenes" }));
-  fireEvent.change(first.getByRole("textbox", { name: "Note for scene 1" }), {
+  // Only the finished ad has a tab until the app asks about the other.
+  expect(panel().queryByRole("tab")).toBeNull();
+  const bar = panel().getByRole("group", { name: "Ad 1's scenes" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Keep the wide angle." },
   });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Watch the close-up in ad 2." }));
   });
-  const second = within(panel.getByRole("list", { name: "Ad 2 scenes" }));
-  expect(second.getByRole("group", { name: "Previewing v2" })).toBeTruthy();
+
+  const tab = panel().getByRole("tab", { name: "Ad 2" });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(panel().getByText("This ad is still being made.")).toBeTruthy();
+  expect(panel().queryByLabelText(/video$/)).toBeNull();
+  expect(panel().queryByRole("link", { name: "Download" })).toBeNull();
+  const second = within(panel().getByRole("article", { name: "Scene 1" }));
+  expect(panel().getByRole("button", { name: "Scene 1" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  expect(await second.findByRole("group", { name: "Previewing v2" })).toBeTruthy();
   expect(
     (second.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement).value,
   ).toBe("");
@@ -163,14 +201,13 @@ test("the notice, scene versions and attached note reach the same ad", async () 
     target: { files: [new File(["photo"], "mug.png", { type: "image/png" })] },
   });
   await act(async () => {
-    fireEvent.click(panel.getByRole("button", { name: "Fix 1 scene" }));
+    fireEvent.click(panel().getByRole("button", { name: "Fix 1 scene" }));
   });
   expect(sent).toEqual([
     { ad: "2", text: "Scene 1: Use this mug.", photoScenes: ["1"], photos: ["mug.png"] },
   ]);
 
-  fireEvent.click(panel.getByRole("button", { name: "Ad 1" }));
-  const retained = within(panel.getByRole("list", { name: "Ad 1 scenes" })).getByRole("textbox", {
+  const retained = openScene(1, 1).getByRole("textbox", {
     name: "Note for scene 1",
   }) as HTMLTextAreaElement;
   expect(retained.value).toBe("Keep the wide angle.");
@@ -231,7 +268,7 @@ test.each(["before", "after"])(
   },
 );
 
-test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async () => {
+test("replanning ad 2 keeps ad 1's open scene, focus and unsent note", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   const started = (seq: number, ad: number, scene: number) =>
     message(seq, { ad, role: "notice", step: { ad, scene, kind: "clip", state: "started" } });
@@ -251,21 +288,18 @@ test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async 
       );
     const after = Number(path.searchParams.get("after") ?? 0);
     if (replanned && after === 0) refreshedMessages++;
-    const history = [started(1, 1, 1), started(2, 2, adTwo)];
+    const history = [started(1, 1, 1), started(2, 2, adTwo), finished(3, 1), finished(4, 2)];
     return planReply(
       history.filter(({ seq }) => seq > after),
       revisions,
     );
   });
   await renderChat();
-  const panel = within(screen.getByRole("region", { name: "Scenes" }));
   const note = (ad: number, scene: number) =>
-    within(panel.getByRole("list", { name: `Ad ${ad} scenes` })).getByRole("textbox", {
+    openScene(ad, scene).getByRole("textbox", {
       name: `Note for scene ${scene}`,
     }) as HTMLTextAreaElement;
-  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
   fireEvent.change(note(2, 2), { target: { value: "This scene will be retired." } });
-  fireEvent.click(panel.getByRole("button", { name: "Ad 1" }));
   const first = note(1, 1);
   fireEvent.change(first, { target: { value: "Keep the wide shot." } });
   act(() => first.focus());
@@ -277,9 +311,9 @@ test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async 
   expect(note(1, 1)).toBe(first);
   expect(document.activeElement).toBe(first);
   expect(first.value).toBe("Keep the wide shot.");
-  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
   expect(note(2, 1).value).toBe("");
-  expect(panel.queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
+  expect(panel().queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
+  expect(panel().queryByRole("button", { name: "Scene 2" })).toBeNull();
 });
 
 test("late scene polls and swaps cannot restore clips from ad 2's earlier plan", async () => {

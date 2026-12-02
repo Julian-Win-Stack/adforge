@@ -1,179 +1,13 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
-import { CheckIcon, ChevronIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
+import { CheckIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
 import { SceneClipPlayer } from "./SceneClipPlayer";
 import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
-import {
-  MOST_NOTE_PHOTOS,
-  fixLabel,
-  wordlessHint,
-  type SceneWork,
-  type WatchClip,
-} from "./sceneWork";
+import { MOST_NOTE_PHOTOS, type SceneWork, type WatchClip } from "./sceneWork";
 
 const EMPTY: CardVersion[] = [];
-
-/** Every scene of the ad so far, one card each, while the ad or a scene is being made: the
- * clip in the ad, every other clip it was shown to watch and swap in, or its starting
- * picture until the clip is made, and what is being made for it now. Built from the chat's
- * messages and the clips the server has saved so far. Each card's note can
- * carry photos or videos, sent with the notes, each with its scene. The notes and clips are
- * the chat's `work`, shared with the scene list under the finished ad. */
-export function ScenePanel({
-  finished,
-  work,
-  watch = null,
-  adChoices,
-}: {
-  finished: boolean;
-  work: SceneWork;
-  watch?: WatchClip | null;
-  adChoices?: { numbers: number[]; onSelect: (ad: number) => void };
-}) {
-  const { cards } = work;
-  // Until the owner folds or opens the cards, they are open, except on a phone once the ad
-  // is finished: there they would take half the screen from the chat and the ad.
-  const [chosen, setChosen] = useState<{ open: boolean; request?: number } | null>(null);
-  const open =
-    watch && chosen?.request !== watch.request
-      ? true
-      : (chosen?.open ?? !(isPhone() && finished && !adChoices));
-  const choose = (open: boolean) => setChosen({ open, request: watch?.request });
-  const [drag, setDrag] = useState<{
-    pointer: number;
-    start: number;
-    distance: number;
-  } | null>(null);
-  if (cards.length === 0) return null;
-  const busy = cards.filter((card) => card.busy).length;
-  const hint = wordlessHint(work.wordless);
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    void work.send();
-  }
-
-  return (
-    <section
-      className={`scene-panel ${open ? "open" : "closed"}${drag ? " dragging" : ""}`}
-      style={drag ? ({ "--scene-panel-drag": `${drag.distance}px` } as CSSProperties) : undefined}
-      aria-label="Scenes"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") setDrag(null);
-      }}
-    >
-      {open && (
-        <button
-          type="button"
-          className="scene-panel-drag-handle"
-          aria-label="Close scenes"
-          title="Drag right to close scenes"
-          onPointerDown={(event) => {
-            // Below this breakpoint the panel is a horizontal strip above the chat.
-            if (window.innerWidth <= 1180 || event.button !== 0 || !event.isPrimary) return;
-            event.preventDefault();
-            event.currentTarget.focus({ preventScroll: true });
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setDrag({ pointer: event.pointerId, start: event.clientX, distance: 0 });
-          }}
-          onPointerMove={(event) => {
-            if (!drag || drag.pointer !== event.pointerId) return;
-            setDrag({ ...drag, distance: Math.max(0, Math.min(260, event.clientX - drag.start)) });
-          }}
-          onPointerUp={(event) => {
-            if (!drag || drag.pointer !== event.pointerId) return;
-            if (window.innerWidth > 1180 && event.clientX - drag.start >= 80) choose(false);
-            setDrag(null);
-          }}
-          onPointerCancel={() => setDrag(null)}
-          onLostPointerCapture={() => setDrag(null)}
-          onClick={(event) => {
-            // Keyboard activation closes it too; a click after a short drag leaves it open.
-            if (event.detail === 0) choose(false);
-          }}
-        />
-      )}
-      <button className="scene-panel-toggle" aria-expanded={open} onClick={() => choose(!open)}>
-        <span className="scene-panel-title">
-          {adChoices ? "Scenes by ad" : "Your ad, scene by scene"}
-        </span>
-        {!open && (
-          <span className="scene-thumbs" aria-hidden="true">
-            {cards.map((card) =>
-              card.picture ? (
-                <img key={card.scene} src={card.picture.url} alt="" />
-              ) : (
-                <i key={card.scene} />
-              ),
-            )}
-          </span>
-        )}
-        {busy > 0 && (
-          <span className="scene-panel-busy">
-            <i className="scene-panel-dot" aria-hidden="true" />
-            {busy} being made
-          </span>
-        )}
-        <ChevronIcon />
-      </button>
-      {open && adChoices && (
-        <div className="scene-ad-picker" role="group" aria-label="Choose scenes by ad">
-          {adChoices.numbers.map((ad) => (
-            <button
-              key={ad}
-              type="button"
-              aria-pressed={ad === work.ad}
-              onClick={() => adChoices.onSelect(ad)}
-            >
-              Ad {ad}
-            </button>
-          ))}
-        </div>
-      )}
-      {open && (
-        <p className="scene-panel-sub">Something off? Write what to change under that scene.</p>
-      )}
-      {open && (
-        // Once the owner is in the cards, the ad landing doesn't fold them away under them.
-        <form className="scene-form" onSubmit={submit} onFocus={() => choose(true)}>
-          <ol className="scene-cards" aria-label={adChoices ? `Ad ${work.ad} scenes` : undefined}>
-            {cards.map((card) => (
-              <li key={`${work.ad}:${work.revision}:${card.scene}`}>
-                <SceneCardView
-                  card={card}
-                  watch={watch?.scene === card.scene ? watch : null}
-                  work={work}
-                />
-              </li>
-            ))}
-          </ol>
-          <div className="scene-send">
-            {work.error && (
-              <p role="alert" className="notice info inline">
-                {work.error}
-              </p>
-            )}
-            {hint && <p className="scene-send-hint">{hint}</p>}
-            <button
-              type="submit"
-              className="scene-send-button"
-              disabled={work.sending || !work.sendable}
-            >
-              {fixLabel(work.noted.length)}
-            </button>
-          </div>
-        </form>
-      )}
-    </section>
-  );
-}
-
-/** A phone-sized window, where the cards sit above the chat and share its little height. */
-function isPhone() {
-  return window.innerWidth <= 720;
-}
 
 const STEP_NOUN = { clip: "clip", starting_picture: "picture" } as const;
 
@@ -189,8 +23,8 @@ export function SceneCardView({
   card: SceneCard;
   watch: WatchClip | null;
   work: SceneWork;
-  /** A card in the panel shows its clip and name; an opened row under the finished ad,
-   * whose ad plays above it and whose row names it, shows a clip only to preview one. */
+  /** A scene of an ad still being made shows its clip and name; a scene of a finished ad,
+   * whose ad plays above it and whose head names it, shows a clip only to preview one. */
   layout?: "card" | "row";
 }) {
   const versions = work.versions.get(card.scene) ?? EMPTY;
