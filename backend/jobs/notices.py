@@ -62,6 +62,7 @@ PASTE_KEPT = _owner("paste_kept", failure=False, product_wide=True)
 PASTE_WANTS_PHOTOS = _owner("paste_wants_photos", failure=False, asks=True, product_wide=True)
 # The shop owner chose a product option on the plan card that no product photo shows (#780).
 PRODUCT_OPTION_WITHOUT_PHOTO = _owner("product_option_without_photo", asks=True)
+RECOVERY_NEEDS_PRODUCT_PHOTO = _owner("recovery_needs_product_photo", asks=True)
 PANEL_CLOSED = _owner("panel_closed", failure=False, product_wide=True)
 PART_DRAWN = _owner("part_drawn", failure=False)
 # The fixing agent's question: the ad never waits for its answer (round 7 spec section 4).
@@ -120,7 +121,9 @@ SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
 CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
-SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
+SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
+SCENE_RECOVERY_BLOCKED = _developer("scene_recovery_blocked")
+SCENE_RECOVERED_WITH_WORDS = _developer("scene_recovered_with_words")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 # The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
 # seam may show there (the starting picture's check still looks at it).

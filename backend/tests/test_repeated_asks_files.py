@@ -82,6 +82,7 @@ LIMIT_WORDS = [
     ("Stop a clip", ["stop filming", "stop a clip"]),
     ("Side-by-side", ["side-by-side", "side by side", "versions"]),
     ("footage", ["footage", "my video"]),
+    ("reference ad by link", ["reference ad link", "reference ad by link"]),
     ("more than five product links", ["more than five product links", "six product links"]),
 ]
 

@@ -34,6 +34,7 @@ class Page(RenderedPage):
     pictures: dict[str, str]
     brand_colours: list[str]
     redrawn: NotRequired[RenderedPage]
+    recovered_scenes: NotRequired[dict[str, str]]
 
 
 class DrawingFailed(Exception):

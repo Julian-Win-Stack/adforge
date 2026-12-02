@@ -11,8 +11,10 @@ from pydantic import Field, StrictFloat
 from adforge import file_store
 from chat.models import Message
 from gateway.types import Image
-from jobs import ad_words, assembly, notices, pace, words_page, work
-from jobs.models import Job
+from jobs import ad_words, assembly, notices, pace, product_options, words_page, work
+from jobs.library import library_of
+from jobs.models import Job, Scene
+from jobs.plan_checks import usable_shop_photos
 
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
@@ -56,6 +58,8 @@ class WriteWordsPage(AdTool):
     end_card_seconds: StrictFloat | None = Field(default=None, allow_inf_nan=False)
 
     def run(self, call: ToolCall) -> ToolResult:
+        from .tasks import fallback_scenes, fallback_signatures
+
         if call.answer == "made" and call.result:
             return ToolResult(call.result, [Image(**picture) for picture in call.pictures])
         job = _a_planned_job(call, ad=self.ad)
@@ -74,6 +78,8 @@ class WriteWordsPage(AdTool):
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
+            fallbacks = fallback_scenes(job)
+            recoveries = _recovered_cuts(job, timeline, assets, fallbacks)
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(
@@ -83,6 +89,7 @@ class WriteWordsPage(AdTool):
                         cuts=timeline.cuts,
                         files=ad_words.loads(assets.pictures),
                         brand_colours=assets.colours,
+                        recoveries=recoveries,
                     )
                 if drafted.value is None:
                     detail = "\n".join(drafted.problems)
@@ -100,6 +107,8 @@ class WriteWordsPage(AdTool):
                         timings != ad_words.timings_of(newest)
                         or ad_words.layer_of(current.words_page)
                         != ad_words.layer_of(job.words_page)
+                        or fallback_signatures(fallback_scenes(current))
+                        != fallback_signatures(fallbacks)
                         or _card_limits(current, newest_clips, newest) != limits
                     ):
                         raise Refused(
@@ -119,6 +128,8 @@ class WriteWordsPage(AdTool):
                         "text": list(draft.text),
                         "review": review,
                     }
+                    if fallbacks:
+                        page["recovered_scenes"] = fallback_signatures(fallbacks)
                     pictures = [
                         Image(
                             f"Words page at {second:g} seconds",
@@ -148,6 +159,33 @@ class WriteWordsPage(AdTool):
             detail = "The words page drawing could not be saved."
             notices.post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
             raise Failed(detail) from error
+
+
+def _recovered_cuts(
+    job: Job, timeline: work.AdTimeline, assets: ad_words.Assets, scenes: dict[int, Scene]
+) -> list[words_page.RecoveredCut]:
+    if not scenes:
+        return []
+    photo_keys = {
+        photo.file
+        for photo in usable_shop_photos(library_of(job), product_options.chosen(job))
+        if file_store.exists(photo.file)
+    }
+    pictures = tuple(name for name, key in assets.pictures.items() if key in photo_keys)
+    if not pictures:
+        notices.post_once(
+            job,
+            notices.RECOVERY_NEEDS_PRODUCT_PHOTO,
+            f"I need a clear product photo to finish ad {job.number}. Please attach one.",
+        )
+        raise Refused("there is no usable shop product photo for the replacement shot.")
+    return [
+        words_page.RecoveredCut(
+            cut.scene, cut.start, cut.end, pictures, tuple(scenes[cut.scene].owner_words)
+        )
+        for cut in timeline.cuts
+        if cut.scene in scenes
+    ]
 
 
 def _card_limits(
