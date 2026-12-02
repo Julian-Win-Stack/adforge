@@ -11,7 +11,7 @@ failed for the ad, the views are every original page photo of the product on its
 in any colour (#516)."""
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -74,7 +74,13 @@ class _Sided(Protocol):
 
 
 def added(
-    scene: Scene, picked: Iterable[int | None], *, room: int, first: int, making: str
+    scene: Scene,
+    picked: Iterable[int | None],
+    *,
+    room: int,
+    first: int,
+    making: str,
+    refused_models: Set[int] = frozenset(),
 ) -> list[SelectedPhoto]:
     """The views of `scene`'s product code adds beside the library items `picked`, at most
     `room` of them, their lines numbered from Image `first` for the image model. A view that
@@ -94,9 +100,9 @@ def added(
             f"The side picker {why}, so this ad's scene pictures get every page photo of the "
             "product alone as extra views, not the picker's one photo per side.",
         )
-        views, shown = _every_alone_view(scene, taken, making)
+        views, shown = _every_alone_view(scene, taken, making, refused_models)
     else:
-        views, shown = _chosen(scene, answer, taken, making, colour)
+        views, shown = _chosen(scene, answer, taken, making, colour, refused_models)
     views = in_kept_order(views, shown=shown, colour=colour)
     room = max(room, 0)
     if len(views) > room:
@@ -128,7 +134,12 @@ def added(
 
 
 def _chosen(
-    scene: Scene, answer: side_photos.Answer, taken: set[int], making: str, colour: str
+    scene: Scene,
+    answer: side_photos.Answer,
+    taken: set[int],
+    making: str,
+    colour: str,
+    refused_models: Set[int],
 ) -> tuple[list[View], set[str]]:
     """Each side's chosen photo the picks leave out, and the sides the picks show (a side
     one of whose ranked photos the agent picked). A side's first ranked photos that can't go
@@ -159,6 +170,9 @@ def _chosen(
                 continue
             if number in excluded:
                 passed.append(f"the owner excluded photo {number} for this scene")
+                continue
+            if number in refused_models:
+                passed.append(f"the picture safety filter refused the shop model in photo {number}")
                 continue
             if number in taken:
                 passed.append(f"the agent's pick of photo {number} shows it already")
@@ -201,7 +215,9 @@ def _chosen(
     return views, shown
 
 
-def _every_alone_view(scene: Scene, taken: set[int], making: str) -> tuple[list[View], set[str]]:
+def _every_alone_view(
+    scene: Scene, taken: set[int], making: str, refused_models: Set[int]
+) -> tuple[list[View], set[str]]:
     """Every original page photo of the product alone the picks and the owner leave out, as
     sent whole, and the library sides the picks show (#516)."""
     originals = library_items.originals(scene.job)
@@ -212,6 +228,7 @@ def _every_alone_view(scene: Scene, taken: set[int], making: str) -> tuple[list[
         and item.kind == "side"
         and item.alone == "yes"
         and item.number not in taken
+        and item.number not in refused_models
     ]
     excluded = set(scene_references.excluded_among(scene, (item.number for item in alone)))
     views = [View(item, item, item.side) for item in alone if item.number not in excluded]

@@ -105,6 +105,7 @@ def _detail_source(
     if number is None:
         return None
     how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
+    feather = form.get("feather_rows")
     source = next((photo for photo in photos if photo.library_number == number), None)
     reason = "the original photo or its framing is missing"
     if (
@@ -114,7 +115,13 @@ def _detail_source(
         and isinstance(focus_y, int)
     ):
         try:
-            return real_photo.detail_source(source.file, how, focus_x, focus_y)
+            return real_photo.detail_source(
+                source.file,
+                how,
+                focus_x,
+                focus_y,
+                feather=feather if isinstance(feather, int) else None,
+            )
         except real_photo.OriginalNotReadable as error:
             reason = str(error)
     notices.post_notice(

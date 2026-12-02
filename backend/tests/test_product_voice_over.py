@@ -49,7 +49,7 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
         "background": "a curtain moves behind the mug",
     }
     picture = (
-        ("use_real_photo", {"focus_x": 50, "focus_y": 50})
+        ("use_real_photo", {"method": "crop"})
         if source == "real_photo"
         else ("draw_silent_picture", SILENT_PICTURE)
     )

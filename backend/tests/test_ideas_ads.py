@@ -19,7 +19,7 @@ from jobs import library_sheets, notices
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
-from .conftest import ScriptedProducer, chat, facts_ok, handoffs, paid_for, results_of
+from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
 from .scene_script import script_scene_agents
 from .test_owner_video_purpose import send_video
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _messages, _the_card, an_idea
@@ -110,7 +110,7 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
     assert claim in json.loads(breakdown.splitlines()[1])
     assert all(claim not in text for _, text in chat(api, session_id))
-    assert paid_for().count("label_reference_ad") == 1
+    assert len(handoffs("label_reference_ad")) == 1
 
     fake_model.respond("produce", turn(says="I’ll show the mug with a straight cut."))
     say("What would change in the reference idea?")
