@@ -21,6 +21,20 @@ function offsetIn(field: HTMLElement, node: Node, offset: number) {
   return prefix.toString().length;
 }
 
+function sourceOffset(field: HTMLElement, offset: number, edge: "start" | "end") {
+  let remaining = offset;
+  for (const stretch of field.querySelectorAll<HTMLElement>("[data-passage-start]")) {
+    const length = (stretch.textContent ?? "").length;
+    // At a boundary, use the next visible character for a start and the previous one
+    // for an end. This includes hidden markers only when the selection crosses them.
+    if (remaining < length || (edge === "end" && remaining === length)) {
+      return Number(stretch.dataset.passageStart) + remaining;
+    }
+    remaining -= length;
+  }
+  return offset;
+}
+
 function replyAt(thread: HTMLElement, selection: Selection | null): ReplyPosition | null {
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
@@ -32,10 +46,10 @@ function replyAt(thread: HTMLElement, selection: Selection | null): ReplyPositio
 
   // Both endpoints belong to this exact text. Use their offsets in the original words,
   // even when the browser collapses spaces or wraps lines on screen.
-  const text = source.slice(
-    offsetIn(field, range.startContainer, range.startOffset),
-    offsetIn(field, range.endContainer, range.endOffset),
-  );
+  const start = offsetIn(field, range.startContainer, range.startOffset);
+  const end = offsetIn(field, range.endContainer, range.endOffset);
+  if (start === end) return null;
+  const text = source.slice(sourceOffset(field, start, "start"), sourceOffset(field, end, "end"));
   if (!text.trim() || Array.from(text).length > MAX_PASSAGE_LENGTH) return null;
 
   const rect = range.getBoundingClientRect();

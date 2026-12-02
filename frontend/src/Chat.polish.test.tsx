@@ -879,3 +879,27 @@ test("an older ad without cut identity leaves the replanned scene cards beside t
     }),
   ).toBeTruthy();
 });
+
+test("agent replies render bold words and keep newlines and other syntax as text", async () => {
+  const owner = "Use **sage** for the mug.";
+  const notice = "Working on **the mug**.";
+  const literal =
+    "# Heading\n- *one* _two_ [link](https://example.test) `code`\n<b>word</b> <script>word</script>";
+  const reply = `Plan **Coffee on the go** and **A morning pour**.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`;
+  await session([said("user", owner), said("notice", notice), said("agent", reply)]);
+
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const agent = within(thread.getAllByRole("listitem").at(-1)!);
+  const words = agent.getByRole("paragraph");
+  expect(
+    within(words)
+      .getAllByRole("strong")
+      .map((part) => part.textContent),
+  ).toEqual(["Coffee on the go", "A morning pour"]);
+  expect(words.textContent).toBe(
+    `Plan Coffee on the go and A morning pour.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`,
+  );
+  expect(words.querySelector("b, script, em, a, code")).toBeNull();
+  expect(thread.getByText(owner).textContent).toBe(owner);
+  expect(thread.getByText(notice).textContent).toBe(notice);
+});
