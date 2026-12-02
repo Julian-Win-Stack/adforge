@@ -8,7 +8,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Pick the music level for the kind of ad you are making.
 - Ask for instrumental music.
 - Keep small real sounds quieter than the voice.
-- When a clip has mumbled voices, spell out its sound and film it again.
+- Redo a clip with mumbled voices and spell out its sound if you refilm.
 
 ## Examples for different kinds of ad
 
@@ -22,6 +22,6 @@ Use the mix that supports the idea. These are examples.
 
 ## While mixing
 
-Behind a speaker, quiet room sound and small sounds from the action can make the voice feel part of the scene. Keep them well below the voice. Background mumbling and extra words are failures. For a redo, name the room sounds and which words should be heard. Fade the music to a clean ending so the last beat does not get chopped off.
+Behind a speaker, quiet room sound and small sounds from the action can make the voice feel part of the scene. Keep them well below the voice. Background mumbling and extra words are failures. If the clip needs its own sound, film it again and name the room sounds and which words should be heard. Fade the music to a clean ending so the last beat does not get chopped off.
 
 The join starts with a lower music level under speech and brings it up in the gaps. It matches one speaker's level across clips and sets the finished ad to the same normal loudness as other ads. You can choose how loud the music is under a voice, how loud it is on its own and how loud it is in a particular moment. The join tells you which levels it used.

@@ -17,14 +17,24 @@ def test_each_playbook_has_five_reminders(name: playbooks.Playbook) -> None:
 
 
 @pytest.mark.parametrize(
-    ("missing_file", "malformed_file", "error"),
+    ("missing_file", "malformed_content", "error"),
     [
         ("sound.md", None, "sound.md"),
-        (None, "checking.md", "Playbook checking needs five one-line reminders"),
+        (
+            None,
+            "# A playbook without reminders\n",
+            "Playbook checking needs five one-line reminders",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Five reminders\n\n"
+            "- One\n- Two\n- Three\n- Four\n- Five\n\n- Six\n\n## Checking pictures\n",
+            "Playbook checking needs five one-line reminders",
+        ),
     ],
 )
 def test_invalid_playbook_stops_startup_in_the_backend_image(
-    tmp_path: Path, missing_file: str | None, malformed_file: str | None, error: str
+    tmp_path: Path, missing_file: str | None, malformed_content: str | None, error: str
 ) -> None:
     backend = Path(__file__).resolve().parents[1]
     image = tmp_path / "app"
@@ -37,10 +47,8 @@ def test_invalid_playbook_stops_startup_in_the_backend_image(
         image_docs,
         ignore=shutil.ignore_patterns(missing_file) if missing_file else None,
     )
-    if malformed_file:
-        (image_docs / malformed_file).write_text(
-            "# A playbook without reminders\n", encoding="utf-8"
-        )
+    if malformed_content:
+        (image_docs / "checking.md").write_text(malformed_content, encoding="utf-8")
 
     result = subprocess.run(
         [sys.executable, "-c", "from agents import playbooks; playbooks.load()"],

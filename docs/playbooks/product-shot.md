@@ -8,7 +8,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Keep the product large enough to read its label.
 - Check the starting picture against the real product before filming.
 - Describe a visible camera move that plays through the clip.
-- Cut a close frame from the real pixels in the starting picture.
+- For a push-in, cut the close frame from real pixels in the starting picture.
+
+## Making a product shot
 
 - Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
 - Start the clip with one picture so the camera, people and background can move. Use an end picture only for a product-alone zoom to a real detail, an ending that must be exact, or a retry after the product changed shape or drifted near the end.

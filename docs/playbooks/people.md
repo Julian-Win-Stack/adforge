@@ -4,11 +4,13 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Five reminders
 
-- Give each clip one clear product action.
+- When a person uses the product, give them one clear action unless the owner asks for a sequence.
 - Draw the starting picture so it sets up that action.
 - Count the hands in frame and say which arms they join.
 - Use shop photos for the parts, fit and styling you show.
 - A blink, breath or shift of weight can keep a person from looking frozen.
+
+## Directing people
 
 - Problems the viewer cannot see at a glance tend to film as nothing, so show a page-backed visible problem as it already looks before use. In a problem scene nobody touches the product.
 - A hand only holding, placing, setting down, standing up or pointing at the product does not demonstrate its use. For a shot about where the product fits or how it looks, a still shot can work. For contents used on the body, the product held next to its result can work.

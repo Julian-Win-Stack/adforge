@@ -10,6 +10,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Compare the label at full size with the real one.
 - Keep at least two clean seconds that move and serve the scene.
 
+## Checking pictures and clips
+
 - Change what caused the failure on a retry. After two failed starting pictures of the same kind or two failed clips of the same action, switch approaches. Try a simpler action, a larger product in frame, different framing, a fixed end picture after drift, or the shop's own photo. If no approach remains, tell the Producer what failed and suggest another way to make the same shot.
 - Small edits tend to preserve a failed picture's underlying problem, so redraw a wrong shape or assembly. Bring a needed non-text mark closer while keeping the whole product in frame.
 - The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.

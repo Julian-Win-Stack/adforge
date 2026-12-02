@@ -35,9 +35,14 @@ def read(name: Playbook) -> str:
 
 @cache
 def reminders(name: Playbook) -> tuple[str, ...]:
-    sections = read(name).split("\n\n", 4)
-    if len(sections) >= 4 and sections[2] == "## Five reminders":
-        lines = sections[3].splitlines()
+    sections = read(name).split("\n\n", 3)
+    if len(sections) == 4 and sections[2] == "## Five reminders":
+        lines = []
+        for line in sections[3].splitlines():
+            if line.startswith("#"):
+                break
+            if line.strip():
+                lines.append(line)
         if len(lines) == 5 and all(line.startswith("- ") and line[2:].strip() for line in lines):
             return tuple(line[2:].strip() for line in lines)
     raise ValueError(f"Playbook {name} needs five one-line reminders after its opening advice")

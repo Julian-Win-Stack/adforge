@@ -10,6 +10,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Give the speaker one action while talking.
 - Avoid a big laugh in close-up.
 
+## Directing the speaker
+
 - Printed letters tend to garble at a distance, so when a scene shows the product to the lens bring it in close while keeping it whole in frame. A product in use has no lens size rule.
 - Showing the product to the lens counts as the action in a talking scene, but only the first or the last scene may just show the product to the lens, except as the last fallback for a failing talking clip.
 - The video model tends to make announcer-style delivery stiff and a slow description too slow, so give it a few casual words and a conversational pace. Use the same voice words, gender first, to keep a person sounding the same across clips.

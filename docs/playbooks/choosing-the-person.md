@@ -34,7 +34,7 @@ Use these examples when they fit the idea.
 - **Gift.** Show two people, with faces mostly out of frame. Let their hands and the moment of giving tell the story.
 - **Creator.** Show one person face-on who could be the buyer's peer. The viewer should recognise the person as someone like them.
 - **Joke.** If two people's reactions are the joke, cast two types the viewer would recognise and show their faces at the moments that sell it.
-- **Before and after.** Use real evidence from the person who had the problem, or show the result without a generated person. A made-up result is a false claim.
+- **Before and after.** Where a comparison is appropriate, use real evidence from the person who had the problem, or show a verified result without a generated person. A made-up result is a false claim. Keep before-and-after pictures of bodies and skin out of the ad, as in the people playbook.
 
 ### Examples by kind of product
 
