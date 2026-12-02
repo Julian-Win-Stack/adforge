@@ -185,9 +185,9 @@ def _passage_reply_as_read(message: Message) -> str:
             if passage.source is not None:
                 opening = " ".join(passage.source.text.split())[:80]
                 source += f' beginning "{opening}"'
-        parts.append(
-            f'From {source}:\nYour words: "{passage.text}"\nTheir comment: {passage.comment}'
-        )
+        # A reply without a note is the quote alone.
+        said = f"\nTheir comment: {passage.comment}" if passage.comment else ""
+        parts.append(f'From {source}:\nYour words: "{passage.text}"{said}')
     if text := text_after_passages(message.text, passages):
         parts.append(text)
     return "\n\n".join(parts)

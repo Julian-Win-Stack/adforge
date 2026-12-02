@@ -178,7 +178,11 @@ def test_words_from_one_point_of_a_card_opening_are_accepted_as_card_words(
         ({"passages": [{**PASSAGE, "message": 1}]}, "isn't an agent message in this chat"),
         ({"passages": [{**PASSAGE, "message": 3}]}, "isn't an agent message in this chat"),
         ({"passages": [{**PASSAGE, "text": "Invented words."}]}, "isn't in message"),
-        ({"passages": [{**PASSAGE, "comment": "   "}]}, "Write a comment for each passage"),
+        ({"passages": [{**PASSAGE, "comment": "   "}]}, "Add a note to a reply"),
+        (
+            {"passages": [{**PASSAGE, "comment": ""}, {**PASSAGE, "comment": " "}], "text": "  "},
+            "Add a note to a reply",
+        ),
         ({"passages": [{**PASSAGE, "comment": "Invalid\x00text."}]}, "Null characters"),
         ({"passages": [PASSAGE] * 11}, "up to 10 passages"),
         ({"passages": [{**PASSAGE, "text": "a" * 2001}]}, "2,000 characters"),
@@ -256,3 +260,54 @@ def test_a_waiting_passage_reply_can_be_removed_and_cannot_be_edited(
     heard = _reply_in_last_turn(fake_model, "Use the mug.")
     assert PASSAGE_COMMENT not in heard
     assert PASSAGE["text"] in heard
+
+
+def test_a_reply_without_a_note_goes_with_other_words_and_is_read_as_the_quote_alone(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="Open on the handle.\n\nThen pour the coffee."))
+    say("Help with an ad.")
+    url = f"/api/sessions/{session_id}/messages/"
+    quiet = {"message": 2, "text": "Open on the handle.", "comment": ""}
+    noted = {"message": 2, "text": "Then pour", "comment": "Pour slowly."}
+    fake_model.respond("produce", turn(), turn())
+
+    with_note = api.post(url, {"passages": [quiet, noted]}, format="json")
+    with_words = api.post(url, {"passages": [quiet], "text": "Keep this."}, format="json")
+
+    assert with_note.status_code == 201, with_note.json()
+    assert with_note.json()["message"]["text"] == "Pour slowly."
+    assert with_note.json()["message"]["passages"][0]["comment"] == ""
+    assert with_words.status_code == 201, with_words.json()
+    assert with_words.json()["message"]["text_after_passages"] == "Keep this."
+    heard = _reply_in_last_turn(fake_model, "Keep this.")
+    assert 'Your words: "Open on the handle."' in heard
+    assert "Their comment" not in heard
+
+
+def test_words_across_two_paragraphs_or_two_table_cells_are_accepted(
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    stored = "\n\n".join(
+        [
+            "Open on the *handle*.",
+            "Then pour.",
+            "| Ad | Opens on |\n| --- | --- |\n| The pour | Steam *rising* |",
+        ]
+    )
+    fake_model.respond("produce", turn(says=stored))
+    say("Help with an ad.")
+    fake_model.respond("produce", turn())
+    selections = [
+        {"message": 2, "text": "the *handle*.\n\nThen", "comment": "Yes."},
+        {"message": 2, "text": "pour | Steam *rising", "comment": "Slower."},
+    ]
+
+    sent = api.post(
+        f"/api/sessions/{session_id}/messages/", {"passages": selections}, format="json"
+    )
+
+    assert sent.status_code == 201, sent.json()
+    assert [each["text"] for each in sent.json()["message"]["passages"]] == [
+        each["text"] for each in selections
+    ]

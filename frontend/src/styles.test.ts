@@ -51,6 +51,11 @@ const brandMarks = new Set([
   ".ads-panel-tab-noted", // an ad's note mark
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
+  ".passage-mark", // the soft ground on words picked to reply to
+  ".passage-badge", // a reply's number at the end of its words
+  ".passage-quote", // the left edge of a quoted reply
+  ".passage-pop-quote", // the same edge on the quote in the reply popup
+  ".passage-row-mark", // a reply's number in the message box's list
 ]);
 const brandProperties =
   /^(?:color|background(?:-color)?|border-(?:left|inline-start|top-color|bottom-color|left-color|color))$/;
@@ -59,6 +64,8 @@ const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|-
 
 const raisedOverlays = new Set([
   ".menu", // chat and folder menus sit over the sidebar
+  ".passage-pill", // the Reply pill floats over the chat
+  ".passage-pop", // the reply popup floats over the chat
 ]);
 
 function violations(css: string): string[] {

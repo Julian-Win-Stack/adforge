@@ -1,15 +1,17 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
-import { ApiError, type PassageReply, type SendAs } from "./api";
-import { MAX_PASSAGES, ReplyToSelection } from "./Passages";
+import { ApiError, type SendAs } from "./api";
+import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
 import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
-import { ArrowUpIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
+import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The one box the whole app is driven from: free text, and photos when there are any.
  * It stays open while the agent works, so the user is never locked out of answering. Its one
@@ -35,8 +37,8 @@ export function Composer({
   placeholder: string;
 }) {
   const [photos, setPhotos] = useState<File[]>([]);
-  const [passages, setPassages] = useState<(PassageReply & { id: number })[]>([]);
-  const nextPassage = useRef(0);
+  const replies = useReplies();
+  const [repliesOpen, setRepliesOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,12 +53,13 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
-  const hasSomething = text.trim().length > 0 || photos.length > 0 || passages.length > 0;
+  const hasSomething = text.trim().length > 0 || photos.length > 0 || replies.replies.length > 0;
+  // A reply without a note needs other words or a file beside it.
   const canSend =
     !sending &&
-    (passages.length > 0
-      ? passages.every(({ comment }) => Boolean(comment.trim()))
-      : text.trim().length > 0 || photos.length > 0);
+    (text.trim().length > 0 ||
+      photos.length > 0 ||
+      replies.replies.some(({ note }) => note.trim().length > 0));
   const look: "send" | "pause" | "queue" = hasSomething
     ? working
       ? "queue"
@@ -72,11 +75,10 @@ export function Composer({
     setSending(true);
     setError(null);
     try {
-      await onSend(text, photos, {
-        passages: passages.map(({ message, text, comment }) => ({ message, text, comment })),
-      });
+      await onSend(text, photos, { passages: replies.replies.map(asPassage) });
       onChange("");
-      setPassages([]);
+      replies.clear();
+      setRepliesOpen(false);
       setPhotos([]);
       if (photoInput.current) photoInput.current.value = "";
     } catch (e) {
@@ -119,48 +121,29 @@ export function Composer({
 
   return (
     <form className="composer" onSubmit={submit}>
-      {!sending && passages.length < MAX_PASSAGES && (
-        <ReplyToSelection
-          thread={thread}
-          onReply={(passage) => {
-            const id = nextPassage.current++;
-            setPassages((have) => [...have, { ...passage, id, comment: "" }]);
-          }}
-        />
-      )}
-      {passages.length > 0 && (
-        <div className="passage-drafts">
-          {passages.map(({ id, text, comment }, index) => (
-            <div className="passage-draft" key={id}>
-              <blockquote className="passage-quote" title={text}>
-                {text}
-              </blockquote>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Remove passage ${index + 1}`}
-                disabled={sending}
-                onClick={() => setPassages((have) => have.filter((passage) => passage.id !== id))}
-              >
-                <CloseIcon size={15} />
-              </button>
-              <textarea
-                aria-label={`Comment on passage ${index + 1}`}
-                placeholder="Add a comment…"
-                value={comment}
-                onChange={(event) => {
-                  const comment = event.target.value;
-                  setPassages((have) =>
-                    have.map((passage) => (passage.id === id ? { ...passage, comment } : passage)),
-                  );
-                }}
-                rows={1}
-                autoFocus
-                disabled={sending}
-              />
-            </div>
+      <ReplyToSelection
+        thread={thread}
+        canPick={!sending && replies.replies.length < MAX_PASSAGES}
+      />
+      {replies.replies.length > 0 && (
+        <ComposerChip
+          icon={<ChatIcon />}
+          label={`${replies.replies.length} ${replies.replies.length === 1 ? "reply" : "replies"}`}
+          open={repliesOpen}
+          onToggle={() => setRepliesOpen((was) => !was)}
+        >
+          {replies.replies.map((reply, index) => (
+            <ChipRow
+              key={reply.id}
+              mark={String(index + 1)}
+              quote={replyWords(reply)}
+              note={reply.note}
+              removeLabel={`Remove reply ${index + 1}`}
+              disabled={sending}
+              onRemove={() => replies.remove(reply.id)}
+            />
           ))}
-        </div>
+        </ComposerChip>
       )}
       <textarea
         ref={box}
@@ -243,5 +226,78 @@ export function Composer({
         )}
       </div>
     </form>
+  );
+}
+
+/** A chip over the message box naming what goes with the message; a press opens and closes
+ * its list of rows. */
+export function ComposerChip({
+  icon,
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const list = useId();
+  return (
+    <div className="passage-chip-wrap">
+      <button
+        type="button"
+        className="passage-chip"
+        aria-expanded={open}
+        aria-controls={list}
+        onClick={onToggle}
+      >
+        {icon}
+        {label}
+      </button>
+      {open && (
+        <div id={list} className="passage-list" role="list" aria-label={label}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One row of a chip's list: its number, its words on one line, a note under them, and ✕. */
+export function ChipRow({
+  mark,
+  quote,
+  note,
+  removeLabel,
+  disabled,
+  onRemove,
+}: {
+  mark: string;
+  quote: string;
+  note?: string;
+  removeLabel: string;
+  disabled?: boolean;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="passage-row" role="listitem">
+      <span className="passage-row-mark">{mark}</span>
+      <q className="passage-row-quote" title={quote}>
+        {quote}
+      </q>
+      <button
+        type="button"
+        className="passage-row-remove"
+        aria-label={removeLabel}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <CloseIcon size={12} />
+      </button>
+      {note && <span className="passage-row-note">{note}</span>}
+    </div>
   );
 }

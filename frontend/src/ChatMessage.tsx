@@ -5,6 +5,7 @@ import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
 import { AgentProse } from "./AgentProse";
 import { ownerLinks } from "./ownerLinks";
+import { PassageMessage, SentReplies } from "./Passages";
 
 /** One owner or agent message's row: what was said (who said it is its name, not a label), what it carries, an Ideas card
  * it asks with, and, for the owner's, whether the agent has read it yet. */
@@ -53,12 +54,7 @@ export function ChatMessage({
         <>
           {message.passages?.length ? (
             <div className="bubble passage-message">
-              {message.passages.map((passage, index) => (
-                <div key={index}>
-                  <blockquote className="passage-quote">{passage.text}</blockquote>
-                  <p>{passage.comment}</p>
-                </div>
-              ))}
+              <SentReplies passages={message.passages} />
               {message.text_after_passages && <p>{message.text_after_passages}</p>}
             </div>
           ) : (
@@ -66,7 +62,7 @@ export function ChatMessage({
             (message.role === "user" ? (
               <OwnerWords text={message.text} />
             ) : (
-              <AgentProse text={message.text} />
+              <AgentProse text={message.text} message={message.seq} />
             ))
           )}
           {message.attachments.length > 0 && (
@@ -77,12 +73,14 @@ export function ChatMessage({
             </div>
           )}
           {message.plan_card && (
-            <PlanCardView
-              card={message.plan_card}
-              state={cardStates.get(message.plan_card.id) ?? "open"}
-              answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
-              onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
-            />
+            <PassageMessage message={message.seq}>
+              <PlanCardView
+                card={message.plan_card}
+                state={cardStates.get(message.plan_card.id) ?? "open"}
+                answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
+                onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
+              />
+            </PassageMessage>
           )}
         </>
       )}
