@@ -26,6 +26,7 @@ from .conftest import (
     NO_CHOICES,
     PRODUCT_PAGE,
     READABLE,
+    REVIEW_FIRST_AD,
     ScriptedProducer,
     facts_ok,
     handoffs,
@@ -511,11 +512,12 @@ def test_a_changed_overlay_makes_a_new_version_without_filming_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     filmed_product_shots(producer, fake_model, product_page_url)
-    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad!")
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")
     edit = playbooks.read("edit")
-    before_assembly, delivered = handoffs("produce")[-2:]
+    before_assembly, first_look, deciding_what_to_show = handoffs("produce")[-3:]
     assert edit in before_assembly["snapshot"]
-    assert edit not in delivered["snapshot"]
+    assert edit in first_look["snapshot"]
+    assert edit in deciding_what_to_show["snapshot"]
     fake_model.respond("fact_check", facts_ok(1))
 
     producer.told(

@@ -27,6 +27,7 @@ from .conftest import (
     NO_CHOICES,
     PLAN,
     READABLE,
+    REVIEW_FIRST_AD,
     HeldSteps,
     broll,
     facts_ok,
@@ -469,7 +470,13 @@ def five_shown(
     )
     say("Go on")
     make_scene_clips(fake_model, steps, say, SCENES)
-    owner_says(fake_model, say, "Go on", ("assemble_ad", {}))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {})]),
+        turn(calls=[REVIEW_FIRST_AD]),
+        turn(says="Done."),
+    )
+    say("Go on")
     return Job.objects.get().produced.get(kind="finished_ad")
 
 

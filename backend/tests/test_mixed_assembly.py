@@ -13,7 +13,7 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.work import music_prompt
 
-from .conftest import ScriptedProducer, handoffs, loudness, recorded, video
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, loudness, recorded, video
 from .test_assembly import clip, music
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
@@ -99,7 +99,7 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
         seconds=18,
     )
 
-    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [
@@ -139,7 +139,7 @@ def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
     producer.told("Make the music", ("create_music", {}), "The music is ready.")
 
     (asked,) = handoffs("make_music")
-    assert asked["prompt"].startswith("Evening jazz trio.")
+    assert asked["prompt"] == "Evening jazz trio"
     assert asked["seconds"] == 18  # 6 + 5 + 3.5 + 3 s, rounded up for the music service.
     track = Job.objects.get().produced.get(kind=ProducedItem.Kind.MUSIC)
     assert file_store.read(track.file) == fake_model.music[0]
