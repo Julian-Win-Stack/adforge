@@ -4,9 +4,9 @@ import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { WaitingMessage } from "./WaitingMessage";
 import { AgentProse } from "./AgentProse";
-import { SparkIcon } from "./icons";
+import { ownerLinks } from "./ownerLinks";
 
-/** One owner or agent message's row: who said it, what was said, what it carries, an Ideas card
+/** One owner or agent message's row: what was said (who said it is its name, not a label), what it carries, an Ideas card
  * it asks with, and, for the owner's, whether the agent has read it yet. */
 export function ChatMessage({
   message,
@@ -36,16 +36,9 @@ export function ChatMessage({
   return (
     <li
       className={`message ${message.role}`}
+      aria-label={message.role === "user" ? "Your message" : "The agent's message"}
       data-passage-message={message.role === "agent" ? message.seq : undefined}
     >
-      <strong className="who">
-        {message.role === "agent" && (
-          <span className="who-mark">
-            <SparkIcon size={11} />
-          </span>
-        )}
-        {message.role === "user" ? "You" : "Agent"}
-      </strong>
       {message.pasted_page ? (
         <PastedPage message={message} />
       ) : (
@@ -63,7 +56,7 @@ export function ChatMessage({
           ) : (
             message.text &&
             (message.role === "user" ? (
-              <p className="bubble">{message.text}</p>
+              <OwnerWords text={message.text} />
             ) : (
               <AgentProse text={message.text} />
             ))
@@ -102,6 +95,35 @@ export function ChatMessage({
         />
       )}
     </li>
+  );
+}
+
+/** The owner's words in a filled bubble, with each web link taken out of them and shown under
+ * them as a small chip; a message of only links is only its chips. */
+function OwnerWords({ text }: { text: string }) {
+  const { words, links } = ownerLinks(text);
+  const chips = links.length > 0 && (
+    <div className="link-chips">
+      {links.map((link, index) => (
+        <a
+          key={index}
+          className="link-chip"
+          href={link.href}
+          title={link.href}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {link.label}
+        </a>
+      ))}
+    </div>
+  );
+  if (!words) return chips;
+  return (
+    <div className="bubble">
+      <p>{words}</p>
+      {chips}
+    </div>
   );
 }
 

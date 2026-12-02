@@ -91,7 +91,7 @@ async function open(verdict: CardVersion["verdict"] = "unsure") {
       onSent={() => {}}
     />,
   );
-  await screen.findByText("https://shop.example/mug");
+  await screen.findByRole("link", { name: "shop.example › …mug" });
   return { checked, messages, user: userEvent.setup() };
 }
 
@@ -132,6 +132,9 @@ test("a message posted just before a scene note is sent still shows, in its plac
   expect(await screen.findByText("Making scene 3's clip.")).toBeTruthy();
   const said = within(screen.getByRole("list", { name: "Conversation" }))
     .getAllByRole("listitem")
-    .map((item) => item.textContent);
-  expect(said.slice(-2)).toEqual(["Making scene 3's clip.", "YouScene 2: Show the other side."]);
+    .map((item) => [item.getAttribute("aria-label"), item.textContent].filter(Boolean).join(": "));
+  expect(said.slice(-2)).toEqual([
+    "Making scene 3's clip.",
+    "Your message: Scene 2: Show the other side.",
+  ]);
 });

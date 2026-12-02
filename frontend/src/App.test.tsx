@@ -370,8 +370,11 @@ function conversation() {
   return within(screen.getByRole("list", { name: "Conversation" }))
     .queryAllByRole("listitem")
     .filter((item) => within(item).queryByRole("list", { name: "Routine notices" }) === null)
-    .map((item) => item.textContent);
+    .map((item) => `${WHO[item.getAttribute("aria-label") ?? ""] ?? ""}${item.textContent}`);
 }
+
+/** Who wrote a row, by its accessible name, as `conversation` prefixes it. */
+const WHO: Record<string, string> = { "Your message": "You: ", "The agent's message": "Agent: " };
 
 /** Waits until the conversation shows `text`. The list is looked up afresh each try,
  * since a new session's first message swaps the chat for the saved session's. */
@@ -393,7 +396,7 @@ test("the first message starts a session, names it, and the agent's replies arri
   await user.type(screen.getByLabelText("Message"), "Make me an ad for https://shop.example/p/mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
 
-  await findSaid("Make me an ad for https://shop.example/p/mug");
+  await findSaid("Make me an ad for");
   expect(sessionNames()).toEqual(["Make me an ad for https://shop.example/p/mug"]);
   expect(screen.getByLabelText("Message")).toHaveProperty("value", "");
 
@@ -403,9 +406,9 @@ test("the first message starts a session, names it, and the agent's replies arri
   await findSaid("How long should the ad be?");
 
   expect(conversation()).toEqual([
-    "YouMake me an ad for https://shop.example/p/mug",
-    "AgentReading the product page",
-    "AgentHow long should the ad be?",
+    "You: Make me an ad forshop.example › …mug",
+    "Agent: Reading the product page",
+    "Agent: How long should the ad be?",
   ]);
   const polls = backend.requests.filter((request) => request.includes("?after="));
   expect(polls.slice(0, 2)).toEqual([
@@ -568,14 +571,14 @@ test("lists sessions newest first and reopens one with its whole history", async
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("15 seconds");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentHow long should it be?",
-    "You15 seconds",
+    "You: Make me an ad for my mug",
+    "Agent: How long should it be?",
+    "You: 15 seconds",
   ]);
 
   await user.click(screen.getByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my kettle"]);
 
   // A session started now is the newest of all, so it goes to the top of the list.
   await user.click(screen.getByRole("button", { name: "New session" }));
@@ -610,10 +613,10 @@ test("takes a message while the agent is still working", async () => {
   release();
   await findSaid("Changing it to 10 seconds");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
-    "YouMake it 10 seconds instead",
-    "AgentChanging it to 10 seconds",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
+    "You: Make it 10 seconds instead",
+    "Agent: Changing it to 10 seconds",
   ]);
 });
 
@@ -635,10 +638,10 @@ test("a message posted just before the owner sends still shows, in its place", a
 
   await findSaid("Making scene 2's clip.");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
     "Making scene 2's clip.",
-    "YouMake it 10 seconds instead",
+    "You: Make it 10 seconds instead",
   ]);
 });
 
@@ -663,10 +666,10 @@ test("a message posted while a poll is on its way, before the owner sends, still
 
   await findSaid("Which colour should the mug be?");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
-    "AgentWhich colour should the mug be?",
-    "YouMake it 10 seconds instead",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
+    "Agent: Which colour should the mug be?",
+    "You: Make it 10 seconds instead",
   ]);
 });
 
@@ -685,7 +688,7 @@ test("shows a notice as its own line, marked or plain grey, never red, and keeps
 
   // Neither notice is labelled as the user's or the agent's words.
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
+    "You: Make me an ad for my mug",
     "Firecrawl couldn't open the page. Read it with the plain download.",
     "No official record of the product was found, which is normal.",
   ]);
@@ -814,7 +817,7 @@ test("says when polling loses the server, and stops saying so once it answers ag
   const told = await screen.findByText("Lost contact with the server. Still trying...");
   expect(told.getAttribute("role")).toBe("status");
   expect(told.className).toBe("notice info thread-notice");
-  expect(conversation()).toEqual(["YouMake me an ad for my mug"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my mug"]);
 
   // Still trying: the next poll gets through, with what was said meanwhile.
   backend.agentSays("I read your mug's page.");
@@ -841,11 +844,14 @@ test("a poll still on its way when another session is opened doesn't land in it"
   release();
 
   await findSaid("Make me an ad for my kettle");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my kettle"]);
   backend.say(backend.sessionNamed("Kettle ad"), "agent", "Planning the kettle ad");
   await act(() => vi.advanceTimersByTimeAsync(2000));
   await findSaid("Planning the kettle ad");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle", "AgentPlanning the kettle ad"]);
+  expect(conversation()).toEqual([
+    "You: Make me an ad for my kettle",
+    "Agent: Planning the kettle ad",
+  ]);
   expect(screen.queryByText("Planning the mug ad")).toBeNull();
 });
 
@@ -909,20 +915,20 @@ function chatTitle() {
   return document.querySelector(".chat-title")?.textContent;
 }
 
-test("the chat is titled with the open session's name, Untitled without one, or New session before there is one", async () => {
+test("the chat is titled with the open session's name, Untitled without one, or New chat before there is one", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.existing("", []);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  expect(chatTitle()).toBe("New session");
+  expect(chatTitle()).toBe("New chat");
 
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   expect(chatTitle()).toBe("Mug ad");
   await user.click(screen.getByRole("button", { name: "Untitled" }));
   expect(chatTitle()).toBe("Untitled");
   await user.click(screen.getByRole("button", { name: "New session" }));
-  expect(chatTitle()).toBe("New session");
+  expect(chatTitle()).toBe("New chat");
 });
 
 test.each([
@@ -2429,7 +2435,7 @@ test("a session list copy asks first, opens below its original, and leaves the o
 
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("Here's your mug ad.");
-  expect(conversation()).toEqual(["YouMake me an ad for my mug", "AgentHere's your mug ad."]);
+  expect(conversation()).toEqual(["You: Make me an ad for my mug", "Agent: Here's your mug ad."]);
   expect(screen.queryByRole("status")).toBeNull();
   expect(document.querySelector(".chat-title")?.textContent).toBe("Mug ad");
 });
@@ -2488,11 +2494,11 @@ test("a refused session list copy explains why without changing the open session
   );
   expect(sessionNames()).toEqual(["Kettle ad", "Mug ad"]);
   expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
-  expect(conversation()).toEqual(["YouMake me a kettle ad"]);
+  expect(conversation()).toEqual(["You: Make me a kettle ad"]);
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("Make me a mug ad");
-  expect(conversation()).toEqual(["YouMake me a mug ad"]);
+  expect(conversation()).toEqual(["You: Make me a mug ad"]);
 });
 
 test("the session list copy question opens by keyboard and Escape returns focus without copying", async () => {
@@ -2529,7 +2535,7 @@ test("on a phone a session can be copied inside its folder without hovering or o
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none)" }));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await user.click(screen.getByRole("button", { name: "Show chats" }));
   await user.click(await screen.findByRole("button", { name: "Round 1, 1 session" }));
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
   await user.click(await within(row).findByRole("button", { name: "Make a copy" }));
@@ -2539,7 +2545,7 @@ test("on a phone a session can be copied inside its folder without hovering or o
   expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
   expect(screen.getByRole("status").textContent).toContain("This is a copy of “Mug ad”");
   expect(document.querySelector(".app")?.classList.contains("sidebar-closed")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await user.click(screen.getByRole("button", { name: "Show chats" }));
   const members = within(screen.getByRole("list", { name: "Round 1" }));
   expect(
     members.getAllByRole("listitem").map((item) => item.querySelector("button")?.textContent),

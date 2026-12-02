@@ -400,12 +400,12 @@ export function Chat({
     <section className="chat">
       <header className="chat-top">
         {!sidebarOpen && (
-          <button className="icon-button" onClick={onShowSidebar} aria-label="Show sessions">
+          <button className="icon-button" onClick={onShowSidebar} aria-label="Show chats">
             <SidebarIcon />
           </button>
         )}
         <span className="chat-title">
-          {title ?? (sessionId ? "Untitled" : "New session")}
+          {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
       </header>

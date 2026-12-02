@@ -98,7 +98,7 @@ async function session(messages: Message[], failFirstAnswer = false) {
       onSent={() => {}}
     />,
   );
-  await screen.findByText(numbered[0].text);
+  await screen.findByText("Make an ad for");
   return posted;
 }
 
