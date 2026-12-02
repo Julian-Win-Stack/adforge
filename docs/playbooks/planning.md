@@ -47,7 +47,7 @@ A creator presents and says only what the page says. She never poses as a custom
 - Give every ad a shot in which something visibly happens, such as a person lifting an item or an item opening. Normally use at most one shot that is only a camera move over a shop photo.
 - When the shop's model needs to act, plan a drawn shot of a person using the product. Name the library photo in the shot and in the scene agent's instruction. Redraw it tall, keeping the person, clothes, setting and product, and leaving the face out when the photo allows. If the safety filter refuses to redraw the model, film the same action with a hand or a faceless person from product references alone and report the change at delivery.
 - Never invent the shop's packaging, workshop, team or customers and show them as real. Use the page's words to state confirmed facts about those things.
-- A 15-second ad normally has two filmed shots of five to seven seconds, sometimes three, then the end card. Plan filmed shots at four seconds or longer. Let one shot carry several beats when it can.
+- A 15-second ad normally has two filmed shots of five to seven seconds, sometimes three, then the end card. Plan filmed shots at four seconds or longer. Let one shot carry several beats when it can. Give the owner more shots, more shop photos or a different length when they ask for it.
 - Start moving in the first second, with the camera already moving or a hand coming in. Skip a held still or a fade from black.
 - End on the call to action or the product, held for at least 1.5 seconds.
 - Keep the finished ad within half a second of the target length.

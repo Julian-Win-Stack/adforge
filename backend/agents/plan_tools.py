@@ -1,7 +1,5 @@
 """The Producer's tool for saving a checked plan."""
 
-from collections import Counter
-from collections.abc import Sequence
 from datetime import datetime
 
 from django.db import transaction
@@ -43,18 +41,6 @@ def failed_shots(job: Job) -> QuerySet[SceneStep]:
         )
         .exclude(agent_fix__scene_runs__asked_filing__isnull=False)
         .order_by("finished_at", "id")
-    )
-
-
-def all_shots_failed(scenes: Sequence[Scene], failures: Sequence[SceneStep]) -> bool:
-    """A first build with failures and no filmed or replaceable shot left."""
-    if not failures:
-        return False
-    attempts = Counter(step.scene_id for step in failures)
-    return all(
-        scene.status != Scene.Status.FINISHED and attempts[scene.pk] >= 2
-        for scene in scenes
-        if scene.kind != Scene.Kind.TEXT
     )
 
 
