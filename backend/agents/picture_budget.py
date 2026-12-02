@@ -2,10 +2,10 @@
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Literal
 
-from gateway.types import Happened, StepFinished, ToolUse
+from gateway.types import Happened, Shown, StepFinished, ToolUse
 from jobs.clip_judge import MOST_PICTURES
 
 from .models import ToolCall
@@ -15,13 +15,19 @@ MOST_OLDER_PICTURES = 30
 MOST_LIBRARY_SHEETS = MOST_PICTURES // 2
 MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
+SCENE_STEP_REFERENCE = "scene_step_"
 type PictureGroup = Literal["library", "see"]
 
 
 def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     if call.tool in PAGE_TOOLS or (call.tool == "see" and call.arguments.get("what") == "library"):
         return "library"
-    return "see" if call.tool == "see" else None
+    if call.tool == "see" or (
+        call.tool == "read_earlier_call"
+        and scene_step_id_from_reference(call.arguments.get("call_id")) is not None
+    ):
+        return "see"
+    return None
 
 
 def newest_picture_answers[Call: ToolCall | ToolUse](
@@ -36,17 +42,36 @@ def newest_picture_answers[Call: ToolCall | ToolUse](
     return newest
 
 
-def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happened]:
-    """Keep the latest library and media answers, then older pictures newest first."""
+def fit(
+    conversation: Sequence[Happened],
+    *,
+    most_pictures: int,
+    fresh_scene_step_ids: Collection[int] = (),
+) -> list[Happened]:
+    """Keep each fresh scene result in reach, then the latest library and media answers."""
     newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
     reserved: dict[str, int] = {}
     room = most_pictures
+    scene_pictures: dict[int, list[Shown]] = {}
+    seen: set[str] = set()
+    for each in reversed(conversation):
+        if not isinstance(each, StepFinished) or each.scene_step_id not in fresh_scene_step_ids:
+            continue
+        assert each.scene_step_id is not None
+        kept_pictures: list[Shown] = []
+        for picture in each.pictures:
+            if room and picture.key not in seen:
+                kept_pictures.append(picture)
+                seen.add(picture.key)
+                room -= 1
+        scene_pictures[each.scene_step_id] = kept_pictures
+
     library, look = newest.get("library"), newest.get("see")
     evidence = next(
         (
             each
             for each in reversed(conversation)
-            if isinstance(each, StepFinished) and each.pictures
+            if isinstance(each, StepFinished) and each.pictures and each.scene_step_id is None
         ),
         None,
     )
@@ -69,17 +94,28 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
     kept: list[Happened] = []
     for each in reversed(conversation):
         if isinstance(each, StepFinished) and each.pictures:
-            count = evidence_count if each is evidence else min(len(each.pictures), older_room)
-            if each is not evidence:
+            step_id = each.scene_step_id
+            if step_id is not None and step_id in scene_pictures:
+                pictures = scene_pictures[step_id]
+            elif each is evidence:
+                pictures = each.pictures[:evidence_count]
+            else:
+                count = min(len(each.pictures), older_room)
                 older_room -= count
-            if count < len(each.pictures):
+                pictures = each.pictures[:count]
+            if len(pictures) < len(each.pictures):
+                hint = (
+                    step_recovery_hint(step_id)
+                    if step_id is not None
+                    else "Call see_page to show the page and look through its library pictures."
+                )
                 each = each.model_copy(
                     update={
-                        "pictures": each.pictures[:count],
+                        "pictures": pictures,
                         "text": (
-                            f"{each.text}\n{len(each.pictures) - count} of "
+                            f"{each.text}\n{len(each.pictures) - len(pictures)} of "
                             f"{len(each.pictures)} pictures from this note are no longer shown. "
-                            "Call see_page to show the page and look through its library pictures."
+                            f"{hint}"
                         ),
                     }
                 )
@@ -102,6 +138,21 @@ def fit(conversation: Sequence[Happened], *, most_pictures: int) -> list[Happene
                 )
         kept.append(each)
     return kept[::-1]
+
+
+def scene_step_id_from_reference(reference: object) -> int | None:
+    if isinstance(reference, str) and reference.startswith(SCENE_STEP_REFERENCE):
+        number = reference.removeprefix(SCENE_STEP_REFERENCE)
+        if len(number) <= 19 and number.isascii() and number.isdecimal():
+            return int(number)
+    return None
+
+
+def step_recovery_hint(step_id: int) -> str:
+    return (
+        f'Call read_earlier_call with call_id "{SCENE_STEP_REFERENCE}{step_id}" '
+        "to see the pictures from this step again."
+    )
 
 
 def recovery_hint(call: ToolCall | ToolUse) -> str:

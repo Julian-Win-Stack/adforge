@@ -40,6 +40,11 @@ class Session(models.Model):
         related_name="sessions",
         help_text="Where the user filed it in the sidebar. Blank for none.",
     )
+    one_agent = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text="Whether this chat uses the one-agent Producer, set when created.",
+    )
     deleted_at = models.DateTimeField(
         null=True,
         blank=True,

@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from pydantic import Field, StrictInt
 
 from chat.models import Message
+from gateway.types import Image
 from jobs import notices
 from jobs.models import (
     Job,
@@ -16,7 +17,7 @@ from jobs.models import (
 )
 
 from . import picture_budget, producer_history
-from .loop import Refused, Tool
+from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
 
 
@@ -94,7 +95,8 @@ def _a_planned_scene(
 
 class ReadEarlierCall(Tool):
     """Read the whole answer of one of your earlier tool calls, such as one folded to one
-    line to save room in your conversation, by its call id."""
+    line to save room in your conversation, by its call id. Use a finished background step's
+    reference to see its pictures again."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
@@ -102,7 +104,25 @@ class ReadEarlierCall(Tool):
 
     call_id: str = Field(description="The call id, as the folded line gives it.")
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall) -> str | ToolResult:
+        step_id = picture_budget.scene_step_id_from_reference(self.call_id)
+        if step_id is not None:
+            step = (
+                SceneStep.objects.filter(
+                    pk=step_id,
+                    tool_call__session=call.session,
+                    tool_call__agent=call.agent,
+                    finished_at__isnull=False,
+                )
+                .exclude(status=SceneStep.Status.CANCELLED)
+                .first()
+            )
+            if step is None:
+                raise Refused(f"none of your finished steps has the reference {self.call_id}.")
+            return ToolResult(
+                producer_history.step_answer(step.result),
+                [Image(**picture) for picture in step.pictures],
+            )
         earlier = call.session.tool_calls.filter(
             agent=call.agent, call_id=self.call_id, finished_at__isnull=False
         ).first()
