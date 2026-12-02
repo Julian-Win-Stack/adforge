@@ -713,10 +713,13 @@ def test_a_real_photo_scene_can_name_what_continues_in_both_bands(
         ),
         turn(calls=[("give_up", {"reason": "Stop after fitting the picture for this test."})]),
     )
+    look = "Flat light, muted colours and a static camera."
+    Job.objects.filter(session_id=producer.session_id).update(look=look)
     producer.woken("I fitted the photo.")
 
     (fill,) = handoffs("extend_real_photo")
     assert above in fill["prompt"] and below in fill["prompt"]
+    assert look not in fill["prompt"]
     (answer,) = results_of("use_real_photo")
     assert "extension" in answer.lower() and "focus" in answer.lower()
 
