@@ -451,7 +451,7 @@ export function Chat({
           finished
             ? {
                 label: adLabel(ad),
-                title: titles.get(ad) ?? titles.get(0) ?? null,
+                title: titles.get(ad) ?? (work.multiAd ? null : titles.get(0)) ?? null,
                 picture: adPicture(ad),
                 earlier,
                 onOpen: () => {

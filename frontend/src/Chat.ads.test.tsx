@@ -644,3 +644,28 @@ test("a scene note added while a send is on its way stays for the next message",
   const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual(["Scene 1Warmer light."]);
 });
+
+test("in a chat with several ads, an Ideas card answered without ad numbers names no ad's card", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, { plan_card: ideasCard() }),
+    message(3, {
+      role: "user",
+      answers_plan_card: 5,
+      plan_card_answer: { plan: 1 } as PlanCard["answer"],
+    }),
+    finished(4, 1),
+    finished(5, 2),
+  ];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json([]);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const cards = thread.getAllByRole("button", { name: /^Ad \d/ });
+  expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual(["Ad 1", "Ad 2"]);
+});
