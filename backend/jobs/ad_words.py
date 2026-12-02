@@ -58,11 +58,14 @@ class Assets:
 _PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"}
 _COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
 _AMOUNT = r"\d+(?:[.,\u00a0\u202f]\d+)*"
-_MONEY = re.compile(
-    rf"(?:[$€£¥₹₩₽₺₫₪₱₦₴₲₡₵₸]|\b[A-Z]{{3}}\s+)\s*{_AMOUNT}|"
-    rf"{_AMOUNT}\s*(?:[$€£¥₹₩₽₺₫₪₱₦₴₲₡₵₸]|\b[A-Z]{{3}}\b)"
+_PRICE_AMOUNT = re.compile(_AMOUNT)
+_RECORDED_PRICE = re.compile(rf"^{_AMOUNT}(?:\s+([A-Z]{{3}})\b)?")
+_LABELLED_PRICE = re.compile(
+    rf"\b(?:price|from|now|only)\s*:?\s*({_AMOUNT})(?![\w–-]|[.,]\d)", re.IGNORECASE
 )
-_NUMBER = re.compile(_AMOUNT)
+_CURRENCY_CODES = frozenset(
+    "AUD BRL CAD CHF CNY DKK EUR GBP HKD INR JPY KRW MXN NOK NZD PLN SEK SGD USD ZAR".split()
+)
 
 
 def assets_for(job: Job) -> Assets:
@@ -138,15 +141,24 @@ def _missing_price(job: Job, card_text: str) -> bool:
     product_words, heading, prices = page.partition(page_text.PRICES_HEADING)
     product_words = product_words.partition(page_text.OFFERS_HEADING)[0]
     price_rows = prices.partition("\n\n")[0].splitlines()
-    known = {
-        amount.group()
-        for row in [job.end_card_price, *price_rows]
-        if (amount := _NUMBER.search(row.partition(":")[0]))
+    currencies = _CURRENCY_CODES | {
+        code
+        for row in price_rows
+        if (recorded := _RECORDED_PRICE.match(row)) and (code := recorded[1])
     }
-    has_price = bool(job.end_card_price or heading or _MONEY.search(product_words))
-    return has_price and not (
-        _MONEY.search(card_text) or known.intersection(_NUMBER.findall(card_text))
-    )
+    codes = "|".join(sorted(currencies))
+    marker = rf"(?:[$€£¥₹₩₽₺₫₪₱₦₴₲₡₵₸]|\b(?:{codes})\b)"
+    money = re.compile(rf"(?:{marker}\s*{_AMOUNT}|{_AMOUNT}\s*{marker})")
+    visible_prices = [match.group() for match in money.finditer(product_words)]
+    has_price = bool(job.end_card_price or heading or visible_prices)
+    if not has_price or money.search(card_text):
+        return False
+    amounts = {
+        amount.group()
+        for row in [job.end_card_price, *price_rows, *visible_prices]
+        if (amount := _PRICE_AMOUNT.search(row))
+    }
+    return not amounts.intersection(_LABELLED_PRICE.findall(card_text))
 
 
 def post_findings(job: Job, timeline: AdTimeline) -> None:
