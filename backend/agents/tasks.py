@@ -1392,7 +1392,9 @@ def carry_on_after_the_worker_starts() -> None:
             if kind in one_agent_scenes.MAKING_STEPS and taken_at is not None:
                 # The next worker can take the checkpoint. Pause still recognises it as
                 # already started while it waits in the queue.
-                resumable.filter(pk=step_id).update(seen_at=_step_dead_since())
+                resumable.filter(pk=step_id).update(
+                    seen_at=_step_dead_since() - timedelta(microseconds=1)
+                )
             else:
                 resumable.filter(pk=step_id).update(taken_at=None, seen_at=timezone.now())
             transaction.on_commit(partial(run_scene_step.delay, step_id))

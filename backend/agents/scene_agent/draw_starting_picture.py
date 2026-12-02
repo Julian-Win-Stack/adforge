@@ -372,6 +372,7 @@ def keep_picture(
     producer_step = step is not None
     step = step or call.agent_fix.step
     scene = step.scene
+    description = step.note if producer_step else window.instruction
     with transaction.atomic():
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).aggregate(
@@ -387,7 +388,7 @@ def keep_picture(
             file=key,
             version=version,
             text=prompt,
-            change=window.instruction if version > 1 else "",
+            change=description if version > 1 else "",
             ruling=ruling,
             sent={
                 "run": window.pk,
