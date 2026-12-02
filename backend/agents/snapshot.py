@@ -6,6 +6,7 @@ reads any part in full with its read_ad tool (`scene_in_full`).
 Built from the rows each time; a turn paid for before a worker stopped is matched without
 it (gateway._answered_before), as work running meanwhile may have changed it."""
 
+from collections import Counter
 from collections.abc import Sequence
 
 from django.db.models import Q
@@ -20,6 +21,7 @@ from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import playbooks
 from .page_for_producer import PAGE_HEADING, page_words
+from .plan_tools import all_shots_failed, failed_shots
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -83,12 +85,40 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         for scene, found in versions:
             if scene.kind != Scene.Kind.TEXT:
                 lines.append(f"Scene {scene.number}: {_versions(found)}")
+        if (job.chosen_plan or {}).get("idea"):
+            lines.extend(_shot_recovery(job, scenes))
         if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
     edit = (playbooks.read("edit"),) if edit_pending else ()
     sections = ("\n".join(lines), *planning, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
+
+
+def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
+    """Keep the failed attempts and the shots they affected in view through delivery."""
+    failures = list(failed_shots(job).select_related("scene"))
+    if not failures:
+        return []
+    lines = ["First-build shot recovery:"]
+    attempts: Counter[int] = Counter()
+    for step in failures:
+        attempts[step.scene_id] += 1
+        attempt = "original shot" if attempts[step.scene_id] == 1 else "replacement shot"
+        use = "removed" if step.scene.removed_at is not None else "current"
+        lines.append(f"- Scene {step.scene.number} ({use}), {attempt}: {step.shows} {step.result}")
+    if all_shots_failed(scenes, failures):
+        lines.append("Every filmed shot failed. Report this ad as not made with the other ads.")
+    else:
+        for scene in scenes:
+            if scene.status == Scene.Status.PLANNED and attempts[scene.pk]:
+                next_step = (
+                    "Remove this shot and extend the remaining cuts."
+                    if attempts[scene.pk] >= 2
+                    else "Plan this shot another way and film that replacement once."
+                )
+                lines.append(f"Scene {scene.number}: {next_step}")
+    return lines
 
 
 def _words_page_status(ad: Job) -> str:

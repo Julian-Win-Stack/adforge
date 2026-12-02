@@ -42,6 +42,7 @@ from .loop import (
     why_it_failed_plainly,
 )
 from .models import REPLAN_GO, SystemNote
+from .plan_tools import all_shots_failed, failed_shots, first_build
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 
@@ -291,20 +292,24 @@ def _a_result_wakes_it(session: Session) -> bool:
 def _nudge(session: Session) -> bool:
     """Nudge the producer to carry on, with a system note naming what is left, when it is about
     to stop with an ad unfinished and no step or owner input pending for it (spec #272, 2a).
-    The chat isn't paused or held. At most
-    PRODUCER_MOST_NUDGES times per message from the shop owner. A nudge after which it called
-    no tool was answered (it told the shop owner why, or waits on them): it isn't nudged
-    again. Past the last nudge, the shop owner is told plainly that it stopped, unless it said
-    something itself. Each nudge and stop is recorded. Gives whether it was nudged; called
-    under the session's lock."""
+    The chat isn't paused or held. At most PRODUCER_MOST_NUDGES times per message from the
+    shop owner, or per failed first-build attempt. Outside first-build recovery, a reply
+    making no tool calls answers the nudge. Past the last nudge, the owner is told that work
+    stopped if the Producer has not said so. Each nudge and stop is recorded. Called
+    under the session's lock. Returns whether a nudge was made."""
     spoke = session.messages.filter(role=Message.Role.USER).order_by("seq").last()
     since = spoke.created_at if spoke is not None else session.created_at
     left = _whats_left(session, since)
     if left is None or _chat_is_waiting(session, since):
         return False
-    nudges = list(session.system_notes.filter(kind=SystemNote.Kind.NUDGE, created_at__gt=since))
+    # A new failed attempt is new work to act on, even if the original nudge was used.
+    nudge_since = max(since, left.failed_at) if left.failed_at is not None else since
+    nudges = list(
+        session.system_notes.filter(kind=SystemNote.Kind.NUDGE, created_at__gt=nudge_since)
+    )
     if (
         nudges
+        and left.failed_at is None
         and not session.tool_calls.filter(
             agent=PRODUCER.name, created_at__gt=nudges[-1].created_at
         ).exists()
@@ -337,8 +342,12 @@ def _nudge(session: Session) -> bool:
         text=(
             f"{left.for_producer[:1].upper()}{left.for_producer[1:]} "
             f"{'aren' if left.many else 'isn'}'t made yet. That work is idle and needs no input "
-            "from the shop owner. Carry on, or tell the shop owner in one short message why you "
-            "can't."
+            "from the shop owner. "
+            + (
+                "Follow the assembly recovery steps and report changes with the finished ads."
+                if left.failed_at is not None
+                else "Carry on, or tell the shop owner in one short message why you can't."
+            )
         ),
     )
     notices.record(
@@ -358,11 +367,12 @@ class _Left(NamedTuple):
     for_producer: str
     for_owner: str
     many: bool
+    failed_at: datetime | None = None
 
 
 def _whats_left(session: Session, since: datetime) -> _Left | None:
     """Unmade work the Producer can start in each ad."""
-    jobs = list(session.jobs.only("number", "ad_warnings").order_by("number"))
+    jobs = list(session.jobs.only("number", "ad_warnings", "chosen_plan").order_by("number"))
     if not jobs:
         return None
     waiting = set(
@@ -376,9 +386,10 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         .values_list("created_at", flat=True)
         .first()
     )
+    building = {job.pk for job in jobs if first_build(job)}
     if last_reply is not None:
-        # Once the Producer has told the owner about an unfinished scene, let that ad
-        # wait for the owner's choice while other ads in the chat can still carry on.
+        # For an owner-requested edit or older plan, a reply can ask the owner what to do.
+        # An approved first build instead continues through the no-clip result.
         waiting.update(
             SceneStep.objects.filter(
                 scene__job__session=session,
@@ -388,7 +399,12 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
                 finished_at__gt=since,
                 producer_read_at__lt=last_reply,
                 result__contains=scene_agent.NO_USABLE_CLIP,
-            ).values_list("scene__job_id", flat=True)
+            )
+            .filter(
+                ~Q(scene__job_id__in=building)
+                | Q(agent_fix__scene_runs__asked_filing__isnull=False)
+            )
+            .values_list("scene__job_id", flat=True)
         )
     left = [
         part
@@ -396,7 +412,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
         and not _awaiting_replan_go(job, session)
-        and (part := _left_for_ad(job, numbered_ads=len(jobs) > 1))
+        and (part := _left_for_ad(job, numbered_ads=len(jobs) > 1, building=job.pk in building))
     ]
     if not left:
         return None
@@ -406,23 +422,33 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         _listed([part.for_producer for part in left]),
         _listed([part.for_owner for part in left]),
         many=True,
+        failed_at=max(
+            (part.failed_at for part in left if part.failed_at is not None), default=None
+        ),
     )
 
 
-def _left_for_ad(job: Job, *, numbered_ads: bool) -> _Left | None:
+def _left_for_ad(job: Job, *, numbered_ads: bool, building: bool) -> _Left | None:
     scenes = list(job.scenes.order_by("number"))
     ad = f"ad {job.number}" if numbered_ads else "the ad"
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
+    failures = list(failed_shots(job)) if building else []
+    if all_shots_failed(scenes, failures):
+        # The last failure's result and snapshot tell the Producer to report it.
+        return None
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
+    failed_at = failures[-1].finished_at if failures else None
     if not unmade:
+        if building:
+            return _Left(f"{ad}'s final edit", f"{ad} was joined", many=False, failed_at=failed_at)
         return None
     prefix = f"{ad}, " if numbered_ads else ""
     if len(unmade) == 1:
         scene = f"{prefix}scene {unmade[0]}"
-        return _Left(f"{scene}'s clip", f"{scene} was made", many=False)
+        return _Left(f"{scene}'s clip", f"{scene} was made", many=False, failed_at=failed_at)
     named = f"{prefix}scenes {listed_numbers(unmade)}"
-    return _Left(f"the clips of {named}", f"{named} were made", many=True)
+    return _Left(f"the clips of {named}", f"{named} were made", many=True, failed_at=failed_at)
 
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
@@ -899,6 +925,17 @@ def _fail(
         step.result += (
             f" {ways_on}{_kept_clips_ways_on(step)}Take a way on; tell the shop owner only if they "
             f"can help.{scene_failure}"
+        )
+    elif (
+        first_build(step.scene.job)
+        and not SceneStep.objects.filter(
+            pk=step.pk, agent_fix__scene_runs__asked_filing__isnull=False
+        ).exists()
+    ):
+        step.result += (
+            f"{scene_failure} Follow the first-build assembly recovery steps. Replan it one "
+            "other way, or drop it if the replacement already failed. Report the outcome with "
+            "the finished ads."
         )
     else:
         step.result += (
