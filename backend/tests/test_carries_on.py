@@ -27,7 +27,10 @@ from jobs.notices import post_notice, warnings_for_ad
 
 from .conftest import READABLE, ScriptedProducer, chat, checked_plan, given_to_the_producer
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 REFUSED = BlockedBySafetyFilter("content_policy_violation")
 

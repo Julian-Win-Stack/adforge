@@ -38,7 +38,10 @@ from .conftest import (
     results_of,
 )
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 POSTER = picture(320, 180, (30, 90, 160), format="JPEG")
 

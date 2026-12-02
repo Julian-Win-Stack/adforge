@@ -63,7 +63,7 @@ from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
 from . import execution_boundary, fold, picture_budget, producer_history
-from .models import RefusedPicture, SystemNote, ToolCall
+from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -317,11 +317,13 @@ def run(
     session: Session,
     *,
     woken_by: Sequence[str] = (),
+    before_turn: Callable[[Session], ToolCall | None] | None = None,
     before_reply: Callable[[], None] | None = None,
 ) -> WorkEnd:
     """Let `agent` work until it replies, or report that its only wake was withdrawn.
     `woken_by` names the scene steps whose finishing started it, for its trace.
-    `before_reply` can deliver work when the agent's tools are done."""
+    `before_turn` can start a page read before the model is asked. `before_reply` can
+    deliver work when the agent's tools are done."""
     message = session.messages.filter(role=Message.Role.USER).last()
     with tracing.message_work(
         agent.name,
@@ -337,7 +339,7 @@ def run(
             message.trace_id = traced.ids()[0]
             message.save(update_fields=["trace_id"])
         before = session.messages.order_by("seq").values_list("seq", flat=True).last() or 0
-        end = _work(agent, session, before_reply=before_reply)
+        end = _work(agent, session, before_turn=before_turn, before_reply=before_reply)
         if traced.recording():
             # The work may have read the page or planned the ad: its names are known now.
             session.refresh_from_db(fields=["name"])
@@ -348,13 +350,19 @@ def run(
 
 
 def _work(
-    agent: Agent, session: Session, *, before_reply: Callable[[], None] | None = None
+    agent: Agent,
+    session: Session,
+    *,
+    before_turn: Callable[[Session], ToolCall | None] | None = None,
+    before_reply: Callable[[], None] | None = None,
 ) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
     for call in interrupted:
-        settle(agent, call, restarted=True)
+        settle(
+            agent, call, counted=not call.call_id.startswith(AUTOMATIC_PAGE_CALL), restarted=True
+        )
     worked = bool(interrupted)
     while True:
         with transaction.atomic() if agent.keeps_read_mark else nullcontext():
@@ -363,18 +371,26 @@ def _work(
                 if agent.keeps_read_mark
                 else None
             )
-            conversation, read_up_to, steps, notes = _conversation(agent, session)
-            withdrawn_wake = (
-                locked is not None
-                and not worked
-                and _only_withdrawn(locked, agent, conversation, steps, notes)
+            app_call = (
+                before_turn(locked) if before_turn is not None and locked is not None else None
             )
-            # Message writes take the same lock, so the mark and conversation agree.
-            if locked is not None and read_up_to > locked.producer_read_up_to:
-                locked.producer_read_up_to = read_up_to
-                locked.save(update_fields=["producer_read_up_to"])
-            if withdrawn_wake:
-                return WorkEnd(read_up_to, withdrawn_wake=True)
+            if app_call is None:
+                conversation, read_up_to, steps, notes = _conversation(agent, session)
+                withdrawn_wake = (
+                    locked is not None
+                    and not worked
+                    and _only_withdrawn(locked, agent, conversation, steps, notes)
+                )
+                # Message writes take the same lock, so the mark and conversation agree.
+                if locked is not None and read_up_to > locked.producer_read_up_to:
+                    locked.producer_read_up_to = read_up_to
+                    locked.save(update_fields=["producer_read_up_to"])
+                if withdrawn_wake:
+                    return WorkEnd(read_up_to, withdrawn_wake=True)
+        if app_call is not None:
+            settle(agent, app_call, counted=False)
+            worked = True
+            continue
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
@@ -1041,11 +1057,14 @@ def _nothing_to_answer_since_its_last_turn(
     )
     if not the_same or not gained:
         return False
-    if all(isinstance(each, Said) and each.by == "agent" for each in gained):
+    if all(
+        isinstance(each, Said) and each.by == "agent" and not each.first_reply for each in gained
+    ):
         return True
     # A turn that ended with a terminal call waits as a reply does.
     return all(
-        (isinstance(each, Said) and each.by == "agent") or isinstance(each, ToolUse)
+        (isinstance(each, Said) and each.by == "agent" and not each.first_reply)
+        or isinstance(each, ToolUse)
         for each in gained
     ) and any(
         isinstance(each, ToolUse)
@@ -1097,7 +1116,11 @@ def _calls_since_the_user_spoke(session: Session, *, up_to: ToolCall | None = No
     """How many tools every agent has called since the user's last message: all of them, or
     those up to and including `up_to`. The fixing agent's calls are code's work on a scene,
     not an answer to the message, so they never count."""
-    calls = session.tool_calls.filter(agent_fix__isnull=True)
+    calls = (
+        session.tool_calls.filter(agent_fix__isnull=True)
+        .exclude(call_id__startswith=AUTOMATIC_PAGE_CALL)
+        .exclude(agent="app")
+    )
     if up_to is not None:
         calls = calls.filter(id__lte=up_to.pk)
     spoke = session.messages.filter(role=Message.Role.USER)
@@ -1334,4 +1357,8 @@ def _as_given(
         from .plan_card import for_producer
 
         text = f"{text}\n\n{for_producer(happened.answers_plan_card)}"
-    return Said(by="user" if happened.role == Message.Role.USER else "agent", text=text)
+    return Said(
+        by="user" if happened.role == Message.Role.USER else "agent",
+        text=text,
+        first_reply=happened.first_reply,
+    )

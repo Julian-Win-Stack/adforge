@@ -75,7 +75,10 @@ from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 from .test_video_watcher import DEMO, serve
 from .traced import Score, Traces
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_model_calls(

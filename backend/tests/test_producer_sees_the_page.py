@@ -44,7 +44,10 @@ from .conftest import (
     recorded,
 )
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def given_tool(tool: str) -> list[dict[str, Any]]:

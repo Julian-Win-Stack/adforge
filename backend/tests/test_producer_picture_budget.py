@@ -1,7 +1,11 @@
 """The Producer's picture budget keeps the latest visual answers in view (#822)."""
 
+import pytest
+
 from agents import picture_budget
 from gateway.types import Shown, ToolUse
+
+pytestmark = pytest.mark.usefixtures("producer_starts_page_read")
 
 
 def answer(tool: str, call_id: str, pictures: int, **arguments: str) -> ToolUse:

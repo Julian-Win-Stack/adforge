@@ -112,7 +112,8 @@ class ShowPlanCard(Tool):
                 return _CARD_SHOWN
             if _answer_arrived(session, call):
                 raise Refused(
-                    "the owner answered the card while you were working. Read their reply."
+                    "the owner answered while you were working. Read their reply before "
+                    "showing the card."
                 )
             card_data = self._card()
             if self.reference_video is not None:
@@ -253,10 +254,16 @@ def open_card(session: Session) -> PlanCard | None:
 
 
 def _answer_arrived(session: Session, call: ToolCall) -> bool:
-    """Whether a card answer arrived after the Producer read the chat for this call."""
-    return session.messages.filter(
-        seq__gt=call.read_up_to or 0, answers_plan_card__isnull=False
-    ).exists()
+    """Whether the Producer needs to read an answer before showing this card."""
+    newer = session.messages.filter(seq__gt=call.read_up_to or 0)
+    if newer.filter(answers_plan_card__isnull=False).exists():
+        return True
+    # From the first reply to the first card, answers come in as ordinary chat messages.
+    return (
+        newer.filter(role=Message.Role.USER, pasted_page=False).exists()
+        and not session.plan_cards.exists()
+        and session.messages.filter(first_reply=True).exists()
+    )
 
 
 class NotOpen(Exception):

@@ -364,6 +364,21 @@ test("the first page read shows each phase in the waiting bubble before there ar
   expect(within(working).getByText("The agent is working")).toBeTruthy();
 });
 
+test("the first reply leaves the ideas step and message box active", async () => {
+  await session(
+    [
+      said("user", "https://shop.example/shoes"),
+      said("agent", "These are running shoes. Three ideas are on the way.", { first_reply: true }),
+    ],
+    () => ({ place: "", action: "Writing the ideas" }),
+  );
+
+  expect(screen.getByText("These are running shoes. Three ideas are on the way.")).toBeTruthy();
+  expect(screen.getByText("Writing the ideas")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message" }).hasAttribute("disabled")).toBe(false);
+});
+
 test(
   "an empty message poll updates the waiting bubble after the agent has answered",
   {

@@ -39,7 +39,10 @@ from .test_producer_page import reading
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_write_plan import MIXED_SCENES, plan
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 MUG_CARD = {
     "name": "Stoneware Mug",

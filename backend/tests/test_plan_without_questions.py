@@ -10,7 +10,10 @@ from gateway.types import Turn, TurnRequest
 
 from .conftest import READABLE, chat, checked_plan, results_of
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_the_producer_has_no_tool_to_ask_the_owner(

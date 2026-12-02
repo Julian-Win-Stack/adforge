@@ -236,6 +236,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             for passage in passages
         ]
         data["text_after_passages"] = messages.text_after_passages(instance.text, passages)
+        if instance.first_reply:
+            data["first_reply"] = True
         if instance.step_ad is not None:
             data["ad"] = instance.step_ad
         if instance.answers_plan_card is not None:

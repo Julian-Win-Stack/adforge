@@ -178,6 +178,10 @@ class NotSetUp(Exception):
     Asking again sends the same thing, so it isn't retried."""
 
 
+class ModelRequestFailed(Exception):
+    """A provider API rejected a model request outside the usual retry or filter cases."""
+
+
 class ModelProvider(Protocol):
     """Talks to one model provider. Raises OutsideServiceDown for errors worth retrying,
     and UnusableReply for an answer that was billed but can't be used."""
@@ -195,6 +199,14 @@ class Said(Handoff):
     kind: Literal["said"] = "said"
     by: Literal["user", "agent"]
     text: str
+    first_reply: bool = False
+
+    @model_serializer(mode="wrap")
+    def _only_mark_the_first_reply(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        said: dict[str, Any] = dump(self)
+        if not self.first_reply:
+            said.pop("first_reply", None)
+        return said
 
 
 class Shown(Handoff):

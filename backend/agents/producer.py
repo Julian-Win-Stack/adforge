@@ -118,6 +118,7 @@ from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
+from .first_reply import QUESTION_RULES
 from .hard_limits import hard_limits
 from .loop import Agent
 from .loop import Failed as Failed
@@ -379,7 +380,7 @@ written since, tell them in one line that you paused and what is still finishing
 wait. Their next message ends the pause: act on it, and call again the tools still needed. \
 """
 
-PLAN_CARD_RULES = """\
+PLAN_CARD_RULES = f"""\
 After reading the page, say what kind of buy this is and why. Use the ad types playbook \
 to choose three ideas, each with a different reason to buy, and show them together with \
 show_plan_card. Drop any type the page cannot support. A creator may talk on camera and \
@@ -387,16 +388,11 @@ present facts from the page. Keep the product, offer and end card consistent acr
 three. Give each a title, reason to buy, opening, fit and length. Say which idea you recommend \
 and why. Check whether the product is in stock and say so if it is not. Use offers that \
 are live today.
-Use a sale deadline only from the page's visible words or the owner's confirmation. If \
-the page gives no deadline or shows only a countdown, ask the owner before using one.
-If the page shows several prices for what the ad sells and it's unclear which one buyers \
-pay today, ask the owner which price is live before quoting it.
-When the page sells several versions, recommend one and ask whether to feature it, another \
-version, or several, unless the owner has already chosen.
-Put everything you need to ask in this first message on the card, each question with \
-your pick. Ask only what the page or the owner's messages do not answer. If a question \
-is about which pack, size or colour to show, use the page's exact option names for its \
-choices. When that option is already decided, pass it as option_named.
+{QUESTION_RULES}If you sent a short first reply, put only its still-open questions and any \
+new questions raised by the photos or the full page on the card. Carry forward each \
+open question with its pick, without rephrasing it or asking it again in the chat. When \
+there was no first reply, put everything you need to ask on the card. When a product \
+option is already decided, pass it as option_named.
 Discuss ideas and answer the owner's questions. Replace the card if their choices or \
 the direction change. Make nothing before the owner says go. A card answer is a go, and \
 a plain go in the chat means use your picks. For a typed go or their own idea, record the \

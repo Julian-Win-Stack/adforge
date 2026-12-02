@@ -27,7 +27,8 @@ while True:
             if seen.get(sid, (None,))[0] != last["seq"]:
                 seen[sid] = (last["seq"], time.time())
             elif key not in reported and last["role"] != "user" and sid not in done and (
-                (time.time() - seen[sid][1] > 60 and last.get("text", "").rstrip().endswith("?"))
+                (time.time() - seen[sid][1] > 60 and not last.get("first_reply")
+                 and last.get("text", "").rstrip().endswith("?"))
                 or time.time() - seen[sid][1] > 600):
                 reported.add(key); print(f"QUIET {name} [{last['role']}]: {last.get('text','')[:160]!r}", flush=True)
     except Exception as e:

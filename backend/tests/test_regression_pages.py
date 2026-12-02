@@ -38,6 +38,8 @@ from .conftest import (
 from .test_producer_page import reading
 from .test_product_videos import FakeYtDlp
 
+pytestmark = pytest.mark.usefixtures("producer_starts_page_read")
+
 
 def test_the_same_fifteen_full_ad_scenarios_with_their_graded_links() -> None:
     scenarios = load_scenarios()

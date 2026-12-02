@@ -4,6 +4,8 @@ from django.db import models
 from django.db.models import Sum
 
 REPLAN_GO = "replan go"
+AUTOMATIC_PAGE_CALL = "call_owner_product_link_"
+COMPARE_PRODUCT_PAGES = "compare_product_pages"
 
 
 class ToolCall(models.Model):

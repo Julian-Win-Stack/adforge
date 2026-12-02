@@ -18,7 +18,10 @@ from jobs.models import Job
 
 from .conftest import HeldSteps, chat, recorded, results_of
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 KIND_MESSAGE = (
     "The AI service's safety filter wrongly flagged this product, so I can't make this ad. "

@@ -1,6 +1,8 @@
 """Read the product page and keep the owner's product photos and card corrections."""
 
 import re
+from contextlib import nullcontext
+from functools import partial
 from typing import Literal
 
 from django.core.exceptions import ValidationError
@@ -8,8 +10,8 @@ from django.core.validators import URLValidator
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from chat import messages
-from chat.models import Message
+from chat import messages, waiting_messages
+from chat.models import Message, Session
 from jobs import (
     firecrawl,
     notices,
@@ -36,12 +38,13 @@ from jobs.work import (
 )
 
 from . import (
+    first_reply,
     hard_list,
     page_for_producer,
     page_video_watch,
 )
 from .loop import Failed, Refused, Tool, ToolResult
-from .models import ToolCall
+from .models import AUTOMATIC_PAGE_CALL, COMPARE_PRODUCT_PAGES, ToolCall
 from .producer_common import (
     _owner_photos,
     _page_read,
@@ -177,6 +180,67 @@ def product_link(link: str) -> str:
     return link
 
 
+_WEB_LINK = re.compile(
+    r"https?://(?:(?!,https?://|\)\[[^\]\n]*\]\(https?://)[^\s<>\"'])+", re.IGNORECASE
+)
+
+
+def owner_web_links(text: str) -> list[str]:
+    """Keep each web link in order, including links next to commas and Markdown links."""
+    return [_unpunctuated_link(link) for link in _WEB_LINK.findall(text)]
+
+
+def _unpunctuated_link(link: str) -> str:
+    """Leave balanced parentheses inside URLs while stripping surrounding prose."""
+    link = link.rstrip(".,;:!?")
+    for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
+        while link.endswith(closing) and link.count(closing) > link.count(opening):
+            link = link[:-1].rstrip(".,;:!?")
+    return link
+
+
+def start_owner_link(session: Session) -> ToolCall | None:
+    """Start reading a single link straight from chat, with the session row locked."""
+    selected = Product.objects.filter(session=session).exclude(
+        product_url="", page_html_key="", page_text=""
+    )
+    if session.paused_at is not None or selected.exists():
+        return None
+    said = session.messages.filter(
+        role=Message.Role.USER, seq__gt=session.producer_read_up_to, pasted_page=False
+    )
+    for message in said.order_by("-seq"):
+        links = owner_web_links(message.text)
+        if not links:
+            continue
+        # Leave a message with multiple links to the Producer's comparison flow.
+        if len(links) != 1:
+            return None
+        if session.tool_calls.filter(tool=COMPARE_PRODUCT_PAGES, answer="made").exists():
+            # The Producer decides whether a follow-up link is a choice or another comparison.
+            return None
+        try:
+            link = product_link(links[0])
+        except ValueError:
+            return None
+        call, new = ToolCall.objects.get_or_create(
+            session=session,
+            call_id=f"{AUTOMATIC_PAGE_CALL}{message.seq}",
+            defaults={
+                "agent": "producer",
+                "tool": ReadPage.name,
+                "arguments": {"link": link, "target_seconds": None},
+                "why": "I’m reading the product link the owner sent.",
+                "read_up_to": message.seq,
+            },
+        )
+        if new:
+            waiting_messages.mark_taken(session, [message])
+            return call
+        return None
+    return None
+
+
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
     its text and its product photos: everything the ad says and shows comes from them. Says
@@ -205,8 +269,10 @@ class ReadPage(Tool):
         return seconds
 
     def run(self, call: ToolCall) -> str | ToolResult:
+        automatic = call.call_id.startswith(AUTOMATIC_PAGE_CALL)
         try:
-            told = self._read(call)
+            with first_reply.before_ideas() if automatic else nullcontext(None) as reply:
+                told = self._read(call, reply)
         except SavedPageMissing as error:
             notices.record(
                 call.session, notices.SAVED_PAGE_MISSING, str(error), Message.Level.PROBLEM
@@ -224,7 +290,7 @@ class ReadPage(Tool):
         # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
-    def _read(self, call: ToolCall) -> str:
+    def _read(self, call: ToolCall, reply: first_reply.Schedule | None) -> str:
         job = _product_job(call)
         existing_ad = job is not None
         if job is None:
@@ -233,6 +299,8 @@ class ReadPage(Tool):
             call.save(update_fields=["job"])
         if _page_read(job):
             hard_list.refuse_another_product(job, self.link)
+            if reply is not None:
+                reply(job, None)
             # A read that stopped once the page was kept may have left photos out of the
             # job's library: they join it now.
             add_kept_photos(job)
@@ -283,7 +351,11 @@ class ReadPage(Tool):
                 job.save(update_fields=["target_seconds", "status"])
         try:
             with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
-                checked = read_and_check_page(job, self.link)
+                checked = read_and_check_page(
+                    job,
+                    self.link,
+                    on_usable=partial(reply, job) if reply is not None else None,
+                )
         except page.PageUnreadable as error:
             post_notice(
                 job,

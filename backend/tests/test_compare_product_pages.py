@@ -76,6 +76,7 @@ def product_links(
     return [links[0], shampoo_page_url, links[1]]
 
 
+@pytest.mark.parametrize("choose_with_link", [False, True], ids=["product-name", "link"])
 def test_three_page_reads_are_compared_then_the_chosen_page_starts_the_ideas_card(
     producer: ScriptedProducer,
     firecrawl: FakeFirecrawl,
@@ -83,6 +84,7 @@ def test_three_page_reads_are_compared_then_the_chosen_page_starts_the_ideas_car
     api: APIClient,
     session_id: str,
     httpserver: HTTPServer,
+    choose_with_link: bool,
 ) -> None:
     link = product_links[0]
     more_photos = [f"/mug-1-extra-{n}.png" for n in range(2, 10)]
@@ -133,7 +135,7 @@ def test_three_page_reads_are_compared_then_the_chosen_page_starts_the_ideas_car
         "pick_photos", shampoo_picked({"gallery_images": [8], "more_images": []})
     )
     producer.told(
-        "Go with the shampoo.",
+        f"Go with {product_links[1]}" if choose_with_link else "Go with the shampoo.",
         ("read_page", {"link": product_links[1], "target_seconds": None}),
         turn(calls=[("show_plan_card", CARD)]),
     )
@@ -144,6 +146,7 @@ def test_three_page_reads_are_compared_then_the_chosen_page_starts_the_ideas_car
     assert "Holds 1 cup of coffee." not in product.page_text
     assert Job.objects.count() == 1
     assert len(firecrawl.requests) == 6
+    assert not any(request.purpose == "write_first_reply" for request in producer.fake_model.asked)
     assert _the_card(api, session_id)["buy"] == CARD["buy"]
 
 
@@ -353,6 +356,8 @@ def test_comparison_shows_one_step_while_waiting_for_shared_firecrawl_capacity(
             while time.monotonic() < until and _line(api, session_id) != step:
                 time.sleep(0.05)
             assert _line(api, session_id) == step
+            legacy = api.get(f"/api/sessions/{session_id}/messages/")
+            assert json.loads(legacy.headers["X-Step-Line"]) == "Comparing the product pages"
             assert firecrawl.requests == []
         pending.result(timeout=30)
 

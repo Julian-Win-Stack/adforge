@@ -31,7 +31,10 @@ from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 from .test_producer_checks import failing
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 MIXED_SCENES = [

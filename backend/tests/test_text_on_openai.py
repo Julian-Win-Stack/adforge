@@ -30,7 +30,10 @@ from .test_fact_check_safety_filter import checking_facts
 from .test_producer_broll import calling, run
 from .test_safety_filter_split import five_photos_page, refused_over_picture  # noqa: F401
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 @pytest.mark.parametrize("reason", ["sexual, medium", "image content_policy_violation"])

@@ -27,7 +27,10 @@ from .conftest import (
 )
 from .test_producer_page import notices, serve_the_other_photos
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def read_then_plan(fake_model: FakeModel, link: str, *, doubtful: bool = True) -> None:

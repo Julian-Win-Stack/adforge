@@ -122,6 +122,9 @@ One proposed ad, including its kind, title, length, what it is built on, how it 
 The session's card with three Ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
 _Avoid_: Brief, form, questionnaire
 
+**First reply**:
+The Producer's short message after a single product link has been read and checked. It says what the product is and asks any questions the page and the owner's messages leave open, with a recommended answer for each. The Producer keeps working on the Ideas card while the owner can reply.
+
 **Plan** (on a plan card):
 One of the 3 ideas for the ad on a plan card: its style, length, title, what it is built on, how it opens, and the buyer's doubt it answers. Not the scene-by-scene plan, which is written only once the card is answered.
 _Avoid_: Option, concept

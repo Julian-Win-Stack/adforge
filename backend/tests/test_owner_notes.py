@@ -37,7 +37,10 @@ from .test_producer_broll import (
 from .test_producer_picture_then_clip import assembled  # noqa: F401 (a fixture)
 from .test_regression_runner import CARD
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 NOTE_2 = "Scene 2 just sits there. The hand should turn the mug all the way round."
 TURN = "The hand turns the mug all the way round."

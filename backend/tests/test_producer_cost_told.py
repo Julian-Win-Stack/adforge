@@ -13,7 +13,10 @@ from jobs.models import Job
 from .conftest import READABLE, ScriptedProducer, chat, handoffs, results_of
 from .test_write_plan import plan
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_the_plan_choice_still_tells_the_shop_owner_the_selected_product_price(

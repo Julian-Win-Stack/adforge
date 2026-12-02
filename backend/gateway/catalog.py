@@ -30,6 +30,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "write_product_card": "gpt-5-mini",
     # Keep the same model as the earlier page copy step (#954).
     "filter_page_text": "gpt-6-luna",
+    "write_first_reply": "gpt-6-luna",
     # The picker reads a marked screenshot of the page: 92% of its photos were the right
     # product's (docs/scraping-test/ref-photo-test/results.md).
     "pick_photos": "gpt-6.2-sol",
@@ -138,6 +139,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
 # clip step waits on it.
 ANSWER_SECONDS = 120
 SLOW_ANSWER_SECONDS: dict[str, float] = {
+    "write_first_reply": 20,
     "eval_judge_P1": 600,
     "eval_judge_P4": 600,
     "eval_judge_A11": 600,

@@ -18,7 +18,10 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import READABLE, handoffs
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def _clips(job: Job, line: str) -> tuple[ProducedItem, ProducedItem]:

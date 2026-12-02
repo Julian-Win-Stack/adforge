@@ -28,7 +28,7 @@ from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
 from adforge import celery_app, file_store
-from agents import scene_agent, tasks
+from agents import producer_page, scene_agent, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
@@ -776,6 +776,7 @@ class FakeFirecrawl:
         }
         # How long the page read takes to answer, for a test of Firecrawl timing out.
         self.takes_seconds = 0.0
+        self.before_answer: dict[FirecrawlCall, Callable[[], object]] = {}
         # Each call's answer, for a test to change, such as the shop's status code.
         self.page_read: dict[str, Any] = json.loads(
             re.sub(r"https?://theouai\.com", self.shop, FIRECRAWL_PAGE_READ)
@@ -814,6 +815,8 @@ class FakeFirecrawl:
         asked = request.get_json()
         self.requests.append(asked)
         call = _which_call(asked)
+        if call is not None and call in self.before_answer:
+            self.before_answer[call]()
         if call == "page":
             time.sleep(self.takes_seconds)
         answers = {
@@ -896,6 +899,12 @@ def say(api: APIClient, session_id: str) -> Callable[..., None]:
         assert sent.status_code == 201, sent.json()
 
     return sending
+
+
+@pytest.fixture
+def producer_starts_page_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a model-chosen read_page turn for tests that script that Producer tool."""
+    monkeypatch.setattr(producer_page, "start_owner_link", lambda _: None)
 
 
 def chat(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -1229,7 +1238,12 @@ A_PRODUCER_COPY = UUID("00000000-0000-0000-0000-0000000000a1")
 
 
 @pytest.fixture
-def page_read(fake_model: FakeModel, product_page_url: str, say: Callable[..., None]) -> str:
+def page_read(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    producer_starts_page_read: None,
+) -> str:
     """A chat whose ad has its product page read, with the page's 2 photos. Gives the link."""
     fake_model.respond(
         "produce",

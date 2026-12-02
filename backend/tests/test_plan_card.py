@@ -30,7 +30,10 @@ from .conftest import (
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_page_media import mark, marks_of
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def an_idea(title: str, *, seconds: int = 20, kind: str = "Product in use") -> dict[str, Any]:

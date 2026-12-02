@@ -26,6 +26,7 @@ so you can follow how the design changed.
 | [0020](0020-watch-product-videos-on-gpt.md) | Nov 30 | The watcher sees time-labelled frames with the transcript on the clip judge's GPT route | |
 | [0021](0021-producer-sees-media-directly.md) | Nov 30 | The Producer sees requested pictures and time-labelled clip frames in its own conversation | |
 | [0022](0022-one-checked-plan-form.md) | Dec 1 | The Producer writes one checked plan form for mixed scenes | |
+| [0023](0023-read-one-link-before-the-producer-turn.md) | Dec 1 | Read one product link directly and give the owner a fast first reply before the Ideas card | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

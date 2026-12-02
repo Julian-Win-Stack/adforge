@@ -11,7 +11,10 @@ from .conftest import FACTS_OK, NO_CHOICES, READABLE, HeldSteps
 from .legacy_ads import open_legacy_ad
 from .test_producer_broll import BROLL_PLAN, calling, run
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 @pytest.mark.parametrize("overlay", ["Hand-thrown", None])

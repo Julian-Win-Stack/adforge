@@ -29,6 +29,7 @@ from .test_scene_pictures import PICTURE_FORM
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 

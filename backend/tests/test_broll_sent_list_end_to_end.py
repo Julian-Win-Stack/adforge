@@ -41,6 +41,7 @@ from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 # The shampoo's page photos as the picker labels them: its front, back and left side, its cap

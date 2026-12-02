@@ -34,7 +34,10 @@ from .test_product_videos import picks_videos, player, tiny_mp4  # noqa: F401
 from .test_scene_step_lines import _line, _step
 from .test_video_watcher import watched
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_a_first_page_read_reports_each_phase_until_it_ends(
