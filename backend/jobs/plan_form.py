@@ -1,13 +1,23 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
+
+
+def _not_blank(words: str) -> str:
+    if not words.strip():
+        raise ValueError("give words for this field")
+    return words
+
+
+PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
+PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
 
 
 class ScenePlan(BaseModel):
@@ -42,6 +52,16 @@ class ScenePlan(BaseModel):
     start_photo: int | None = Field(
         default=None, description="The starting shop photo's library number, or null when drawn."
     )
+
+
+class SceneWithPurpose(ScenePlan):
+    purpose: PlanWords | None = Field(
+        default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
+    )
+
+
+class NewSceneWithPurpose(SceneWithPurpose):
+    purpose: PlanWords = Field(description=PURPOSE_DESCRIPTION)
 
 
 class SavedPerson(BaseModel):

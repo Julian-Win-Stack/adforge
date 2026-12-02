@@ -30,7 +30,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.notices import post_notice
-from jobs.plan_form import SavedPerson, ScenePlan
+from jobs.plan_form import NewSceneWithPurpose, SavedPerson, ScenePlan, SceneWithPurpose
 from jobs.scene_details import (
     Part,
     PersonShown,
@@ -476,6 +476,14 @@ class EditScene(_SceneFields):
         return _plan_edited(scene.job, edited)
 
 
+class OneAgentEditScene(EditScene):
+    """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose."""
+
+    scene_plan: SceneWithPurpose | None = Field(
+        default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
+    )
+
+
 def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
     from .tasks import failed_approaches
 
@@ -578,6 +586,12 @@ class AddScene(_SceneFields):
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
         return _plan_edited(job, edited)
+
+
+class OneAgentAddScene(AddScene):
+    """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
+
+    scene_plan: NewSceneWithPurpose = Field(description="The whole new scene, with its purpose.")
 
 
 class RemoveScene(_OwnerChange):
@@ -791,17 +805,19 @@ class ReadAd(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, so there is nothing of it to read.")
+        one_agent = call.session.one_agent
         if self.scene is not None:
             scene = job.scenes.filter(number=self.scene).first()
             if scene is None:
                 raise Refused(
                     f"the ad has no scene {self.scene}: its scenes are 1 to {job.scenes.count()}."
                 )
-            return snapshot.scene_in_full(scene)
-        text = snapshot.ad_in_full(job, _the_plan(job))
-        if job.words_page is not None:
-            text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
-        return text
+            text = snapshot.scene_in_full(scene, with_purpose=one_agent)
+        else:
+            text = snapshot.ad_in_full(job, _the_plan(job), with_purpose=one_agent)
+            if job.words_page is not None:
+                text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
+        return "\n\n".join(part for part in (snapshot.plan_idea(job, one_agent), text) if part)
 
 
 # What the producer calls each kind of step, in what it is told.

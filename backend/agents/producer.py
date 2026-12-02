@@ -131,7 +131,7 @@ from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
-from .plan_tools import WritePlan
+from .plan_tools import OneAgentWritePlan, WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
 from .producer_common import _a_planned_job as _a_planned_job
@@ -182,6 +182,7 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
+from .producer_scenes import OneAgentAddScene, OneAgentEditScene
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -647,7 +648,14 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-ONE_AGENT_PRODUCER = replace(PRODUCER, tools=list(PRODUCER.tools))
+_ONE_AGENT_PLAN_TOOLS = {
+    WritePlan.name: OneAgentWritePlan,
+    EditScene.name: OneAgentEditScene,
+    AddScene.name: OneAgentAddScene,
+}
+ONE_AGENT_PRODUCER = replace(
+    PRODUCER, tools=[_ONE_AGENT_PLAN_TOOLS.get(tool.name, tool) for tool in PRODUCER.tools]
+)
 
 
 def producer_for(session: Session, *, legacy: Agent | None = None) -> Agent:

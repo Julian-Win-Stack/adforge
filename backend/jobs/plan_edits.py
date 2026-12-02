@@ -127,7 +127,7 @@ def edit_form_scene(
         if overlay is not None:
             fields["overlay"] = " ".join(overlay.split())
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
-        filmed = set(changed) - {"overlay"}
+        filmed = set(changed) - {"overlay", "purpose"}
         if filmed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
             raise CantEdit(
                 f"scene {number} is still being made. Pass the agent a note or edit it when done."
@@ -188,7 +188,7 @@ def edit_form_scene(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
         edited = Edited(changed={number: changed} if changed else {})
-        if changed and not text_only:
+        if set(changed) - {"purpose"} and not text_only:
             _told(edited, scene)
         return edited
 
