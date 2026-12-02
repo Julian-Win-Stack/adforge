@@ -347,8 +347,14 @@ PLAN_CARD_RULES = """\
 After reading the page, say what kind of buy this is and why, then show three ideas of \
 different kinds together on the Ideas card with show_plan_card. Give each a title, what \
 it is built on, how it opens, why it fits and its length. Say which idea you recommend \
-and why. Check whether the product is in stock and say so if it is not. Use the offers \
-that are live today and give their deadlines.
+and why. Check whether the product is in stock and say so if it is not. Use offers that \
+are live today.
+Use a sale deadline only from the page's visible words or the owner's confirmation. If \
+the page gives no deadline or shows only a countdown, ask the owner before using one.
+If the page shows several prices for what the ad sells and it's unclear which one buyers \
+pay today, ask the owner which price is live before quoting it.
+When the page sells several versions, recommend one and ask whether to feature it, another \
+version, or several, unless the owner has already chosen.
 Put everything you need to ask in this first message on the card, each question with \
 your pick. Ask only what the page or the owner's messages do not answer. If a question \
 is about which pack, size or colour to show, use the page's exact option names for its \

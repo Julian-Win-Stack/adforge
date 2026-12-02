@@ -270,7 +270,7 @@ _Avoid_: Page content, scraped text, HTML
 Buyers' reviews and shoppers' questions and answers about the product. Their words are kept where found on the page, with limits on how many and how long. The Producer gets them as buyers' words.
 
 **Selling facts**:
-The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
+The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock comes from the shop record or the page's declared data. Rating and review count come from the page's declared data. A sale deadline comes from the page's visible words or the shop owner's confirmation. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
 
 **Product card**:
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
