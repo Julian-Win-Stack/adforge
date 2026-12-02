@@ -217,11 +217,11 @@ def test_a_saved_silent_ad_films_with_no_person_and_no_spoken_line(
     assert "transcribe_line" not in paid_for()
     # Each clip is filmed from the silent video form: no presenter and no line.
     filmed = SilentVideoForm(**SILENT_FILM["form"])
-    prompts = [sent["prompt"] for sent in handoffs("make_broll_clip")]
-    assert prompts == [
+    filmed_prompts = [sent["prompt"] for sent in handoffs("make_broll_clip")]
+    assert filmed_prompts == [
         silent_video_prompt(filmed, "push in", shot=number) for number in range(1, 4)
     ]
-    assert [line.partition(":")[0] for line in prompts[0].splitlines()] == [
+    assert [line.partition(":")[0] for line in filmed_prompts[0].splitlines()] == [
         "integrated_multimodal_description",
         "overall_soundscape",
         "non_diegetic_music",
