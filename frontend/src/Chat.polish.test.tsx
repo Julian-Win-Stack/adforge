@@ -527,8 +527,9 @@ test("the finished ad stands out as the owner's ad, ready to download", async ()
     said("agent", "Here's your ad.", { attachments: [file("video", "/media/ad.mp4", null)] }),
   ]);
 
-  const ad = screen.getByRole("group", { name: "Your ad" });
-  expect(within(ad).getByText("Your ad")).toBeTruthy();
+  const thread = screen.getByRole("list", { name: "Conversation" });
+  expect(within(thread).getByRole("button", { name: /^Your ad/ }).textContent).toBe("Your adWatch");
+  const ad = screen.getByRole("region", { name: "Your ads" });
   const download = within(ad).getByRole("link", { name: "Download" });
   expect(download.getAttribute("href")).toBe("/media/ad.mp4");
   expect(download.hasAttribute("download")).toBe(true);
@@ -738,10 +739,10 @@ test("clicking the down arrow glides to the newest message and follows it again"
   expect(arrow()).toBeNull();
 });
 
-test.each([1400, 390])(
-  "a watch notice opens its exact clip under the finished ad at width %s",
+test.each(["wide", "narrow"])(
+  "a watch notice opens its exact clip in the ads panel on a %s screen",
   async (width) => {
-    vi.stubGlobal("innerWidth", width);
+    if (width === "narrow") vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const text = "Please watch scene 1's clip: I couldn't check whether it's right.";
     const messages = [
       said("user", "https://shop.example/shoes"),
@@ -795,11 +796,11 @@ test.each([1400, 390])(
       />,
     );
     await screen.findByRole("link", { name: "shop.example › …shoes" });
-    // The ad is done and nothing is being made: the scenes are under the ad, not beside it.
-    expect(screen.queryByRole("region", { name: "Scenes" })).toBeNull();
+    // The ad is done: on a computer its panel shows at once, no scene open.
+    expect(screen.queryByRole("region", { name: "Your ads" }) === null).toBe(width === "narrow");
     expect(screen.queryByRole("article", { name: "Scene 1" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: text }));
-    const ad = screen.getByRole("group", { name: "Your ad" });
+    const ad = screen.getByRole("region", { name: "Your ads" });
     const card = await within(ad).findByRole("article", { name: "Scene 1" });
     expect(within(card).getByLabelText("Scene 1's v1").getAttribute("src")).toBe("/old.mp4#t=0.1");
     expect(
@@ -929,33 +930,38 @@ test("an open chat refreshes remapped and retired clips while old ad cuts keep t
         onSent={() => {}}
       />,
     );
-    const ad = await screen.findByRole("group", { name: "Your ad" });
-    const row = (name: RegExp) =>
-      within(within(ad).getByRole("list", { name: "Scenes" })).queryByRole("button", { name });
-    expect(row(/Scene 2/)).toBeTruthy();
+    const ad = await screen.findByRole("region", { name: "Your ads" });
+    const part = (name: string) => within(ad).getByRole("button", { name });
+    const opened = () => ad.querySelector(".ad-scene") as HTMLElement | null;
+    fireEvent.click(part("Scene 2, 0:03 to 0:06"));
+    expect(within(opened()!).getByRole("article", { name: "Scene 2" })).toBeTruthy();
     replanned = true;
-    await waitFor(() => expect(row(/Scene 2/)).toBeNull(), { timeout: 3500 });
-    expect(row(/Scene 1/)?.textContent).toContain("0:03–0:06");
-    expect(screen.getAllByRole("group", { name: "Your ad" })).toHaveLength(1);
+    // Replanned: the old cut's scene 2 is scene 1 now, and its scene 1 retired.
+    await waitFor(() => expect(within(ad).queryByRole("article", { name: "Scene 2" })).toBeNull(), {
+      timeout: 3500,
+    });
     expect(
       screen
         .getAllByLabelText("Video the agent made")
         .some((video) => video.getAttribute("src") === "/retired.mp4"),
     ).toBe(true);
 
-    const video = within(ad).getByLabelText("Video the agent made") as HTMLVideoElement;
-    fireEvent.click(within(ad).getByRole("button", { name: "Scene 1, 0:00 to 0:03" }));
+    const video = within(ad).getByLabelText("Your ad's video") as HTMLVideoElement;
+    fireEvent.click(part("Scene 1, 0:00 to 0:03"));
     expect(video.currentTime).toBe(0);
-    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(within(ad).getByRole("button", { name: "Scene 2, 0:03 to 0:06" }));
+    expect(part("Scene 1, 0:00 to 0:03").getAttribute("aria-pressed")).toBe("false");
+    expect(opened()).toBeNull();
+    fireEvent.click(part("Scene 2, 0:03 to 0:06"));
     expect(video.currentTime).toBe(3);
-    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("true");
+    expect(part("Scene 2, 0:03 to 0:06").getAttribute("aria-pressed")).toBe("true");
+    expect(within(opened()!).getByRole("article", { name: "Scene 1" })).toBeTruthy();
+    expect(opened()!.textContent).toContain("0:03–0:06");
   } finally {
     play.mockRestore();
   }
 });
 
-test("an older ad without cut identity leaves the replanned scene cards beside the chat", async () => {
+test("an older ad without cut identity lists the replanned scenes with no times to jump to", async () => {
   await session(
     [
       said("user", "Use a different opening."),
@@ -970,13 +976,17 @@ test("an older ad without cut identity leaves the replanned scene cards beside t
     () => null,
     "12",
   );
-  const ad = await screen.findByRole("group", { name: "Your ad" });
-  expect(within(ad).queryByRole("button", { name: /Scene 1/ })).toBeNull();
+  const ad = await screen.findByRole("region", { name: "Your ads" });
+  const bar = within(ad).getByRole("group", { name: "Your ad's scenes" });
   expect(
-    within(screen.getByRole("region", { name: "Scenes" })).getByRole("article", {
-      name: "Scene 1",
-    }),
-  ).toBeTruthy();
+    within(bar)
+      .getAllByRole("button")
+      .map((one) => one.getAttribute("aria-label")),
+  ).toEqual(["Scene 1"]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  expect(within(ad).getByRole("article", { name: "Scene 1" })).toBeTruthy();
+  expect(play).not.toHaveBeenCalled();
 });
 
 test("agent replies draw paragraphs, headings, lists, tables, bold and italics", async () => {

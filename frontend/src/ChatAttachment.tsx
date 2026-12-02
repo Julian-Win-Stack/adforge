@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { Attachment, Message } from "./api";
-import { FinishedAdTop } from "./FinishedAd";
+import { AdReady } from "./FinishedAd";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 
@@ -27,19 +27,20 @@ export function attachmentLabel(
 
 /** What a message carries: a picture shows, a sound plays, a video can be watched. A scene's
  * picture or clip shows its `label` under it, and a clip its starting picture (`cover`) until
- * played; a finished ad gets a card of its own with a way to download it. */
+ * played; a finished ad is drawn by the chat as a small card (`finished`) that opens the ads
+ * panel. */
 export function AttachmentView({
   attachment,
   role,
   label,
   cover,
-  finishedLabel,
+  finished = null,
 }: {
   attachment: Attachment;
   role: Message["role"];
   label: string | null;
   cover: string | undefined;
-  finishedLabel: string | null;
+  finished?: Omit<ComponentProps<typeof AdReady>, "attachment"> | null;
 }) {
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
@@ -74,20 +75,7 @@ export function AttachmentView({
       </div>,
     );
   }
-  if (finishedLabel !== null) {
-    return (
-      <div className="finished-ad" role="group" aria-label={finishedLabel}>
-        <FinishedAdTop url={attachment.url} label={finishedLabel} />
-        <video
-          className="video"
-          controls
-          playsInline
-          src={attachment.url}
-          aria-label="Video the agent made"
-        />
-      </div>
-    );
-  }
+  if (finished !== null) return <AdReady attachment={attachment} {...finished} />;
   return labelled(
     <video
       className="video"

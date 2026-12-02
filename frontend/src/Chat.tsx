@@ -16,12 +16,12 @@ import {
   type Sent,
   type StepLine,
 } from "./api";
-import { FinishedAd } from "./FinishedAd";
+import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
+import { ideaTitles } from "./FinishedAd";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
-import { ScenePanel } from "./ScenePanel";
 import { Working } from "./Working";
-import { useSceneWork, type WatchClip } from "./sceneWork";
+import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
 import { AttachmentView, attachmentLabel } from "./ChatAttachment";
@@ -67,8 +67,15 @@ export function Chat({
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [watch, setWatch] = useState<WatchClip | null>(null);
+  // The ads panel on the right: whether it is open, the ad whose tab is chosen, and the
+  // scene the app last asked the owner to look at.
+  const [adsOpen, setAdsOpen] = useState(false);
   const [chosenAd, setChosenAd] = useState<number | null>(null);
+  const [sceneAsk, setSceneAsk] = useState<SceneAsk | null>(null);
+  const [earlierAsk, setEarlierAsk] = useState<EarlierAsk | null>(null);
+  // Closed by the owner: a later finished ad doesn't open it again.
+  const adsClosed = useRef(false);
+  const requests = useRef(0);
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
@@ -115,6 +122,32 @@ export function Chat({
   const pollNow = useRef<() => void>(() => {});
   const showTitle = useEffectEvent((id: string, name: string) => onTitleChanged?.(id, name));
 
+  /** Opens the ads panel on an ad, and on one of its scenes when the app asks about it. */
+  function openAds(ad: number, scene: number | null = null, clip: number | null = null) {
+    setChosenAd(ad);
+    setAdsOpen(true);
+    if (scene !== null) setSceneAsk({ ad, scene, clip, request: ++requests.current });
+  }
+
+  /** What the panel does about messages a poll brought: opening a chat shows its ads at once
+   * on a computer; later, a finished ad opens the panel unless the owner closed it, and a note
+   * the app suggests or tries it shows open the panel on their scene. */
+  const arrived = useEffectEvent((fresh: Message[], opening: boolean) => {
+    const finished = fresh.flatMap((message) =>
+      message.attachments
+        .filter((attachment) => isFinishedAd(message, attachment))
+        .map((attachment) => attachmentAd(message, attachment)),
+    );
+    if (opening) {
+      if (finished.length > 0 && !isNarrow()) openAds(finished.at(-1)!);
+      return;
+    }
+    if (finished.length > 0 && !adsOpen && !adsClosed.current) openAds(finished.at(-1)!);
+    const asked = fresh.filter((message) => message.suggested_note || message.tries).at(-1);
+    const scene = asked?.suggested_note?.scene ?? asked?.tries?.scene;
+    if (asked && scene !== undefined) openAds(messageAd(asked), scene);
+  });
+
   useEffect(() => {
     if (sessionId === null) return;
     let stopped = false;
@@ -129,6 +162,7 @@ export function Chat({
       asking = true;
       try {
         const id = sessionId as string;
+        const seen = lastSeq.current;
         let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
         if (stopped) return;
         const beforePlan = planSeen.current;
@@ -151,10 +185,10 @@ export function Chat({
             );
           });
           const afterPlan = polled.scenePlan;
-          setWatch((watching) =>
-            watching && revisionOf(beforePlan, watching.ad) !== revisionOf(afterPlan, watching.ad)
+          setSceneAsk((asked) =>
+            asked && revisionOf(beforePlan, asked.ad) !== revisionOf(afterPlan, asked.ad)
               ? null
-              : watching,
+              : asked,
           );
         } else {
           show(polled.messages, true, polled.removed);
@@ -165,6 +199,10 @@ export function Chat({
           planSeen.current = polled.scenePlan;
           setScenePlan(polled.scenePlan);
         }
+        arrived(
+          polled.messages.filter(({ seq }) => seq > seen),
+          seen === 0,
+        );
         setPaused(polled.paused);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
@@ -297,10 +335,13 @@ export function Chat({
     sessionId !== null &&
     !waitingOnAPaste &&
     (lastSaid?.role === "user" || (lastSaid?.first_reply === true && stepLine !== null));
+  // The clip a notice's link asks for, the same object between renders: the scene poll looks
+  // for it until it lands.
+  const watchedClip = sceneAsk?.clip != null ? (sceneAsk as WatchClip) : null;
   const work = useSceneWork({
     sessionId,
     messages,
-    watch,
+    watch: watchedClip,
     scenePlan,
     onSend: (text, attachments, ad) =>
       send(
@@ -343,43 +384,83 @@ export function Chat({
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
   const unacceptedPaste = pasted && !acceptedPastes(messages).has(pasted.seq) ? pasted : null;
-  // Rebuilding one ad leaves the latest finished player for each other ad in place.
-  const newestAds = new Map<number, Attachment>();
+  // Each ad's finished videos, oldest first, and the ad finished last.
+  const videos = new Map<number, Attachment[]>();
+  let lastFinished: number | null = null;
   for (const message of messages) {
     for (const attachment of message.attachments) {
       if (isFinishedAd(message, attachment)) {
-        newestAds.set(attachmentAd(message, attachment), attachment);
+        const ad = attachmentAd(message, attachment);
+        videos.set(ad, [...(videos.get(ad) ?? []), attachment]);
+        lastFinished = ad;
       }
     }
   }
-  const withScenes = [...work.byAd.values()].filter(({ cards }) => cards.length > 0);
+  // An ad replanned since its newest video: that video's scene times no longer match.
   const lacksCutMap = (ad: number) =>
-    revisionOf(scenePlan, ad) > 0 && !newestAds.get(ad)?.scene_times?.length;
-  // Each finished ad has its own scene list. The panel remains available while any ad works.
-  const inProgress = withScenes.find(
-    ({ ad, cards }) => !newestAds.has(ad) || lacksCutMap(ad) || cards.some((card) => card.busy),
-  );
-  const panel = inProgress && (withScenes.find(({ ad }) => ad === chosenAd) ?? inProgress);
+    revisionOf(scenePlan, ad) > 0 && !videos.get(ad)?.at(-1)?.scene_times?.length;
+  const titles = ideaTitles(messages);
+  const adLabel = (ad: number) => (work.multiAd ? `Ad ${ad}` : "Your ad");
+  // The panel's tabs: every finished ad, and an ad still being made the app asked about.
+  const asked = sceneAsk && !videos.has(sceneAsk.ad) ? [sceneAsk.ad] : [];
+  const panelAds: PanelAd[] = [...new Set([...videos.keys(), ...asked])]
+    .sort((a, b) => a - b)
+    .flatMap((ad) => {
+      const adWork = work.byAd.get(ad);
+      return adWork
+        ? [
+            {
+              ad,
+              label: adLabel(ad),
+              work: adWork,
+              videos: videos.get(ad) ?? [],
+              cut: !lacksCutMap(ad),
+            },
+          ]
+        : [];
+    });
+  const shownAd =
+    panelAds.find(({ ad }) => ad === chosenAd) ??
+    panelAds.find(({ ad }) => ad === lastFinished) ??
+    panelAds.at(-1);
+  const panelId = `ads-panel-${sessionId ?? "new"}`;
+  /** A small picture of an ad: its first scene as it is in the ad. */
+  const adPicture = (ad: number) => {
+    const adWork = work.byAd.get(ad);
+    const first = adWork?.cards[0];
+    if (!adWork || !first) return null;
+    return (
+      adWork.versions.get(first.scene)?.find((one) => one.in_ad)?.picture ??
+      first.picture?.url ??
+      first.clips.at(-1)?.picture?.url ??
+      null
+    );
+  };
   const attachmentView = (message: Message, attachment: Attachment, index: number) => {
     const ad = attachmentAd(message, attachment);
-    const label = work.multiAd ? `Ad ${ad}` : "Your ad";
-    const adWork = work.byAd.get(ad);
-    return attachment === newestAds.get(ad) && adWork && !lacksCutMap(ad) ? (
-      <FinishedAd
-        key={attachment.position}
-        attachment={attachment}
-        label={label}
-        work={adWork}
-        watch={!panel && watch?.ad === ad ? watch : null}
-      />
-    ) : (
+    const finished = isFinishedAd(message, attachment);
+    const earlier = finished && attachment !== videos.get(ad)?.at(-1);
+    return (
       <AttachmentView
         key={attachment.position}
         attachment={attachment}
         role={message.role}
         label={attachmentLabel(message, attachment, index, work.multiAd)}
         cover={covers.get(attachment)?.url}
-        finishedLabel={isFinishedAd(message, attachment) ? label : null}
+        finished={
+          finished
+            ? {
+                label: adLabel(ad),
+                title: titles.get(ad) ?? titles.get(0) ?? null,
+                picture: adPicture(ad),
+                earlier,
+                onOpen: () => {
+                  openAds(ad);
+                  if (earlier) setEarlierAsk({ ad, request: ++requests.current });
+                },
+              }
+            : null
+        }
       />
     );
   };
@@ -387,11 +468,8 @@ export function Chat({
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
 
-  const watchNotice = (message: Message, target: NonNullable<Message["watch"]>) => {
-    const ad = messageAd(message);
-    setChosenAd(ad);
-    setWatch((was) => ({ ad, ...target, request: (was?.request ?? 0) + 1 }));
-  };
+  const watchNotice = (message: Message, target: NonNullable<Message["watch"]>) =>
+    openAds(messageAd(message), target.scene, target.clip);
   const noticeView = (message: Message) => (
     <NoticeRow message={message} attachmentView={attachmentView} onWatch={watchNotice} />
   );
@@ -408,6 +486,20 @@ export function Chat({
           {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
+        {videos.size > 0 && (
+          <button
+            type="button"
+            className="ads-panel-pill"
+            aria-expanded={adsOpen}
+            aria-controls={adsOpen ? panelId : undefined}
+            onClick={() => {
+              if (adsOpen) adsClosed.current = true;
+              setAdsOpen(!adsOpen);
+            }}
+          >
+            Your ads · {videos.size}
+          </button>
+        )}
       </header>
       {copyNote !== null && (
         <div className="copy-note" role="status">
@@ -560,16 +652,18 @@ export function Chat({
             />
           </div>
         </div>
-        {panel && (
-          <ScenePanel
-            finished={newestAds.has(panel.ad)}
-            watch={watch?.ad === panel.ad ? watch : null}
-            work={panel}
-            adChoices={
-              work.multiAd
-                ? { numbers: withScenes.map(({ ad }) => ad), onSelect: setChosenAd }
-                : undefined
-            }
+        {adsOpen && shownAd && (
+          <AdsPanel
+            id={panelId}
+            ads={panelAds}
+            shown={shownAd}
+            onChoose={setChosenAd}
+            onClose={() => {
+              adsClosed.current = true;
+              setAdsOpen(false);
+            }}
+            ask={sceneAsk}
+            earlier={earlierAsk}
           />
         )}
       </div>

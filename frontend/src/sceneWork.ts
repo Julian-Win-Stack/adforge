@@ -39,9 +39,13 @@ export type NoteAttachment = { file: File; scene: number };
 /** A chat notice asks for this exact clip to be opened; each tap is a new request. */
 export type WatchClip = { ad: number; scene: number; clip: number; request: number };
 
-/** Everything the owner can do to the ad's scenes, wherever they do it: the scenes panel
- * beside the chat and the scene list under the finished ad share one of these, so a note
- * written in one shows in the other and goes once. */
+/** The app asks the owner to look at a scene: a notice's link to one of its clips (`clip`),
+ * or a note it suggests or tries it shows for the owner to pick from (no clip). Each is a
+ * new request, so the ads panel opens on it even after the owner opened another scene. */
+export type SceneAsk = { ad: number; scene: number; clip: number | null; request: number };
+
+/** Everything the owner can do to one ad's scenes in the ads panel. Kept by the chat, not the
+ * panel, so a note survives the panel closing, another ad's tab, or the ad made again. */
 export type SceneWork = {
   ad: number;
   revision: number;
@@ -67,11 +71,11 @@ export type SceneWork = {
   sendable: boolean;
   sending: boolean;
   error: string | null;
-  /** The row opened under the finished ad, and the chat notice's request it answers, so a
-   * later notice opens its own scene. Kept here, not in the ad, so a rebuilt ad landing as
-   * the newest one keeps the row open. */
-  opened: { scene: number; request?: number } | null;
-  open: (scene: number, request?: number) => void;
+  /** The scene opened in the ads panel (null once the owner closed it again), and the app's
+   * ask it answers, so a later ask opens its own scene. Kept here, not in the panel, so a
+   * rebuilt ad landing as the newest one keeps the scene open. */
+  opened: { scene: number | null; request?: number } | null;
+  open: (scene: number | null, request?: number) => void;
   /** A scene's last swap until the owner does anything else, so it can be undone: `from` is
    * null when no clip was in the ad before it. Kept here for the same reason. */
   swap: { scene: number; to: number; from: number | null } | null;

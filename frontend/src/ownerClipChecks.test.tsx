@@ -103,6 +103,10 @@ test.each(["unsure", "not_checked", "pass", "fail"] as const)(
     await user.click(await screen.findByRole("button", { name: /Please watch scene 2/ }));
     const card = within(await screen.findByRole("article", { name: "Scene 2" }));
     expect(card.getByRole("textbox", { name: "Note for scene 2" })).toBeTruthy();
+    // The ad isn't finished: the panel says so, with no video to play.
+    const panel = within(screen.getByRole("region", { name: "Your ads" }));
+    expect(panel.getByText("This ad is still being made.")).toBeTruthy();
+    expect(panel.queryByLabelText("Your ad's video")).toBeNull();
     expect(screen.queryByRole("button", { name: "Looks right" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Looks wrong" })).toBeNull();
     expect(checked).toEqual([]);
@@ -111,6 +115,8 @@ test.each(["unsure", "not_checked", "pass", "fail"] as const)(
 
 test("a message posted just before a scene note is sent still shows, in its place", async () => {
   const { messages, user } = await open("unsure");
+  // The notice's link opens the panel on the scene.
+  await user.click(await screen.findByRole("button", { name: /Please watch scene 2/ }));
   await screen.findByRole("textbox", { name: "Note for scene 2" });
   // Code posts a notice after the last poll, and the owner's note goes before the next one.
   messages.push({
