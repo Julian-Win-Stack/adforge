@@ -1251,6 +1251,11 @@ def _ended_partway_ways_on(step: SceneStep) -> str:
     number = step.scene.number
     if step.kind == SceneStep.Kind.DRAW_SCENE_PICTURE:
         return f"Call draw_scene_picture again for scene {number} if it still needs a picture. "
+    if step.kind == SceneStep.Kind.FILM_SCENE:
+        return (
+            f"Use film again for scene {number} if the run has tries left. "
+            "Otherwise keep a usable take or give up. "
+        )
     # Only a clip made for the scene as it stands can be kept: a stale one can't be assembled.
     current = stale.current_clip(Scene.objects.get(pk=step.scene_id))
     skip = (

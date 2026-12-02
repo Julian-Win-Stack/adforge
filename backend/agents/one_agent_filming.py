@@ -180,7 +180,12 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
                 "They match the planned line." if match else "They differ from the planned line."
             )
             words = f"\nWords heard: {heard!r}. {finding}"
-    finding = speech_has_finding or (clip.ruling or {}).get("verdict") == "fail"
+    ruling = clip.ruling or {}
+    finding = (
+        speech_has_finding
+        or ruling.get("verdict") in {"fail", "unsure"}
+        or bool(ruling.get("detail_not_shown"))
+    )
     advice = retry_advice(step.scene, row.number) if finding else ""
     if _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
@@ -243,7 +248,14 @@ class KeepSceneClip(AdTool, KeepClip):
             note = self._clean_note(filmed.clip, words)
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
-            _keep(run.agent_fix, run, filmed.clip, snapshot=filmed.scene_row, still_wrong=words)
+            filmed_plan = filmed.step.plan_choices if filmed.step is not None else {}
+            _keep(
+                run.agent_fix,
+                run,
+                filmed.clip,
+                snapshot={**filmed_plan, **filmed.scene_row},
+                still_wrong=words,
+            )
             kept = run.agent_fix.kept
             assert kept is not None
             messages.add(

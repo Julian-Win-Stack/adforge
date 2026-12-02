@@ -1,6 +1,7 @@
 """Run the Producer's own scene steps using the saved runs that the cards read."""
 
 from collections.abc import Sequence
+from typing import Any
 
 from django.db import transaction
 from pydantic import BaseModel, Field
@@ -9,7 +10,7 @@ from chat import messages
 from chat.models import Attachment
 from gateway.types import Image
 from jobs import library_items, scene_references, work
-from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
 from . import hard_list, scene_agent
@@ -55,6 +56,22 @@ def open_run(scene: Scene) -> SceneAgentRun | None:
         .order_by("-created_at", "-pk")
         .first()
     )
+
+
+def run_inputs(scene: Scene) -> dict[str, Any]:
+    return {**lifecycle._row(scene), **{field: getattr(scene, field) for field in PLAN_CHOICES}}
+
+
+def record_run_edit(run: SceneAgentRun, before: dict[str, Any], scene: Scene) -> None:
+    """Remember a direct edit so the agent can choose a take from before it."""
+    after = run_inputs(scene)
+    owner_replaced_line = before["owner_words"] != after["owner_words"]
+    for name, value in after.items():
+        if before[name] == value or (owner_replaced_line and name in {"line", "owner_words"}):
+            continue
+        original, last = run.scene_edits.get(name, (before[name], before[name]))
+        run.scene_edits[name] = [original if before[name] == last else before[name], value]
+    run.save(update_fields=["scene_edits"])
 
 
 def start_making_step(
