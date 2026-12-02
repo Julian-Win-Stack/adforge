@@ -131,21 +131,34 @@ export function Chat({
   }
 
   /** What the panel does about messages a poll brought: opening a chat shows its ads at once
-   * on a computer; later, a finished ad opens the panel unless the owner closed it, and a note
-   * the app suggests or tries it shows open the panel on their scene. */
+   * on a computer, on the scene the app still waits on the owner about if there is one;
+   * later, a finished ad opens the panel unless the owner closed it, and a note the app
+   * suggests or tries it shows open the panel on their scene. */
   const arrived = useEffectEvent((fresh: Message[], opening: boolean) => {
     const finished = fresh.flatMap((message) =>
       message.attachments
         .filter((attachment) => isFinishedAd(message, attachment))
         .map((attachment) => attachmentAd(message, attachment)),
     );
+    // On opening, only a question the owner hasn't answered yet: nothing they sent after it.
+    const answeredUpTo = opening
+      ? (fresh.filter((message) => message.role === "user").at(-1)?.seq ?? 0)
+      : 0;
+    const asked = fresh
+      .filter((message) => message.seq > answeredUpTo)
+      .filter((message) => message.suggested_note || message.tries)
+      .at(-1);
+    const scene = asked?.suggested_note?.scene ?? asked?.tries?.scene;
     if (opening) {
-      if (finished.length > 0 && !isNarrow()) openAds(finished.at(-1)!);
+      if (asked && scene !== undefined) {
+        // The ad gets its tab and the "Your ads" button even when the panel stays shut.
+        setChosenAd(messageAd(asked));
+        setSceneAsk({ ad: messageAd(asked), scene, clip: null, request: ++requests.current });
+        if (!isNarrow()) setAdsOpen(true);
+      } else if (finished.length > 0 && !isNarrow()) openAds(finished.at(-1)!);
       return;
     }
     if (finished.length > 0 && !adsOpen && !adsClosed.current) openAds(finished.at(-1)!);
-    const asked = fresh.filter((message) => message.suggested_note || message.tries).at(-1);
-    const scene = asked?.suggested_note?.scene ?? asked?.tries?.scene;
     if (asked && scene !== undefined) openAds(messageAd(asked), scene);
   });
 
@@ -473,7 +486,7 @@ export function Chat({
           {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
-        {videos.size > 0 && (
+        {panelAds.length > 0 && (
           <button
             type="button"
             className="ads-panel-pill"
@@ -484,7 +497,7 @@ export function Chat({
               setAdsOpen(!adsOpen);
             }}
           >
-            Your ads · {videos.size}
+            Your ads · {panelAds.length}
           </button>
         )}
       </header>

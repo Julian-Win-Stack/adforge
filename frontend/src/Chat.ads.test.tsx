@@ -533,3 +533,66 @@ async function renderChat() {
     );
   });
 }
+
+test("reopening a chat where the app waits on a scene of an unfinished ad opens the panel there", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, { ad: 1, text: "Ad 1 is on its way." }),
+    message(3, {
+      ad: 2,
+      role: "notice",
+      step: { scene: 1, ad: 2, kind: "clip", state: "started" },
+    }),
+    message(4, {
+      ad: 2,
+      text: "The check found the logo missing. Try this note?",
+      suggested_note: { scene: 1, text: "Show the logo bigger" },
+    }),
+  ];
+  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  // No ad is finished yet, so the panel shows only the ad the app asks about.
+  const scene = () =>
+    within(panel().getByRole("group", { name: "Ad 2's scenes" })).getByRole("button", {
+      name: "Scene 1",
+    });
+  expect(scene().getAttribute("aria-pressed")).toBe("true");
+  expect(panel().getByText("This ad is still being made.")).toBeTruthy();
+  // Closed, the panel comes back from the top bar's button.
+  const pill = screen.getByRole("button", { name: /^Your ads/ });
+  fireEvent.click(pill);
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  fireEvent.click(pill);
+  expect(scene()).toBeTruthy();
+});
+
+test("reopening a chat where the owner answered the app's suggested note opens the newest finished ad", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, {
+      ad: 2,
+      text: "Try this note?",
+      suggested_note: { scene: 1, text: "Show the logo bigger" },
+    }),
+    message(3, { role: "user", text: "Scene 1: fine as it is." }),
+    finished(4, 1),
+  ];
+  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  expect(panel().queryByRole("tab", { name: /^Ad 2/ })).toBeNull();
+  expect(panel().getByLabelText("Ad 1's video")).toBeTruthy();
+});
