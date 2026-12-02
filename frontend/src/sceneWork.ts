@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
   getSceneVersions,
+  isVideoFile,
   putVersionInAd,
   revisionOf,
   sameScenePlan,
@@ -67,7 +68,7 @@ export function noteFiles(
   videoAds?: number[];
 } {
   const sent = notesInOrder(notes).flatMap(({ ad, scene, files }) =>
-    files.map((file) => ({ file, ad, scene, video: file.type.startsWith("video/") })),
+    files.map((file) => ({ file, ad, scene, video: isVideoFile(file) })),
   );
   const ads = new Set(notes.map(({ ad }) => ad));
   const photos = sent.filter(({ video }) => !video);
@@ -147,7 +148,7 @@ const NO_EDITS: AdEdits = {
   swap: null,
 };
 
-const isPhoto = (file: File) => !file.type.startsWith("video/");
+const isPhoto = (file: File) => !isVideoFile(file);
 
 function sceneKey({ ad = 1, scene }: Pick<SceneVersions, "ad" | "scene">) {
   return `${ad}:${scene}`;
@@ -339,7 +340,7 @@ export function useSceneWork({
           const fresh = [...new Set(files)].filter((file) => !have.includes(file));
           let photoCount = have.filter(isPhoto).length + listedPhotos(scene);
           const accepted = fresh.filter(
-            (file) => file.type.startsWith("video/") || ++photoCount <= MOST_NOTE_PHOTOS,
+            (file) => isVideoFile(file) || ++photoCount <= MOST_NOTE_PHOTOS,
           );
           return { attachments: new Map(had.attachments).set(scene, [...have, ...accepted]) };
         });

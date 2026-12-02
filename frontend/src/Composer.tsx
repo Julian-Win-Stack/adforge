@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ApiError, type SendAs } from "./api";
+import { ApiError, isVideoFile, type SendAs } from "./api";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
@@ -386,7 +386,7 @@ function SceneNoteRow({
 }) {
   const [editing, setEditing] = useState(false);
   const done = useRef(false);
-  const photos = note.files.filter((file) => !file.type.startsWith("video/")).length;
+  const photos = note.files.filter((file) => !isVideoFile(file)).length;
   const videos = note.files.length - photos;
   const files = [
     photos > 0 && `${photos} ${photos === 1 ? "photo" : "photos"}`,

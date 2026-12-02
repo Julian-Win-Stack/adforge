@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ApiError } from "./api";
+import { ApiError, isVideoFile } from "./api";
 import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
 import { CheckIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
@@ -597,7 +597,7 @@ function NoteBox({
       {attachments.length > 0 && (
         <div className="scene-note-photos">
           {attachments.map((file, index) =>
-            file.type.startsWith("video/") ? (
+            isVideoFile(file) ? (
               <span className="chip" key={index}>
                 <span>{file.name}</span>
                 <button

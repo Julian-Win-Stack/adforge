@@ -417,6 +417,9 @@ export type SendAs = {
   passages?: PassageReply[];
 };
 
+/** Whether a file the owner added is a video; anything else they add is a photo. */
+export const isVideoFile = (file: File) => file.type.startsWith("video/");
+
 /** Say something in a session, with photos or videos when there are any. The server takes it
  * straight away, even while the agent is working. */
 export async function sendMessage(
@@ -433,8 +436,7 @@ export async function sendMessage(
     if (replies) form.append("passages", JSON.stringify(replies));
     if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
-    for (const photo of photos)
-      form.append(photo.type.startsWith("video/") ? "videos" : "photos", photo);
+    for (const photo of photos) form.append(isVideoFile(photo) ? "videos" : "photos", photo);
     for (const scene of photoScenes ?? []) form.append("photo_scenes", String(scene));
     for (const scene of videoScenes ?? []) form.append("video_scenes", String(scene));
     for (const ad of photoAds ?? []) form.append("photo_ads", String(ad));
