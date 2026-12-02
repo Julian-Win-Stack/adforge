@@ -296,6 +296,10 @@ def test_product_data_with_trailing_text_keeps_each_named_option_price() -> None
     assert prices(None, page.declared, products=declared) == (
         PRICES_HEADING + "19.00 USD: Small\n24.00 USD: Large; Tall\n34.50 USD: Set of two"
     )
+    partial_record = {"variants": [option("small", 21), option("Set of two", None)]}
+    assert prices(partial_record, page.declared, products=declared) == (
+        PRICES_HEADING + "21.00 USD: small\n24.00 USD: Large; Tall\n34.50 USD: Set of two"
+    )
 
 
 def test_a_records_prices_win_over_the_ones_the_page_declares() -> None:
