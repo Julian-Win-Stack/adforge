@@ -1,5 +1,6 @@
 """Accept three Ideas and make their ads independently through the chat."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -17,10 +18,10 @@ from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import notices
 from jobs.models import Job, ProducedItem, SceneStep
 
-from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import ScriptedProducer, chat, facts_ok, handoffs, paid_for, results_of
 from .scene_script import script_scene_agents
 from .test_owner_video_purpose import send_video
-from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card, an_idea
+from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _messages, _the_card, an_idea
 from .test_producer_checks import failing
 from .test_reference_ads import answer as reference_labels
 from .test_reference_ads import two_shots  # noqa: F401 (a fixture)
@@ -41,44 +42,80 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     already_made: bool,
 ) -> None:
     number = 2 if already_made else 1
+    claim = "This mug costs $1.00 today."
+    labelled = reference_labels()
+    labelled["shots"][0]["on_screen"] = claim
+    fake_model.respond("label_reference_ad", labelled)
+    difference = "A cut to the mug replaces the split screen."
+    prior = {
+        **an_idea("Follow your video", kind="Reference ad", seconds=8),
+        "different_from_video": difference,
+    }
+    initial_card = {**CARD, "ideas": [prior, *IDEAS[1:]], "ideas_pick": 1, "reference_video": 1}
     if already_made:
+        fake_model.respond(
+            "produce",
+            turn(calls=[("break_down_reference_ad", {"video": 1})]),
+            turn(calls=[("show_plan_card", initial_card)]),
+        )
+        send_video(api, session_id, "Can you make an ad like this video?", two_shots.read_bytes())
         fake_model.respond(
             "produce",
             turn(calls=[("write_plan", plan(scenes=[MIXED_SCENES[0]]))]),
             turn(says="The first ad's plan is ready."),
         )
-        say("Plan the first ad.")
+        first_go = _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+        assert first_go.status_code == 201
         first = Job.objects.get()
         assert first.scenes.count() == 1, results_of("write_plan")
         ProducedItem.objects.create(job=first, kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4")
+        assert "Reference ad (" not in handoffs("produce")[-1]["snapshot"]
 
-    claim = "This mug costs $1.00 today."
-    labelled = reference_labels()
-    labelled["shots"][0]["on_screen"] = claim
-    fake_model.respond("label_reference_ad", labelled)
-    idea = {
-        **an_idea("Follow your video", kind="Reference ad", seconds=8),
-        "different_from_video": "A cut to the mug replaces the split screen.",
+    # Even if the Producer mistakenly uses the claim in its title, picking the Idea is not
+    # the owner's own statement of a price. A product question the owner answers still is.
+    idea = {**prior, "title": claim}
+    card = {
+        **initial_card,
+        "ideas": [IDEAS[0], idea, IDEAS[2]],
+        "ideas_pick": 2,
+        "questions": [
+            {
+                "asks": "What price is live?",
+                "choices": ["$25.00", "$27.00"],
+                "pick": 1,
+                "product_options": None,
+            }
+        ],
     }
-    card = {**CARD, "ideas": [idea, *IDEAS[1:]], "ideas_pick": 1}
     fake_model.respond(
         "produce",
         turn(calls=[("break_down_reference_ad", {"video": 1})]),
         turn(calls=[("show_plan_card", card)]),
     )
 
-    send_video(api, session_id, "Can you make an ad like this video?", two_shots.read_bytes())
+    if already_made:
+        say("Make another ad like the same video I sent earlier.")
+    else:
+        send_video(api, session_id, "Can you make an ad like this video?", two_shots.read_bytes())
 
-    shown = _the_card(api, session_id)
-    assert shown["questions"][0]["pick"] == 0
-    assert shown["questions"][0]["choices"][0] == idea
-    assert "Reference ad (" in handoffs("produce")[-1]["snapshot"]
-    assert claim in handoffs("produce")[-1]["snapshot"]
+    [shown] = [
+        plan_card
+        for message in _messages(api, session_id)
+        if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
+    ]
+    assert shown["questions"][0]["pick"] == 1
+    assert shown["questions"][0]["choices"][1] == idea
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
+    assert claim in json.loads(breakdown.splitlines()[1])
     assert all(claim not in text for _, text in chat(api, session_id))
+    assert paid_for().count("label_reference_ad") == 1
 
     fake_model.respond("produce", turn(says="I’ll show the mug with a straight cut."))
-    say("What would change in the first idea?")
+    say("What would change in the reference idea?")
     assert claim in handoffs("produce")[-1]["snapshot"]
+    for tool in ("show_plan_card", "break_down_reference_ad"):
+        ToolCall.objects.filter(session_id=session_id, tool=tool).update(fold_line="Folded.")
 
     problem = "The $1.00 price from the reference ad is unsupported."
 
@@ -87,24 +124,29 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         assert evidence.pop("lines")[0]["line"] == claim
         assert claim not in str(evidence)
         assert "$1.00" not in str(evidence)
+        assert "$27.00" in str(evidence)
         return failing(1, problem)
 
     fake_model.answer_unscripted("fact_check", check)
     scene = {**MIXED_SCENES[0], "line": claim, "seconds": 5}
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", plan(ad=number, scenes=[scene]))]),
-        turn(calls=[("run_planning_checks", {"ad": number})]),
+        turn(calls=[("write_plan", plan(ad=number, scenes=[MIXED_SCENES[0]]))]),
+        turn(calls=[("write_plan", plan(ad=number + 1, scenes=[scene]))]),
+        turn(calls=[("run_planning_checks", {"ad": number + 1})]),
         turn(says="I’ll fix the price."),
     )
 
-    go = _answer(api, session_id, shown["id"], use_picks=True)
+    go = _answer(api, session_id, shown["id"], ideas=[0, 1], choices={"question_1": 1})
 
     assert go.status_code == 201, go.json()
-    assert Job.objects.count() == number
-    assert Job.objects.get(number=number).scenes.get().line == claim, results_of("write_plan")
+    assert Job.objects.count() == number + 1
+    assert Job.objects.get(number=number + 1).scenes.get().line == claim, results_of("write_plan")
     if already_made:
         assert Job.objects.get(number=1).scenes.get().line == MIXED_SCENES[0]["line"]
+    original, reference, *_ = handoffs("produce")[-4:]
+    assert difference in str(original["conversation"])
+    assert f"Breakdown for owner video 1 (for ad {number + 1})" in reference["snapshot"]
     assert all("Reference ad (" not in h["snapshot"] for h in handoffs("produce")[-2:])
     assert problem in results_of("run_planning_checks")[0]
 

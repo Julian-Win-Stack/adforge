@@ -1578,7 +1578,7 @@ def run_checks(job: Job) -> PlanReview:
 
 def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
     """Check current unreviewed work and return all outstanding factual findings."""
-    conversation = _conversation(job)
+    conversation = _conversation(job, for_fact_check=True)
     owner_words = json.dumps([message.text for message in conversation if message.by == "user"])
     evidence = hashlib.sha256(owner_words.encode()).hexdigest()
     scenes = list(job.scenes.order_by("number"))
@@ -1680,7 +1680,7 @@ def check_words_page(job: Job, words: list[str]) -> str:
     checked = _ask_fact_check(
         job,
         [LineToCheck(scene=0, line="", overlay="\n".join(words))],
-        _conversation(job, skip_attachment_only_agent_messages=True),
+        _conversation(job, skip_attachment_only_agent_messages=True, for_fact_check=True),
         pay_once=True,
     )
     verdict = checked.lines[0]
@@ -5012,6 +5012,7 @@ def _conversation(
     *,
     until: datetime | None = None,
     skip_attachment_only_agent_messages: bool = False,
+    for_fact_check: bool = False,
 ) -> list[ChatMessage]:
     """What the user and the producer have said, for the models that plan and check the ad
     and plan its scenes: all of it, or what was said by `until`. Facts may come from the
@@ -5025,10 +5026,17 @@ def _conversation(
     if skip_attachment_only_agent_messages:
         # Showing the joined ad supplies no evidence for checking its words.
         said = [message for message in said if message.role != Message.Role.AGENT or message.text]
-    return [
-        ChatMessage(
-            by="user" if message.role == Message.Role.USER else "producer",
-            text=messages.as_read(message),
-        )
-        for message in said
-    ]
+    conversation = []
+    for message in said:
+        owner = message.role == Message.Role.USER
+        if for_fact_check and owner and message.answers_plan_card is not None:
+            # Import here because the card uses the Producer's tools, which use work.
+            from agents.plan_card import owner_answer_for_facts
+
+            text = owner_answer_for_facts(message.answers_plan_card)
+            if not text:
+                continue
+        else:
+            text = messages.as_read(message)
+        conversation.append(ChatMessage(by="user" if owner else "producer", text=text))
+    return conversation

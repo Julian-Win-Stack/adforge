@@ -81,6 +81,11 @@ class ShowPlanCard(Tool):
     ideas: list[Idea] = Field(description="Three ideas, each a different reason to buy.")
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
+    reference_video: int | None = Field(
+        default=None,
+        description="The owner video's chat number when your pick follows its breakdown. "
+        "Null when the pick is an original idea.",
+    )
     questions: list[Question] = Field(description="All your questions, each with your pick.")
     option_named: str = Field(
         description="When no question picks an option, the option already decided. Use its exact "
@@ -109,13 +114,25 @@ class ShowPlanCard(Tool):
                 raise Refused(
                     "the owner answered the card while you were working. Read their reply."
                 )
+            card_data = self._card()
+            if self.reference_video is not None:
+                reference = session.tool_calls.filter(
+                    tool="break_down_reference_ad",
+                    answer="made",
+                    arguments__video=self.reference_video,
+                    finished_at__isnull=False,
+                ).last()
+                if reference is None:
+                    raise Refused(f"there is no breakdown for owner video {self.reference_video}.")
+                # A tool call ID also identifies this use in a copy of the session.
+                card_data["reference_ad"] = reference.call_id
             session.plan_cards.filter(answered_at=None, replaced_at=None).update(
                 replaced_at=timezone.now()
             )
             if call.job_id is not None:
                 call.job_id = None
                 call.save(update_fields=["job"])
-            card = PlanCard.objects.create(session=session, tool_call=call, card=self._card())
+            card = PlanCard.objects.create(session=session, tool_call=call, card=card_data)
             messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
         return _CARD_SHOWN
 
@@ -419,6 +436,8 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
             if isinstance(index, list):
                 index = index[0] if idea_index is None else idea_index
             kept["idea"] = None if index is None else question["choices"][index]
+            if index == question["pick"] and (reference := card.card.get("reference_ad")):
+                kept["reference_ad"] = reference
             continue
         answers.append(_said(question, card.answer))
         kept[key] = question["choices"][index]
@@ -493,9 +512,11 @@ def _idea_kind(idea: dict[str, Any]) -> str:
 
 def _idea_detail(idea: dict[str, Any]) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
+    difference = idea.get("different_from_video", "")
     return (
         f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
         f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
+        + (f" Different from their video: {difference}" if difference else "")
     )
 
 
@@ -521,6 +542,15 @@ def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:
 
 def _idea_label(idea: dict[str, Any]) -> str:
     return f"“{idea['title']}” ({_idea_kind(idea)}, {idea['seconds']} s)"
+
+
+def owner_answer_for_facts(card: PlanCard) -> str:
+    """Keep the owner's words and answers to product questions, without generated Idea labels."""
+    assert card.answer is not None
+    answers = [_said(q, card.answer) for q in card.card["questions"] if q["key"] != "plan"]
+    if idea := card.answer.get("idea"):
+        answers.append(idea)
+    return "\n".join(answers)
 
 
 def for_producer(card: PlanCard) -> str:
