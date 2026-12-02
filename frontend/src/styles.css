@@ -1,22 +1,21 @@
-/* AdForge look: a dark, quiet workspace with one glowing accent. */
+/* Shared AdForge colors, type sizes and corners. */
 
 :root {
   color-scheme: dark;
 
-  --bg: #0a0a0e;
-  --bg-sidebar: #0f0f15;
-  --surface: #15151c;
-  --surface-2: #1c1c25;
-  --surface-3: #24242f;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --bg: #09090b;
+  --bg-sidebar: #0c0c0f;
+  --surface: #121215;
+  --surface-2: #1a1a1f;
+  --surface-3: #232329;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.19);
 
-  --text: #ededf2;
-  --text-2: #a7a7b4;
-  --text-3: #6f6f7d;
+  --text: #f6f6f8;
+  --text-2: #b8b8c4;
+  --text-3: #82828e;
 
-  /* One flat accent, acid lime, used only where something happens: send, the mark,
-     the open session, focus. Text on it is dark, since lime is a light color. */
+  /* Lime marks primary actions, choices, focus and the logo. */
   --accent: #c8f04a;
   --accent-2: #d8f76f;
   --accent-soft: rgba(200, 240, 74, 0.14);
@@ -27,12 +26,15 @@
   --warn: #f5bd4f;
   --warn-soft: rgba(245, 189, 79, 0.12);
 
-  --radius-s: 10px;
-  --radius-m: 14px;
-  --radius-l: 20px;
-  --radius-xl: 26px;
+  --radius-s: 6px;
+  --radius-m: 8px;
+  --radius-l: 10px;
 
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 12px 40px rgba(0, 0, 0, 0.45);
+  --font-size-12: 12px;
+  --font-size-13: 13px;
+  --font-size-14: 14px;
+  --font-size-15: 15px;
+  --font-size-20: 20px;
   --font:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
@@ -56,7 +58,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 15px;
+  font-size: var(--font-size-15);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -86,7 +88,8 @@ button:disabled {
 }
 
 ::selection {
-  background: rgba(200, 240, 74, 0.3);
+  background: var(--text-2);
+  color: var(--bg);
 }
 
 .visually-hidden {
@@ -123,12 +126,16 @@ button:disabled {
   user-select: none;
 }
 
-.app-error {
+.app .app-error {
   position: fixed;
   top: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
 }
 
 /* ---------- Sidebar ---------- */
@@ -148,7 +155,14 @@ button:disabled {
   flex-direction: column;
   width: var(--session-sidebar-width);
   height: 100%;
-  padding: 18px 12px 12px;
+  padding: 16px 10px 10px;
+}
+
+.sidebar .notice {
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
 }
 
 .sidebar-resize {
@@ -166,35 +180,38 @@ button:disabled {
   position: absolute;
   inset: 12px auto 12px 4px;
   width: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-s);
 }
 
 .sidebar-resize:hover::after,
-.sidebar-resize:focus-visible::after,
 .app[data-resizing] .sidebar-resize::after {
+  background: var(--border-strong);
+}
+
+.sidebar-resize:focus-visible::after {
   background: var(--accent);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 8px 18px;
+  gap: 9px;
+  padding: 2px 6px 10px;
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-s);
   background: var(--accent);
   color: var(--on-accent);
 }
 
 .brand-name {
   font-weight: 650;
-  font-size: 17px;
+  font-size: var(--font-size-14);
   letter-spacing: -0.01em;
 }
 
@@ -214,6 +231,12 @@ button:disabled {
     color 120ms;
 }
 
+.sidebar .icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-s);
+}
+
 .icon-button:hover {
   background: var(--surface-2);
   color: var(--text);
@@ -222,13 +245,13 @@ button:disabled {
 .new-session {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  padding: 6px 9px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
   color: var(--text);
+  font-size: var(--font-size-13);
   font-weight: 550;
   transition:
     background 120ms,
@@ -248,18 +271,19 @@ button:disabled {
 .session-groups {
   flex: 1;
   overflow-y: auto;
-  margin-top: 18px;
+  margin-top: 10px;
   padding-right: 2px;
   scrollbar-width: thin;
   scrollbar-color: var(--surface-3) transparent;
 }
 
 .session-group-title {
-  padding: 8px 12px 6px;
-  font-size: 12px;
+  padding: 6px 8px 4px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   color: var(--text-3);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
 }
 
 .session-list {
@@ -282,18 +306,26 @@ button:disabled {
 
 .session-item.active {
   background: var(--surface-2);
+  font-weight: 600;
+}
+
+.session-item.active:hover {
+  background: color-mix(in srgb, var(--surface-2), var(--text) 6%);
 }
 
 .session-open {
   flex: 1;
   min-width: 0;
-  padding: 9px 12px;
+  min-height: 30px;
+  padding: 4px 8px;
   border-radius: var(--radius-s);
   text-align: left;
   color: var(--text-2);
+  font-size: var(--font-size-13);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  outline-offset: -2px;
   transition: color 120ms;
 }
 
@@ -303,9 +335,9 @@ button:disabled {
 }
 
 .session-item .icon-button {
-  width: 28px;
-  height: 28px;
-  margin-right: 4px;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
   opacity: 0;
   transition: opacity 120ms;
 }
@@ -326,11 +358,12 @@ button:disabled {
 .rename-form input {
   flex: 1;
   min-width: 0;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--accent);
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
   background: var(--bg);
-  outline: none;
+  font-size: var(--font-size-13);
+  outline-offset: 1px;
 }
 
 .rename-form .text-button {
@@ -338,9 +371,9 @@ button:disabled {
 }
 
 .text-button {
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-weight: 550;
   color: var(--text-2);
   transition:
@@ -358,12 +391,17 @@ button:disabled {
   color: var(--on-accent);
 }
 
-.text-button.primary:hover {
+.text-button.primary:hover:not(:disabled) {
   background: var(--accent-2);
 }
 
+.text-button.primary:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
 /* Folders: a quiet list above the loose sessions. A folder opens in place to show its
-   sessions, indented under it; a session dragged over one lights it in the accent. */
+   sessions, indented under it. A dragged session highlights its drop target. */
 
 .folders-title {
   display: flex;
@@ -375,7 +413,6 @@ button:disabled {
 .icon-button.small {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
 }
 
 .icon-button.pressed {
@@ -401,8 +438,8 @@ button:disabled {
 
 .folder-item.drop-target,
 .loose-sessions.drop-target {
-  background: var(--accent-soft);
-  outline-color: var(--accent);
+  background: var(--surface-2);
+  outline-color: var(--border-strong);
 }
 
 .folder-row {
@@ -419,14 +456,16 @@ button:disabled {
 .folder-toggle {
   flex: 1;
   min-width: 0;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 6px 8px 8px;
+  padding: 4px 6px 4px 8px;
   border-radius: var(--radius-s);
   text-align: left;
   color: var(--text-2);
-  font-weight: 550;
+  font-size: var(--font-size-13);
+  outline-offset: -2px;
   transition: color 120ms;
 }
 
@@ -456,21 +495,15 @@ button:disabled {
 }
 
 .folder-count {
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
   color: var(--text-3);
-  font-size: 12px;
-  font-weight: 600;
-  text-align: center;
+  font-size: var(--font-size-12);
   font-variant-numeric: tabular-nums;
 }
 
 .folder-row .icon-button {
-  width: 28px;
-  height: 28px;
-  margin-right: 4px;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
   opacity: 0;
   transition: opacity 120ms;
 }
@@ -490,7 +523,7 @@ button:disabled {
 .folder-empty {
   margin: 2px 0 8px 28px;
   padding: 6px 8px;
-  font-size: 12.5px;
+  font-size: var(--font-size-13);
   color: var(--text-3);
 }
 
@@ -513,7 +546,7 @@ button:disabled {
   padding: 10px 12px;
   border-radius: var(--radius-s);
   background: var(--danger-soft);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -550,10 +583,10 @@ button:disabled {
 .drop-hint {
   margin: 4px 6px;
   padding: 10px;
-  border: 1px dashed var(--accent);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius-s);
-  color: var(--accent);
-  font-size: 12.5px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
   text-align: center;
 }
 
@@ -585,12 +618,11 @@ button:disabled {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-m);
   background: var(--surface-2);
-  box-shadow: var(--shadow);
 }
 
 .menu-heading {
   padding: 6px 10px 4px;
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-3);
@@ -607,12 +639,13 @@ button:disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
   text-align: left;
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   color: var(--text);
-  outline: none;
+  outline-offset: -2px;
 }
 
 .menu-item:hover,
@@ -648,9 +681,26 @@ button:disabled {
   font-weight: 700;
 }
 
+.copy-ask-row .copy-ask-title {
+  font-size: var(--font-size-14);
+}
+
+.copy-ask-row :is(.copy-ask-text, .copy-ask-error, .copy-cancel, .copy-confirm) {
+  font-size: var(--font-size-13);
+}
+
+.copy-ask-row :is(.copy-cancel, .copy-confirm) {
+  border-radius: var(--radius-s);
+}
+
+.copy-ask-row .copy-confirm:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
 .sidebar-foot {
-  padding: 10px 12px 4px;
-  font-size: 12px;
+  padding: 10px 8px 2px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
@@ -733,7 +783,6 @@ button:disabled {
   border-radius: var(--radius-m);
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  box-shadow: var(--shadow);
   animation: rise 160ms ease-out;
 }
 
@@ -1002,7 +1051,6 @@ button:disabled {
   border-radius: var(--radius-l);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow);
 }
 
 .plan-card.replaced {
@@ -1436,7 +1484,7 @@ button:disabled {
   place-items: center;
   width: 56px;
   height: 56px;
-  border-radius: 18px;
+  border-radius: var(--radius-m);
   background: var(--accent);
   color: var(--on-accent);
   margin-bottom: 22px;
@@ -1444,7 +1492,7 @@ button:disabled {
 
 .hero h1 {
   margin: 0 0 8px;
-  font-size: 30px;
+  font-size: var(--font-size-20);
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -1453,6 +1501,7 @@ button:disabled {
   margin: 0;
   max-width: 460px;
   color: var(--text-2);
+  font-size: var(--font-size-14);
 }
 
 .suggestions {
@@ -1465,11 +1514,11 @@ button:disabled {
 
 .suggestion {
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   transition:
     background 120ms,
     border-color 120ms,
@@ -1619,7 +1668,6 @@ button:disabled {
   border: 1px solid rgba(200, 240, 74, 0.35);
   background:
     linear-gradient(180deg, rgba(200, 240, 74, 0.07), rgba(200, 240, 74, 0.02) 60%), var(--surface);
-  box-shadow: var(--shadow);
   animation: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -2041,10 +2089,9 @@ button:disabled {
 .composer {
   width: min(820px, 100%);
   margin: 0 auto;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-l);
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: var(--shadow);
   transition:
     border-color 160ms,
     box-shadow 160ms;
@@ -2052,9 +2099,7 @@ button:disabled {
 
 .composer:focus-within {
   border-color: rgba(200, 240, 74, 0.5);
-  box-shadow:
-    var(--shadow),
-    0 0 0 4px rgba(200, 240, 74, 0.08);
+  box-shadow: 0 0 0 4px rgba(200, 240, 74, 0.08);
 }
 
 .composer textarea {
@@ -2576,7 +2621,6 @@ button:disabled {
   object-fit: cover;
   border-radius: 8px;
   border: 1.5px solid var(--accent);
-  box-shadow: var(--shadow);
   pointer-events: none;
 }
 
@@ -3346,7 +3390,6 @@ button:disabled {
   z-index: 5;
   width: fit-content;
   margin: 0 auto 12px;
-  box-shadow: var(--shadow);
 }
 
 .backdrop {
@@ -3367,7 +3410,7 @@ button:disabled {
     z-index: 30;
     width: 272px;
     transform: translateX(-100%);
-    box-shadow: var(--shadow);
+    border-right-color: var(--border-strong);
     transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
