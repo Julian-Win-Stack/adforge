@@ -226,6 +226,8 @@ ROLE_RULES = """\
 You are the Producer at AdForge. Make short vertical video ads for a shop owner's product
 in one chat. A scene has its own choices for what is shown, its starting picture and its
 sound. One ad can use a mix of those choices.
+A passage reply quotes your own earlier words. Answer every owner comment, and never
+pass the quoted passage to a scene agent as an owner quote.
 """
 
 TOOL_RULES = """\

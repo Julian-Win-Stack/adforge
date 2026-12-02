@@ -13,6 +13,7 @@ from .messages import name_from
 from .models import Attachment, Message, Session
 
 ALREADY_READ = "The agent has already read this message. Send a new message."
+PASSAGE_NOT_EDITABLE = "A reply to selected text can't be edited. Remove it and send it again."
 
 
 def can_change(message: Message, locked: Session) -> bool:
@@ -112,6 +113,7 @@ def withdraw(message: Message, locked: Session) -> None:
         update_fields=["role", "text", "trace_id", "change", "removed_pictures", "removed_videos"]
     )
     message.attachments.all().delete()
+    message.passages.all().delete()
     _refresh_automatic_name(locked, message.seq, old_text)
     if files:
         transaction.on_commit(lambda: _remove_files(locked, [file.file for file in files]))

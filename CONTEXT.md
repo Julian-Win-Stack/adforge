@@ -39,6 +39,12 @@ _Avoid_: Request, prompt, order
 An exact chunk of the shop owner's own message that the producer passes with its instruction to a scene agent. Code checks it against an owner message and keeps which message it came from.
 _Avoid_: Summary, instruction, paraphrase
 
+**Passage**
+
+Part of the Producer's earlier message or Ideas card that the shop owner selected to reply to. The owner writes a comment on each passage.
+
+_Avoid_ Quote
+
 **Asked change**:
 One result the shop owner asked for on their ad. The producer files it when it passes the owner's note. It can cover one scene or several.
 
@@ -60,7 +66,7 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
-The owner can edit its text or remove it and its files until the Producer or another reader has taken it.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply can only be removed.
 
 **Pause**:
 The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; a running scene agent parks and later resumes from its checkpoints. The owner's next message ends the pause.
