@@ -24,6 +24,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # #664 shows drawn parts as information.
 # #768 tells the owner that a plan card they answered was replaced, and #780 that no photo
 # shows the product option they chose.
+# #964 tells the owner when their reference ad could not be used.
 # Check failures and outages remain developer-only.
 FOR_THE_OWNER = {
     "page_unreadable",
@@ -41,6 +42,7 @@ FOR_THE_OWNER = {
     "owner_picture_failed",
     "owner_line_changed",
     "owner_video_failure",
+    "reference_ad_failed",
     "presenter_photo_refused",
     "reply",
     "producer_stopped",
