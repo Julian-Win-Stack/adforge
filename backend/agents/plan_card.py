@@ -40,6 +40,11 @@ class Idea(BaseModel):
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     opens: str = Field(description="What the ad's first seconds show.")
     why: str = Field(description="Why this idea fits the product and its buyer.")
+    different_from_video: str = Field(
+        default="",
+        description="For an idea following an attached reference ad, one line saying what "
+        "will be different. Empty when there is no difference or no reference ad for this idea.",
+    )
 
     @field_validator("seconds")
     @classmethod
@@ -155,7 +160,7 @@ class ShowPlanCard(Tool):
             {
                 "key": "plan",
                 "asks": "Which idea?",
-                "choices": [idea.model_dump() for idea in self.ideas],
+                "choices": [idea.model_dump(exclude_defaults=True) for idea in self.ideas],
                 "pick": self.ideas_pick - 1,
             }
         ]
@@ -201,6 +206,11 @@ def shown(card: PlanCard) -> dict[str, object]:
                     }
                     for plan in question["choices"]
                 ],
+            }
+        elif question["key"] == "plan":
+            question = {
+                **question,
+                "choices": [{"different_from_video": "", **idea} for idea in question["choices"]],
             }
         questions.append(
             {key: value for key, value in question.items() if key != "product_options"}
@@ -434,7 +444,9 @@ def _with_direction(
 ) -> dict[str, Any]:
     selected = dict(selection)
     if direction is not None:
-        selected.update(owner_idea=_owner_idea(selection), idea=direction.model_dump())
+        selected.update(
+            owner_idea=_owner_idea(selection), idea=direction.model_dump(exclude_defaults=True)
+        )
     if option:
         selected["product_option"] = option
     return selected

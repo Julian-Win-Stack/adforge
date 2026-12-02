@@ -8,17 +8,18 @@ it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 from collections.abc import Sequence
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import ad_words, product_card, work
+from jobs import ad_words, product_card, reference_ads, work
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import playbooks
+from .models import REPLAN_GO
 from .page_for_producer import PAGE_HEADING, page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -58,9 +59,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.extend(page_words(product))
         if card := product_card.for_producer(product):
             shared.append(card)
+    breakdowns = _reference_ad_breakdowns(session)
     if not multi and not any(scenes for _, scenes in plans):
         words = _words_page_status(jobs[0]) if jobs else ""
-        sections = (today, "\n".join(shared), *guidance, words, pictures)
+        sections = (today, "\n".join(shared), *breakdowns, *guidance, words, pictures)
         return "\n\n".join(section for section in sections if section)
     lines = [AD_AS_IT_STANDS, today, *shared]
     edit_pending = False
@@ -84,8 +86,19 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
     edit = (playbooks.read("edit"),) if edit_pending else ()
-    sections = ("\n".join(lines), *guidance, *edit, pictures)
+    sections = ("\n".join(lines), *breakdowns, *guidance, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
+
+
+def _reference_ad_breakdowns(session: Session) -> list[str]:
+    """Give the Producer each breakdown until a later ad has its first plan saved."""
+    saved_later = session.tool_calls.filter(
+        tool="write_plan", answer="made", finished_at__gt=OuterRef("created_at")
+    ).exclude(asked_about=REPLAN_GO)
+    pending = session.reference_ad_breakdowns.filter(~Exists(saved_later)).order_by(
+        "created_at", "pk"
+    )
+    return [reference_ads.written(breakdown) for breakdown in pending]
 
 
 def _words_page_status(ad: Job) -> str:

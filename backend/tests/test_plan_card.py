@@ -124,7 +124,12 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert card["buy"] == "A considered buy because it needs to fit their routine."
     assert card["pick_why"] == "Fit is the main buying question."
     [shown_ideas, *shown_questions] = card["questions"]
-    assert shown_ideas == {"key": "plan", "asks": "Which idea?", "pick": 1, "choices": ideas}
+    assert shown_ideas == {
+        "key": "plan",
+        "asks": "Which idea?",
+        "pick": 1,
+        "choices": [{**idea, "different_from_video": ""} for idea in ideas],
+    }
     assert [question["asks"] for question in shown_questions] == [q["asks"] for q in questions]
     assert all(question["pick"] == 1 for question in shown_questions)
     assert not {"plan_ad", "plan_product_shots", "create_person", "create_music"}.intersection(
@@ -152,6 +157,24 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     [card] = [m["plan_card"] for m in _messages(api, session_id) if m.get("plan_card")]
     shown: dict[str, Any] = card
     return shown
+
+
+def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    difference = "A cut from the presenter to the mug replaces the split screen."
+    copy = {**an_idea("Follow your video", kind="Reference ad"), "different_from_video": difference}
+    _card_shown(
+        producer,
+        product_page_url,
+        card={**CARD, "ideas": [IDEAS[0], copy, IDEAS[2]], "ideas_pick": 2},
+    )
+
+    shown = _the_card(api, session_id)["questions"][0]
+    assert shown["pick"] == 1
+    assert [choice["different_from_video"] for choice in shown["choices"]] == ["", difference, ""]
+    saved = PlanCard.objects.get(session_id=session_id).card["questions"][0]
+    assert saved["choices"][1]["different_from_video"] == difference
 
 
 def _kinds(*names: str) -> list[str]:

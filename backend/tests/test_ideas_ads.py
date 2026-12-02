@@ -1,5 +1,7 @@
 """Accept three Ideas and make their ads independently through the chat."""
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,16 +13,100 @@ from agents.plan_tools import WritePlan
 from agents.producer_common import _with_its_page
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import notices
-from jobs.models import ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, SceneStep
 
 from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
 from .scene_script import script_scene_agents
-from .test_plan_card import _answer, _card_shown, _the_card
+from .test_owner_video_purpose import send_video
+from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card, an_idea
+from .test_producer_checks import failing
+from .test_reference_ads import answer as reference_labels
+from .test_reference_ads import two_shots  # noqa: F401 (a fixture)
 from .test_write_plan import MIXED_SCENES, plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.real_ffmpeg
+@pytest.mark.parametrize("already_made", [False, True], ids=["first ad", "after a finished ad"])
+def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_claim(
+    fake_model: FakeModel,
+    page_read: str,
+    api: APIClient,
+    session_id: str,
+    say: Callable[..., None],
+    two_shots: Path,  # noqa: F811 (the fixture)
+    already_made: bool,
+) -> None:
+    number = 2 if already_made else 1
+    if already_made:
+        fake_model.respond(
+            "produce",
+            turn(calls=[("write_plan", plan(scenes=[MIXED_SCENES[0]]))]),
+            turn(says="The first ad's plan is ready."),
+        )
+        say("Plan the first ad.")
+        first = Job.objects.get()
+        assert first.scenes.count() == 1, results_of("write_plan")
+        ProducedItem.objects.create(job=first, kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4")
+
+    claim = "This mug costs $1.00 today."
+    labelled = reference_labels()
+    labelled["shots"][0]["on_screen"] = claim
+    fake_model.respond("label_reference_ad", labelled)
+    idea = {
+        **an_idea("Follow your video", kind="Reference ad", seconds=8),
+        "different_from_video": "A cut to the mug replaces the split screen.",
+    }
+    card = {**CARD, "ideas": [idea, *IDEAS[1:]], "ideas_pick": 1}
+    fake_model.respond(
+        "produce",
+        turn(calls=[("break_down_reference_ad", {"video": 1})]),
+        turn(calls=[("show_plan_card", card)]),
+    )
+
+    send_video(api, session_id, "Can you make an ad like this video?", two_shots.read_bytes())
+
+    shown = _the_card(api, session_id)
+    assert shown["questions"][0]["pick"] == 0
+    assert shown["questions"][0]["choices"][0] == idea
+    assert "Reference ad (" in handoffs("produce")[-1]["snapshot"]
+    assert claim in handoffs("produce")[-1]["snapshot"]
+    assert all(claim not in text for _, text in chat(api, session_id))
+
+    fake_model.respond("produce", turn(says="I’ll show the mug with a straight cut."))
+    say("What would change in the first idea?")
+    assert claim in handoffs("produce")[-1]["snapshot"]
+
+    problem = "The $1.00 price from the reference ad is unsupported."
+
+    def check(request: ModelRequest[Any]) -> dict[str, Any]:
+        evidence = request.handoff.model_dump()
+        assert evidence.pop("lines")[0]["line"] == claim
+        assert claim not in str(evidence)
+        assert "$1.00" not in str(evidence)
+        return failing(1, problem)
+
+    fake_model.answer_unscripted("fact_check", check)
+    scene = {**MIXED_SCENES[0], "line": claim, "seconds": 5}
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan(ad=number, scenes=[scene]))]),
+        turn(calls=[("run_planning_checks", {"ad": number})]),
+        turn(says="I’ll fix the price."),
+    )
+
+    go = _answer(api, session_id, shown["id"], use_picks=True)
+
+    assert go.status_code == 201, go.json()
+    assert Job.objects.count() == number
+    assert Job.objects.get(number=number).scenes.get().line == claim, results_of("write_plan")
+    if already_made:
+        assert Job.objects.get(number=1).scenes.get().line == MIXED_SCENES[0]["line"]
+    assert all("Reference ad (" not in h["snapshot"] for h in handoffs("produce")[-2:])
+    assert problem in results_of("run_planning_checks")[0]
 
 
 def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
