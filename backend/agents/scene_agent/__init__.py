@@ -185,7 +185,12 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
             step=signal,
         )
         if not tell_owner:
-            messages.add(fixing.step.tool_call.session, role=Message.Role.NOTICE, step=signal)
+            messages.add(
+                fixing.step.tool_call.session,
+                role=Message.Role.NOTICE,
+                level=Message.Level.INFO,
+                step=signal,
+            )
 
 
 def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happened]:

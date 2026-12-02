@@ -8,6 +8,7 @@ from pydantic import Field
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
+from chat import messages
 from chat.models import Message
 from jobs import notices
 
@@ -48,6 +49,18 @@ class HandBack(Tool):
             fixing.kept = fixing.first_clip
             fixing.finished_at = run.finished_at
             fixing.save(update_fields=["kept", "finished_at"])
+            scene = fixing.step.scene
+            messages.add(
+                fixing.step.tool_call.session,
+                role=Message.Role.NOTICE,
+                level=Message.Level.INFO,
+                step=messages.StepSignal(
+                    scene.number,
+                    Message.StepKind.CLIP,
+                    Message.StepState.MADE if fixing.kept_id else Message.StepState.NOT_MADE,
+                    ad=scene.job.number,
+                ),
+            )
         # Each one is a note the producer could have answered itself.
         notices.post_notice(
             fixing.step.scene.job,
