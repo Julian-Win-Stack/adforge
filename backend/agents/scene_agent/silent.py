@@ -57,10 +57,14 @@ _VOICE_OVER = (
 )
 _MUSIC_ONLY = "H3 films without speech. The app adds the music to the joined ad."
 _REAL_PHOTO_START = """\
-A real-photo scene: call use_real_photo with focus_x and focus_y on the product (percent \
-of the photo's width and height), so a crop keeps it whole. Code fits the shop's own photo \
-to the tall frame and keeps its pixels, so the buyer sees the exact product. If code cannot fit \
-the photo or the check finds a problem you cannot fix, tell the Producer why."""
+For a real-photo scene, look at the planned photo before calling use_real_photo. Choose crop \
+when there is room for a tall frame around the whole product and everything the shot needs. \
+Set focus_x and focus_y on the product to position the crop. If a crop would cut off something \
+the shot needs, choose extend when the background can continue cleanly and name what continues \
+above and below. If the background is too busy to extend, use give_up with the reason so the \
+Producer can plan a drawn shot. Code fits the shop's own photo to the tall frame and keeps \
+its pixels. If the fit cannot work, tell the Producer what would be cut off or where the join \
+would show, and suggest a drawn shot or another photo."""
 _DRAWN_START = """\
 Call draw_silent_picture with product photos you pick from the library and the picture form. \
 Draw the product as its photos show it. Use your scene's description for its setting and \
@@ -172,11 +176,22 @@ class UseRealPhoto(Tool):
     extended above and below. The picture check answers; you see the picture."""
 
     name: ClassVar[str] = "use_real_photo"
+    method: real_photo.FitChoice | None = Field(
+        default=None,
+        description="Choose crop if it preserves the product and everything the shot needs. "
+        "Choose extend if they would be cut off and the background can continue cleanly.",
+    )
     focus_x: int = Field(
         default=50, ge=0, le=100, description="The product's centre: percent of width from left."
     )
     focus_y: int = Field(
         default=50, ge=0, le=100, description="The product's centre: percent of height from top."
+    )
+    continues_above: str | None = Field(
+        default=None, description="For extend, one short line on what continues above the photo."
+    )
+    continues_below: str | None = Field(
+        default=None, description="For extend, one short line on what continues below the photo."
     )
 
     def run(self, call: ToolCall) -> ToolResult:
@@ -189,7 +204,7 @@ class UseRealPhoto(Tool):
             kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
         ).first()
         if old is not None:
-            return result(old)
+            return self._result(call, window, old)
         if starts_on(scene) != REAL_PHOTO:
             raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
         if window.starting_pictures >= window.starting_picture_limit:
@@ -203,6 +218,10 @@ class UseRealPhoto(Tool):
         )
         if original is None:
             raise Refused(f"library item {number} is no longer in the library.")
+        above = " ".join((self.continues_above or "").split())
+        below = " ".join((self.continues_below or "").split())
+        if self.method == "extend" and not (above and below):
+            raise Refused("Describe what continues above and below the photo in two short lines.")
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
@@ -231,6 +250,9 @@ class UseRealPhoto(Tool):
                     self.focus_x,
                     self.focus_y,
                     extended=str(drawn.output["file"]) if drawn and drawn.output else None,
+                    method=self.method,
+                    continues_above=above,
+                    continues_below=below,
                 )
             except real_photo.PhotoNotFitted as error:
                 reason = f"Library item {number} can't start the scene because {error}."
@@ -294,7 +316,7 @@ class UseRealPhoto(Tool):
         made = keep_picture(
             call,
             fitted.file,
-            prompt=real_photo.EXTEND_PROMPT if fitted.how == "extended" else "",
+            prompt=fitted.prompt,
             ruling=ruling,
             photos=photos,
             colour=colour,
@@ -308,7 +330,53 @@ class UseRealPhoto(Tool):
             previous_picture=current_picture(call),
             window=window,
         )
-        return result(made)
+        return self._result(call, window, made)
+
+    @staticmethod
+    def _result(call: ToolCall, window: SceneAgentRun, made: ProducedItem) -> ToolResult:
+        from . import finish
+
+        assert call.agent_fix is not None
+        scene = call.agent_fix.step.scene
+        answer = result(made)
+        text = answer.text
+        sent = made.sent or {}
+        form = sent.get("form") or {}
+        if form.get("how") == "extended":
+            text += "\nThe extension keeps the same framing at every focus position."
+
+        number = form.get("real_photo")
+        ruling = made.ruling or {}
+        if (
+            ruling.get("status") == "failed"
+            and number is not None
+            and sent.get("run") == window.pk
+            and scene.produced.filter(
+                kind=ProducedItem.Kind.STARTING_PICTURE,
+                sent__run=window.pk,
+                sent__form__real_photo=number,
+                ruling__status="failed",
+                pk__lt=made.pk,
+            ).exists()
+        ):
+            faults = [
+                check["says"]
+                for check in ruling.get("answers", {}).values()
+                if not check["passes"] and check["says"]
+            ]
+            reason = " ".join(
+                [
+                    f"Library item {number} failed two starting-picture checks.",
+                    *faults,
+                    "Try a drawn shot or another photo.",
+                ]
+            )
+            notices.post_once(
+                scene.job, notices.REAL_PHOTO_NOT_FITTED, f"Scene {scene.number}. {reason}"
+            )
+            finish(call.agent_fix, reason, expected=window)
+            text += f"\n{reason}"
+        return ToolResult(text=text, pictures=answer.pictures)
 
 
 def _saved_person_unavailable(scene: Scene, reason: str) -> Refused:

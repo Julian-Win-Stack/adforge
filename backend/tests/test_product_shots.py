@@ -618,6 +618,54 @@ def opened(key: str) -> PIL.Image.Image:
         return picture.convert("RGB")
 
 
+def test_a_real_photo_scene_can_crop_a_wide_photo_without_drawing_bands(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(calls=[("use_real_photo", {"method": "crop", "focus_x": 60, "focus_y": 50})]),
+        turn(calls=[("give_up", {"reason": "Stop after fitting the picture for this test."})]),
+    )
+    producer.woken("I fitted the photo.")
+
+    picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    fitted = opened(picture.file)
+    assert fitted.size == (assembly.FRAME_WIDTH, assembly.FRAME_HEIGHT)
+    assert fitted.getcolors() == [(fitted.width * fitted.height, (236, 229, 206))]
+    assert "extend_real_photo" not in paid_for()
+
+
+def test_a_real_photo_scene_can_name_what_continues_in_both_bands(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    above = "The pale wall continues upwards."
+    below = "The dark tabletop continues downwards."
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(
+            calls=[
+                (
+                    "use_real_photo",
+                    {"method": "extend", "continues_above": above, "continues_below": below},
+                )
+            ]
+        ),
+        turn(calls=[("give_up", {"reason": "Stop after fitting the picture for this test."})]),
+    )
+    producer.woken("I fitted the photo.")
+
+    (fill,) = handoffs("extend_real_photo")
+    assert above in fill["prompt"] and below in fill["prompt"]
+    (answer,) = results_of("use_real_photo")
+    assert "The extension keeps the same framing at every focus position." in answer
+
+
 @pytest.mark.parametrize(("move", "passed"), [("push in", True), ("pull back", False)])
 def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over_them(
     producer: ScriptedProducer,
@@ -664,7 +712,7 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
     # The cream side photo (1,600 x 1,200) lies across the frame's width, 810 rows tall from
     # row 555, its own pixels kept away from the faded seams; the picture model drew only the
     # bands above and below.
-    middle = start.crop((0, 555 + 30, assembly.FRAME_WIDTH, 555 + 810 - 30))
+    middle = start.crop((0, 555 + 40, assembly.FRAME_WIDTH, 555 + 810 - 40))
     assert middle.getcolors() == [(middle.width * middle.height, (236, 229, 206))]
     assert start.getpixel((10, 10)) != (236, 229, 206)
     assert start.getpixel((10, assembly.FRAME_HEIGHT - 10)) != (236, 229, 206)
@@ -1341,7 +1389,7 @@ PICTURE_FAILS = {
 }
 
 
-def test_a_real_photo_scene_reports_failed_checks_and_stays_on_the_real_photo(
+def test_two_failed_fits_hand_the_scene_back_without_a_third_picture(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -1356,22 +1404,29 @@ def test_a_real_photo_scene_reports_failed_checks_and_stays_on_the_real_photo(
         product_page_url,
         REAL_PHOTO_SCENE,
         turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
-        turn(calls=[("use_real_photo", {"focus_x": 40, "focus_y": 50})]),
-        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("give_up", {"reason": reason})]),
+        turn(
+            calls=[
+                ("use_real_photo", {"focus_x": 40, "focus_y": 50}),
+                ("use_real_photo", {"focus_x": 30, "focus_y": 50}),
+            ]
+        ),
     )
     producer.woken("The framing still cuts off part of the mug.")
 
     scene = Scene.objects.get(number=1)
     assert scene.silent is not None and scene.silent["start"] == "real photo"
-    assert all(reason in result for result in results_of("use_real_photo"))
-    assert results_of("draw_silent_picture")[-1].startswith("Refused")
+    first, second, third = results_of("use_real_photo")
+    assert reason in first and reason in second
+    assert third.startswith("Refused: the run ended.")
+    assert len(handoffs("scene_agent")) == 2
+    assert paid_for().count("extend_real_photo") == 2
     assert "draw_scene_picture" not in paid_for()
-    assert reason in str(handoffs("produce")[-1])
+    producer_handoff = str(handoffs("produce")[-1])
+    assert reason in producer_handoff and "drawn shot or another photo" in producer_handoff
     assert any("Scene 1" in text and reason in text for _, text in recorded(api, session_id))
 
     # Saved results still have the reason, but replay doesn't tell the scene agent to redraw.
-    old = ToolCall.objects.filter(tool="use_real_photo").latest("pk")
+    old = ToolCall.objects.filter(tool="use_real_photo", answer="made").latest("pk")
     directive = "The scene is an AI scene now: draw it with draw_silent_picture."
     old.result += (
         "\nlibrary item 2 can't start the scene: its picture failed its check twice. " + directive

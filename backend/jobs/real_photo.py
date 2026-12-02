@@ -1,17 +1,9 @@
-"""A silent scene's starting picture made from the shop's own product photo (#772): the photo
-fitted to the tall frame by code, its pixels kept, so the buyer sees the exact product.
+"""Fit a shop's original photo to the tall frame for a silent scene.
 
-A photo a little too wide (or any photo taller than the frame) is cropped around the product.
-A much wider one, such as a square gallery photo, would lose too much to a crop: it is put
-whole across the tall frame, the picture model fills the bands above and below with more of
-its background, and code pastes the photo's own pixels back over the middle, so the product
-is never redrawn.
-
-The picture model redraws the whole frame, and its copy of the photo comes back a little off
-the photo's place: moved some rows, or drawn a few percent bigger or smaller. What it drew in
-the bands runs on from its own copy, so pasted as it is, a chain or a strand of hair crossing
-the photo's edge would break there. So before the paste, code measures how far off the copy
-is along each of the photo's edges and bends the drawing's bands to lie under the photo."""
+A crop keeps the product in frame when the photo gives it room. For an extension, the
+picture model continues the background above and below. Its copy of the photo can shift or
+change size, so code matches the original along both edges and bends the drawing to line
+up before it blends the original pixels back into the middle."""
 
 import io
 import statistics
@@ -32,15 +24,13 @@ from jobs.models import Job
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
 
 TALL = FRAME_WIDTH / FRAME_HEIGHT
-# A crop keeps at least this share of a wide photo's width; a wider photo has its
-# background extended instead, as cropping a square photo to the tall frame keeps only 56%
-# of it and could cut the product off.
+# Older tool calls without a fit choice crop only if this share of a wide photo survives.
 LEAST_WIDTH_KEPT = 0.8
 # How far the extended picture's shape may be from the tall frame's before the photo's
 # pixels can't be laid back where they were.
 SHAPE_TOLERANCE = 0.05
-# The rows over which the photo's pasted edge fades into the drawn bands, so no seam shows.
-MOST_FEATHER_ROWS = 24
+# The share of the shown photo height that fades into each drawn band.
+FEATHER_SHARE = 0.04
 # Lining the drawing up under the photo. Along each of the photo's top and bottom edges, a
 # strip this share of its height, from the edge inward, is cut into this many pieces,
 # and each piece is looked for in the drawing at most this share of the frame's width away:
@@ -90,6 +80,7 @@ class OriginalNotReadable(Exception):
 
 
 FitMethod = Literal["cropped", "extended"]
+FitChoice = Literal["crop", "extend"]
 Edge = Literal["top", "bottom"]
 type Box = tuple[int, int, int, int]
 
@@ -104,6 +95,7 @@ class Fitted:
     file: str
     how: FitMethod
     unaligned: tuple[Edge, ...] = ()
+    prompt: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,28 +162,40 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
 
 
 def fit(
-    job: Job, photo: str, focus_x: int = 50, focus_y: int = 50, extended: str | None = None
+    job: Job,
+    photo: str,
+    focus_x: int = 50,
+    focus_y: int = 50,
+    extended: str | None = None,
+    *,
+    method: FitChoice | None = None,
+    continues_above: str = "",
+    continues_below: str = "",
 ) -> Fitted:
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
-    (percent of its width and height) when a crop keeps enough of it, else extended (with
-    `extended`, the picture model's bands already drawn for it, not paid for again)."""
+    (percent of its width and height) or extended with drawn bands. Old calls without a
+    choice use the former width rule. `extended` reuses bands previously drawn for the call."""
     try:
         picture = _opened(photo)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
     width, height = picture.size
     left, _, right, _ = box = _crop_box(picture.size, focus_x, focus_y)
-    if width / height <= TALL:
+    if (
+        method == "crop"
+        or width / height <= TALL
+        or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
+    ):
         return Fitted(_tall(picture.crop(box)), "cropped")
-    kept = right - left
-    if kept >= width * LEAST_WIDTH_KEPT:
-        return Fitted(_tall(picture.crop(box)), "cropped")
-    file, unaligned = _extended(job, picture, extended)
-    return Fitted(file, "extended", unaligned)
+    prompt = EXTEND_PROMPT
+    if continues_above and continues_below:
+        prompt += f"\nAbove the photo: {continues_above}\nBelow the photo: {continues_below}"
+    file, unaligned = _extended(job, picture, extended, prompt)
+    return Fitted(file, "extended", unaligned=unaligned, prompt=prompt)
 
 
 def _extended(
-    job: Job, picture: PIL.Image.Image, drawn_before: str | None
+    job: Job, picture: PIL.Image.Image, drawn_before: str | None, prompt: str
 ) -> tuple[str, tuple[Edge, ...]]:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`) and lined up under it, and its own pixels pasted back
@@ -205,7 +209,7 @@ def _extended(
         key = edit_picture(
             job=job,
             purpose="extend_real_photo",
-            prompt=EXTEND_PROMPT,
+            prompt=prompt,
             pictures=[_saved(canvas, "real-photo-canvas.png")],
             keep_shape=True,
         )
@@ -519,7 +523,9 @@ def _feathered(height: int) -> PIL.Image.Image:
     mask = PIL.Image.new("L", (FRAME_WIDTH, height), 255)
     feather = feather_rows(height)
     for row in range(feather):
-        value = round(255 * (row + 1) / (feather + 1))
+        progress = row / feather
+        # Ease into and out of the blend so both ends of the fade are soft.
+        value = round(255 * progress**2 * (3 - 2 * progress))
         for y in (row, height - 1 - row):
             mask.paste(value, (0, y, FRAME_WIDTH, y + 1))
     return mask
@@ -527,7 +533,7 @@ def _feathered(height: int) -> PIL.Image.Image:
 
 def feather_rows(height: int) -> int:
     """How many rows at each edge of a pasted photo `height` rows tall are faded."""
-    return min(MOST_FEATHER_ROWS, height // 10)
+    return round(height * FEATHER_SHARE)
 
 
 def _across(picture: PIL.Image.Image) -> PIL.Image.Image:

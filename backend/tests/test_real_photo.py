@@ -76,6 +76,18 @@ def test_a_close_crop_keeps_the_original_photo_fitting_offset() -> None:
     assert PIL.ImageChops.difference(close, expected).getbbox() is None
 
 
+def test_the_pasted_photo_fades_softly_into_each_band_over_four_percent() -> None:
+    height = 1_000
+    mask = real_photo._feathered(height)
+    alpha = list(mask.crop((0, 0, 1, height)).tobytes())
+
+    assert alpha == alpha[::-1]
+    assert alpha[0] == 0
+    assert alpha[30] < 255
+    assert alpha[40 : height - 40] == [255] * (height - 80)
+    assert alpha[4] - alpha[0] < alpha[22] - alpha[18]
+
+
 def test_an_unreadable_photo_cannot_be_fitted() -> None:
     photo = file_store.save("unreadable.png", b"not a photo")
     with pytest.raises(real_photo.PhotoNotFitted, match="photo file could not be opened"):

@@ -28,9 +28,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## How product shots are made
 
-9. A before and after is two shots, not one.
-10. Don't turn the product to a side no photo shows.
-11. Creams, gels and powders: show them coming out or already on, never being rubbed in.
+- A before and after is two shots, not one.
+- Don't turn the product to a side no photo shows.
+- Creams, gels and powders: show them coming out or already on, never being rubbed in.
 
 ## Camera movement and action
 
