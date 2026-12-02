@@ -22,6 +22,7 @@ from jobs.scene_paths import describe_planned_scene, is_silent
 from . import playbooks
 from .page_for_producer import PAGE_HEADING, page_words
 from .plan_tools import failed_shots
+from .scene_agent import NO_USABLE_CLIP
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -86,7 +87,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             if scene.kind != Scene.Kind.TEXT:
                 lines.append(f"Scene {scene.number}: {_versions(found)}")
         if (job.chosen_plan or {}).get("idea"):
-            lines.extend(_shot_recovery(job, scenes))
+            lines.extend(_shot_recovery(job, scenes, read_up_to=read_up_to))
         if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
@@ -95,11 +96,30 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     return "\n\n".join(section for section in sections if section)
 
 
-def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
+def _shot_recovery(job: Job, scenes: Sequence[Scene], *, read_up_to: int) -> list[str]:
     """Keep the failed attempts and the shots they affected in view through delivery."""
     failures = list(failed_shots(job).select_related("scene"))
     if not failures:
         return []
+    joined = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version").first()
+    if joined is not None:
+        if (
+            not (joined.end_card or {}).get("awaiting_initial_review")
+            and Message.objects.filter(
+                session_id=job.session_id,
+                role=Message.Role.USER,
+                seq__lte=read_up_to,
+                created_at__gt=joined.created_at,
+            ).exists()
+        ):
+            return []
+        failures = [
+            step
+            for step in failures
+            if step.finished_at is not None and step.finished_at <= joined.created_at
+        ]
+        if not failures:
+            return []
     lines = ["First-build shot recovery:"]
     attempts: Counter[int] = Counter()
     latest: dict[int, SceneStep] = {}
@@ -108,7 +128,10 @@ def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
         latest[step.scene_id] = step
         count = attempts[step.scene_id]
         attempt = "original shot" if count == 1 else f"replacement {count - 1}"
-        lines.append(f"- Scene {step.scene.number}, {attempt}: {step.shows} {step.result}")
+        result = step.result if joined is None else step.result.partition(NO_USABLE_CLIP)[0].strip()
+        lines.append(f"- Scene {step.scene.number}, {attempt}: {step.shows} {result}")
+    if joined is not None:
+        return lines
     for scene in scenes:
         failed = latest.get(scene.pk)
         if failed is None:
