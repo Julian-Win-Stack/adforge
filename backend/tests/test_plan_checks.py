@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs.library import LibraryEntry, Made, PagePhoto
+from jobs.library import LibraryEntry, Made, OwnerPhoto, PagePhoto
 from jobs.plan_checks import check_plan
 from jobs.plan_form import PlanForm
 
@@ -49,8 +49,13 @@ def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     ]
 
 
-def test_a_free_scene_refuses_a_derived_starting_picture_with_a_fix() -> None:
-    made = photo(2, "green").model_copy(update={"source": Made(references=[1])})
+@pytest.mark.parametrize(
+    "source", [Made(references=[1]), OwnerPhoto(original="owner/original.jpg")]
+)
+def test_a_free_scene_refuses_a_derived_starting_picture_with_a_fix(
+    source: Made | OwnerPhoto,
+) -> None:
+    made = photo(2, "green").model_copy(update={"source": source})
     scene = {**MIXED_SCENES[2], "seconds": 5}
     form = PlanForm.model_validate(plan(scenes=[scene], product_photos=[1]))
 

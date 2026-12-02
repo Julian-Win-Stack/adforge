@@ -281,6 +281,7 @@ def _scene_problems(
                         option,
                         real_start=free_scenes,
                         owner_chose=owner_chose,
+                        free_scenes=free_scenes,
                     )
                 )
         return problems
@@ -302,6 +303,7 @@ def _scene_problems(
                 real_start=scene.starts_from == "real_photo",
                 ad_colour=ad_colour,
                 owner_chose=owner_chose,
+                free_scenes=free_scenes,
             )
         )
     return problems
@@ -353,6 +355,7 @@ def _photo_problems(
     real_start: bool = False,
     ad_colour: str = "",
     owner_chose: bool = False,
+    free_scenes: bool = False,
 ) -> list[_Finding]:
     photo = library.get(number)
     if photo is None:
@@ -368,7 +371,10 @@ def _photo_problems(
             )
         )
     original = isinstance(photo.source, (PagePhoto, OwnerPhoto))
-    if real_start and not original:
+    processed_owner_photo = (
+        isinstance(photo.source, OwnerPhoto) and photo.file != photo.source.original
+    )
+    if real_start and (not original or (free_scenes and processed_owner_photo)):
         problems.append(
             _Finding(
                 f"Library picture {number} is not an original shop photo.",
