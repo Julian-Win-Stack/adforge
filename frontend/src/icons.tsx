@@ -81,6 +81,14 @@ export function CloseIcon({ size = 12 }: IconProps) {
   );
 }
 
+export function PlayIcon({ size = 12 }: IconProps) {
+  return (
+    <svg {...base(size)} fill="currentColor" stroke="none">
+      <path d="M8 4v16l12-8z" />
+    </svg>
+  );
+}
+
 export function SidebarIcon({ size = 18 }: IconProps) {
   return (
     <svg {...base(size)}>

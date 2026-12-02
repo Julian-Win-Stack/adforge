@@ -527,6 +527,7 @@ test("attaches photos to a message", async () => {
 
 test("sends an attached video as a video", async () => {
   const backend = fakeBackend();
+  const { revoke } = previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
 
@@ -535,6 +536,10 @@ test("sends an attached video as a video", async () => {
     new File(["lid"], "lid.mp4", { type: "video/mp4" }),
     new File(["front"], "front.png", { type: "image/png" }),
   ]);
+  const video = screen.getByRole("img", { name: "lid.mp4" });
+  expect(video.getAttribute("title")).toBe("lid.mp4");
+  expect(video.querySelector("svg")).not.toBeNull();
+  expect(video.querySelector("video")?.autoplay).toBe(false);
   await user.click(screen.getByRole("button", { name: "Send" }));
 
   await waitFor(() =>
@@ -542,6 +547,8 @@ test("sends an attached video as a video", async () => {
       { text: "Here is how the lid goes on", photos: ["front.png"], videos: ["lid.mp4"] },
     ]),
   );
+  await waitFor(() => expect(screen.queryByRole("img", { name: "lid.mp4" })).toBeNull());
+  expect(revoke).toHaveBeenCalledWith("blob:1");
 });
 
 test("renames a chat from its menu", async () => {
@@ -739,6 +746,7 @@ test.each([
 
     expect(await screen.findByText(reason)).toBeDefined();
     expect(backend.sent).toEqual([]);
+    if (photo) expect(screen.getByRole("img", { name: photo.name })).toBeDefined();
 
     // What was typed and picked is still there, so sending again is one click.
     await user.click(screen.getByRole("button", { name: "Send" }));
@@ -888,6 +896,7 @@ test("shift and enter start a new line without sending; enter alone sends", asyn
 
 test("a photo taken off its chip isn't sent", async () => {
   const backend = fakeBackend();
+  const { revoke } = previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
 
@@ -895,16 +904,57 @@ test("a photo taken off its chip isn't sent", async () => {
   await user.upload(screen.getByLabelText("Photos"), [
     new File(["front"], "front.png", { type: "image/png" }),
     new File(["side"], "side.png", { type: "image/png" }),
+    new File(["top"], "top.png", { type: "image/png" }),
   ]);
-  await user.click(screen.getByRole("button", { name: "Remove side.png" }));
-  expect(screen.queryByText("side.png")).toBeNull();
-  expect(screen.getByText("front.png")).toBeDefined();
+  screen.getByRole("button", { name: "Remove side.png" }).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("img", { name: "side.png" })).toBeNull();
+  expect(screen.getByRole("img", { name: "front.png" })).toBeDefined();
+  expect(screen.getByRole("img", { name: "top.png" })).toBeDefined();
+  expect(revoke.mock.calls).toEqual([["blob:2"]]);
+
+  const release = backend.holdSends();
   await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(screen.getByRole("img", { name: "front.png" })).toBeDefined();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Remove front.png" }).disabled).toBe(
+    true,
+  );
+  release();
 
   await screen.findByAltText("Photo you attached (1)");
-  expect(backend.sent).toEqual([{ text: "This is my mug", photos: ["front.png"] }]);
-  expect(screen.queryByAltText("Photo you attached (2)")).toBeNull();
+  expect(backend.sent).toEqual([{ text: "This is my mug", photos: ["front.png", "top.png"] }]);
+  expect(screen.queryByRole("img", { name: "front.png" })).toBeNull();
+  expect(screen.queryByRole("img", { name: "top.png" })).toBeNull();
+  expect(revoke.mock.calls).toEqual([["blob:2"], ["blob:1"], ["blob:3"]]);
 });
+
+test("a video the browser cannot picture shows its file name", async () => {
+  fakeBackend();
+  previewUrls();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<App />);
+
+  await user.upload(
+    screen.getByLabelText("Photos"),
+    new File(["mov"], "camera.mov", { type: "video/quicktime" }),
+  );
+  const preview = screen.getByRole("img", { name: "camera.mov" });
+  fireEvent.error(preview.querySelector("video")!);
+  expect(screen.getByText("camera.mov")).toBe(screen.getByRole("img", { name: "camera.mov" }));
+});
+
+function previewUrls() {
+  let last = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => `blob:${++last}`;
+      static revokeObjectURL = revoke;
+    },
+  );
+  return { revoke };
+}
 
 test("a suggestion fills the box, and a second one goes after it", async () => {
   fakeBackend();
@@ -1408,14 +1458,18 @@ test("pasting text into a note box pastes the text, not a photo", async () => {
   expect(notePhotos(2)).toEqual([]);
 });
 
-test("a photo pasted into the chat box is attached like one picked with the paperclip", async () => {
+test("two photos pasted into the chat box with the same name can be removed separately", async () => {
   const backend = fakeBackend();
+  previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   pastePhotos(screen.getByLabelText("Message"), photoFile("front.png"));
-  expect(screen.getByRole("button", { name: "Remove front.png" })).toBeDefined();
+  pastePhotos(screen.getByLabelText("Message"), photoFile("front.png"));
+  expect(screen.getAllByRole("img", { name: "front.png" })).toHaveLength(2);
+  await user.click(screen.getAllByRole("button", { name: "Remove front.png" })[0]);
+  expect(screen.getByRole("img", { name: "front.png" }).getAttribute("src")).toBe("blob:2");
   await user.click(screen.getByRole("button", { name: "Send" }));
 
   await screen.findByAltText("Photo you attached (1)");
