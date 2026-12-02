@@ -1,8 +1,11 @@
 """Numbered ads sharing one chat and Product."""
 
+import json
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -10,13 +13,13 @@ from rest_framework.test import APIClient
 from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
 from agents.tasks import run_scene_step, wake_producer
-from chat.models import Message, Session
+from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, Said
 from jobs import notices, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import READABLE, handoffs
+from .conftest import READABLE, handoffs, photo
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -336,3 +339,166 @@ def test_chat_notices_are_kept_before_it_has_an_ad(
     assert by_kind[notices.AD_BLOCKED_BY_FILTER.name] in [
         warning["text"] for warning in first.product.warnings
     ]
+
+
+def _two_ads_with_scenes(session_id: str, scenes: int = 2) -> None:
+    session = Session.objects.get(pk=session_id)
+    for _ in range(2):
+        job = Job.start(session)
+        for number in range(1, scenes + 1):
+            job.scenes.create(number=number, line=f"Scene {number} of ad {job.number}.")
+
+
+def _send_note_files(
+    api: APIClient,
+    session_id: str,
+    field: str,
+    ads: list[int] | None,
+    scenes: list[int],
+    **more: Any,
+) -> Any:
+    kind = "photo" if field == "photos" else "video"
+    files = [
+        SimpleUploadedFile(f"{kind}{n}.png", photo(n), content_type="image/png")
+        if kind == "photo"
+        else SimpleUploadedFile(f"{kind}{n}.mp4", b"an owner video", content_type="video/mp4")
+        for n in range(1, len(scenes) + 1)
+    ]
+    data: dict[str, Any] = {"text": "Use these.", field: files, f"{kind}_scenes": scenes, **more}
+    if ads is not None:
+        data[f"{kind}_ads"] = ads
+    return api.post(f"/api/sessions/{session_id}/messages/", data, format="multipart")
+
+
+def _owner_words_read(fake_model: FakeModel) -> str:
+    return next(
+        item.text
+        for item in reversed(fake_model.turns_taken[-1].handoff.conversation)
+        if isinstance(item, Said) and item.by == "user"
+    )
+
+
+@pytest.mark.parametrize("field", ["photos", "videos"])
+def test_one_message_carries_note_files_for_scenes_of_two_ads(
+    api: APIClient, session_id: str, fake_model: FakeModel, field: str
+) -> None:
+    _two_ads_with_scenes(session_id)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I'll use them."))
+
+    sent = _send_note_files(api, session_id, field, ads=[1, 2], scenes=[1, 2])
+
+    assert sent.status_code == 201, sent.json()
+    shown = sent.json()["message"]
+    assert "ad" not in shown
+    assert [(each["ad"], each["note_scene"]) for each in shown["attachments"]] == [(1, 1), (2, 2)]
+    kept = Attachment.objects.filter(message__role="user").order_by("position")
+    assert [(each.note_for.job.number, each.note_for.number) for each in kept if each.note_for] == [
+        (1, 1),
+        (2, 2),
+    ]
+    name = "photo" if field == "photos" else "video"
+    assert (
+        f"owner {name} 1, sent with the Ad 1, Scene 1 note; "
+        f"owner {name} 2, sent with the Ad 2, Scene 2 note"
+    ) in _owner_words_read(fake_model)
+
+
+@pytest.mark.parametrize("ad", [None, 2])
+def test_without_file_ads_every_note_file_is_on_the_messages_ad(
+    api: APIClient, session_id: str, fake_model: FakeModel, ad: int | None
+) -> None:
+    _two_ads_with_scenes(session_id)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I'll use them."))
+
+    sent = _send_note_files(
+        api, session_id, "photos", ads=None, scenes=[1, 2], **({"ad": ad} if ad else {})
+    )
+
+    assert sent.status_code == 201, sent.json()
+    expected = ad or 1
+    assert sent.json()["message"].get("ad") == ad
+    assert [(each["ad"], each["note_scene"]) for each in sent.json()["message"]["attachments"]] == [
+        (expected, 1),
+        (expected, 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "ads", "scenes", "refused"),
+    [
+        ("photos", [1], [1, 2], "Say which ad's scene each photo goes with."),
+        ("videos", [1, 2, 1], [1, 2], "Say which ad's scene each video goes with."),
+        ("photos", [3, 1], [1, 2], "This chat has no ad 3: send the note again."),
+        ("videos", [1, 2], [1, 5], "Ad 2 has no scene 5: send the note again."),
+        (
+            "photos",
+            [2, 2, 2, 2],
+            [1, 1, 1, 1],
+            "Up to 3 photos can go with one scene's note: ad 2, scene 1 has 4.",
+        ),
+    ],
+)
+def test_note_files_on_a_missing_ad_or_scene_are_refused_and_nothing_is_kept(
+    api: APIClient,
+    session_id: str,
+    field: str,
+    ads: list[int],
+    scenes: list[int],
+    refused: str,
+) -> None:
+    _two_ads_with_scenes(session_id)
+
+    sent = _send_note_files(api, session_id, field, ads=ads, scenes=scenes)
+
+    assert sent.status_code == 400
+    assert refused in str(sent.json())
+    assert not Message.objects.filter(role=Message.Role.USER).exists()
+    assert not Attachment.objects.exists()
+
+
+def test_three_photos_may_go_with_the_same_scene_of_each_of_two_ads(
+    api: APIClient, session_id: str, fake_model: FakeModel
+) -> None:
+    _two_ads_with_scenes(session_id)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I'll use them."))
+
+    sent = _send_note_files(api, session_id, "photos", ads=[1, 1, 1, 2, 2, 2], scenes=[1] * 6)
+
+    assert sent.status_code == 201, sent.json()
+    assert [each["ad"] for each in sent.json()["message"]["attachments"]] == [1, 1, 1, 2, 2, 2]
+
+
+def test_a_reply_to_selected_text_and_note_photos_on_two_ads_go_as_one_message(
+    api: APIClient, session_id: str, fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="Here's my plan. End on the cup."))
+    say("Help me make two ads.")
+    _two_ads_with_scenes(session_id)
+    fake_model.answer_unscripted("produce", lambda _: turn(says="I'll change them."))
+    passage = {"message": 2, "text": "End on the cup.", "comment": "Show the box too."}
+
+    sent = _send_note_files(
+        api,
+        session_id,
+        "photos",
+        ads=[1, 2],
+        scenes=[2, 1],
+        passages=json.dumps([passage]),
+        text="Use my photos in both ads.",
+    )
+
+    assert sent.status_code == 201, sent.json()
+    shown = sent.json()["message"]
+    assert shown["passages"] == [{**passage, "on_card": False}]
+    assert shown["text_after_passages"] == "Use my photos in both ads."
+    assert [(each["ad"], each["note_scene"]) for each in shown["attachments"]] == [(1, 2), (2, 1)]
+    assert Message.objects.filter(role=Message.Role.USER).count() == 2
+    read = _owner_words_read(fake_model)
+    assert read.index('Your words: "End on the cup."') < read.index(
+        "Their comment: Show the box too."
+    )
+    assert read.index("Show the box too.") < read.index("Use my photos in both ads.")
+    assert read.endswith(
+        "[Attached 2 pictures: owner photo 1, sent with the Ad 1, Scene 2 note; "
+        "owner photo 2, sent with the Ad 2, Scene 1 note]"
+    )

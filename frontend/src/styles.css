@@ -255,30 +255,26 @@ button:disabled {
   color: var(--text);
 }
 
+/* New chat: a plain row with a + icon, like the chats under it. */
 .new-session {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 6px 9px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  font-size: var(--font-size-13);
-  font-weight: 550;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  outline-offset: -2px;
   transition:
     background 120ms,
-    border-color 120ms,
-    transform 120ms;
+    color 120ms;
 }
 
 .new-session:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-}
-
-.new-session:active {
-  transform: scale(0.99);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .session-groups {
@@ -290,13 +286,11 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* Folders, Today, Yesterday, Older: small grey words, not capitals. */
 .session-group-title {
-  padding: 6px 8px 4px;
+  padding: 14px 10px 4px;
   font-size: var(--font-size-12);
-  font-weight: 600;
   color: var(--text-3);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
 .session-list {
@@ -317,9 +311,9 @@ button:disabled {
   background: var(--surface);
 }
 
+/* The open chat: a lighter shade and bright words, no brand colour. */
 .session-item.active {
   background: var(--surface-2);
-  font-weight: 600;
 }
 
 .session-item.active:hover {
@@ -330,11 +324,12 @@ button:disabled {
   flex: 1;
   min-width: 0;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -355,9 +350,21 @@ button:disabled {
   transition: opacity 120ms;
 }
 
+/* The ⋯ shows on the row under the pointer, the row with keyboard focus, the open chat
+   and while its menu is open. */
 .session-item.active .icon-button,
-.session-item:hover .icon-button {
+.session-item:hover .icon-button,
+.session-item:focus-within .icon-button,
+.session-item .icon-button[aria-expanded="true"] {
   opacity: 1;
+}
+
+/* A copy being made from this chat. */
+.session-spinner {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0 4px;
 }
 
 .rename-form {
@@ -473,11 +480,12 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 4px 8px;
+  padding: 6px 6px 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   outline-offset: -2px;
   transition: color 120ms;
 }
@@ -522,7 +530,7 @@ button:disabled {
 }
 
 .folder-row:hover .icon-button,
-.folder-row .icon-button:focus-visible,
+.folder-row:focus-within .icon-button,
 .folder-row .icon-button.pressed {
   opacity: 1;
 }
@@ -534,19 +542,10 @@ button:disabled {
 }
 
 .folder-empty {
-  margin: 2px 0 8px 28px;
-  padding: 6px 8px;
+  margin: 0 0 6px 28px;
+  padding: 4px 10px;
   font-size: var(--font-size-13);
   color: var(--text-3);
-}
-
-.folder-empty svg {
-  vertical-align: -2px;
-}
-
-.folder-empty.top {
-  margin: 0 0 6px;
-  padding: 2px 12px 8px;
 }
 
 .folder-name-form {
@@ -631,11 +630,11 @@ button:disabled {
 .menu {
   position: fixed;
   z-index: 60;
-  min-width: 200px;
+  min-width: 180px;
   max-width: 260px;
   max-height: min(360px, calc(100vh - 16px));
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-12);
   background: var(--surface-2);
@@ -661,13 +660,33 @@ button:disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   color: var(--text);
   outline-offset: -2px;
+}
+
+/* An entry that opens a list in the same menu, and the way back out of it. */
+.menu-item[aria-haspopup="menu"]::after {
+  content: "›";
+  color: var(--text-3);
+}
+
+.menu-back {
+  color: var(--text-2);
+}
+
+.menu-back::before {
+  content: "‹";
+  color: var(--text-3);
+}
+
+.menu-item[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
 }
 
 .menu-item:hover,
@@ -701,29 +720,6 @@ button:disabled {
 .menu-check {
   color: var(--accent);
   font-weight: 700;
-}
-
-.copy-ask-row .copy-ask-title {
-  font-size: var(--font-size-14);
-}
-
-.copy-ask-row :is(.copy-ask-text, .copy-ask-error, .copy-cancel, .copy-confirm) {
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-row :is(.copy-cancel, .copy-confirm) {
-  border-radius: var(--radius-pill);
-}
-
-.copy-ask-row .copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.sidebar-foot {
-  padding: 10px 8px 2px;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
 }
 
 /* ---------- Chat ---------- */
@@ -765,141 +761,6 @@ button:disabled {
   border-radius: var(--radius-8);
 }
 
-/* Make a copy (#566): a quiet button at the top right of the chat, and its question. */
-.copy {
-  position: relative;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.copy-row {
-  margin-left: 0;
-}
-
-.session-item .icon-button[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.copy-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  transition:
-    background 120ms,
-    color 120ms,
-    border-color 120ms;
-}
-
-.copy-button:hover,
-.copy-button[aria-expanded="true"] {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-ask {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  width: min(320px, calc(100vw - 32px));
-  padding: 16px;
-  border-radius: var(--radius-12);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  animation: rise 160ms ease-out;
-}
-
-.copy-ask-row {
-  position: fixed;
-  right: auto;
-  z-index: 60;
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-}
-
-.copy-ask-title {
-  margin: 0 0 6px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.copy-ask-text {
-  margin: 0;
-  font-size: var(--font-size-13);
-  color: var(--text-2);
-}
-
-.copy-ask-error {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-8);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.copy-cancel,
-.copy-confirm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-}
-
-.copy-cancel {
-  color: var(--text-2);
-}
-
-.copy-cancel:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-confirm {
-  background: var(--main-button);
-  color: var(--main-button-ink);
-}
-
-.copy-confirm:hover:not(:disabled) {
-  background: var(--main-button-hover);
-}
-
-.copy-cancel:disabled,
-.copy-confirm:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
-.copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.copy-confirm .spinner {
-  width: 14px;
-  height: 14px;
-}
-
 .copy-note {
   display: flex;
   align-items: center;
@@ -932,8 +793,9 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* The thread's one centred column; the message box takes the same width. */
 .thread-inner {
-  width: min(820px, 100% - 48px);
+  width: min(680px, 100% - 40px);
   margin: 0 auto;
   padding: 12px 0 32px;
 }
@@ -944,7 +806,7 @@ button:disabled {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
 
 .message {
@@ -973,58 +835,72 @@ button:disabled {
   align-items: flex-start;
 }
 
-.who {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+/* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
+   beside it. Read, it brightens with a short fade. */
+.message-waiting > .bubble,
+.message-waiting > .pasted-page,
+.message-waiting > .link-chips {
+  opacity: 0.42;
+}
+
+.message-waiting-read > .bubble,
+.message-waiting-read > .pasted-page,
+.message-waiting-read > .link-chips {
+  animation: message-waiting-read 400ms ease-out;
+}
+
+@keyframes message-waiting-read {
+  from {
+    opacity: 0.42;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-waiting-read > .bubble,
+  .message-waiting-read > .pasted-page,
+  .message-waiting-read > .link-chips {
+    animation: none;
+  }
+}
+
+.waiting-message-error {
   font-size: var(--font-size-12);
-  font-weight: 600;
-  color: var(--text-3);
-  letter-spacing: 0.01em;
-}
-
-.who-mark {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-6);
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.message.user .who {
-  display: none;
-}
-
-.message-waiting {
-  margin-right: 2px;
-  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
+/* Edit and Remove sit just under a waiting message, shown when it is pointed at, focused or
+   tapped. */
 .waiting-message {
   max-width: min(100%, 420px);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+  margin-top: -2px;
+  opacity: 0;
+}
+
+.message-waiting:hover .waiting-message,
+.message-waiting:focus-within .waiting-message,
+.message-waiting-open .waiting-message {
+  opacity: 1;
 }
 
 .waiting-message button {
-  padding: 4px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  background: var(--surface-2);
+  padding: 0 2px;
+  border: 0;
+  background: none;
   color: var(--text-2);
   font: inherit;
   font-size: var(--font-size-12);
 }
 
 .waiting-message button:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -1050,15 +926,52 @@ button:disabled {
   margin-left: 6px;
 }
 
+/* The owner's message: a soft filled shape, no border, on the right. */
 .bubble {
-  max-width: 78%;
-  padding: 12px 16px;
+  max-width: 80%;
+  padding: 9px 14px;
   border-radius: var(--radius-18);
   background: var(--surface-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-15);
+}
+
+.bubble > p {
+  margin: 0;
+}
+
+/* A web link the owner sent, taken out of the words: the site and the end of its address. */
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.bubble > .link-chips {
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.link-chip {
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-chip:hover {
+  color: var(--text);
 }
 
 .prose {
@@ -1081,8 +994,65 @@ button:disabled {
   color: var(--text);
 }
 
-.prose strong {
-  font-weight: 650;
+.prose strong,
+.prose-heading {
+  font-weight: 600;
+}
+
+.prose > :where(p, ul, ol, .prose-table) {
+  margin: 0;
+}
+
+.prose > :where(p, ul, ol, .prose-table) + :where(p, ul, ol, .prose-table) {
+  margin-block-start: 12px;
+}
+
+.prose :where(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+.prose ul {
+  list-style-type: disc;
+}
+
+.prose li + li {
+  margin-block-start: 6px;
+}
+
+.prose-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.prose-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  overflow-wrap: normal;
+}
+
+.prose-table th {
+  padding: 0 12px 8px 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.prose-table td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.prose-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.prose-table :is(th, td):first-child {
+  white-space: nowrap;
 }
 
 [data-passage-text] {
@@ -1144,133 +1114,161 @@ button:disabled {
 .plan-card-form:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding: 16px;
   border-radius: var(--radius-18);
   background: var(--surface);
 }
 
-.plan-card-opening,
-.plan-card-context,
-.plan-card-longer,
-.plan-card-problem {
-  margin: 0;
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.plan-card-context,
-.plan-card-longer,
-.plan-card-question legend {
-  font-size: var(--font-size-13);
+.plan-card-count {
   color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-steps {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.plan-card-step {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.plan-card-step:not(:disabled):hover {
+  background: var(--surface-3);
+}
+
+.plan-card-step:disabled {
+  color: var(--text-3);
+  opacity: 0.5;
+}
+
+.plan-card-step-back svg {
+  transform: rotate(90deg);
+}
+
+.plan-card-step-next svg {
+  transform: rotate(-90deg);
+}
+
+.plan-card-question {
+  margin: 0;
+  font-size: var(--font-size-17);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.plan-card-plans {
-  border-top: 1px solid var(--border);
+.plan-card-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.plan-card-plan {
+.plan-card-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 14px;
+  gap: 2px 12px;
   width: 100%;
-  padding: 16px 6px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  color: var(--text);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
-button.plan-card-plan:not(:disabled):hover {
+button.plan-card-row:not(:disabled):hover,
+.plan-card-row[data-picked="true"] {
   background: var(--surface-2);
 }
 
 .plan-card-tick {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1.5px solid var(--border-strong);
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--text-3);
   border-radius: 50%;
-  font-size: var(--font-size-13);
-  font-weight: 700;
-  line-height: 1;
+  color: var(--main-button-ink);
 }
 
-.plan-card-plan[data-picked="true"] .plan-card-tick {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
+.plan-card-tick[data-shape="square"] {
+  border-radius: var(--radius-6);
 }
 
-.plan-card-plan-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-wrap: anywhere;
+.plan-card-row[data-picked="true"] .plan-card-tick {
+  background: var(--main-button);
+  border-color: var(--main-button);
 }
 
-.plan-card-plan-head {
+.plan-card-row-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 2px 8px;
+  min-width: 0;
 }
 
 .plan-card-title {
   font-size: var(--font-size-15);
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.plan-card-plan[data-picked="true"] .plan-card-title {
-  color: var(--text);
-}
-
-.plan-card-pick,
-.plan-card-style {
-  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
 .plan-card-pick {
-  font-weight: 600;
   color: var(--accent);
+  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
-.plan-card-style {
-  margin-inline-start: auto;
+.plan-card-kind {
+  padding-top: 2px;
   color: var(--text-3);
+  font-size: var(--font-size-13);
+  white-space: nowrap;
+}
+
+.plan-card-opens,
+.plan-card-why,
+.plan-card-difference {
+  grid-column: 2 / -1;
 }
 
 .plan-card-opens {
-  font-size: var(--font-size-14);
   color: var(--text-2);
+  font-size: var(--font-size-14);
 }
 
-.plan-card-detail {
-  font-size: var(--font-size-13);
-  color: var(--text-3);
-}
-
+.plan-card-why,
 .plan-card-difference {
-  display: grid;
-  gap: 2px;
-  margin-top: 4px;
-  padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--border-strong);
-  color: var(--text-2);
-  font-size: var(--font-size-14);
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-difference strong {
-  font-size: var(--font-size-13);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .plan-card-idea {
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--bg);
   color: var(--text);
@@ -1283,103 +1281,52 @@ button.plan-card-plan:not(:disabled):hover {
   color: var(--text-3);
 }
 
+.plan-card-idea:focus-visible {
+  border-color: var(--border-strong);
+}
+
 .plan-card-saved-idea {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.plan-card-question {
-  min-width: 0;
+.plan-card-longer,
+.plan-card-problem {
   margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.plan-card-question legend {
-  margin-bottom: 8px;
-  padding: 0;
-}
-
-.plan-card-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.plan-card-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  color: var(--text-2);
   font-size: var(--font-size-13);
-  overflow-wrap: anywhere;
 }
 
-label.plan-card-chip {
-  cursor: pointer;
-}
-
-.plan-card-chip[data-picked="true"] {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.plan-card-chip input {
-  position: absolute;
-  opacity: 0;
-}
-
-.plan-card-chip:has(input:focus-visible) {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 2px;
+.plan-card-longer {
+  color: var(--text-3);
 }
 
 .plan-card-problem {
-  font-size: var(--font-size-13);
   color: var(--danger);
 }
 
-.plan-card-buttons {
+.plan-card-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px 14px;
+  gap: 10px;
 }
 
-.plan-card-go,
-.plan-card-all {
-  min-height: 42px;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-14);
-  font-weight: 600;
+.plan-card-hint {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-go {
+  margin-inline-start: auto;
   padding: 8px 18px;
+  border-radius: var(--radius-pill);
   background: var(--main-button);
   color: var(--main-button-ink);
+  font-size: var(--font-size-14);
+  font-weight: 500;
 }
 
 .plan-card-go:not(:disabled):hover {
   background: var(--main-button-hover);
-}
-
-.plan-card-all {
-  padding: 8px;
-  color: var(--text-2);
-}
-
-.plan-card-all:not(:disabled):hover {
-  color: var(--text);
-}
-
-.plan-card-buttons button:disabled {
-  opacity: 0.45;
 }
 
 .plan-card-go:disabled {
@@ -1389,35 +1336,44 @@ label.plan-card-chip {
 
 .plan-card-summary,
 .plan-card-replaced {
+  align-self: flex-start;
+  max-width: 100%;
   min-width: 0;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   text-align: left;
 }
 
 .plan-card-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: var(--radius-18);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
-  white-space: nowrap;
 }
 
 .plan-card-summary-check {
+  display: grid;
+  flex: none;
   color: var(--accent);
-  font-weight: 700;
+}
+
+.plan-card-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plan-card-summary strong {
-  overflow: hidden;
   color: var(--text);
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 .plan-card-replaced {
   color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .attachments {
@@ -1745,9 +1701,9 @@ label.plan-card-chip {
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-8);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   color: var(--text);
@@ -2286,12 +2242,15 @@ label.plan-card-chip {
   cursor: default;
 }
 
+/* The message box: one soft filled shape in the thread's column. Focused, a thin strong line
+   and nothing brighter. */
 .composer {
-  width: min(820px, 100%);
+  width: min(680px, 100%);
   margin: 0 auto;
   border-radius: var(--radius-18);
   border: 1px solid transparent;
   background: var(--surface);
+  transition: border-color 120ms;
 }
 
 .composer:focus-within {
@@ -2303,7 +2262,7 @@ label.plan-card-chip {
   width: 100%;
   min-height: 24px;
   max-height: 200px;
-  padding: 18px 20px 6px;
+  padding: 14px 18px 4px;
   border: 0;
   background: transparent;
   resize: none;
@@ -2365,17 +2324,19 @@ label.plan-card-chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 10px 12px;
+  padding: 6px 10px 10px;
 }
 
+/* The round + on the left: photos or videos. */
 .attach {
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
   color: var(--text-2);
   transition:
     background 120ms,
@@ -2383,20 +2344,20 @@ label.plan-card-chip {
 }
 
 .attach:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text);
 }
 
 .attach .count {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: -4px;
+  right: -4px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--surface-3);
-  color: var(--text-2);
+  color: var(--text);
   font-size: var(--font-size-12);
   font-weight: 700;
   line-height: 16px;
@@ -2443,46 +2404,22 @@ label.plan-card-chip {
   color: var(--text);
 }
 
-.composer-hint {
-  margin-left: auto;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
-/* The pause button: quiet beside send, offered only while there is work to pause. */
-.pause {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pause:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.pause:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
+/* The one round button on the right: white with a dark up arrow to send; a white return arrow
+   while the agent works, as the message will wait for it; a dark circle with a white square to
+   pause while the agent works and the box is empty; grey when there is nothing to send. */
 .send {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-8);
+  margin-left: auto;
+  border-radius: var(--radius-pill);
   background: var(--main-button);
   color: var(--main-button-ink);
   transition:
     background 120ms,
+    color 120ms,
     transform 120ms;
 }
 
@@ -2494,9 +2431,19 @@ label.plan-card-chip {
   transform: scale(0.96);
 }
 
+.send[data-look="pause"] {
+  background: var(--surface-3);
+  color: var(--main-button);
+}
+
+.send[data-look="pause"]:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
 .send:disabled {
   background: var(--surface-3);
   color: var(--text-3);
+  cursor: default;
 }
 
 .spinner {
@@ -3625,7 +3572,6 @@ label.plan-card-chip {
     z-index: 30;
     width: 272px;
     transform: translateX(-100%);
-    border-right: 1px solid var(--border-strong);
     transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
@@ -3649,20 +3595,12 @@ label.plan-card-chip {
     background: rgba(0, 0, 0, 0.5);
   }
 
-  .bubble {
-    max-width: 92%;
-  }
-
   .thread-inner {
-    width: min(820px, 100% - 24px);
+    width: min(680px, 100% - 32px);
   }
 
   .composer-wrap {
     padding: 0 12px 12px;
-  }
-
-  .composer-hint {
-    display: none;
   }
 
   .page-panel {

@@ -24,7 +24,8 @@ const fontShorthand = new RegExp(
 const cornerToken = /^var\(--radius-(?:6|8|12|18|pill)\)$/;
 
 const circles = new Set([
-  ".plan-card-tick", // selection mark
+  ".plan-card-tick", // a round tick on a one-choice row (an idea's tick is a rounded square)
+  ".plan-card-step", // back and next on the Ideas card
   ".working-ring", // activity ring
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
@@ -38,14 +39,11 @@ const circles = new Set([
 // The only places the brand colour may show (rule 5): never a button's ground or an outline.
 const brandMarks = new Set([
   ".brand-mark", // the logo
-  ".who-mark", // the logo beside the agent's name
   ".hero-mark", // the logo on the first screen
   ".working-ring", // the progress ring
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
   ".menu-check", // a picked menu item
-  '.plan-card-plan[data-picked="true"] .plan-card-tick', // a chosen idea's tick
-  '.plan-card-chip[data-picked="true"]', // a chosen answer
   ".plan-card-pick", // the words "Agent's pick"
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.ad-bar-part[aria-pressed="true"]', // the open scene
@@ -60,9 +58,7 @@ const brandColour = /var\(--accent(?:-soft)?\)/;
 const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|--on-accent\b/i;
 
 const raisedOverlays = new Set([
-  ".menu", // session and folder menus sit over the sidebar
-  ".copy-ask", // the copy dialog opens over the chat
-  ".copy-ask-row", // the session copy dialog is portalled above the sidebar
+  ".menu", // chat and folder menus sit over the sidebar
 ]);
 
 function violations(css: string): string[] {
@@ -195,7 +191,7 @@ test("keeps the brand colour to its marks, never a button's ground, an outline o
       .spinner { border-top-color: var(--accent); }
       .send { background: var(--accent); }
       .composer:focus-within { outline: 2px solid var(--accent); }
-      .plan-card-chip[data-picked="true"] { border-color: var(--accent); }
+      .plan-card-pick { color: var(--accent); }
       .brand-mark { outline: 1px solid var(--accent); }
       .working-ring { border: 2px solid rgba(200, 240, 74, 0.22); }
       .yes-button { color: var(--on-accent); }

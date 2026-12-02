@@ -158,7 +158,7 @@ async function session(
       onSent={() => {}}
     />,
   );
-  await screen.findByText(numbered[0].text);
+  await screen.findByRole("link", { name: "shop.example › …mug" });
   /** The server posts another message, for the next poll. */
   const add = (message: Omit<Message, "seq">) =>
     numbered.push({ ...message, seq: numbered.length + sent.length + 1 });
