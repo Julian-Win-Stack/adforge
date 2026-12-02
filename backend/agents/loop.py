@@ -431,13 +431,11 @@ def _work(
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
-                # Only the steps and notes the turn was given: one that came while the model
-                # worked is given on the next turn.
-                _read(steps, notes)
-                # Decided from the turn just kept, and kept with it, so a restart rebuilds the
-                # same conversation: folded or not, never folded twice for one turn.
+                # Save the fold with the turn, while fresh background answers are still unread.
                 if agent.folds:
-                    fold.fold_if_past(session, agent.name, agent.purpose)
+                    fold.fold_if_past(session, agent.name, agent.purpose, background=notes)
+                # Only mark the steps and notes given on this turn.
+                _read(steps, notes)
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
                 if turn.says:
@@ -1327,10 +1325,16 @@ def _as_given(
             scene_step_id=happened.pk if happened.pictures else None,
         )
     if isinstance(happened, SystemNote):
+        text = f"{SYSTEM_NOTE} {producer_history.system_note(happened)}"
+        if happened.pictures_hidden:
+            note_id = f"{picture_budget.SYSTEM_NOTE_PICTURES}{happened.pk}"
+            text += (
+                f"\nIts pictures are no longer shown. {picture_budget.saved_pictures_hint(note_id)}"
+            )
         return StepFinished(
-            text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}",
+            text=text,
             passive=happened.kind == SystemNote.Kind.PAGE_VIDEOS,
-            pictures=[Shown(**picture) for picture in happened.pictures],
+            pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
         )
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
@@ -1349,15 +1353,20 @@ def _as_given(
             arguments = arguments.copy()
             old_approval = arguments.pop("cost_quote")
             arguments.setdefault("approval", old_approval)
+        result = producer_history.tool_answer(
+            happened.tool, picture_budget.saved_answer(happened.tool, happened.result)
+        )
+        if happened.pictures_hidden:
+            result += (
+                f"\nIts pictures are no longer shown. {picture_budget.recovery_hint(happened)}"
+            )
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
             # As the agent made the call: its why, kept apart on the row, too.
             arguments={**arguments, "why": happened.why} if happened.why else arguments,
-            result=producer_history.tool_answer(
-                happened.tool, picture_budget.saved_answer(happened.tool, happened.result)
-            ),
-            pictures=[Shown(**picture) for picture in happened.pictures],
+            result=result,
+            pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
         )
     text = messages.as_read(happened, numbered=True)
     if happened.role == Message.Role.AGENT:

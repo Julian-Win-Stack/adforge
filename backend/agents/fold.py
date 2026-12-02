@@ -1,9 +1,6 @@
-"""The fold (spec #247 point 15): an agent's conversation is rebuilt from the database before
-every turn and holds everything in full, until its last turn's input tokens, as the model
-reported them and the turn's record keeps them, pass the fold point, a share of its model's
-window. Then the oldest share of the tool calls still given in full fold: each is given as one
-line (tool, scene, outcome), kept on its row, and the newest stay whole. Nothing is
-deleted: every row keeps its whole answer.
+"""When an agent's last turn passes the fold point, hide the oldest share of its pictures.
+Once only the protected pictures remain, fold the oldest share of tool calls to one line
+apiece. Every row keeps its whole answer and pictures.
 
 A fold is decided from the stored rows, when the turn that passed the point is kept, and
 written with it, so every rebuild of the conversation comes out the same."""
@@ -12,6 +9,8 @@ import json
 import logging
 import math
 import re
+from collections.abc import Sequence
+from datetime import datetime
 
 from django.conf import settings
 
@@ -19,8 +18,8 @@ from chat.models import Session
 from gateway import catalog
 from gateway.models import ModelCall
 
-from . import producer_history
-from .models import ToolCall
+from . import picture_budget, producer_history
+from .models import SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +37,10 @@ def fold_point(purpose: str) -> int:
     return int(catalog.max_input_tokens(model) * share)
 
 
-def fold_if_past(session: Session, agent: str, purpose: str) -> list[ToolCall]:
-    """Fold the oldest of `agent`'s calls still given in full when its last turn in `session`
-    passed the fold point, keeping each one's line on its row. Gives the calls folded."""
+def fold_if_past(
+    session: Session, agent: str, purpose: str, *, background: Sequence[SystemNote] = ()
+) -> list[ToolCall]:
+    """Save the fold decision on the rows after a turn passes the fold point."""
     last = (
         ModelCall.objects.filter(
             session=session, purpose=purpose, outcome=ModelCall.Outcome.SUCCEEDED
@@ -51,12 +51,23 @@ def fold_if_past(session: Session, agent: str, purpose: str) -> list[ToolCall]:
     point = fold_point(purpose)
     if last is None or last.input_tokens is None or last.input_tokens <= point:
         return []
-    whole = list(
-        session.tool_calls.filter(agent=agent, finished_at__isnull=False, fold_line="").order_by(
-            "id"
-        )
+    finished = list(
+        session.tool_calls.filter(agent=agent, finished_at__isnull=False).order_by("id")
     )
     share: float = settings.FOLD_SHARE_OF_CALLS
+    if hidden := _hide_old_pictures(finished, background, share):
+        logger.info(
+            "Session %s: the %s's last turn took %s input tokens, past its fold point of %s, so "
+            "pictures from its %s oldest visual answers were hidden",
+            session.pk,
+            agent,
+            last.input_tokens,
+            point,
+            hidden,
+        )
+        return []
+
+    whole = [each for each in finished if not each.fold_line]
     # The oldest share of the calls that are shorter folded: a call with a one-sentence answer
     # given as its line would only grow, so it stays whole, and it never holds back a longer
     # call behind it.
@@ -88,6 +99,31 @@ def fold_if_past(session: Session, agent: str, purpose: str) -> list[ToolCall]:
     return folding
 
 
+def _hide_old_pictures(
+    calls: Sequence[ToolCall], background: Sequence[SystemNote], share: float
+) -> int:
+    protected = {call.pk for call in picture_budget.newest_picture_answers(calls).values()}
+    old: list[tuple[datetime, ToolCall | SystemNote]] = [
+        (call.created_at, call)
+        for call in calls
+        if call.pictures
+        and not call.pictures_hidden
+        and not call.fold_line
+        and call.pk not in protected
+    ]
+    evidence = sorted(
+        (note for note in background if note.pictures and not note.pictures_hidden),
+        key=lambda note: (note.read_at is None, note.read_at or note.created_at, note.pk),
+    )
+    # Keep the latest background result with pictures, and everything arriving on this turn.
+    old.extend((note.read_at, note) for note in evidence[:-1] if note.read_at is not None)
+    hiding = sorted(old, key=lambda each: each[0])[: math.ceil(len(old) * share)]
+    for _, each in hiding:
+        each.pictures_hidden = True
+        each.save(update_fields=["pictures_hidden"])
+    return len(hiding)
+
+
 def fold_line(call: ToolCall) -> str:
     """The one line a call stands as once folded: its tool, scene and outcome."""
     scenes = sorted(set(call.scene_steps.values_list("scene__number", flat=True)))
@@ -106,7 +142,7 @@ def fold_line(call: ToolCall) -> str:
 def _folding_shrinks(call: ToolCall, line: str) -> bool:
     """Whether `call` given as `line` is shorter than given in full: its arguments, its
     answer and any picture it handed back, against its why and the folded line."""
-    if call.pictures:
+    if call.pictures and not call.pictures_hidden:
         return True
     given = len(json.dumps(call.arguments)) + len(call.result)
     return len(as_folded(call, line)) < given

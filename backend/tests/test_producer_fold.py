@@ -1,7 +1,8 @@
 """The producer's context (spec #247 point 15; ticket #253), driven through the chat: the
 producer's conversation holds everything in full until its last turn's input tokens, as the
-model reported them, pass the fold point, half the model's window; then its oldest tool calls
-fold to one line each, newest kept whole, and the line is kept on the call's row. A snapshot
+model reported them, pass the fold point, half the model's window. The first pass hides old
+pictures. Once only protected pictures remain, the oldest tool calls fold to one line each.
+Both decisions stay on the rows, which keep the original text and pictures. A snapshot
 of the ad as it stands is always given last. The producer and every other model are faked at
 the gateway; the fake producer reports a turn's input tokens by the size of what it was
 given, as a model does."""
@@ -18,9 +19,10 @@ from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from agents import playbooks
 from agents.fold import fold_if_past, fold_point
-from agents.models import ToolCall
+from agents.models import SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway import catalog
@@ -83,6 +85,112 @@ def fold_past(settings: Settings, tokens: int) -> None:
 
 def call(tool: str) -> ToolCall:
     return ToolCall.objects.get(tool=tool)
+
+
+def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_folds(
+    fake_model: FakeModel,
+    page_read: str,
+    sized: None,
+    settings: Settings,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[("see", {"what": "library_item", "scene": None, "number": 1}), ("see_page", {})]
+        ),
+        turn(calls=[("see", {"what": "library_item", "scene": None, "number": 2})]),
+        turn(says="I can see the photos."),
+    )
+    say("Compare the product photos.")
+    before = {
+        answer["call_id"]: answer
+        for answer in given_to_the_producer(producer_turns())
+        if answer.get("kind") == "tool_use"
+    }
+    page, old_look, library, newest_look = before.values()
+    assert old_look["pictures"] and library["pictures"] and newest_look["pictures"]
+
+    fold_past(settings, 1)
+    fake_model.respond("produce", turn(says="I still have the product in view."))
+    say("What did you see?")
+    fold_past(settings, catalog.max_input_tokens(catalog.PRODUCER_MODEL))
+
+    rebuilt = []
+    for question in ("And what else?", "How does it look?"):
+        fake_model.respond("produce", turn(says="The pictures make the shape clear."))
+        say(question)
+        rebuilt.append(
+            {
+                answer["call_id"]: answer
+                for answer in given_to_the_producer(producer_turns())
+                if answer.get("kind") == "tool_use"
+            }
+        )
+
+    after, again = rebuilt
+    assert after == again
+    old_page = after[page["call_id"]]
+    assert old_page["result"].startswith(call("read_page").result)
+    assert "pictures are no longer shown" in old_page["result"]
+    assert "see_page" in old_page["result"]
+    assert "pictures" not in old_page
+    assert call("read_page").pictures
+    assert after[old_look["call_id"]] == old_look
+    assert after[library["call_id"]] == library
+    assert after[newest_look["call_id"]] == newest_look
+    assert not ToolCall.objects.exclude(fold_line="").exists()
+
+
+def test_old_background_pictures_can_be_read_again_without_hiding_fresh_results(
+    fake_model: FakeModel,
+    session_id: str,
+    page_read: str,
+    sized: None,
+    settings: Settings,
+    say: Callable[..., None],
+) -> None:
+    sheet = call("read_page").pictures[0]["key"]
+
+    def finished_note(text: str) -> SystemNote:
+        key = file_store.save(f"{text}.jpg", file_store.read(sheet))
+        return SystemNote.objects.create(
+            session_id=session_id,
+            kind=SystemNote.Kind.PAGE_VIDEOS,
+            text=text,
+            pictures=[{"label": text, "key": key}],
+        )
+
+    old = finished_note("First watch completed")
+    fake_model.respond("produce", turn(says="I saw the first watch."))
+    say("What did the watch find?")
+
+    fresh = [finished_note("Second watch completed"), finished_note("Third watch completed")]
+    fold_past(settings, 1)
+    fake_model.respond("produce", turn(says="The other watches finished, too."))
+    say("How are the other videos?")
+    fold_past(settings, catalog.max_input_tokens(catalog.PRODUCER_MODEL))
+
+    note_id = f"system_note_{old.pk}"
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_earlier_call", {"call_id": note_id})]),
+        turn(says="I can see the first watch again."),
+    )
+    say("Show the first watch again.")
+
+    before_recovery = given_to_the_producer(producer_turns() - 1)
+    previous, *recent = [each for each in before_recovery if each.get("passive")]
+    assert old.text in previous["text"]
+    assert note_id in previous["text"]
+    assert "pictures" not in previous
+    assert [each["pictures"] for each in recent] == [note.pictures for note in fresh]
+    (recovery,) = [
+        each
+        for each in given_to_the_producer(producer_turns())
+        if each.get("tool") == "read_earlier_call"
+    ]
+    assert recovery["pictures"] == old.pictures
 
 
 @pytest.fixture

@@ -17,15 +17,14 @@ MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
 SCENE_STEP_REFERENCE = "scene_step_"
 _STEP_REFERENCE = re.compile(rf"{SCENE_STEP_REFERENCE}([0-9]{{1,19}})(?:_from_([0-9]{{1,19}}))?")
+SYSTEM_NOTE_PICTURES = "system_note_"
 type PictureGroup = Literal["library", "see"]
 
 
 def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     if call.tool in PAGE_TOOLS or (call.tool == "see" and call.arguments.get("what") == "library"):
         return "library"
-    if call.tool == "see" or _is_step_recovery(call):
-        return "see"
-    return None
+    return "see" if call.tool in {"see", "read_earlier_call"} else None
 
 
 def _is_step_recovery(call: ToolCall | ToolUse) -> bool:
@@ -42,7 +41,11 @@ def newest_picture_answers[Call: ToolCall | ToolUse](
     newest: dict[PictureGroup, Call] = {}
     for call in calls:
         group = _group(call)
-        if group is not None and call.pictures:
+        if (
+            group is not None
+            and call.pictures
+            and not (isinstance(call, ToolCall) and call.pictures_hidden)
+        ):
             newest[group] = call
     return newest
 
@@ -181,7 +184,11 @@ def recovery_hint(call: ToolCall | ToolUse) -> str:
             f"Call see_page with from_library_number {first} to show this library range again. "
             "Start at the library number you need to see only later pictures."
         )
-    return f"Call {call.tool} with the same arguments to show the pictures again."
+    return saved_pictures_hint(call.call_id)
+
+
+def saved_pictures_hint(call_id: str) -> str:
+    return f"Call read_earlier_call with call id {call_id} to show the pictures again."
 
 
 def saved_answer(tool: str, text: str) -> str:
