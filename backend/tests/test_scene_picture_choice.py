@@ -112,7 +112,7 @@ def test_agent_can_film_an_earlier_picture_and_the_card_shows_it(
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "pose": "Handle faces camera"})]),
         choose_earlier,
-        turn(calls=[("give_up", {"reason": "The clip should have passed."})]),
+        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     calling(
         fake_model,
