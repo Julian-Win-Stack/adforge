@@ -1,6 +1,7 @@
 """Write the Producer's HTML words page over the joined ad."""
 
 from dataclasses import replace
+from math import fsum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,10 +11,9 @@ from pydantic import Field, StrictFloat
 from adforge import file_store
 from chat.models import Message
 from gateway.types import Image
-from jobs import ad_words, assembly, notices, product_options, words_page, work
+from jobs import ad_words, assembly, notices, pace, product_options, words_page, work
 from jobs.library import library_of
 from jobs.models import Job, Scene
-from jobs.pace import END_CARD_SECONDS
 from jobs.plan_checks import usable_shop_photos
 
 from .loop import Failed, Refused, ToolResult
@@ -25,12 +25,17 @@ WORDS_PAGE_RULES = f"""\
 After the scenes are made, set the cuts if needed, write the words page, then join the ad.
 write_words_page saves HTML with inline CSS that plays over the video. The frame is 9:16,
 {assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT} pixels at {assembly.FRAME_RATE} frames per second.
-Apps cover the top {assembly.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
+Apps cover the top {words_page.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
 and right {assembly.SAFE_RIGHT} pixels. Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
 pictures by library number, and the shop logo and CSS brand colours when listed. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
-cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page,
-{END_CARD_SECONDS} seconds by default. Its times can be named end-card:start and end-card:end.
+cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page.
+Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
+seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
+{pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to
+{pace.END_CARD_SECONDS} seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.LONG_END_CARD_MAX}.
+If the edit is short, let shots play longer with set_cut_windows. Keep the end card at its
+chosen length.
 Use the page for the words and background of a text-only cut. It plays at its planned length.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
@@ -50,7 +55,7 @@ class WriteWordsPage(AdTool):
     runs_while_paused = True
 
     html: str = Field(description="The ad's HTML and inline CSS, including the end card.")
-    end_card_seconds: StrictFloat = Field(default=END_CARD_SECONDS, gt=0, allow_inf_nan=False)
+    end_card_seconds: StrictFloat | None = Field(default=None, allow_inf_nan=False)
 
     def run(self, call: ToolCall) -> ToolResult:
         from .tasks import fallback_scenes, fallback_signatures
@@ -60,9 +65,17 @@ class WriteWordsPage(AdTool):
         job = _a_planned_job(call, ad=self.ad)
         clips, music = assembly_inputs(job)
         try:
-            timeline = replace(
-                work.ad_timeline(clips, music, job=job), end_card_seconds=self.end_card_seconds
-            )
+            timeline = work.ad_timeline(clips, music, job=job)
+            limits = _card_limits(job, clips, timeline)
+            default, maximum = limits
+            seconds = self.end_card_seconds if self.end_card_seconds is not None else default
+            if not pace.MIN_END_CARD_SECONDS <= seconds <= maximum:
+                raise Refused(
+                    f"the end card must be {pace.MIN_END_CARD_SECONDS:g} to {maximum:g} seconds "
+                    "for this ad. If the edit is short, let shots play longer with "
+                    "set_cut_windows."
+                )
+            timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
             fallbacks = fallback_scenes(job)
@@ -96,20 +109,24 @@ class WriteWordsPage(AdTool):
                         != ad_words.layer_of(job.words_page)
                         or fallback_signatures(fallback_scenes(current))
                         != fallback_signatures(fallbacks)
+                        or _card_limits(current, newest_clips, newest) != limits
                     ):
                         raise Refused(
                             "the ad changed while the words page was drawing. Read its current "
                             "state and try again."
                         )
                     draft = drafted.value
+                    review = draft.review.record() if draft.review is not None else None
+                    findings = ad_words.findings_for(current, review, newest)
                     page: ad_words.Page = {
                         "html": self.html,
-                        "end_card_seconds": self.end_card_seconds,
+                        "end_card_seconds": seconds,
                         "timings": timings,
                         "pictures": assets.pictures,
                         "brand_colours": assets.colours,
                         "layer": file_store.save_file("words-page.mov", draft.path),
                         "text": list(draft.text),
+                        "review": review,
                     }
                     if fallbacks:
                         page["recovered_scenes"] = fallback_signatures(fallbacks)
@@ -125,6 +142,8 @@ class WriteWordsPage(AdTool):
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
                     reply.append(assets.describe())
+                    if findings:
+                        reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
                     current.save(update_fields=["words_page"])
                     call.result = "\n".join(reply)
@@ -167,3 +186,15 @@ def _recovered_cuts(
         for cut in timeline.cuts
         if cut.scene in scenes
     ]
+
+
+def _card_limits(
+    job: Job, scenes: list[work.SceneCut], timeline: work.AdTimeline
+) -> tuple[float, float]:
+    planned = [part.scene.seconds for part in scenes]
+    seconds = (
+        fsum(length for length in planned if length is not None)
+        if None not in planned
+        else timeline.end_card_start
+    )
+    return pace.end_card_limits(job.target_seconds, seconds)

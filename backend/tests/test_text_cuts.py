@@ -369,9 +369,9 @@ def test_a_real_ad_joins_two_clips_around_the_text_cut_and_rejoins_changed_words
     paid = paid_for()
     producer.told(
         "Show me the first draft, then change the words in its middle.",
-        ("write_words_page", {"html": page("Meet the mug", "lime"), "end_card_seconds": 0.52}),
+        ("write_words_page", {"html": page("Meet the mug", "lime"), "end_card_seconds": 2}),
         ("assemble_ad", {}),
-        ("write_words_page", {"html": page("Make it yours", "magenta"), "end_card_seconds": 0.52}),
+        ("write_words_page", {"html": page("Make it yours", "magenta"), "end_card_seconds": 2}),
         ("assemble_ad", {}),
         "Here are the two edits.",
     )

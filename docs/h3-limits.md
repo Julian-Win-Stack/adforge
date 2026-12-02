@@ -29,6 +29,11 @@ page. The renderer checks that cut before the ad can join. The scene agent's giv
 recorded for developers. The app tells the owner what changed once the videos are delivered
 (`agents/tasks.py:_report_recoveries`, `agents/producer.py:ASSEMBLY_RULES`).
 
+The words page uses the band from 285 to 1540 pixels for animated text and end-card
+parts. The app draws spoken captions separately. The Producer can fix missing text,
+entrances, a product photo or a known price before joining. The join records any
+remaining words-page findings (`agents/producer_words.py:WriteWordsPage`).
+
 Planning checks tell the Producer when an app-written line leaves a long pause. A short
 line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.
 

@@ -12,12 +12,12 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
-from jobs import assembly, words_page
+from jobs import assembly, page_text, words_page
 from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, results_of
+from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, recorded, results_of
 from .test_assembly import clip, music
 from .test_mixed_assembly import _finished_clip
 from .test_scene_step_lines import _line, _step
@@ -43,6 +43,228 @@ def _ready_ad(
         seconds=18,
     )
     return job
+
+
+@pytest.mark.parametrize(
+    ("planned", "default", "valid", "invalid"),
+    [
+        (None, 2.4, (2, 2.5), (1.9, 2.6)),
+        (20, 2.4, (2, 2.5), (1.9, 2.6)),
+        (21, 3, (2, 4), (1.9, 4.1)),
+    ],
+)
+def test_the_producer_can_choose_end_card_lengths_for_the_planned_ad(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    planned: int | None,
+    default: float,
+    valid: tuple[float, float],
+    invalid: tuple[float, float],
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.target_seconds = planned
+    job.save(update_fields=["target_seconds"])
+    lengths: list[float] = []
+
+    def draw(
+        html: str, *, output: Path, seconds: float, cuts: list[assembly.Cut], **options: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        lengths.append(seconds - cuts[-1].end)
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("The end card",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    page = ("write_words_page", {"ad": 1, "html": "<p>The end card</p>"})
+    producer.told(
+        "Adjust the length of the end card.",
+        page,
+        *((page[0], page[1] | {"end_card_seconds": length}) for length in (*valid, *invalid)),
+        "The end card is saved.",
+    )
+
+    assert lengths == pytest.approx([default, *valid])
+    answers = results_of("write_words_page")
+    assert all(answer.startswith("Stored") for answer in answers[:3])
+    for answer in answers[3:]:
+        assert answer.startswith(f"Refused: the end card must be {valid[0]:g} to {valid[1]:g}")
+        assert "set_cut_windows" in answer
+
+
+@pytest.mark.parametrize(
+    "real_browser", [False, pytest.param(True, marks=pytest.mark.real_words_page)]
+)
+def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_present(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    session_id: str,
+    real_browser: bool,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+
+    def ffmpeg(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the finished ad")
+
+    job.product.page_text = "The product listing." + page_text.PRICES_HEADING + "24.00"
+    job.product.save(update_fields=["page_text"])
+    job.produced.filter(kind=ProducedItem.Kind.TRANSCRIPT, scene__number=2).update(words=[])
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    styles = """
+    <style>
+    @keyframes enter { from { opacity: 0; transform: translateY(20px) } to { opacity: 1 } }
+    @keyframes leave { to { opacity: 0 } }
+    @keyframes slideAway { from { transform: translateY(0) } to { transform: translateY(-15px) } }
+    .entry { animation: enter .3s both }
+    .late { animation: leave .25s 1s both; position:relative; z-index:11 }
+    .exit { animation: slideAway .25s both; position:relative; z-index:11 }
+    .cover { position:fixed; inset:0; background:white; z-index:10; pointer-events:none }
+    </style>
+    <p class="entry" data-end="cut:1:end">The opening words</p>
+    """
+    unfinished = (
+        styles
+        + """
+    <div data-start="end-card:start">
+      <img src="picture-2.png" width="100" height="100">
+      <p>$24.00</p>
+      <p class="late">Shop now</p>
+      <p class="exit">Limited offer</p>
+      <div class="cover"></div>
+    </div>
+    """
+    )
+    fixed = (
+        styles
+        + """
+    <p class="entry" data-start="cut:2:start" data-end="cut:2:end">Find your new favourite</p>
+    <p class="entry" data-start="cut:3:start" data-end="cut:3:end">Made for the everyday</p>
+    <div data-start="end-card:start">
+      <div style="background-image:url(picture-2.png);width:100px;height:100px"></div>
+      <p class="entry">Shop now</p>
+      <p class="entry"><span>From</span> <span>24.00</span></p>
+    </div>
+    """
+    )
+
+    unfinished_review = words_page.Review(
+        False, ("Shop now",), (2, 3), ("Shop now", "Limited offer")
+    )
+    if not real_browser:
+
+        def draw(
+            html: str, *, output: Path, **options: Any
+        ) -> words_page.Drawing[words_page.Draft]:
+            output.write_bytes(b"the words layer")
+            review = (
+                unfinished_review
+                if html == unfinished
+                else words_page.Review(True, ("Shop now From 24.00",), (), ())
+            )
+            return words_page.Drawing(words_page.Draft(output, {}, (), review))
+
+        monkeypatch.setattr(words_page, "draw_words_draft", draw)
+        monkeypatch.setattr(
+            words_page,
+            "inspect_words_page",
+            lambda *args, **kwargs: words_page.Drawing(unfinished_review),
+        )
+
+    def notices_of_findings() -> list[str]:
+        return [
+            text for _, text in recorded(api, session_id) if text.startswith("Words page findings")
+        ]
+
+    producer.told(
+        "Put the words over the video.",
+        ("write_words_page", {"ad": 1, "html": unfinished}),
+        "The first page is ready.",
+    )
+    answer = results_of("write_words_page")[-1]
+    for finding in (
+        "end card has no product picture",
+        "end card has no price",
+        "Scene 2 has no text",
+        "Scene 3 has no text",
+        "“Shop now” has no entrance animation",
+        "“Limited offer” has no entrance animation",
+    ):
+        assert finding in answer
+    assert "Scene 1 has no text" not in answer
+    assert notices_of_findings() == []
+
+    # A layer saved before reviews existed is inspected when used for its next join.
+    job.refresh_from_db()
+    assert job.words_page is not None and "$24.00" not in job.words_page["text"]
+    original = job.words_page.copy()
+    job.words_page.pop("review", None)
+    job.save(update_fields=["words_page"])
+
+    producer.told("Join the video.", ("assemble_ad", {"ad": 1}), "Here it is.")
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
+    (notice,) = notices_of_findings()
+    assert "end card has no product picture" in notice and "Scene 3 has no text" in notice
+    job.refresh_from_db()
+    assert job.words_page == original
+    assert any(
+        warning["kind"] == "words_page_findings" and warning["text"] == notice
+        for warning in warnings_for_ad(job)
+    )
+
+    producer.told(
+        "Use the corrected design.",
+        ("write_words_page", {"ad": 1, "html": fixed}),
+        ("assemble_ad", {"ad": 1}),
+        "Here is the revised video.",
+    )
+    assert "Findings" not in results_of("write_words_page")[-1]
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 2
+    assert notices_of_findings() == [notice]
+
+
+@pytest.mark.parametrize(
+    ("plan_price", "card_text", "warn"),
+    [
+        ("", "Shop now", False),
+        ("$24.00", "Free shipping over $50", True),
+        ("$24.00", "Free shipping on orders over $24.00", True),
+        ("$24.00", "Free shipping on orders over $24.00. Now $24.00", False),
+    ],
+)
+def test_shipping_offers_do_not_count_as_the_product_price(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan_price: str,
+    card_text: str,
+    warn: bool,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.product.page_text = "Free shipping on orders over $50."
+    job.product.save(update_fields=["page_text"])
+    job.end_card_price = plan_price
+    job.save(update_fields=["end_card_price"])
+
+    def draft(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
+        output.write_bytes(b"the words layer")
+        review = words_page.Review(True, (card_text,), (), ())
+        return words_page.Drawing(words_page.Draft(output, {}, (card_text,), review))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    producer.told(
+        "Check the price on the end card.",
+        ("write_words_page", {"ad": 1, "html": f"<p>{card_text}</p>"}),
+        "The page is ready.",
+    )
+
+    assert ("end card has no price" in results_of("write_words_page")[-1]) is warn
 
 
 def test_the_producer_stores_words_and_joins_them_above_saved_clips(
@@ -74,7 +296,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     html = "<strong>A new line</strong>"
     producer.told(
         "Put the new line on the video and show it to me.",
-        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
         ("assemble_ad", {"ad": 1}),
         "Here's the new video.",
     )
@@ -82,10 +304,10 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Stored the words page")
     assert "End card starts at 7.55" in answer
-    assert "The ad is 11.55 seconds long" in answer
+    assert "The ad is 10.05 seconds long" in answer
     assert ToolCall.objects.get(tool="write_words_page").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 11.55
+    assert given == html and options["seconds"] == 10.05
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -93,9 +315,9 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "Old end card" not in captions[0]
     assert "Dialogue:" in captions[0]
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert made.seconds == 11.55
+    assert made.seconds == 10.05
     assert made.end_card is not None
-    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(4)
+    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(2.5)
     assert paid_for() == paid
 
 
@@ -317,7 +539,9 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     from jobs.models import Scene
 
     first = _ready_ad(producer, fake_model, product_page_url, tmp_path)
-    second = Job.objects.create(session=first.session, product=first.product, number=2)
+    second = Job.objects.create(
+        session=first.session, product=first.product, number=2, target_seconds=30
+    )
     source = clip(tmp_path, "other-scene", seconds=4)
     shot = Scene.objects.create(
         job=second, number=1, line="It holds 350 ml.", overlay="Legacy overlay", on_screen="talking"
@@ -348,7 +572,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
     producer.told(
         "Give these ads different words. Show me ad two as it stands, too.",
-        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>", "end_card_seconds": 3}),
+        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>"}),
         ("assemble_ad", {"ad": 2}),
         ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>", "end_card_seconds": 4}),
         "The ads have separate words.",
@@ -361,7 +585,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert second.words_page["html"] == "<p>Ad two</p>"
     assert second.words_page["layer"] != first.words_page["layer"]
     snapshot = handoffs("produce")[-1]["snapshot"]
-    assert "Ad 1's words page: saved, 3-second end card, needs a new join." in snapshot
+    assert "Ad 1's words page: saved, 2.4-second end card, needs a new join." in snapshot
     assert "Ad 2's words page: saved, 4-second end card, needs a new join." in snapshot
     [legacy] = commands
     assert any(arg.endswith("end-card.png") for arg in legacy)
@@ -386,7 +610,9 @@ def test_words_page_geometry_instructions_use_the_frame_constants() -> None:
 
     assert f"{assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT}" in WORDS_PAGE_RULES
     assert f"{assembly.FRAME_RATE} frames per second" in WORDS_PAGE_RULES
-    assert f"top {assembly.SAFE_TOP}" in WORDS_PAGE_RULES
+    assert words_page.SAFE_TOP == 285
+    assert str(words_page.SAFE_TOP) in WORDS_PAGE_RULES
+    assert assembly.SAFE_TOP == 220
     assert f"bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM}" in WORDS_PAGE_RULES
     assert assembly.SAFE_RIGHT == assembly.FRAME_WIDTH // 10
     assert f"right {assembly.SAFE_RIGHT} pixels" in WORDS_PAGE_RULES
@@ -424,7 +650,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
     fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
     producer.told(
         "Move the cut and check the page which plays there now.",
-        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
@@ -463,9 +689,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
         for line in checked_scene.handoff.lines
     )
     assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
-    assert (
-        "Planned length with the end card: 18.5 seconds." in results_of("run_planning_checks")[-1]
-    )
+    assert "Planned length with the end card: 17 seconds." in results_of("run_planning_checks")[-1]
     assert job.scenes.get(number=1).line == original
     assert "rewrite_line" not in paid_for()
 

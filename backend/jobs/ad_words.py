@@ -1,9 +1,11 @@
 """The saved words page and the named files it may draw from."""
 
 import re
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +14,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, step_lines, words_page
+from . import library, notices, page_text, step_lines, words_page
 from .models import Job
 
 if TYPE_CHECKING:
@@ -23,6 +25,7 @@ class RenderedPage(TypedDict):
     timings: list[list[float]]
     layer: str
     text: list[str]
+    review: NotRequired[words_page.ReviewRecord | None]
 
 
 class Page(RenderedPage):
@@ -112,10 +115,18 @@ def _rendered_for(page: Page, timeline: AdTimeline) -> RenderedPage | None:
 
 
 class _RedrawNeeded(Exception):
-    def __init__(self, job: Job, timeline: AdTimeline, *, unreadable: bool = False) -> None:
+    def __init__(
+        self,
+        job: Job,
+        timeline: AdTimeline,
+        *,
+        unreadable: bool = False,
+        inspect_only: bool = False,
+    ) -> None:
         self.job = job
         self.timeline = timeline
         self.unreadable = unreadable
+        self.inspect_only = inspect_only
 
 
 def drawing(job: Job) -> AbstractContextManager[None]:
@@ -147,6 +158,15 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
         file_store.copy_to(saved["layer"], path)
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
+    if "review" not in saved:
+        raise _RedrawNeeded(job, timeline, inspect_only=True)
+    if findings := findings_for(job, saved["review"], timeline):
+        notices.post_notice(
+            job,
+            notices.WORDS_PAGE_FINDINGS,
+            "Words page findings at the join. " + " ".join(findings),
+            Message.Level.PROBLEM,
+        )
     return path
 
 
@@ -163,6 +183,9 @@ def _redraw(needed: _RedrawNeeded) -> None:
     job, timeline = needed.job, needed.timeline
     page = job.words_page
     assert page is not None
+    if needed.inspect_only:
+        _inspect_saved(job, page, timeline)
+        return
     if needed.unreadable:
         notices.post_notice(
             job,
@@ -190,11 +213,160 @@ def _redraw(needed: _RedrawNeeded) -> None:
     redrawn: RenderedPage = {
         "timings": timings_of(timeline),
         "text": list(drawn.value.text),
+        "review": drawn.value.review.record() if drawn.value.review is not None else None,
         "layer": layer,
     }
     updated = page.copy()
     updated["redrawn"] = redrawn
+    _save_render(job, page, updated)
+
+
+def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
+    saved = _rendered_for(page, timeline)
+    assert saved is not None
+    with drawing(job):
+        inspected = words_page.inspect_words_page(
+            page["html"],
+            seconds=timeline.seconds,
+            cuts=timeline.cuts,
+            files=loads(page["pictures"]),
+            brand_colours=page["brand_colours"],
+        )
+    review = inspected.value
+    if review is None:
+        notices.post_notice(
+            job,
+            notices.WORDS_PAGE_CHECK_FAILED,
+            "The saved words page could not be inspected for the join. "
+            + " ".join(inspected.problems),
+            Message.Level.PROBLEM,
+        )
+    updated = page.copy()
+    if saved is page:
+        updated["review"] = review.record() if review is not None else None
+    else:
+        updated["redrawn"] = {**saved, "review": review.record() if review is not None else None}
+    _save_render(job, page, updated)
+
+
+def _save_render(job: Job, page: Page, updated: Page) -> None:
     # A new source saved while the old one was drawing owns the page from then on.
     # The render and readable text describe the same cut times even if the edit moves again.
     if Job.objects.filter(pk=job.pk, words_page=page).update(words_page=updated):
         job.words_page = updated
+
+
+_CURRENCY = (
+    r"(?:\$|\b(?:USD|CAD|AUD|NZD|GBP|EUR|JPY|CNY|INR|KRW|CHF|HKD|SGD|SEK|"
+    r"NOK|DKK|PLN|MXN|BRL|AED|SAR|ZAR|THB|IDR|MYR|PHP|TWD|VND|dollars?|"
+    r"euros?|pounds?|yen)\b)"
+)
+_AMOUNT = r"(?<!\d)\d+(?:[,.]\d+)*"
+_PRICE = re.compile(
+    rf"{_CURRENCY}[\s\u200e\u200f]*({_AMOUNT})|({_AMOUNT})[\s\u200e\u200f]*{_CURRENCY}"
+    rf"|\b(?:price|costs?)\s*:?\s*({_AMOUNT})",
+    re.IGNORECASE,
+)
+_BARE_AMOUNT = re.compile(_AMOUNT)
+_SOURCE_PRICE = re.compile(rf"^({_AMOUNT})(?: ([A-Z]{{3}})\b)?")
+_SHIPPING_THRESHOLD = re.compile(
+    r"\b(?:shipping|delivery)(?:\s+(?:is\s+)?free)?(?:\s+on\s+orders?)?\s+"
+    r"(?:over|above|from|of|at\s+least)\s+"
+    rf"(?:{_CURRENCY}\s*)?{_AMOUNT}(?:\s*{_CURRENCY})?",
+    re.IGNORECASE,
+)
+
+
+def _amount(word: str) -> Decimal:
+    separator = max(word.rfind(","), word.rfind("."))
+    decimal_places = len(word) - separator - 1
+    digits = word.replace(",", "").replace(".", "")
+    if separator >= 0 and decimal_places <= 2:
+        return Decimal(digits[:-decimal_places] + "." + digits[-decimal_places:])
+    return Decimal(digits)
+
+
+def _marked_prices(text: str) -> set[Decimal]:
+    return {
+        _amount(next(amount for amount in match.groups() if amount))
+        for match in _PRICE.finditer(text)
+    }
+
+
+def _product_prices(job: Job) -> tuple[set[Decimal], set[Decimal]]:
+    """Known amounts and amounts that the source gives without a currency."""
+    source = job.product.page_text.partition(page_text.PRICES_HEADING)[2].split("\n\n", 1)[0]
+    recorded = [
+        (_amount(match[1]), bool(match[2]))
+        for line in source.splitlines()
+        if (match := _SOURCE_PRICE.match(line))
+    ]
+    known = {amount for amount, _ in recorded}
+    without_currency = {amount for amount, marked in recorded if not marked}
+    planned = _standard_currency(job.end_card_price)
+    if marked := _marked_prices(planned):
+        return marked, marked & without_currency
+    if match := _BARE_AMOUNT.search(planned):
+        amount = _amount(match[0])
+        return {amount}, {amount}
+    return known, without_currency
+
+
+def _standard_currency(text: str) -> str:
+    return "".join("$" if unicodedata.category(char) == "Sc" else char for char in text)
+
+
+def _shows_price(texts: Sequence[str], known: set[Decimal], without_currency: set[Decimal]) -> bool:
+    for text in texts:
+        product_text = _SHIPPING_THRESHOLD.sub("", _standard_currency(text))
+        if (
+            _marked_prices(product_text) & known
+            or {_amount(word) for word in _BARE_AMOUNT.findall(product_text)} & without_currency
+        ):
+            return True
+    return False
+
+
+def _has_retained_speech(scene: int, timeline: AdTimeline) -> bool:
+    for cut, words in zip(timeline.cuts, timeline.heard, strict=True):
+        if cut.scene != scene:
+            continue
+        if any(
+            max(cut.start, caption.start) < min(cut.end, caption.end)
+            for caption in timeline.captions
+        ):
+            return True
+        if cut.sounded:
+            shift = cut.voice_start - cut.voice_clip_start
+            first = max(cut.start, cut.voice_start)
+            last = min(cut.end, cut.voice_end)
+            return any(
+                max(first, start + shift) < min(last, end + shift)
+                for word in words
+                for start, end in [(word.get("start"), word.get("end"))]
+                if isinstance(start, (int, float)) and isinstance(end, (int, float))
+            )
+    return False
+
+
+def findings_for(
+    job: Job, review: words_page.ReviewRecord | None, timeline: AdTimeline
+) -> list[str]:
+    """Find gaps in the rendered page without judging or changing the ad."""
+    if review is None:
+        return []
+    findings = []
+    if not review["product_picture"]:
+        findings.append("The end card has no product picture from the library.")
+    known, without_currency = _product_prices(job)
+    if known and not _shows_price(review["card_text"], known, without_currency):
+        findings.append("The end card has no price matching the product information.")
+    findings.extend(
+        f"Scene {number} has no text over its filmed shot and no speech."
+        for number in review["scenes_without_text"]
+        if not _has_retained_speech(number, timeline)
+    )
+    findings.extend(
+        f"“{text[:120]}” has no entrance animation." for text in review["text_without_entrance"]
+    )
+    return findings
