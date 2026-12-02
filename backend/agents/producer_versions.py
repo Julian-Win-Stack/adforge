@@ -413,6 +413,11 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
             layer = ad_words.layer_of(job.words_page)
+            if layer is None and any(part.clip is None for part in scenes) and first_build(job):
+                raise Refused(
+                    "Write the words page before joining. It supplies the picture and moving "
+                    "words for each fallback scene with no clip."
+                )
             # Only compared here. The card's photo is described when the ad is joined.
             card_key = "words_page" if layer is not None else "card"
             card = layer if layer is not None else end_card_parts(job, say=False).record()

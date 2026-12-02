@@ -256,8 +256,9 @@ def test_three_windowed_clips_join_under_a_minute_with_the_end_card_on_the_next_
             "error",
             "-select_streams",
             "v:0",
+            "-count_frames",
             "-show_entries",
-            "stream=nb_frames",
+            "stream=nb_read_frames,avg_frame_rate",
             "-of",
             "json",
             str(ad),
@@ -267,7 +268,8 @@ def test_three_windowed_clips_join_under_a_minute_with_the_end_card_on_the_next_
         timeout=60,
     )
     [stream] = json.loads(probe.stdout)["streams"]
-    assert int(stream["nb_frames"]) == assembly.frames_before(timeline.seconds)
+    assert int(stream["nb_read_frames"]) == assembly.frames_before(timeline.seconds)
+    assert stream["avg_frame_rate"] == f"{assembly.FRAME_RATE}/1"
     data = ad.read_bytes()
     assert _rgb(picture_at(data, 12), 400, 400)[2] > 220
     assert min(_rgb(picture_at(data, 12.04), 400, 400)[:2]) > 220

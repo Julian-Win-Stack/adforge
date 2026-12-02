@@ -1291,6 +1291,8 @@ def join(
         "[v]",
         "-map",
         "[a]",
+        # Give the last rescheduled frame the same full duration as all the others.
+        *(["-r", str(FRAME_RATE)] if uses_words_clock else []),
         *ENCODED,
         str(into),
     )
