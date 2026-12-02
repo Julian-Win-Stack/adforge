@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 MAKING_STARTING_PICTURE = "making the starting picture"
 CHECKING_PICTURE = "checking the picture"
 FETCHING_PAGE = "Fetching the page"
+COMPARING_PRODUCT_PAGES = "Comparing the product pages"
 READING_AND_PICKING = "Reading text and picking photos"
 NOTING_PHOTOS = "Noting the photos"
 WATCHING_PAGE_VIDEOS = "Watching the page's videos"

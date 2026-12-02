@@ -48,7 +48,7 @@ IMAGE = re.compile("!" + _INLINE_LINK)
 LINK = re.compile(_INLINE_LINK)
 _KEEP_WHOLE = "Kept all the page text without separating buyers' words."
 
-FILTER_INSTRUCTIONS = """\
+_FILTER_BLOCK_RULES = """\
 Read the product page like a shopper who just opened it. The numbered blocks contain the \
 page's words in order. Keep everything the shop shows to sell what is on this page: its \
 name, description, story, materials, sizes, options, FAQ, offers, bundles, sale banners, \
@@ -62,9 +62,26 @@ footer, pop-ups and sign-up forms, and the site's cart, login and wishlist panel
 show their destination paths so you can tell when a row leads to other product pages. \
 When unsure, keep the block.
 
-Mark buyers' reviews and shoppers' questions and their answers as buyers' words. Give only \
+Mark buyers' reviews and shoppers' questions and their answers as buyers' words."""
+
+FILTER_INSTRUCTIONS = (
+    _FILTER_BLOCK_RULES
+    + """ Give only \
 the numbers of the distraction and buyers' words blocks, each in its own list. Leave the \
 numbers of blocks to keep out of both lists."""
+)
+
+COMPARISON_FILTER_INSTRUCTIONS = (
+    _FILTER_BLOCK_RULES
+    + """
+List the distraction and buyers' words block numbers separately. Leave the numbers of blocks
+to keep out of both lists.
+
+Also judge whether the page gives enough information to identify what it sells and compare
+it as a product. If the read is mostly empty, a loading screen, a cookie wall, a bot check,
+an error, or a category, collection, or search page that does not feature a product, set
+unreadable_reason to one sentence explaining what the reader got. Otherwise set it to null."""
+)
 
 
 class NumberedPage(Handoff):
@@ -80,6 +97,10 @@ class FilterAnswer(BaseModel):
     buyers_words: list[StrictInt]
 
 
+class ComparisonFilterAnswer(FilterAnswer):
+    unreadable_reason: str | None = None
+
+
 @dataclass(frozen=True)
 class FilteredPage:
     text: str
@@ -87,6 +108,7 @@ class FilteredPage:
     selling_facts: selling_facts.SellingFacts
     fallback: str | None
     review_limit_notice: str | None
+    unreadable_reason: str | None = None
 
 
 def filter_page(
@@ -95,15 +117,17 @@ def filter_page(
     *,
     job: Job | None = None,
     record: dict[str, Any] | None = None,
+    check_readability: bool = False,
 ) -> FilteredPage:
     """The shopper's text in page order, plus prices and declared data.
 
-    The model classifies numbered blocks. Every word kept comes from the source.
+    The model classifies numbered blocks, and for comparisons also checks whether the
+    read shows a product. Every word kept comes from the source.
     """
     markdown = download.markdown is not None
     source = product_page.words if download.markdown is None else download.markdown
     blocks = split_blocks(source, markdown=markdown)
-    flags = FilterAnswer(distractions=[], buyers_words=[])
+    flags: FilterAnswer = FilterAnswer(distractions=[], buyers_words=[])
     fallback = None
     if sum(map(len, blocks)) > PAGE_TEXT_FOR_MODEL:
         fallback = f"The page text is too long to classify. {_KEEP_WHOLE}"
@@ -112,14 +136,18 @@ def filter_page(
             flags = call_model(
                 job=job,
                 purpose=PURPOSE,
-                instructions=FILTER_INSTRUCTIONS,
+                instructions=(
+                    COMPARISON_FILTER_INSTRUCTIONS if check_readability else FILTER_INSTRUCTIONS
+                ),
                 handoff=NumberedPage(
                     product=product_page.name,
                     page_url=download.final_url,
                     blocks={str(number): block.strip() for number, block in enumerate(blocks, 1)},
                 ),
-                output=FilterAnswer,
-                pay_once=True,
+                output=ComparisonFilterAnswer if check_readability else FilterAnswer,
+                pay_once=job is not None,
+                # A comparison has no product for fallback notices. Keep the page whole
+                # if its one classification call fails.
                 single_attempt=job is None,
             )
         except (
@@ -146,6 +174,9 @@ def filter_page(
         selling_facts=selling_facts.read(record, declared),
         fallback=fallback,
         review_limit_notice=review_limit_notice,
+        unreadable_reason=flags.unreadable_reason
+        if isinstance(flags, ComparisonFilterAnswer)
+        else None,
     )
 
 
