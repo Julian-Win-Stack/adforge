@@ -36,7 +36,7 @@ def test_a_scene_and_its_owner_requested_remake_each_get_two_clips(
         turn(calls=[draw]),
         turn(calls=[film]),
         turn(calls=[draw]),
-        turn(calls=[film, film, ("keep_clip", {"try": 1, "still_wrong": FLOATS})]),
+        turn(calls=[film, film, give_up]),
     )
     calling(
         fake_model,

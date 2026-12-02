@@ -521,7 +521,7 @@ def test_only_a_marked_talking_clip_tells_the_judge_she_talks(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,

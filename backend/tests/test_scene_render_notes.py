@@ -109,7 +109,7 @@ def test_note_during_render_is_read_after_collecting_once_with_the_owners_exact_
         choose_second_film,
         *([turn(calls=[("draw_starting_picture", PICTURE_FORM)])] if clip_fails_first else []),
         *([turn(calls=[("film", FILM)])] if clip_fails_first or another_note else []),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,

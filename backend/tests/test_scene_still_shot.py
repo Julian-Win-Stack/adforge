@@ -26,7 +26,7 @@ from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
-STOP_AFTER_RENDER = turn(says="The clip should pass.")
+GIVE_UP = turn(calls=[("give_up", {"reason": "The clip should pass."})])
 
 
 def started(fake_model: FakeModel, say: Callable[..., None], scene: int) -> None:
@@ -102,7 +102,7 @@ def test_only_a_broll_scene_can_be_a_still_shot(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", {**FILM, "still_shot": PUSH_IN})]),
-        STOP_AFTER_RENDER,
+        GIVE_UP,
     )
     started(fake_model, say, 3)
     run(fake_model, steps)
@@ -128,7 +128,7 @@ def test_a_failed_end_picture_does_not_hold_back_a_still_shot_that_never_uses_it
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("make_end_picture", END_PICTURE)]),
         turn(calls=[("film", {**FILM, "still_shot": PUSH_IN})]),
-        STOP_AFTER_RENDER,
+        GIVE_UP,
     )
     started(fake_model, say, 2)
     run(fake_model, steps)
@@ -154,7 +154,7 @@ def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        STOP_AFTER_RENDER,
+        GIVE_UP,
     )
     started(fake_model, say, 2)
     run(fake_model, steps)
@@ -181,7 +181,7 @@ def test_an_archived_still_shot_retry_gets_product_shot_advice_after_choosing_it
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", still)]),
         turn(calls=[("film", {**still, "crop_x": 60})]),
-        STOP_AFTER_RENDER,
+        GIVE_UP,
     )
 
     started(fake_model, say, 2)

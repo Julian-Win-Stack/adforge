@@ -69,7 +69,7 @@ def test_film_sends_the_scene_kinds_prompt_with_code_owned_speech(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", {"form": form})]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -131,7 +131,7 @@ def test_talking_delivery_is_filmed_as_written_without_a_word_refusal(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", {"form": {**FILM["form"], "delivery": "Confident and precise"}})]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -170,7 +170,7 @@ def test_a_first_clip_is_judged_without_a_description(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,
@@ -240,7 +240,7 @@ def test_checked_picture_is_the_only_h3_input_and_judge_sees_its_sources(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,
@@ -298,7 +298,7 @@ def test_failed_clip_is_fixed_in_the_same_scene_chat(
         # The judge failed the clip, so its fix films a new starting picture.
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone tracks the hand"}})]),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,
@@ -408,7 +408,7 @@ def test_quality_switch_and_quoted_product_details_in_scene_description(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", form)]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -449,7 +449,7 @@ def test_positive_video_form_with_short_no_x_and_a_counted_beat_is_filmed(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", form)]),
-        turn(says="Should have passed."),
+        turn(calls=[("give_up", {"reason": "Should have passed."})]),
     )
     calling(
         fake_model,
@@ -466,7 +466,7 @@ def test_positive_video_form_with_short_no_x_and_a_counted_beat_is_filmed(
 
 
 @pytest.mark.parametrize("at_cap", [False, True])
-def test_explicit_give_up_keeps_failed_tries_as_versions_without_using_them(
+def test_first_build_give_up_keeps_failed_tries_as_versions_without_using_them(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
@@ -476,13 +476,17 @@ def test_explicit_give_up_keeps_failed_tries_as_versions_without_using_them(
     session_id: str,
     at_cap: bool,
 ) -> None:
+    from agents.scene_agent import NO_USABLE_CLIP
     from jobs import work
-    from jobs.models import SceneStep
+    from jobs.models import Job, Scene, SceneStep
 
     from .conftest import handoffs, recorded
     from .test_producer_auto_fix import FLOATS, failing
     from .test_scene_pictures import PICTURE_FORM
 
+    job = Job.objects.get()
+    job.chosen_plan = {"idea": {"title": "Show the product in use"}}
+    job.save(update_fields=["chosen_plan"])
     count = 2 if at_cap else 1
     fake_model.respond("check_clip_product", *[failing(FLOATS) for _ in range(count)])
     fake_model.respond(
@@ -504,11 +508,10 @@ def test_explicit_give_up_keeps_failed_tries_as_versions_without_using_them(
     ended = SceneStep.objects.get(kind="scene_agent")
     clips = work.clip_tries(ended)
     assert len(clips) == count
-    from agents.scene_agent import NO_USABLE_CLIP
-
-    assert ended.scene.status == ended.scene.Status.PLANNED
-    assert NO_USABLE_CLIP in str(handoffs("produce"))
-    assert "The action cannot be filmed." in str(handoffs("produce"))
+    assert ended.scene.status == Scene.Status.PLANNED
+    told = str(handoffs("produce"))
+    assert NO_USABLE_CLIP in told
+    assert "The action cannot be filmed." in told
     assert not any("stopped without choosing" in text for _, text in recorded(api, session_id))
 
 

@@ -282,7 +282,7 @@ def test_edited_picture_keeps_earlier_photos_for_its_check_and_clip_judge(
             else []
         ),
         turn(calls=[("film", FILM)]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
