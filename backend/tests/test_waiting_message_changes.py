@@ -5,13 +5,13 @@ from typing import Any
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import note_photos, scene_agent, scene_tools, tasks
 from agents.models import SystemNote, ToolCall
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import Job, OwnerQuestion, Scene, SceneAgentRun, SceneStep
@@ -163,6 +163,24 @@ def test_withdrawing_the_only_queued_message_leaves_the_worker_nothing_to_answer
     assert producer_turns() == 0
     session = api.get(f"/api/sessions/{session_id}/").json()
     assert session["name"] == ""
+
+
+def test_a_product_name_survives_edits_to_the_first_waiting_message(
+    api: APIClient, session_id: str, say: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"/api/sessions/{session_id}/messages/"
+    monkeypatch.setattr(tasks.run_producer, "delay", lambda _: None)
+    say("Make an ad for a mug.")
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=session_id)
+        waiting_messages.name_if_automatic(locked, "Insulated travel mug")
+
+    assert (
+        api.patch(f"{url}1/", {"text": "Make an ad for a cup."}, format="json").status_code == 200
+    )
+    assert api.get(url).headers["X-Session-Name"] == "Insulated%20travel%20mug"
+    assert api.delete(f"{url}1/").status_code == 204
+    assert api.get(url).headers["X-Session-Name"] == "Insulated%20travel%20mug"
 
 
 def test_editing_or_removing_does_not_end_a_newer_pause_or_wake_the_producer(

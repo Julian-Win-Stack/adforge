@@ -8,11 +8,11 @@ from uuid import UUID
 
 from django.db import transaction
 from django.utils import timezone
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from adforge.retry import OutsideServiceDown
 from chat import messages, waiting_messages
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.gateway import call_model, charged_to
 from gateway.models import ModelCall
 from gateway.types import (
@@ -54,6 +54,8 @@ Then ask the questions below that can be identified from those sources. End by s
 three ideas are on the way and your picks stand if the owner doesn't answer. If there's \
 nothing to ask, give only the product line and say the ideas are on the way. Keep it short. \
 Leave ideas, plans and promises about what the ad will show for later.
+Also name the chat after the product: two to four words in the page's own words, without \
+the shop's name.
 
 """
     + QUESTION_RULES
@@ -68,8 +70,19 @@ class FirstReplyInput(Handoff):
     owner_messages: list[str]
 
 
+# How long a chat name taken from the first reply may be.
+NAME_LENGTH = 40
+
+# Quote marks a model may put around the name. A single quote is taken off only as a pair,
+# so a name such as "Kids' socks" keeps its apostrophe.
+QUOTES = '"`\u201c\u201d\u00ab\u00bb'
+SINGLE_QUOTES = ("'", "\u2018", "\u2019")
+
+
 class FirstReply(BaseModel):
     text: str
+    # Blank in answers saved before the first reply named the chat, and when none was given.
+    name: str = Field(default="", description="The chat's name: the product in 2 to 4 words.")
 
     @field_validator("text")
     @classmethod
@@ -78,6 +91,19 @@ class FirstReply(BaseModel):
         if not text or len(text) > 1_500:
             raise ValueError("write a short, nonempty first reply")
         return text
+
+    @field_validator("name")
+    @classmethod
+    def _tidy_name(cls, name: str) -> str:
+        """One line without quotes around it, cut at a word to fit. Never refuses an answer."""
+        name = " ".join(name.split()).strip(QUOTES + " ")
+        while len(name) > 1 and name[0] in SINGLE_QUOTES and name[-1] in SINGLE_QUOTES:
+            name = name[1:-1].strip(QUOTES + " ")
+        if len(name) <= NAME_LENGTH:
+            return name
+        head = name[: NAME_LENGTH + 1]
+        cut = head.rsplit(" ", 1)[0] if " " in head else name[:NAME_LENGTH]
+        return cut.rstrip(" ,;:-\u2013\u2014")
 
 
 type Schedule = Callable[[Job, page.ProductPage | None], None]
@@ -185,5 +211,8 @@ def _finish(call: ToolCall, *, reply: FirstReply | None = None, error: str = "")
             )
         else:
             messages.add(call.session, role=Message.Role.AGENT, text=reply.text, first_reply=True)
+            if reply.name:
+                locked = Session.objects.select_for_update().get(pk=call.session_id)
+                waiting_messages.name_if_automatic(locked, reply.name)
         call.finished_at = timezone.now()
         call.save(update_fields=["finished_at"])

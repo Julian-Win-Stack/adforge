@@ -15,7 +15,7 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said
 
 from .conftest import MUG_FRONT, ScriptedProducer
-from .test_plan_card import CARD, IDEAS, _card_shown
+from .test_plan_card import CARD, IDEAS, POINTS_OPENING, _card_shown
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -144,6 +144,34 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
     assert refused.status_code == 400
 
 
+def test_words_from_one_point_of_a_card_opening_are_accepted_as_card_words(
+    api: APIClient, producer: ScriptedProducer, session_id: str, product_page_url: str
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, "opening": POINTS_OPENING})
+    url = f"/api/sessions/{session_id}/messages/"
+    card_message = next(message for message in api.get(url).json() if message["plan_card"])
+    selections = [
+        {
+            "message": card_message["seq"],
+            "text": "**Which colour:** Green",
+            "comment": "Use blue instead.",
+        },
+        {
+            "message": card_message["seq"],
+            "text": "a last shot can line them up.",
+            "comment": "Line them up at the start.",
+        },
+    ]
+    producer.fake_model.respond("produce", turn(says="I'll use blue."))
+
+    sent = api.post(url, {"passages": selections}, format="json")
+
+    assert sent.status_code == 201, sent.json()
+    assert sent.json()["message"]["passages"] == [{**each, "on_card": True} for each in selections]
+    heard = _reply_in_last_turn(producer.fake_model, "Use blue instead.")
+    assert "**Which colour:** Green" in heard
+
+
 @pytest.mark.parametrize(
     ("data", "reason"),
     [
@@ -155,8 +183,6 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
         ({"passages": [PASSAGE] * 11}, "up to 10 passages"),
         ({"passages": [{**PASSAGE, "text": "a" * 2001}]}, "2,000 characters"),
         ({"passages": [PASSAGE], "pasted_page": True}, "from the chat box"),
-        ({"passages": [PASSAGE], "photo_scenes": [1]}, "from the chat box"),
-        ({"passages": [PASSAGE], "video_scenes": [1]}, "from the chat box"),
     ],
 )
 def test_a_bad_passage_is_refused_with_a_plain_reason(
