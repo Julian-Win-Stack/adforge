@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import { checkClip } from "./api";
-import type { CardVersion, Message, ScenePlanRevision } from "./api";
+import type { CardVersion, Message, PlanCard, ScenePlanRevision } from "./api";
 import { useSceneWork } from "./sceneWork";
 
 afterEach(() => {
@@ -31,6 +31,33 @@ function message(seq: number, parts: Partial<Message>): Message {
     step: null,
     suggested_note: null,
     ...parts,
+  };
+}
+
+/** The answered Ideas card's three ideas. */
+function ideasCard(): PlanCard {
+  const idea = (title: string) => ({
+    kind: "story",
+    why: "",
+    seconds: 15,
+    title,
+    built_on: "",
+    opens: "",
+  });
+  return {
+    id: 5,
+    opening: "",
+    buy: "",
+    questions: [
+      {
+        key: "plan",
+        asks: "Which ideas?",
+        choices: [idea("The Empty Tomb"), idea("Solid Silver"), idea("A Gift")],
+        pick: 0,
+      },
+    ],
+    state: "answered",
+    answer: null,
   };
 }
 
@@ -81,6 +108,12 @@ test("three finished ads make three tabs, each with its own video and versions o
       }),
       finished(2 * ad + 1, ad),
     ]),
+    message(8, { plan_card: ideasCard() }),
+    message(9, {
+      role: "user",
+      answers_plan_card: 5,
+      plan_card_answer: { plan: [0, 1, 2], ads: [1, 2, 3] } as PlanCard["answer"],
+    }),
   ];
   const scenes = [1, 2, 3].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
   const swaps: unknown[] = [];
@@ -109,6 +142,24 @@ test("three finished ads make three tabs, each with its own video and versions o
   fireEvent.click(tabs[0]);
   expect(panel().getByLabelText("Ad 1's video").getAttribute("src")).toBe("/media/ad1.mp4");
   expect(panel().queryByLabelText("Ad 3's video")).toBeNull();
+  // The arrow keys move between the tabs.
+  fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+  expect(panel().getByRole("tab", { name: "Ad 2" }).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(panel().getByRole("tab", { name: "Ad 2" }));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+  expect(panel().getByRole("tab", { name: "Ad 1" }).getAttribute("aria-selected")).toBe("true");
+
+  // In the chat each ad is a small card named with its idea's title; a press opens its tab.
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const cards = thread.getAllByRole("button", { name: /^Ad \d/ });
+  expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual([
+    "Ad 1 · The Empty Tomb",
+    "Ad 2 · Solid Silver",
+    "Ad 3 · A Gift",
+  ]);
+  fireEvent.click(cards[2]);
+  expect(panel().getByRole("tab", { name: "Ad 3" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tabs[0]);
 
   const second = openScene(2, 1);
   expect(panel().getByLabelText("Ad 2's video").getAttribute("src")).toBe("/media/ad2.mp4");
