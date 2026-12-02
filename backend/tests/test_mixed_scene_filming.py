@@ -283,8 +283,11 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     scenes = list(Job.objects.get().scenes.order_by("number"))
     assert [scene.status for scene in scenes] == [Scene.Status.FINISHED] * 3
     attempts = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
-    assert len(attempts) == 9
-    talking, product, real_photo = attempts[::3]
+    assert len(attempts) == 11
+    talking, product, real_photo = (
+        next(request for request in attempts if named in request.handoff.tools)
+        for named in ("draw_starting_picture", "draw_silent_picture", "use_real_photo")
+    )
     assert {"draw_starting_picture", "film"} <= {tool.name for tool in talking.tools}
     assert {"draw_silent_picture", "film_silent"} <= {tool.name for tool in product.tools}
     assert {"use_real_photo", "film_silent"} <= {tool.name for tool in real_photo.tools}
@@ -296,8 +299,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert playbooks.read("product-shot") in product.instructions
     assert playbooks.read("talking-scene") not in product.instructions
     assert LIP_SYNC_LINE not in product.instructions
-    assert playbooks.read("people") in real_photo.instructions
-    assert playbooks.read("product-shot") not in real_photo.instructions
+    assert playbooks.read("product-shot") in real_photo.instructions
+    assert playbooks.read("people") not in real_photo.instructions
     for scene, request in zip(MIXED_PLAN, (talking, product, real_photo), strict=True):
         assert playbooks.read("checking") in request.instructions
         intro = request.handoff.conversation[0]

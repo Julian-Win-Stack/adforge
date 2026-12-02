@@ -132,9 +132,7 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
     advice: tuple[str, ...]
     if scene.on_screen == "talking" or (not scene.on_screen and scene.kind == Scene.Kind.TALKING):
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif scene.on_screen == "product" or (
-        not scene.on_screen and (still_shot or scene.kind == Scene.Kind.SILENT)
-    ):
+    elif scene.kind == Scene.Kind.SILENT or (not scene.on_screen and still_shot):
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)

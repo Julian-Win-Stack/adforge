@@ -19,7 +19,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The model tends to stretch a large item squeezed into the frame and invent what it cannot see of a small one, so judge scale from the scene and frame a small product whole in the starting picture. A large spread-out product can extend beyond the frame when the clip stays inside the view.
 - The picture model tends to invent missing parts or scale, so give the product's real size and pick relevant photos of the planned product. Use a reference for each visible thing and page words for details a photo does not give. Put what arrives or changes later in the video prompt.
 - The picture model tends to drift when an edit changes several things, so name what changes and what stays, or redraw when several parts are wrong. Keep a hand or product at the spot changing for a result at the end.
-- Use real-time speed. Open with “Film this in real-time speed.” The model tends to open on a still frame, so follow with “Movement starts from the very first frame, never a still opening.” Avoid clock times and “slowly” or “gently” in the opening. Save that motion wording for a silent product shot filmed between a picture and its crop.
 - The video model tends to lose track of quoted speech and labels, so with the starting picture in view, describe what the camera will see in roughly 106 to 150 words. Give the shot size, what is already in frame and the product's colour, material and shape. Supply dialogue separately from action.
 - The video model can drift near the end, so give it an end picture when a result, label push-in, drift or exact stopping point matters. Start and end pictures are orders the clip must follow.
 - The model tends to stall when action ends early and misread clock times. Give it the clip length and describe the reach, move and settling as ordered or counted beats that fill it. Say when an action repeats.
@@ -36,11 +35,11 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - A still with a digital zoom reads as a photo. Use a digital move only to add punch to filmed motion.
 - Keep something moving in every third of the shot.
 - Let the move play beyond the first second. If it lands early, start a light sweep or bring in a hand before it stops.
-- Use a real camera move, such as a push-in, arc, tilt or slider move. Add an action such as a hand picking up, opening or pouring, and a light that moves.
+- Use a real camera move, such as a push-in, arc, tilt or slider move. In a drawn action shot, show a hand picking up, opening or pouring as the light moves.
 - Ask for movement you can name, such as "steam rises" or "curtain sways". The model's default is too subtle.
 - Leave "locked-off" and "static" out of the prompt unless the owner asks for a still frame.
 - Film a part that changes state, such as a lid, in clips of five seconds or less, one state to the next. A long take can make the part morph.
-- With the product in view, ask for a visible change of pose from the exact starting picture.
+- For a drawn action, ask for a visible change of pose from the starting picture.
 
 ## When the product is in view
 
