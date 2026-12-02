@@ -15,5 +15,6 @@ def test_paste_softens_four_percent_of_the_photo_at_each_edge() -> None:
     assert feather == 43
     mask = _feathered(height)
     assert mask.getpixel((10, 0)) == mask.getpixel((10, height - 1)) == 0
-    assert 0 < mask.getpixel((10, feather // 2)) < 255
+    blended = mask.getpixel((10, feather // 2))
+    assert isinstance(blended, int) and 0 < blended < 255
     assert mask.getpixel((10, feather)) == mask.getpixel((10, height - feather - 1)) == 255
