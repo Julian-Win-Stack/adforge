@@ -60,10 +60,6 @@ class SceneWithPurpose(ScenePlan):
     )
 
 
-class NewSceneWithPurpose(SceneWithPurpose):
-    purpose: PlanWords = Field(description=PURPOSE_DESCRIPTION)
-
-
 class FreeScenePlan(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
