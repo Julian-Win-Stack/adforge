@@ -661,7 +661,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     if (line := step_lines.current(found)) is not None:
-        # JSON keeps any future non-ASCII text safe in the header while preserving the list.
+        # JSON keeps the place and action separate and escapes non-ASCII text in the header.
         poll_headers[STEP_LINE_HEADER] = json.dumps(line)
     return Response(shown, headers=poll_headers)
 

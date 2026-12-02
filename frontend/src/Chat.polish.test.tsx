@@ -50,7 +50,7 @@ function made(scene: number, kind: SceneStep["kind"]): SceneStep {
 /** Opens a session whose server holds `messages`, numbered in order, and waits for them. */
 async function session(
   messages: Omit<Message, "seq">[],
-  stepLine: () => string | null = () => null,
+  stepLine: () => { place: string; action: string } | string | null = () => null,
   scenePlanVersion = "0",
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
@@ -239,6 +239,40 @@ test("a one-line notice has nothing to show or hide", async () => {
   expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
 });
 
+test("consecutive routine notices share a single list", async () => {
+  await session([
+    said("user", "Make it"),
+    said("notice", "One scene started"),
+    said("notice", "Another scene started", { level: "" }),
+    said("notice", "All scenes started"),
+  ]);
+
+  const list = screen.getByRole("list", { name: "Routine notices" });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual(["One scene started", "Another scene started", "All scenes started"]);
+});
+
+test("a problem notice stays outside the routine lists on either side", async () => {
+  await session([
+    said("user", "Make it"),
+    said("notice", "I read the page"),
+    said("notice", "Please attach a product photo", { level: "problem" }),
+    said("notice", "The page text is ready"),
+  ]);
+
+  const lists = screen.getAllByRole("list", { name: "Routine notices" });
+  expect(lists.map((list) => list.textContent)).toEqual([
+    "I read the page",
+    "The page text is ready",
+  ]);
+  const problem = screen.getByText("Please attach a product photo");
+  expect(problem.classList.contains("needs-you")).toBe(true);
+  expect(lists.every((list) => !list.contains(problem))).toBe(true);
+});
+
 test("the producer's answer to the owner's notes brings no plan card and no yes button", async () => {
   await session([
     said("user", "Scene 2: he should scrub harder"),
@@ -274,19 +308,20 @@ test("the producer is said to be working while it makes what the owner asked for
   expect(screen.queryByText("Waiting for your answer")).toBeNull();
 });
 
-test("before any scene is made, the agent's bubble says it is working, with its dots", async () => {
+test("before any scene is made, the status says the agent is working without an Agent label", async () => {
   await session([said("user", "https://shop.example/shoes")]);
 
   const working = screen.getByRole("group", { name: "The agent's turn" });
-  expect(within(working).getByText("Agent")).toBeTruthy();
+  expect(within(working).queryByText("Agent")).toBeNull();
   expect(within(working).getByText("The agent is working")).toBeTruthy();
-  expect(working.querySelectorAll(".dots i")).toHaveLength(3);
 });
 
 test("the first page read shows each phase in the waiting bubble before there are scenes", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   let line: string | null = "Fetching the page";
-  await session([said("user", "https://shop.example/shoes")], () => line);
+  await session([said("user", "https://shop.example/shoes")], () =>
+    line === null ? null : { place: "", action: line },
+  );
 
   const working = screen.getByRole("group", { name: "The agent's turn" });
   expect(within(working).getByText(line)).toBeTruthy();
@@ -312,14 +347,18 @@ test(
     timeout: 10000,
   },
   async () => {
-    let line: string | null = "Scene 2: filming clip 1";
+    let line: { place: string; action: string } | null = {
+      place: "Scene 2",
+      action: "Filming clip 1",
+    };
     await session([said("user", "Make it"), said("agent", "On it.")], () => line);
 
     const working = screen.getByRole("group", { name: "The agent's turn" });
-    expect(within(working).getByText("Scene 2: filming clip 1")).toBeTruthy();
+    expect(within(working).getByText("Scene 2")).toBeTruthy();
+    expect(within(working).getByText("Filming clip 1")).toBeTruthy();
 
-    line = "Scene 2: checking clip 1";
-    expect(await within(working).findByText(line, {}, { timeout: 3500 })).toBeTruthy();
+    line = { place: "Scene 2", action: "Checking clip 1" };
+    expect(await within(working).findByText(line.action, {}, { timeout: 3500 })).toBeTruthy();
 
     line = null;
     await waitFor(
@@ -333,16 +372,20 @@ test(
 
 test("the waiting bubble names each ad as work moves between two ads", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  let line: string | null = "Ad 2 · scene 2: filming clip 1";
+  let line: { place: string; action: string } | null = {
+    place: "Ad 2 · scene 2",
+    action: "Filming clip 1",
+  };
   await session([said("user", "Make two ads."), said("agent", "I'll start both ads.")], () => line);
 
   const working = screen.getByRole("group", { name: "The agent's turn" });
-  expect(within(working).getByText("Ad 2 · scene 2: filming clip 1")).toBeTruthy();
+  expect(within(working).getByText("Ad 2 · scene 2")).toBeTruthy();
+  expect(within(working).getByText("Filming clip 1")).toBeTruthy();
 
-  line = "Joining ad 1";
+  line = { place: "", action: "Joining ad 1" };
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(within(working).getByText("Joining ad 1")).toBeTruthy();
-  expect(within(working).queryByText("Ad 2 · scene 2: filming clip 1")).toBeNull();
+  expect(within(working).queryByText("Ad 2 · scene 2")).toBeNull();
 
   line = null;
   await act(() => vi.advanceTimersByTimeAsync(2000));
@@ -401,16 +444,16 @@ test("after the agent answers, its bubble stays while a scene is still being mad
   expect(screen.getByText("Making scene clips · 0 of 1 done")).toBeTruthy();
 });
 
-test("the agent's bubble shows how long this turn has run, counting up", async () => {
+test("the status clock counts from the owner's last message and ticks each second", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(NOW));
   const sentAt = new Date(Date.now() - 74_000).toISOString();
   await session([said("user", "https://shop.example/shoes", { created_at: sentAt })]);
 
   const clock = screen.getByRole("timer");
-  expect(clock.textContent).toMatch(/^1:1[45]$/);
-  const first = clock.textContent;
-  await waitFor(() => expect(screen.getByRole("timer").textContent).not.toBe(first), {
-    timeout: 2500,
-  });
+  expect(clock.textContent).toBe("1:14");
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(clock.textContent).toBe("1:15");
 });
 
 test("once the agent has answered and nothing is being made, its bubble goes", async () => {

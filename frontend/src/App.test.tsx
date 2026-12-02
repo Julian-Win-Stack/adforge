@@ -369,6 +369,7 @@ afterEach(() => {
 function conversation() {
   return within(screen.getByRole("list", { name: "Conversation" }))
     .queryAllByRole("listitem")
+    .filter((item) => within(item).queryByRole("list", { name: "Routine notices" }) === null)
     .map((item) => item.textContent);
 }
 

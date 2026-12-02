@@ -39,7 +39,7 @@ from .conftest import (
     shows_the_end_card,
     video,
 )
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -185,7 +185,7 @@ def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_n
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def ffmpeg_fails(*arguments: str) -> None:
         seen.append(_line(api, session_id))
@@ -215,7 +215,7 @@ def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_n
     assert ads() == []
     assert ads_shown(api, session_id) == []
     assert chat(api, session_id)[-1] == ("agent", "I couldn't put the ad together just now.")
-    assert seen == ["Joining the ad"]
+    assert seen == [_step("Joining the ad")]
     assert _line(api, session_id) is None
 
 

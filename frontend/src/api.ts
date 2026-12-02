@@ -301,6 +301,9 @@ export async function removeFolder(folderId: string): Promise<void> {
   if (!response.ok) await refused(response);
 }
 
+/** The current action and its ad or scene, when it has one. */
+export type StepLine = { place: string; action: string };
+
 /** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
   messages: Message[];
@@ -308,7 +311,7 @@ export type Polled = {
   paused: boolean;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
-  stepLine: string | null;
+  stepLine: StepLine | null;
   change: number | null;
   removed: readonly number[];
   taken: readonly number[];
@@ -324,7 +327,8 @@ export async function getMessagesSince(
   const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`);
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
-  const line = response.headers.get("X-Step-Line");
+  const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as
+    StepLine | string | null;
   const change = response.headers.get("X-Message-Change");
   const name = response.headers.get("X-Session-Name");
   return {
@@ -336,7 +340,7 @@ export async function getMessagesSince(
     change: change === null ? null : Number(change),
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
-    stepLine: line === null ? null : (JSON.parse(line) as string),
+    stepLine: typeof line === "string" ? { place: "", action: line } : line,
     scenePlan: scenePlanOf(response),
   };
 }

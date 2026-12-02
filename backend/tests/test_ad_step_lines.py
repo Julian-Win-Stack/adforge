@@ -21,7 +21,7 @@ from jobs.models import Job, SceneStep
 from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, plan_for_scenes
 from .test_producer_assemble import ads_shown, finish
 from .test_producer_broll import BROLL_PLAN
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -35,7 +35,7 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def watch() -> dict[str, Any]:
         seen.append(_line(api, session_id))
@@ -117,14 +117,14 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     say("Try putting the ad together again")
 
     assert seen == [
-        "Making the person",
-        "Scene 1: making the place",
-        "Scene 1: making the place",
-        "Making the music",
-        "Joining the ad",
-        "Joining the ad",
-        "Joining the ad",
-        "Joining the ad",
+        _step("Making the person"),
+        _step("Making the place", "Scene 1"),
+        _step("Making the place", "Scene 1"),
+        _step("Making the music"),
+        _step("Joining the ad"),
+        _step("Joining the ad"),
+        _step("Joining the ad"),
+        _step("Joining the ad"),
     ]
     assert len(ads_shown(api, session_id)) == 1
     assert _line(api, session_id) is None
@@ -153,24 +153,24 @@ def test_the_waiting_bubble_names_the_ad_for_each_operation(
     )
 
     with step_lines.showing(first, step_lines.JOINING_AD):
-        assert _line(api, session_id) == "Joining ad 1"
+        assert _line(api, session_id) == _step("Joining ad 1")
         with step_lines.showing(second, "filming clip 1", scene_step=step):
-            assert _line(api, session_id) == "Ad 2 · scene 2: filming clip 1"
+            assert _line(api, session_id) == _step("Filming clip 1", "Ad 2 · scene 2")
         with step_lines.showing(
             second, "The label was hidden. I’ll film it from the front.", scene_step=step
         ):
-            assert _line(api, session_id) == (
-                "Ad 2 · scene 2: The label was hidden. I’ll film it from the front."
+            assert _line(api, session_id) == _step(
+                "The label was hidden. I’ll film it from the front.", "Ad 2 · scene 2"
             )
         with step_lines.showing(second, step_lines.MAKING_PLACE, scene=scene):
-            assert _line(api, session_id) == "Ad 2 · scene 2: making the place"
+            assert _line(api, session_id) == _step("Making the place", "Ad 2 · scene 2")
         with step_lines.showing(second, step_lines.MAKING_PERSON):
-            assert _line(api, session_id) == "Ad 2 · making the person"
+            assert _line(api, session_id) == _step("Making the person", "Ad 2")
         with step_lines.showing(second, step_lines.MAKING_MUSIC):
-            assert _line(api, session_id) == "Ad 2 · making the music"
+            assert _line(api, session_id) == _step("Making the music", "Ad 2")
         with step_lines.showing(session, step_lines.FETCHING_PAGE):
-            assert _line(api, session_id) == "Fetching the page"
-        assert _line(api, session_id) == "Joining ad 1"
+            assert _line(api, session_id) == _step("Fetching the page")
+        assert _line(api, session_id) == _step("Joining ad 1")
     assert _line(api, session_id) is None
 
 
@@ -183,7 +183,7 @@ def test_an_abandoned_producer_line_is_hidden_when_its_claim_ends(
     session = Session.objects.filter(pk=session_id)
     session.update(producer_copy=old_copy, producer_running=True, producer_beat_at=timezone.now())
     StepLine.objects.create(job=job, action="Making the music", producer_copy=old_copy)
-    assert _line(api, session_id) == "Making the music"
+    assert _line(api, session_id) == _step("Making the music")
 
     if claim_ended == "heartbeat expired":
         dead_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS + 1)

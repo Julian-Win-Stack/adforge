@@ -31,7 +31,7 @@ from .conftest import (
 )
 from .test_producer_page import notices, reading
 from .test_product_videos import picks_videos, player, tiny_mp4  # noqa: F401
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 from .test_video_watcher import watched
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -47,7 +47,7 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
     picks_videos: list[dict[str, Any]],  # noqa: F811
     tiny_mp4: bytes,  # noqa: F811
 ) -> None:
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
     video_lines: list[int | None] = []
 
     def during(answer: dict[str, Any]) -> Callable[[], dict[str, Any]]:
@@ -91,11 +91,11 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
     say(shampoo_page_url)
 
     assert seen == [
-        "Fetching the page",
-        "Copying text and picking photos",
-        "Noting the photos",
-        "Watching the page's videos",
-        "Watching the page's videos",
+        _step("Fetching the page"),
+        _step("Copying text and picking photos"),
+        _step("Noting the photos"),
+        _step("Watching the page's videos"),
+        _step("Watching the page's videos"),
     ]
     assert len(set(video_lines)) == 1 and video_lines[0] is not None
     assert _line(APIClient(), session_id) is None
@@ -110,7 +110,7 @@ def test_a_page_that_cannot_be_opened_clears_the_line_and_still_asks_for_the_pag
     settings: Settings,
 ) -> None:
     settings.FIRECRAWL_API_KEY = ""
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def missing(_: Request) -> Response:
         seen.append(_line(APIClient(), session_id))
@@ -122,7 +122,7 @@ def test_a_page_that_cannot_be_opened_clears_the_line_and_still_asks_for_the_pag
 
     say(link)
 
-    assert seen == ["Fetching the page"]
+    assert seen == [_step("Fetching the page")]
     assert _line(api, session_id) is None
     assert [text for _, text in notices(api, session_id)] == [PAGE_NOT_OPENED]
 
@@ -147,7 +147,7 @@ def test_a_page_video_watched_after_the_read_shows_its_line_without_an_agent_rep
     httpserver.expect_request(path).respond_with_data(tiny_mp4, content_type="video/mp4")
     job = Job.objects.get(session_id=session_id)
     kept = save_videos(job, [player(1, httpserver.url_for(path))], page_url=shampoo_page_url)
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def observe() -> dict[str, Any]:
         seen.append(_line(APIClient(), session_id, after=before[-1]["seq"]))
@@ -156,7 +156,7 @@ def test_a_page_video_watched_after_the_read_shows_its_line_without_an_agent_rep
     fake_model.respond("watch_video", observe)
     watch_videos(job, job.product.page_text, only=kept)
 
-    assert seen == ["Watching the page's videos"]
+    assert seen == [_step("Watching the page's videos")]
     assert _line(api, session_id) is None
     assert api.get(f"/api/sessions/{session_id}/messages/").json() == before
 
@@ -175,7 +175,7 @@ def test_a_worker_restart_clears_page_work_that_was_left_running(
     Job.start(Session.objects.get(pk=session_id))
     # A stopped worker cannot reach its cleanup, so the row is still active at startup.
     StepLine.objects.create(session_id=session_id, action="Fetching the page")
-    assert _line(api, session_id) == "Fetching the page"
+    assert _line(api, session_id) == _step("Fetching the page")
 
     carry_on_after_the_worker_starts()
 
@@ -199,14 +199,14 @@ def test_a_dead_producers_page_line_yields_to_an_independent_watch_during_recove
             session=session, action="Fetching the page", producer_copy=A_PRODUCER_COPY
         )
         say("Make me an ad for my mug")
-        assert _line(api, session_id) == "Fetching the page"
+        assert _line(api, session_id) == _step("Fetching the page")
 
         a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
-        assert _line(api, session_id) == "Watching the page's videos"
+        assert _line(api, session_id) == _step("Watching the page's videos")
         fake_model.respond("produce", turn(says="What's the link to your mug?"))
         restart_dead_producers()
 
         session.refresh_from_db()
         assert not session.producer_running
-        assert _line(api, session_id) == "Watching the page's videos"
+        assert _line(api, session_id) == _step("Watching the page's videos")
     assert _line(api, session_id) is None
