@@ -55,7 +55,10 @@ def fold_if_past(
         session.tool_calls.filter(agent=agent, finished_at__isnull=False).order_by("id")
     )
     share: float = settings.FOLD_SHARE_OF_CALLS
-    if hidden := _hide_old_pictures(finished, background, share):
+    visual_answers = [each for each in last.handoff.get("conversation", ()) if each.get("pictures")]
+    visible_calls = {each["call_id"] for each in visual_answers if each["kind"] == "tool_use"}
+    visible_notes = {each["system_note_id"] for each in visual_answers if "system_note_id" in each}
+    if hidden := _hide_old_pictures(finished, background, share, visible_calls, visible_notes):
         logger.info(
             "Session %s: the %s's last turn took %s input tokens, past its fold point of %s, so "
             "pictures from its %s oldest visual answers were hidden",
@@ -72,7 +75,11 @@ def fold_if_past(
     # given as its line would only grow, so it stays whole, and it never holds back a longer
     # call behind it.
     lines = {each.pk: fold_line(each) for each in whole}
-    shrinking = [each for each in whole if _folding_shrinks(each, lines[each.pk])]
+    shrinking = [
+        each
+        for each in whole
+        if _folding_shrinks(each, lines[each.pk], each.call_id in visible_calls)
+    ]
     folding = shrinking[: math.ceil(len(shrinking) * share)]
     for each in folding:
         each.fold_line = lines[each.pk]
@@ -100,13 +107,17 @@ def fold_if_past(
 
 
 def _hide_old_pictures(
-    calls: Sequence[ToolCall], background: Sequence[SystemNote], share: float
+    calls: Sequence[ToolCall],
+    background: Sequence[SystemNote],
+    share: float,
+    visible_calls: set[str],
+    visible_notes: set[int],
 ) -> int:
     protected = {call.pk for call in picture_budget.newest_picture_answers(calls).values()}
     old: list[tuple[datetime, ToolCall | SystemNote]] = [
         (call.created_at, call)
         for call in calls
-        if call.pictures
+        if call.call_id in visible_calls
         and not call.pictures_hidden
         and not call.fold_line
         and call.pk not in protected
@@ -116,7 +127,11 @@ def _hide_old_pictures(
         key=lambda note: (note.read_at is None, note.read_at or note.created_at, note.pk),
     )
     # Keep the latest background result with pictures, and everything arriving on this turn.
-    old.extend((note.read_at, note) for note in evidence[:-1] if note.read_at is not None)
+    old.extend(
+        (note.read_at, note)
+        for note in evidence[:-1]
+        if note.read_at is not None and note.pk in visible_notes
+    )
     hiding = sorted(old, key=lambda each: each[0])[: math.ceil(len(old) * share)]
     for _, each in hiding:
         each.pictures_hidden = True
@@ -139,10 +154,10 @@ def fold_line(call: ToolCall) -> str:
     return f"{call.tool}{where}: {kind} ({said})."
 
 
-def _folding_shrinks(call: ToolCall, line: str) -> bool:
+def _folding_shrinks(call: ToolCall, line: str, pictures_visible: bool) -> bool:
     """Whether `call` given as `line` is shorter than given in full: its arguments, its
     answer and any picture it handed back, against its why and the folded line."""
-    if call.pictures and not call.pictures_hidden:
+    if pictures_visible:
         return True
     given = len(json.dumps(call.arguments)) + len(call.result)
     return len(as_folded(call, line)) < given
@@ -152,7 +167,8 @@ def as_folded(call: ToolCall, line: str = "") -> str:
     """What the agent is given of a folded call in place of its whole answer: its line (its
     fold line unless `line` is given), and how to read the answer again."""
     kept = producer_history.fold_line(call.tool, line or call.fold_line)
+    contents = "whole answer and pictures" if call.pictures else "whole answer"
     return (
         f"{kept} Folded to one line; read_earlier_call with call id {call.call_id} "
-        "gives its whole answer."
+        f"gives its {contents}."
     )

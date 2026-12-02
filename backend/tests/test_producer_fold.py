@@ -109,6 +109,7 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
         if answer.get("kind") == "tool_use"
     }
     page, old_look, library, newest_look = before.values()
+    assert "pictures" not in page
     assert old_look["pictures"] and library["pictures"] and newest_look["pictures"]
 
     fold_past(settings, 1)
@@ -130,16 +131,35 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
 
     after, again = rebuilt
     assert after == again
-    old_page = after[page["call_id"]]
-    assert old_page["result"].startswith(call("read_page").result)
-    assert "pictures are no longer shown" in old_page["result"]
-    assert "see_page" in old_page["result"]
-    assert "pictures" not in old_page
-    assert call("read_page").pictures
-    assert after[old_look["call_id"]] == old_look
+    assert after[page["call_id"]] == page
+    old_look_id = old_look["call_id"]
+    hidden_look = after[old_look_id]
+    assert hidden_look["result"].startswith(old_look["result"])
+    assert old_look_id in hidden_look["result"]
+    assert "pictures" not in hidden_look
     assert after[library["call_id"]] == library
     assert after[newest_look["call_id"]] == newest_look
     assert not ToolCall.objects.exclude(fold_line="").exists()
+
+    # The duplicate library picture was already omitted. It cannot delay the text fold.
+    fold_past(settings, 1)
+    fake_model.respond("produce", turn(says="I have both photos in mind."))
+    say("Can you keep going?")
+    assert call("read_page").fold_line
+
+    fold_past(settings, catalog.max_input_tokens(catalog.PRODUCER_MODEL))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_earlier_call", {"call_id": old_look_id})]),
+        turn(says="I can see that original picture again."),
+    )
+    say("Look again at the first photo.")
+    (recovery,) = [
+        each
+        for each in given_to_the_producer(producer_turns())
+        if each.get("tool") == "read_earlier_call"
+    ]
+    assert recovery["pictures"] == old_look["pictures"]
 
 
 def test_old_background_pictures_can_be_read_again_without_hiding_fresh_results(

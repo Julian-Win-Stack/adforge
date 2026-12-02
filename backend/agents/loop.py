@@ -1081,8 +1081,11 @@ def _the_same(now: Happened, then: Happened) -> bool:
     same call, folded since or not: a fold changes how it is given, not what happened."""
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
-    if isinstance(now, StepFinished) and isinstance(then, StepFinished) and now.scene_step_id:
-        return now.scene_step_id == then.scene_step_id
+    if isinstance(now, StepFinished) and isinstance(then, StepFinished):
+        if now.scene_step_id is not None:
+            return now.scene_step_id == then.scene_step_id
+        if now.system_note_id is not None:
+            return now.system_note_id == then.system_note_id
     return now == then
 
 
@@ -1335,12 +1338,11 @@ def _as_given(
             text=text,
             passive=happened.kind == SystemNote.Kind.PAGE_VIDEOS,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
+            system_note_id=happened.pk if happened.pictures else None,
         )
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
-        if happened.pictures:
-            result += f" Its pictures are no longer shown. {picture_budget.recovery_hint(happened)}"
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
@@ -1357,9 +1359,8 @@ def _as_given(
             happened.tool, picture_budget.saved_answer(happened.tool, happened.result)
         )
         if happened.pictures_hidden:
-            result += (
-                f"\nIts pictures are no longer shown. {picture_budget.recovery_hint(happened)}"
-            )
+            hint = picture_budget.saved_pictures_hint(happened.call_id)
+            result += f"\nIts pictures are no longer shown. {hint}"
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,

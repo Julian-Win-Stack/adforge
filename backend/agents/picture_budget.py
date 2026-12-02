@@ -18,13 +18,15 @@ PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
 SCENE_STEP_REFERENCE = "scene_step_"
 _STEP_REFERENCE = re.compile(rf"{SCENE_STEP_REFERENCE}([0-9]{{1,19}})(?:_from_([0-9]{{1,19}}))?")
 SYSTEM_NOTE_PICTURES = "system_note_"
-type PictureGroup = Literal["library", "see"]
+type PictureGroup = Literal["library", "see", "recovery"]
 
 
 def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     if call.tool in PAGE_TOOLS or (call.tool == "see" and call.arguments.get("what") == "library"):
         return "library"
-    return "see" if call.tool in {"see", "read_earlier_call"} else None
+    if call.tool == "read_earlier_call":
+        return "recovery"
+    return "see" if call.tool == "see" else None
 
 
 def _is_step_recovery(call: ToolCall | ToolUse) -> bool:
@@ -74,13 +76,7 @@ def fit(
                 room -= 1
         scene_pictures[each.scene_step_id] = kept_pictures
 
-    library, look = newest.get("library"), newest.get("see")
-    if look is not None and _is_step_recovery(look):
-        # A requested page should fit even if an older note also has pictures.
-        count = min(len(look.pictures), room)
-        reserved[look.call_id] = count
-        room -= count
-        look = None
+    library, look, recovered = newest.get("library"), newest.get("see"), newest.get("recovery")
     evidence = next(
         (
             each
@@ -89,6 +85,14 @@ def fit(
         ),
         None,
     )
+    if recovered is not None:
+        # Keep a requested scene page together when older pictures compete with it.
+        others = 0 if _is_step_recovery(recovered) else sum(
+            each is not None for each in (library, look, evidence)
+        )
+        count = min(len(recovered.pictures), max(0, room - others))
+        reserved[recovered.call_id] = count
+        room -= count
     evidence_count = (
         min(len(evidence.pictures), max(0, room - int(library is not None) - int(look is not None)))
         if evidence is not None
