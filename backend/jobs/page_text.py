@@ -242,35 +242,49 @@ def prices(
     *,
     products: Sequence[dict[str, Any]] = (),
 ) -> str:
-    """The shop record's prices, or the product's declared prices when it gives none."""
-    kept = record_prices(record) if record is not None else ""
-    return kept or declared_price(declared, products=products)
+    """Prefer the shop record's prices and fill in named options it did not price."""
+    kept = _record_prices(record) if record is not None else {}
+    if not kept:
+        return declared_price(declared, products=products)
+
+    record_names = {norm(name) for names in kept.values() for name in names}
+    supplemented = False
+    for price, names in _declared_options(declared, products).items():
+        missing = [name for name in names if norm(name) not in record_names]
+        if missing:
+            kept.setdefault(price, []).extend(missing)
+            supplemented = True
+    return _price_lines(kept, most_names=None if supplemented else OPTIONS_NAMED)
 
 
 def declared_price(declared: str, *, products: Sequence[dict[str, Any]] = ()) -> str:
     """List named option prices for the identified product. When the page declares
     several products without identifying which is sold, keep only a common price."""
+    return _price_lines(_declared_options(declared, products))
+
+
+def _declared_options(declared: str, products: Sequence[dict[str, Any]]) -> dict[str, list[str]]:
     if products:
         options: dict[str, list[str]] = {}
         for product in products:
             for price, names in _declared_prices(product).items():
                 kept = options.setdefault(price, [])
                 kept.extend(name for name in names if name not in kept)
-        return _price_lines(options)
+        return options
     if not declared:
-        return ""
+        return {}
     products = [
         json.loads(line) for line in declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
     ]
     if len(products) == 1:
-        return _price_lines(_declared_prices(products[0]))
+        return _declared_prices(products[0])
     found: set[str] = set()
     for product in products:
         priced = _declared_prices(product)
         if not priced:
-            return ""
+            return {}
         found.update(priced)
-    return f"{PRICES_HEADING}{found.pop()}" if len(found) == 1 else ""
+    return {found.pop(): []} if len(found) == 1 else {}
 
 
 def _objects(value: Any) -> Iterator[dict[str, Any]]:
@@ -324,6 +338,10 @@ def record_prices(record: dict[str, Any]) -> str:
     """PRICES_HEADING and each price in Firecrawl's `record` of the product, one line each,
     with the price it was before a sale and the options sold at it, or "" if it gives none.
     An option whose amount isn't a number is left out."""
+    return _price_lines(_record_prices(record), most_names=OPTIONS_NAMED)
+
+
+def _record_prices(record: dict[str, Any]) -> dict[str, list[str]]:
     variants = record.get("variants")
     options: dict[str, list[str]] = {}
     for variant in variants if isinstance(variants, list) else []:
@@ -340,7 +358,7 @@ def record_prices(record: dict[str, Any]) -> str:
         name = str(variant.get("title") or "")
         if name and name not in names:
             names.append(name)
-    return _price_lines(options, most_names=OPTIONS_NAMED)
+    return options
 
 
 def _price_lines(options: dict[str, list[str]], *, most_names: int | None = None) -> str:
