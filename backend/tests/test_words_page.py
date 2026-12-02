@@ -121,16 +121,27 @@ def _movie_frames(movie: Path) -> int:
 
 @pytest.mark.real_words_page
 def test_a_full_screen_gradient_can_move_under_the_disk_limit(tmp_path: Path) -> None:
+    # A raster gradient keeps rows identical regardless of browser dithering.
+    row = bytes(component for x in range(256) for component in (x, 80, 255 - x))
+    with io.BytesIO() as image:
+        Image.frombytes("RGB", (256, 1), row).save(image, format="PNG")
+        gradient = image.getvalue()
     html = """
       <style>
-        @keyframes shift { to { background-position:100% 0 } }
-        div { position:absolute; inset:0; background:linear-gradient(90deg,#101036,#ed7950);
-              background-size:200% 100%; animation:shift 1s linear both; }
+        @keyframes shift { to { background-position:128px 0 } }
+        div { position:absolute; inset:0; background:url('gradient.png') repeat-x;
+              background-size:256px 100%; animation:shift 1s linear both; }
       </style>
       <div></div>
     """
     output = tmp_path / "gradient.mov"
-    drawing = draw_words_page(html, seconds=1, output=output, byte_limit=12 * 1024 * 1024)
+    drawing = draw_words_page(
+        html,
+        seconds=1,
+        output=output,
+        files={"gradient.png": gradient},
+        byte_limit=12 * 1024 * 1024,
+    )
     assert drawing.value == output, drawing.problems
     assert _movie_frames(output) == 25
     assert _frame(output, 0).getpixel((540, 960)) != _frame(output, 0.8).getpixel((540, 960))
