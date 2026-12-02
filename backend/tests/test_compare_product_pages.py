@@ -166,6 +166,102 @@ def test_an_unreadable_link_is_named_and_other_links_are_compared(
     assert not Product.objects.exists() and not Job.objects.exists()
 
 
+def test_a_block_page_with_text_is_unreadable_after_one_classification(
+    producer: ScriptedProducer, firecrawl: FakeFirecrawl, product_links: list[str]
+) -> None:
+    blocked = product_links[1]
+    firecrawl.page_reads[blocked] = {
+        "success": True,
+        "data": {
+            "metadata": {"url": blocked, "statusCode": 200},
+            "rawHtml": "<title>Just a moment</title><p>Verify you are human</p>",
+            "markdown": "# Just a moment\n\nVerify you are human",
+        },
+    }
+    reason = "The shop showed a verification challenge."
+
+    def classify(request: ModelRequest[Any]) -> dict[str, Any]:
+        return {
+            **KEEP_PAGE_TEXT,
+            "unreadable_reason": reason
+            if request.handoff.model_dump()["page_url"] == blocked
+            else None,
+        }
+
+    producer.fake_model.answer_unscripted("filter_page_text", classify)
+    producer.told("Compare these links.", ("compare_product_pages", {"links": product_links}))
+
+    compared = ToolCall.objects.get(tool="compare_product_pages")
+    assert f"Page 2: {blocked}\nCould not read this page: {reason}" in compared.result
+    assert "Verify you are human" not in compared.result
+    assert "Stoneware Mug 1" in compared.result and "Stoneware Mug 3" in compared.result
+    assert paid_for() == ["filter_page_text"] * 3
+    assert not Product.objects.exists() and not Job.objects.exists()
+
+
+def test_comparison_matches_the_product_name_and_photos_to_the_page(
+    producer: ScriptedProducer,
+    firecrawl: FakeFirecrawl,
+    product_links: list[str],
+    httpserver: HTTPServer,
+) -> None:
+    link = product_links[0]
+    canonical = httpserver.url_for("/canonical-mug-1")
+    other = {
+        "@type": "Product",
+        "url": httpserver.url_for("/products/tea-pot"),
+        "name": "Unrelated Tea Pot",
+        "image": "/tea-pot.png",
+    }
+    chosen = {
+        "@type": "Product",
+        "url": canonical,
+        "name": "Stoneware Mug 1",
+        "image": "/mug-1.png",
+    }
+    firecrawl.page_reads[link]["data"]["rawHtml"] = (
+        f'<script type="application/ld+json">{json.dumps([other, chosen])}</script>'
+        f'<link rel="canonical" href="{canonical}"><title>Mug shop</title>'
+    )
+
+    producer.told("Compare these links.", ("compare_product_pages", {"links": product_links[:2]}))
+
+    compared = ToolCall.objects.get(tool="compare_product_pages")
+    assert f"Page 1: {link}\nProduct: Stoneware Mug 1" in compared.result
+    assert "Unrelated Tea Pot" not in compared.result
+    assert any(request.path == "/mug-1.png" for request, _ in httpserver.log)
+    assert not any(request.path == "/tea-pot.png" for request, _ in httpserver.log)
+
+
+def test_a_photo_redirect_without_a_location_keeps_the_pages_and_other_photos(
+    producer: ScriptedProducer,
+    firecrawl: FakeFirecrawl,
+    product_links: list[str],
+    httpserver: HTTPServer,
+    sentry_events: list[dict[str, Any]],
+) -> None:
+    link = product_links[0]
+    httpserver.expect_request("/broken-photo.png").respond_with_data("", status=302)
+    firecrawl.page_reads[link] = _product_answer(
+        link, "Stoneware Mug 1", "Holds one cup of coffee.", ["/broken-photo.png", "/mug-1.png"]
+    )
+
+    producer.told("Compare these links.", ("compare_product_pages", {"links": product_links[:2]}))
+
+    compared = ToolCall.objects.get(tool="compare_product_pages")
+    assert compared.answer == "made"
+    assert "Holds one cup of coffee." in compared.result
+    assert "This clarifying shampoo deeply cleanses" in compared.result
+    assert len(compared.pictures) == 2
+    assert any("1.2" in picture["label"] for picture in compared.pictures)
+    assert any(
+        event["tags"]["kind"] == "comparison_photos_skipped"
+        and "/broken-photo.png" in event["extra"]["text"]
+        for event in sentry_events
+    )
+    assert not Product.objects.exists() and not Job.objects.exists()
+
+
 def test_private_links_are_refused_before_firecrawl_is_asked(
     producer: ScriptedProducer,
     firecrawl: FakeFirecrawl,

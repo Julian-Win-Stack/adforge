@@ -82,11 +82,13 @@ def _read(call: ToolCall, number: int, link: str) -> ToolResult:
     source = page_source.current_source()
     answer = (source.read_page if source else firecrawl.read_page)(link)
     download = firecrawl.as_download(answer, link)
-    parsed = page.parse(download)
+    parsed = page.parse(download, only_page_product=True)
     if not any(text.strip() for text in (download.markdown or "", parsed.words, parsed.declared)):
         raise page.PageUnreadable("the page did not return any product text.")
 
-    filtered = page_text.filter_page(download, parsed)
+    filtered = page_text.filter_page(download, parsed, check_readability=True)
+    if filtered.unreadable_reason:
+        raise page.PageUnreadable(filtered.unreadable_reason)
     if filtered.fallback:
         _report(call, notices.PAGE_TEXT_FILTER_FAILED, f"Page {number} {link}: {filtered.fallback}")
     if filtered.review_limit_notice:
