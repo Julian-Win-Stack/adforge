@@ -68,13 +68,11 @@ def test_a_give_up_that_keeps_its_filmed_try_keeps_the_action_it_was_filmed_with
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from .test_producer_auto_fix import FLOATS, failing
     from .test_scene_film import FILM
     from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond("check_clip_product", failing(FLOATS))
     fake_model.respond(
         "scene_agent",
         turn(calls=[change()]),
@@ -93,7 +91,7 @@ def test_a_give_up_that_keeps_its_filmed_try_keeps_the_action_it_was_filmed_with
     run(fake_model, steps)
 
     assert paid_for().count("make_broll_clip") == 1
-    # The try stays in the ad, so the scene is as that try was filmed.
+    # The usable try stays in the ad, so the scene is as that try was filmed.
     scene = Scene.objects.get(number=2)
     assert scene.shows == ACTION
 

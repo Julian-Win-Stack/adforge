@@ -1,23 +1,26 @@
 """End a scene run with the clip chosen from its finished work."""
 
-from typing import Any, ClassVar
+from dataclasses import replace
+from decimal import Decimal
+from typing import Annotated, Any, ClassVar
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
-from pydantic import Field
+from pydantic import Field, FiniteFloat, create_model
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
 from chat.models import Message
+from gateway.types import ToolSpec
 from jobs import card_versions, notices, work
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from . import lifecycle
-from .media import judge_words
 
 UNFINISHED_CHECK = "The clip was saved before its check finished."
+CleanSeconds = Annotated[list[FiniteFloat], Field(min_length=2, max_length=2)]
 
 
 class KeepClip(Tool):
@@ -27,10 +30,30 @@ class KeepClip(Tool):
 
     name: ClassVar[str] = "keep_clip"
     try_number: int = Field(alias="try", ge=0, description="The filmed try number, or 0 as above.")
-    still_wrong: str = Field(description="What is still wrong with that clip. Empty if nothing.")
+    still_wrong: str = Field(description="What is wrong outside the clean part. Empty if nothing.")
+    clean_seconds: CleanSeconds | None = Field(
+        default=None,
+        description=(
+            "Start and end in source seconds of one clean stretch that moves and shows what "
+            "the shot is for. At least 2 seconds. Null when clean all the way."
+        ),
+    )
+
+    @classmethod
+    def spec(cls, *, asks_why: bool = False) -> ToolSpec:
+        offered = super().spec(asks_why=asks_why)
+        arguments = create_model(
+            cls.__name__,
+            __base__=offered.arguments,
+            clean_seconds=(
+                CleanSeconds | None,
+                Field(description=cls.model_fields["clean_seconds"].description),
+            ),
+        )
+        return replace(offered, arguments=arguments)
 
     def run(self, call: ToolCall) -> str:
-        from . import current_run
+        from . import checkpoint_ending, current_run
 
         assert call.agent_fix is not None
         fixing = call.agent_fix
@@ -57,14 +80,39 @@ class KeepClip(Tool):
                 clip = filmed.clip
                 snapshot = filmed.scene_row
             words = self.still_wrong.strip()
+            note = self._clean_note(clip, words)
             _keep(fixing, window, clip, snapshot=snapshot, still_wrong=words)
             label = "the earlier clip" if self.try_number == 0 else f"try {self.try_number}"
-            call.result = f"Kept {label} for scene {fixing.step.scene.number}."
-            if words:
-                call.result += f" What is still wrong: {words}"
-            call.answer = "made"
-            call.save(update_fields=["result", "answer"])
-        return call.result
+            return checkpoint_ending(
+                call, window, f"Kept {label} for scene {fixing.step.scene.number}.\n{note}"
+            )
+
+    def _clean_note(self, clip: ProducedItem, words: str) -> str:
+        if self.clean_seconds is None:
+            # Old calls can report findings without timings.
+            if words and "clean_seconds" in self.model_fields_set:
+                raise Refused("mark the clean seconds when keeping a clip with findings.")
+            return f"What is still wrong: {words}" if words else "Clean all the way."
+        start, end = self.clean_seconds
+        if clip.seconds is None or not 0 <= start < end <= clip.seconds:
+            raise Refused("give clean seconds within the clip's actual length.")
+        if Decimal(str(end)) - Decimal(str(start)) < 2:
+            raise Refused("choose a stretch with at least 2 clean seconds.")
+        if not words:
+            raise Refused("say what is wrong outside the clean seconds.")
+        return f"Clean from {start:g} to {end:g} s. {words}"
+
+
+def kept_note(run: SceneAgentRun) -> str:
+    """Read the selected clip's note from the same checkpoint that kept it."""
+    result = (
+        run.charged_tools.filter(tool=KeepClip.name, answer="made")
+        .values_list("result", flat=True)
+        .last()
+    )
+    heading, _, note = (result or "").partition("\n")
+    # Older checkpoints stored findings on the heading's line.
+    return note if " What is still wrong:" not in heading else ""
 
 
 def _tries(window: SceneAgentRun) -> QuerySet[AgentFixTry]:
@@ -72,22 +120,26 @@ def _tries(window: SceneAgentRun) -> QuerySet[AgentFixTry]:
 
 
 def keep_latest(fixing: AgentFix, window: SceneAgentRun, reason: str, *, finding: str = "") -> bool:
-    """Keep the last saved clip of this run, even if its check was interrupted."""
-    filmed = (
+    """Keep a saved try when the agent stops, including one with an interrupted check."""
+    candidates = (
         _tries(window)
         .filter(Q(clip__isnull=False) | Q(step__produced__kind=ProducedItem.Kind.CLIP))
-        .order_by("number")
-        .last()
+        .distinct()
+        .order_by("-number")
     )
-    if filmed is None:
-        return False
+    return any(_keep_saved(fixing, window, filmed, reason, finding) for filmed in candidates)
+
+
+def _keep_saved(
+    fixing: AgentFix, window: SceneAgentRun, filmed: AgentFixTry, reason: str, finding: str
+) -> bool:
     clip = filmed.clip
     if clip is None and filmed.step is not None:
         clip = filmed.step.produced.filter(kind=ProducedItem.Kind.CLIP).order_by("pk").first()
-    if clip is None:
+    if clip is None or (clip.ruling or {}).get("verdict") == "fail":
+        # A completed failed check needs a scene agent's clean assessment before selection.
         return False
-    verdict = (clip.ruling or {}).get("verdict")
-    incomplete = settings.QUALITY_CHECKS and verdict is None
+    incomplete = settings.QUALITY_CHECKS and (clip.ruling or {}).get("verdict") is None
     try:
         with transaction.atomic():
             if filmed.clip_id is None:
@@ -101,13 +153,7 @@ def keep_latest(fixing: AgentFix, window: SceneAgentRun, reason: str, *, finding
                 filmed.save(update_fields=["clip", "passed"])
                 if filmed.step is not None and filmed.step.finished_at is None:
                     lifecycle._done(filmed.step)
-            clip_finding = (
-                UNFINISHED_CHECK
-                if incomplete
-                else judge_words(clip.ruling)
-                if verdict == "fail"
-                else ""
-            )
+            clip_finding = UNFINISHED_CHECK if incomplete else ""
             _keep(
                 fixing,
                 window,

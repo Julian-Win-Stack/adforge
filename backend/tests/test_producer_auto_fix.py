@@ -300,7 +300,7 @@ def test_checks_off_still_runs_the_scene_agent_and_keeps_its_first_clip(
     assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 3
 
 
-def test_a_scene_agent_give_up_keeps_its_filmed_try_without_requesting_a_photo(
+def test_a_scene_agent_give_up_leaves_its_failed_try_on_the_card_without_asking_for_a_photo(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
@@ -319,19 +319,32 @@ def test_a_scene_agent_give_up_keeps_its_filmed_try_without_requesting_a_photo(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "A needed side is unseen."})]),
+        turn(
+            calls=[
+                (
+                    "give_up",
+                    {
+                        "reason": "A needed side is unseen.",
+                        "alternative": "Draw a different view from the same photo.",
+                    },
+                )
+            ]
+        ),
     )
     step = start_live_scene(fake_model, steps, say)
     run(fake_model, steps)
     step.refresh_from_db()
-    assert "kept try 1" in step.result
+    assert "Draw a different view from the same photo." in step.result
+    assert "no usable clip" in step.result
     shown = str(chat(api, session_id))
     assert "send a photo" not in shown
-    assert any("stopped without choosing" in text for _, text in recorded(api, session_id))
+    assert any("couldn't be filmed as planned" in text for _, text in recorded(api, session_id))
     card = next(
         each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
     )
-    assert len(card["versions"]) == 1 and card["versions"][0]["in_ad"]
+    assert len(card["versions"]) == 1
+    assert card["versions"][0]["verdict"] == "fail"
+    assert not card["versions"][0]["in_ad"]
 
 
 def test_worker_restart_keeps_the_first_paid_clip_and_reads_the_failure_before_retrying(

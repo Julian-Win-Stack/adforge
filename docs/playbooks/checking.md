@@ -2,11 +2,12 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
-- The video model tends to make the same mistake from the same start and end pictures, so change an input when trying a failed clip again.
+- Change what caused the failure on a retry. After two failed starting pictures of the same kind or two failed clips of the same action, switch approaches. Try a simpler action, a larger product in frame, different framing, a fixed end picture after drift, or the shop's own photo. If no approach remains, tell the Producer what failed and suggest another way to make the same shot.
 - Small edits tend to preserve a failed picture's underlying problem, so redraw a wrong shape or assembly. Bring a needed non-text mark closer while keeping the whole product in frame.
 - The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.
 - The same broken move tends to fail when shortened or slowed, so try a physically possible version, a different action that leaves the breaking part alone, or the result at the spot the product touched.
-- The clip tends to repeat a problem its inputs left in place. Fix it by where the clip first goes wrong. Wrong in the first frame: draw a new starting picture. Goes wrong during the move: switch at once to a different action. Ends wrong, or must stop at a set point: make an end picture.
+- When a cut cannot save the clip, fix what first goes wrong. Draw a new starting picture if the first frame is wrong. Change the action if the move goes wrong. If the product changes shape or drifts near the end, a retry can use a fixed end picture to hold it.
+- Start with one picture and describe what moves. Give the clip a fixed end picture only if the last frame must be exact, a retry needs to hold the product after drift, or a product-only zoom must land on a real detail. For that zoom, cut the close picture from the real photo.
 - A silent remake tends to inherit its first try's problem, so change what caused it, such as the picture, crop centre, move or light description.
 - The model tends to invent unseen parts or draw the product closed for an action that needs it open, so inspect the back, inside and any opened parts against the photos and look at whether the picture fits the action.
 
@@ -17,7 +18,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Judge each clip yourself from a sheet of its frames. Check the person and product stay the same, the clip follows the prompt, and the pacing works.
 - Read the clip's real length. It can differ from what you asked for by half a second.
 - For motion, morphs and lips, look at every frame of the stretch.
-- Name the correction in the remake's prompt. Remake only the shot that needs it, keep the best try and say which you kept.
+- When the product looks right throughout, keep the clip if at least two clean seconds visibly move and show what the shot is for. Mark the clean seconds and describe what is wrong outside them, or say it is clean all the way. The Producer can make up the time when the clean part is shorter than planned.
+- Film again by yourself only when a fault affects the shot's main beat, the product looks wrong anywhere, or fewer than two clean seconds remain. Name the correction in the retry's prompt.
 - Crop the label at full size from three frames of every product shot, including the last frame. Put each crop beside the real label to check it.
-- If a product drifts, make it bigger in the frame, paste in real pixels or film shorter clips with both ends fixed.
+- If a product drifts, consider making it bigger in the frame, using real pixels, or holding it with a fixed end picture on the retry.
 - Keep the owner's ask and clean craft ahead of adding more motion.
