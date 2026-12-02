@@ -35,8 +35,6 @@ def page_words(product: Product) -> list[str]:
         *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
         "Rating:",
         facts.get("rating") or selling_facts.NOT_ON_PAGE,
-        "Sale price ends:",
-        *(facts.get("sale_ends") or [selling_facts.NOT_ON_PAGE]),
         "Shop logo:",
         "Shown in the picture labelled Shop logo." if product.shop_logo else missing,
         "Brand colours:",

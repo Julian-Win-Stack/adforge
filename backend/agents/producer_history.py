@@ -1,4 +1,4 @@
-"""Read pre-#826 Producer checkpoints without repeating their production amounts."""
+"""Read older Producer checkpoints with current facts and guidance."""
 
 import re
 
@@ -46,6 +46,14 @@ _TOOL_COST = {
     "read_ad": re.compile(rf"^Its finished work cost {_AMOUNT}\.\n?", re.MULTILINE),
 }
 _EARLIER_CALL = re.compile(r"Your (\w+) call answered:")
+_SALE_FACT_SECTION = re.compile(
+    r"(\nRating:\n[^\n]*)\nSale price ends:\n.*?"
+    r"(?=\n(?:Shop logo:|Reviews \(buyers' words,|The page's videos are still being watched\."
+    r"|Moments in the product videos:|What the shop says in its product videos:"
+    r"|The product library is shown on sheets\.|No library pictures at or after number "
+    r"|Library pictures that couldn't be loaded:|There are \d+ more library pictures\.)|\Z)",
+    re.DOTALL,
+)
 _OLD_TRY_GUIDANCE = {
     "Tell the owner what was tried, how it went and what it cost.": (
         "Tell the owner what was tried and how it went."
@@ -129,7 +137,7 @@ def _try_guidance(text: str) -> str:
 
 
 def tool_answer(tool: str, text: str) -> str:
-    """Keep old records intact and omit their code-generated amounts in model history."""
+    """Keep old records intact while updating what the model gets from them."""
     if tool == "cost_so_far":
         return "Production amounts are recorded separately from the chat."
     if tool in ("remake_person", "use_version"):
@@ -147,6 +155,9 @@ def tool_answer(tool: str, text: str) -> str:
         header, separator, answer = text.partition("\n")
         if matched := _EARLIER_CALL.fullmatch(header):
             return header + separator + tool_answer(matched[1], answer)
+    if tool in ("read_page", "see_page", "use_photos", "see"):
+        # Old page views before branding put the sale facts straight before reviews or media.
+        text = _SALE_FACT_SECTION.sub(r"\1", text)
     if pattern := _TOOL_COST.get(tool):
         return pattern.sub("", text)
     return text

@@ -161,7 +161,10 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     assert "A mug costs $24 today." in given
     assert "Stock:\nSage: out of stock\nCream: in stock" in given
     assert "Rating:\n4.8; 239 reviews" in given
-    assert "Sale price ends:\nSage: 2027-01-03" in given
+    assert "Sale price ends" not in given
+    assert "2027-01-03" not in given
+    assert "2027-01-03" not in handoffs("check_page")[0]["page_text"]
+    assert "sale_ends" not in Job.objects.get().product.selling_facts
     assert f"Reviews (buyers' words, separate from the shop's claims):\n{review}" in given
     assert f"{question} {answer}" in given
     for discarded in (other_product, invention, "Free delivery in two hours.", buyer_offer):
@@ -200,7 +203,7 @@ def test_a_page_with_no_selling_facts_shows_they_are_missing(
     say(f"Make an ad for {link}")
 
     given = ToolCall.objects.get(tool="read_page").result
-    for heading in ("Stock", "Rating", "Sale price ends"):
+    for heading in ("Stock", "Rating"):
         assert f"{heading}:\nnot on the page" in given
     assert "Hand-thrown, holds 350 ml, dishwasher safe." in given
     assert "Prices in the shop's own record of the product:\n24.00 USD" in given
@@ -228,7 +231,7 @@ def test_another_products_explicit_url_excludes_its_structured_selling_facts(
     say(f"Make an ad for {link}")
 
     given = ToolCall.objects.get(tool="read_page").result
-    for heading in ("Stock", "Rating", "Sale price ends"):
+    for heading in ("Stock", "Rating"):
         assert f"{heading}:\nnot on the page" in given
     assert "3.1" not in given
     assert "InStock" not in given
