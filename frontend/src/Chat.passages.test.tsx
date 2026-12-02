@@ -195,6 +195,42 @@ test("selections inside and across bold words quote the same part of the stored 
   ]);
 });
 
+test("selections in and across paragraphs, list items and table cells quote the stored words", async () => {
+  const stored = [
+    "Open on the *handle*.",
+    "Then pour.",
+    "- **Steam** rising",
+    "| Ad | Opens on |\n| --- | --- |\n| The pour | Steam *rising* |",
+  ].join("\n\n");
+  const { posted } = mockChat({ messages: [message(1, "agent", stored)] });
+  render(chat("session-1"));
+  const open = (await screen.findByText("Open on the")).firstChild!;
+  const pour = screen.getByText("Then pour.").firstChild!;
+  const item = screen.getByText("rising", { selector: "li > span" }).firstChild!;
+  const cell = screen.getByText("The pour").firstChild!;
+  const rising = screen.getByText("rising", { selector: "em" }).firstChild!;
+
+  select(open, "Open on ".length, pour, "Then".length);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+  select(item, " r".length, item, " rising".length);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+  select(cell, "The ".length, rising, "rising".length);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+  for (const number of [1, 2, 3]) {
+    fireEvent.change(screen.getByRole("textbox", { name: `Comment on passage ${number}` }), {
+      target: { value: `Note ${number}` },
+    });
+  }
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(posted[0].passages.map(({ text }) => text)).toEqual([
+    "the *handle*.\n\nThen",
+    "ising",
+    "pour | Steam *rising",
+  ]);
+});
+
 test("removes a draft and sends two commented passages with a file and no extra text", async () => {
   const { posted, forms } = mockChat({
     messages: [message(1, "agent", SOURCE), { ...message(2, "agent", ""), plan_card: CARD }],

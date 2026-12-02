@@ -941,26 +941,65 @@ test("an older ad without cut identity leaves the replanned scene cards beside t
   ).toBeTruthy();
 });
 
-test("agent replies render bold words and keep newlines and other syntax as text", async () => {
+test("agent replies draw paragraphs, headings, lists, tables, bold and italics", async () => {
   const owner = "Use **sage** for the mug.";
   const notice = "Working on **the mug**.";
-  const literal =
-    "# Heading\n- *one* _two_ [link](https://example.test) `code`\n<b>word</b> <script>word</script>";
-  const reply = `Plan **Coffee on the go** and **A morning pour**.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`;
+  const reply = [
+    "## Three ads",
+    "Plan **Coffee on the go** and *A morning pour*.\nKeep _one_ colour.",
+    "- **Which mug.** The tall one.\n- Which colour",
+    "1. Film\n2. Cut",
+    "| Ad | Opens on |\n| --- | --- |\n| **The pour** | Steam *rising* |\n| The lid | A click |",
+    "5 * 3 and red | blue and snake_case.\n<b>word</b> <script>word</script> [link](https://example.test)",
+  ].join("\n\n");
   await session([said("user", owner), said("notice", notice), said("agent", reply)]);
 
   const thread = within(screen.getByRole("list", { name: "Conversation" }));
-  const agent = within(thread.getAllByRole("listitem").at(-1)!);
-  const words = agent.getByRole("paragraph");
+  const agent = within(thread.getByText("Three ads").closest("li")!);
+  const [heading, plan, prose] = agent.getAllByRole("paragraph");
+  expect(heading.textContent).toBe("Three ads");
+  expect(plan.textContent).toBe("Plan Coffee on the go and A morning pour.\nKeep one colour.");
+  expect(within(plan).getByRole("strong").textContent).toBe("Coffee on the go");
   expect(
-    within(words)
-      .getAllByRole("strong")
+    within(plan)
+      .getAllByRole("emphasis")
       .map((part) => part.textContent),
-  ).toEqual(["Coffee on the go", "A morning pour"]);
-  expect(words.textContent).toBe(
-    `Plan Coffee on the go and A morning pour.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`,
+  ).toEqual(["A morning pour", "one"]);
+
+  const [bullets, numbers] = agent.getAllByRole("list");
+  expect(bullets.tagName).toBe("UL");
+  expect(
+    within(bullets)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Which mug. The tall one.", "Which colour"]);
+  expect(within(bullets).getByRole("strong").textContent).toBe("Which mug.");
+  expect(numbers.tagName).toBe("OL");
+  expect(
+    within(numbers)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Film", "Cut"]);
+
+  const table = agent.getByRole("table");
+  expect(
+    within(table)
+      .getAllByRole("row")
+      .map((row) => [...row.children].map((cell) => cell.textContent)),
+  ).toEqual([
+    ["Ad", "Opens on"],
+    ["The pour", "Steam rising"],
+    ["The lid", "A click"],
+  ]);
+  expect(within(table).getAllByRole("columnheader")).toHaveLength(2);
+  expect(within(table).getByRole("strong").textContent).toBe("The pour");
+  expect(within(table).getByRole("emphasis").textContent).toBe("rising");
+  expect(table.textContent).not.toContain("|");
+
+  expect(prose.textContent).toBe(
+    "5 * 3 and red | blue and snake_case.\n<b>word</b> <script>word</script> [link](https://example.test)",
   );
-  expect(words.querySelector("b, script, em, a, code")).toBeNull();
+  expect(prose.querySelector("b, script, em, strong, a, code")).toBeNull();
   expect(thread.getByText(owner).textContent).toBe(owner);
   expect(thread.getByText(notice).textContent).toBe(notice);
 });
