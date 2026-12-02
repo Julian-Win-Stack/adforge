@@ -121,8 +121,7 @@ export type MessageTries = {
 
 /** One turn in a session, from the user or the agent, or a notice the server posts when a
  * step fell back or failed, or a scene's picture or clip started. Only a notice has a level:
- * notices use the app's lime accent, with a green bar for a problem (the ad waits on the
- * owner). A message about a scene's picture or clip has its step. */
+ * a notice that needs the owner gets the brand colour's left edge (the ad waits on them). A message about a scene's picture or clip has its step. */
 export type Message = {
   first_reply?: boolean;
   ad?: number;
