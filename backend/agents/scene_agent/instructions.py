@@ -50,6 +50,7 @@ _FORM_INSTRUCTIONS = (
     "Use look_at_try to see earlier work and the judge's words. "
     "Pick the library photos you need, each with a line saying what to take from it. "
     "Always draw a starting picture with draw_starting_picture, filling the picture form. "
+    "The clip must follow the starting picture and its end picture when one exists. "
     + END_PICTURE_CASES
     + " "
     "Never show a side or part no photo shows.\n"
