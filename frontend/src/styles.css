@@ -2402,9 +2402,7 @@ button:disabled {
   flex-shrink: 0;
   width: calc(340px - var(--scene-panel-drag, 0px));
   min-height: 0;
-  margin: 0 16px 16px 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-l);
+  border-left: 1px solid var(--border);
   background: var(--bg-sidebar);
   overflow: hidden;
 }
@@ -2416,26 +2414,33 @@ button:disabled {
 
 .scene-ad-picker {
   display: flex;
-  gap: 6px;
-  padding: 0 12px 6px;
+  padding: 2px 12px 0;
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .scene-ad-picker button {
   flex-shrink: 0;
-  padding: 4px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface);
+  padding: 6px 12px 8px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.scene-ad-picker button:hover {
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  background: var(--surface);
+}
+
+.scene-ad-picker button:focus-visible {
+  outline-offset: -2px;
 }
 
 .scene-ad-picker button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .scene-panel-drag-handle {
@@ -2452,13 +2457,15 @@ button:disabled {
   position: absolute;
   inset: 12px auto 12px 0;
   width: 2px;
-  border-radius: 2px;
 }
 
 .scene-panel-drag-handle:hover::after,
-.scene-panel-drag-handle:focus-visible::after,
 .scene-panel.dragging .scene-panel-drag-handle::after {
-  background: var(--accent);
+  background: var(--text-3);
+}
+
+.scene-panel-drag-handle:focus-visible {
+  outline-offset: -2px;
 }
 
 .scene-panel.dragging {
@@ -2476,16 +2483,21 @@ button:disabled {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text);
   text-align: left;
 }
 
 .scene-panel-toggle:hover {
-  color: var(--text);
+  background: var(--surface);
+}
+
+.scene-panel-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .scene-panel-toggle svg {
@@ -2496,17 +2508,6 @@ button:disabled {
 
 .scene-panel.closed .scene-panel-toggle svg {
   transform: rotate(-90deg);
-}
-
-.scene-panel-count {
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--text-2);
-  font-size: 11.5px;
-  line-height: 20px;
-  text-align: center;
 }
 
 /* The folded bar's small pictures, one per scene, so the scenes stay in sight. */
@@ -2522,7 +2523,7 @@ button:disabled {
   flex-shrink: 0;
   width: 14px;
   height: 24px;
-  border-radius: 3px;
+  border-radius: var(--radius-s);
   object-fit: cover;
   background: var(--surface-3);
 }
@@ -2532,24 +2533,25 @@ button:disabled {
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  font-size: 12px;
-  color: var(--accent-2);
+  font-size: var(--font-size-12);
+  color: var(--text-3);
   white-space: nowrap;
 }
 
-.pulse {
+.scene-panel-dot {
   width: 6px;
   height: 6px;
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--accent);
-  animation: blink 1.2s infinite ease-in-out;
 }
 
 .scene-cards {
+  flex: 1 1 auto;
+  min-height: 0;
   list-style: none;
   margin: 0;
-  padding: 0 12px 12px;
+  padding: 2px 12px 12px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
@@ -2570,14 +2572,10 @@ button:disabled {
 .scene-media {
   position: relative;
   aspect-ratio: 9 / 16;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   overflow: hidden;
-}
-
-.scene-card.busy .scene-media {
-  border-color: rgba(200, 240, 74, 0.35);
 }
 
 .scene-clip-player {
@@ -2623,28 +2621,25 @@ button:disabled {
   place-items: center;
   width: 36px;
   height: 36px;
-  border: 1px solid rgb(255 255 255 / 25%);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
   color: white;
   background: rgb(0 0 0 / 60%);
   cursor: pointer;
 }
 
-.scene-fullscreen:hover,
-.scene-fullscreen:focus-visible {
+.scene-fullscreen:hover {
   background: rgb(0 0 0 / 85%);
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .scene-fullscreen-error {
   position: absolute;
   inset: auto 8px 70px;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   color: white;
   background: rgb(0 0 0 / 85%);
-  font-size: 12px;
+  font-size: var(--font-size-12);
 }
 
 .scene-media video,
@@ -2655,6 +2650,10 @@ button:disabled {
   height: 100%;
   object-fit: cover;
   background: black;
+}
+
+.scene-media :is(a, video):focus-visible {
+  outline-offset: -2px;
 }
 
 .scene-empty {
@@ -2680,30 +2679,67 @@ button:disabled {
 /* Marks laid over the picture or clip: what is being made, and which version shows. */
 .scene-status {
   position: absolute;
-  left: 6px;
+  inset: 6px auto auto 6px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: calc(100% - 12px);
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-  background: rgba(10, 10, 14, 0.78);
-  backdrop-filter: blur(6px);
+  padding: 3px 6px;
+  border-radius: var(--radius-s);
+  background: var(--bg-sidebar);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+  line-height: 1.3;
   pointer-events: none;
-  z-index: 1;
-  top: 6px;
-  color: var(--accent-2);
 }
 
 .scene-status.failed {
-  color: var(--text-2);
+  color: var(--text);
 }
 
-.scene-status.waiting {
-  color: var(--text);
+/* The progress words sit low on the picture. Clips reserve space for native controls. */
+.scene-status.in-progress {
+  top: auto;
+  bottom: 8px;
+  padding: 0;
+  background: transparent;
+}
+
+.scene-media:has(video) .scene-status.in-progress {
+  bottom: 44px;
+}
+
+.scene-media:has(:is(img, video)):has(.scene-status.in-progress)::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 85px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 85%));
+  content: "";
+  pointer-events: none;
+}
+
+.scene-media:has(video):has(.scene-status.in-progress)::after {
+  bottom: 36px;
+  height: 52px;
+}
+
+.scene-status-ring {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-status-ring,
+  .scene-card.busy .scene-empty {
+    animation: none;
+  }
 }
 
 /* The new starting picture the out-of-date clip will be made again from. */
@@ -2715,8 +2751,8 @@ button:disabled {
   height: auto;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: 8px;
-  border: 1.5px solid var(--accent);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
   pointer-events: none;
 }
 
@@ -2731,9 +2767,9 @@ button:disabled {
 
 .scene-name {
   flex-shrink: 0;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -2742,7 +2778,7 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
@@ -2762,13 +2798,13 @@ button:disabled {
   gap: 5px;
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: var(--surface);
 }
 
 .scene-picture {
   width: 58px;
-  font-size: 10px;
+  font-size: var(--font-size-12);
   line-height: 1.3;
 }
 
@@ -2787,13 +2823,13 @@ button:disabled {
   width: 100%;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--radius-s);
   background: var(--surface-2);
 }
 
 .scene-picture-label {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--font-size-12);
   line-height: 1.3;
 }
 
@@ -2824,20 +2860,19 @@ button:disabled {
   display: block;
   width: 34px;
   aspect-ratio: 9 / 16;
-  border-radius: 7px;
+  border-radius: var(--radius-s);
   overflow: hidden;
   background: var(--surface-2);
-  outline: 1.5px solid var(--border);
-  outline-offset: -1.5px;
+  border: 1px solid var(--border-strong);
   transition:
     transform 140ms,
-    outline-color 140ms,
+    border-color 140ms,
     opacity 140ms;
 }
 
 .scene-thumb:hover {
   transform: translateY(-1px);
-  outline-color: var(--border-strong);
+  border-color: var(--text-3);
 }
 
 .scene-thumb img,
@@ -2850,14 +2885,16 @@ button:disabled {
 }
 
 .scene-thumb.in-ad {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  border-color: var(--text-3);
 }
 
 .scene-thumb[aria-pressed="true"] {
-  outline: 2px solid var(--text);
-  outline-offset: -2px;
+  border-color: var(--text);
   transform: translateY(-1px);
+}
+
+.scene-thumb:focus-visible {
+  outline-offset: -2px;
 }
 
 .scene-thumb.old {
@@ -2878,17 +2915,14 @@ button:disabled {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  color: #0a0a0e;
-  background: var(--text-3);
-  box-shadow: 0 0 0 1.5px rgba(10, 10, 14, 0.7);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  background: var(--surface);
 }
 
-.scene-thumb-badge.pass {
-  background: var(--ok);
-}
-
-.scene-thumb-badge.fail {
-  background: var(--text-3);
+.scene-thumb-badge svg {
+  width: 9px;
+  height: 9px;
 }
 
 .scene-thumb-number {
@@ -2897,7 +2931,7 @@ button:disabled {
   right: 0;
   bottom: 0;
   padding: 6px 0 1px;
-  font-size: 9.5px;
+  font-size: var(--font-size-12);
   font-weight: 700;
   line-height: 1.2;
   text-align: center;
@@ -2908,7 +2942,7 @@ button:disabled {
 
 .scene-thumb-number small {
   display: block;
-  font-size: 8px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-2);
@@ -2929,7 +2963,7 @@ button:disabled {
   align-items: center;
   gap: 6px;
   padding: 8px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   background: var(--surface-2);
   border: 1px solid var(--border);
   animation: rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -2940,7 +2974,7 @@ button:disabled {
   flex-basis: 100%;
   margin: 0;
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   line-height: 1.35;
   color: var(--text-2);
   display: -webkit-box;
@@ -2957,21 +2991,17 @@ button:disabled {
   -webkit-line-clamp: unset;
 }
 
-.scene-preview-check.pass {
-  color: var(--ok);
-}
-
-.scene-preview-check.fail {
-  color: var(--text-2);
+.scene-preview-check[aria-expanded]:hover {
+  color: var(--text);
 }
 
 .scene-use {
   flex: 1 1 auto;
   padding: 6px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2981,16 +3011,17 @@ button:disabled {
 }
 
 .scene-use:disabled {
-  opacity: 0.5;
+  background: var(--surface-3);
+  color: var(--text-3);
 }
 
 .scene-back,
 .scene-undo {
   flex: 0 0 auto;
   padding: 6px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border-strong);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-2);
   white-space: nowrap;
 }
@@ -3010,9 +3041,9 @@ button:disabled {
   margin: 0;
   padding: 6px 10px;
   border-radius: var(--radius-s);
-  background: var(--accent-soft);
-  color: var(--accent-2);
-  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
   font-weight: 600;
   animation: rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -3041,7 +3072,7 @@ button:disabled {
   border-radius: var(--radius-s);
   background: var(--surface-2);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   line-height: 1.35;
 }
 
@@ -3061,16 +3092,14 @@ button:disabled {
   max-height: 240px;
   padding: 7px 9px;
   resize: none;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-s);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
-  font: inherit;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.4;
   transition:
     border-color 150ms,
-    background 150ms,
     min-height 180ms;
 }
 
@@ -3138,10 +3167,9 @@ button:disabled {
 .scene-note-suggested {
   margin-bottom: -2px;
   padding: 0 2px;
-  font-size: 11px;
+  font-size: var(--font-size-12);
   font-weight: 600;
-  color: var(--accent-2);
-  cursor: default;
+  color: var(--text-3);
 }
 
 .scene-note::placeholder {
@@ -3149,15 +3177,13 @@ button:disabled {
 }
 
 .scene-note:focus {
-  outline: none;
   border-color: var(--border-strong);
-  background: var(--surface-2);
   min-height: 92px;
 }
 
 /* A scene with a note says so, so it's clear what will be sent. */
 .scene-note:not(:placeholder-shown) {
-  border-color: rgba(200, 240, 74, 0.45);
+  border-color: var(--border-strong);
 }
 
 .scene-send {
@@ -3180,16 +3206,16 @@ button:disabled {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
 .scene-send-button {
   padding: 7px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--accent);
-  color: #0b0b0e;
-  font-size: 12.5px;
+  color: var(--on-accent);
+  font-size: var(--font-size-13);
   font-weight: 600;
   white-space: nowrap;
   transition:
@@ -3198,11 +3224,12 @@ button:disabled {
 }
 
 .scene-send-button:hover:not(:disabled) {
+  background: var(--accent-2);
   transform: translateY(-1px);
 }
 
 .scene-send-button:disabled {
-  background: var(--surface-3);
+  background: var(--surface-2);
   color: var(--text-3);
   cursor: default;
 }
@@ -3219,8 +3246,8 @@ button:disabled {
     order: -1;
     width: auto;
     align-self: stretch;
-    margin: 0 16px 8px;
-    border-radius: var(--radius-m);
+    border-left: 0;
+    border-bottom: 1px solid var(--border);
   }
 
   .scene-panel-toggle {
@@ -3234,7 +3261,7 @@ button:disabled {
   .scene-cards {
     display: flex;
     gap: 10px;
-    padding: 0 12px 10px;
+    padding: 2px 12px 10px;
     overflow-x: auto;
     overflow-y: hidden;
   }
@@ -3272,15 +3299,9 @@ button:disabled {
     height: 8px;
   }
 
-  .scene-cards .scene-status.previewing {
-    padding: 3px 7px;
-    font-size: 10.5px;
-    white-space: nowrap;
-  }
-
   .scene-cards .scene-none-passed {
     padding: 5px 8px;
-    font-size: 11px;
+    font-size: var(--font-size-12);
   }
 
   .scene-cards .scene-preview {
@@ -3355,7 +3376,7 @@ button:disabled {
     z-index: 1;
     margin: 0;
     padding: 0 4px;
-    font-size: 10px;
+    font-size: var(--font-size-12);
     line-height: 14px;
     background: var(--bg-sidebar);
   }
@@ -3370,7 +3391,7 @@ button:disabled {
     max-height: none;
     min-height: 40px;
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: var(--font-size-12);
   }
 
   /* The strip keeps its height while a note is written, so the send button below it
@@ -3382,10 +3403,6 @@ button:disabled {
   .scene-send {
     padding: 8px 12px 10px;
   }
-
-  .scene-version {
-    bottom: 36px;
-  }
 }
 
 .scene-owner-check {
@@ -3393,18 +3410,8 @@ button:disabled {
   flex-wrap: wrap;
   gap: 8px;
   margin: 0 12px 10px;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-2);
-}
-
-.scene-owner-check button {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  background: var(--surface-2);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
 }
 
 /* ---------- Notices ---------- */
@@ -3553,7 +3560,7 @@ button:disabled {
   }
 
   .page-panel-sub {
-    font-size: 12.5px;
+    font-size: var(--font-size-13);
   }
 
   .page-panel-sub-more {
@@ -3586,11 +3593,6 @@ button:disabled {
     min-height: 60px;
   }
 
-  .scene-panel,
-  .scene-panel.closed {
-    margin: 0 12px 8px;
-  }
-
   .scene-cards > li {
     flex-basis: 88px;
   }
@@ -3607,22 +3609,9 @@ button:disabled {
     width: 88px;
   }
 
-  .scene-swap {
-    padding: 2px 6px;
-  }
-
-  .scene-status,
-  .scene-version {
-    top: 4px;
+  .scene-status {
     left: 4px;
     max-width: calc(100% - 8px);
-    padding: 2px 6px;
-    font-size: 10px;
-  }
-
-  .scene-version {
-    top: auto;
-    bottom: 30px;
   }
 
   .scene-media .scene-inset {
@@ -3646,7 +3635,7 @@ button:disabled {
   display: grid;
   gap: 3px;
   padding: 5px;
-  font-size: 10px;
+  font-size: var(--font-size-12);
   line-height: 1.3;
 }
 
@@ -3662,14 +3651,15 @@ button:disabled {
 }
 
 .scene-strip .scene-thumb-number {
-  top: 53px;
+  top: 76px;
   bottom: auto;
+  translate: 0 -100%;
+  padding: 6px 5px 2px;
   text-align: left;
-  padding-left: 5px;
 }
 
 .scene-try {
-  width: min(76px, calc((100% - 6px) / 2));
+  width: 80px;
 }
 
 .scene-strip .scene-try .scene-thumb {
@@ -3680,12 +3670,12 @@ button:disabled {
 .scene-try-problem {
   display: block;
   padding: 3px 3px 0;
-  font-size: 11px;
+  font-size: var(--font-size-12);
   line-height: 1.3;
 }
 
 .scene-try-state {
-  font-size: 10px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   color: var(--text);
 }
@@ -3700,9 +3690,10 @@ button:disabled {
 
 /* The scenes panel's line under its title: what the cards are for. */
 .scene-panel-sub {
-  margin: -4px 16px 8px;
-  color: var(--text-2);
-  font-size: 13px;
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
 }
 
 /* The newest finished ad, with its scenes beside the player (stacked under it on a phone),
@@ -3736,13 +3727,17 @@ button:disabled {
   min-width: 18px;
   height: 26px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
   background: var(--surface-3);
   overflow: hidden;
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.ad-bar-part:hover {
+  background: var(--surface-2);
 }
 
 .ad-bar-fill {
@@ -3754,17 +3749,17 @@ button:disabled {
 
 .ad-bar-part span {
   position: relative;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   color: var(--text-2);
 }
 
 .ad-bar-part.on {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  border-color: var(--accent);
 }
 
 .ad-bar-part.on span {
-  color: var(--accent);
+  color: var(--text);
 }
 
 /* A scene with a note: a dot on its part of the bar. */
@@ -3776,7 +3771,7 @@ button:disabled {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--text-3);
 }
 
 .ad-scenes {
@@ -3793,9 +3788,13 @@ button:disabled {
   padding-bottom: 4px;
 }
 
+.ad-scenes-head strong {
+  font-size: var(--font-size-13);
+}
+
 .ad-scenes-head span {
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
 }
 
 .ad-scene-list {
@@ -3809,12 +3808,12 @@ button:disabled {
 
 .ad-scene {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-m);
   background: var(--surface-2);
 }
 
 .ad-scene.open {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
 }
 
 /* The scene the ad is playing now, lightly marked. */
@@ -3835,12 +3834,16 @@ button:disabled {
   width: 100%;
   padding: 8px 12px 8px 8px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-s);
   background: none;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.ad-scene-row:hover {
+  background: var(--surface-3);
 }
 
 .ad-scene-row img,
@@ -3849,7 +3852,8 @@ button:disabled {
   display: block;
   width: 52px;
   height: 52px;
-  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
   object-fit: cover;
   object-position: 50% 20%;
   background: var(--surface-3);
@@ -3858,15 +3862,16 @@ button:disabled {
 .ad-scene-name {
   grid-area: name;
   align-self: end;
+  color: var(--text);
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: var(--font-size-12);
 }
 
 .ad-scene-name small {
   margin-left: 4px;
   color: var(--text-3);
   font-weight: 500;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3875,7 +3880,7 @@ button:disabled {
   align-self: start;
   min-width: 0;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3883,18 +3888,11 @@ button:disabled {
 
 .ad-scene-mark {
   grid-area: mark;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
+  padding: 3px 6px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.ad-scene-mark.busy {
-  background: var(--surface-3);
-  color: var(--text-2);
 }
 
 /* An opened row: the scene card's controls, its clip shown only to preview a version. */
@@ -3922,8 +3920,8 @@ button:disabled {
   width: 36px;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: 6px;
-  border: 1.5px solid var(--accent);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
 }
 
 .ad-fix {
@@ -3939,10 +3937,10 @@ button:disabled {
 
 .ad-fix-hint {
   flex: 1;
-  min-width: 200px;
+  min-width: min(200px, 100%);
   margin: 0;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
 }
 
 .ad-fix .notice {

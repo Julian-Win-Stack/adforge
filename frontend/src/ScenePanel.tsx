@@ -99,7 +99,6 @@ export function ScenePanel({
         <span className="scene-panel-title">
           {adChoices ? "Scenes by ad" : "Your ad, scene by scene"}
         </span>
-        <span className="scene-panel-count">{cards.length}</span>
         {!open && (
           <span className="scene-thumbs" aria-hidden="true">
             {cards.map((card) =>
@@ -113,7 +112,7 @@ export function ScenePanel({
         )}
         {busy > 0 && (
           <span className="scene-panel-busy">
-            <i className="pulse" />
+            <i className="scene-panel-dot" aria-hidden="true" />
             {busy} being made
           </span>
         )}
@@ -346,8 +345,8 @@ export function SceneCardView({
             <div className="scene-empty" />
           )}
           {status && !preview && !autoPreview && !inFlight && !justKept && (
-            <span className={`scene-status${tone}`}>
-              {card.busy && <i className="pulse" />}
+            <span className={`scene-status${card.busy ? " in-progress" : tone}`}>
+              {card.busy && <i className="scene-status-ring" aria-hidden="true" />}
               {status}
             </span>
           )}
