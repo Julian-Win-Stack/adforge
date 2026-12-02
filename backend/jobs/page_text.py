@@ -247,10 +247,10 @@ def prices(
     if not kept:
         return declared_price(declared, products=products)
 
-    record_names = {norm(name) for names in kept.values() for name in names}
+    record_names = {_name(name).casefold() for names in kept.values() for name in names}
     supplemented = False
     for price, names in _declared_options(declared, products).items():
-        missing = [name for name in names if norm(name) not in record_names]
+        missing = [name for name in names if name.casefold() not in record_names]
         if missing:
             kept.setdefault(price, []).extend(missing)
             supplemented = True
