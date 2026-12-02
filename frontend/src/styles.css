@@ -1124,7 +1124,7 @@ button:disabled {
 .plan-card-context,
 .plan-card-longer,
 .plan-card-question legend {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -1155,7 +1155,7 @@ button.plan-card-plan:not(:disabled):hover {
   height: 22px;
   border: 1.5px solid var(--border-strong);
   border-radius: 50%;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-weight: 700;
   line-height: 1;
 }
@@ -1181,7 +1181,7 @@ button.plan-card-plan:not(:disabled):hover {
 }
 
 .plan-card-title {
-  font-size: 15px;
+  font-size: var(--font-size-15);
   font-weight: 600;
   color: var(--text-2);
 }
@@ -1192,7 +1192,7 @@ button.plan-card-plan:not(:disabled):hover {
 
 .plan-card-pick,
 .plan-card-style {
-  font-size: 12px;
+  font-size: var(--font-size-12);
 }
 
 .plan-card-pick {
@@ -1206,12 +1206,12 @@ button.plan-card-plan:not(:disabled):hover {
 }
 
 .plan-card-opens {
-  font-size: 14px;
+  font-size: var(--font-size-14);
   color: var(--text-2);
 }
 
 .plan-card-detail {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-3);
 }
 
@@ -1221,10 +1221,10 @@ button.plan-card-plan:not(:disabled):hover {
   margin: 0;
   padding: 9px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   background: var(--surface);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--font-size-14);
   resize: none;
   field-sizing: content;
 }
@@ -1263,9 +1263,9 @@ button.plan-card-plan:not(:disabled):hover {
   gap: 6px;
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   overflow-wrap: anywhere;
 }
 
@@ -1289,7 +1289,7 @@ label.plan-card-chip {
 }
 
 .plan-card-problem {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--danger);
 }
 
@@ -1304,8 +1304,8 @@ label.plan-card-chip {
 .plan-card-go,
 .plan-card-all {
   min-height: 42px;
-  border-radius: 6px;
-  font-size: 14px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-14);
   font-weight: 600;
 }
 
@@ -1335,7 +1335,7 @@ label.plan-card-chip {
 .plan-card-summary,
 .plan-card-replaced {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   text-align: left;
 }
 
@@ -1345,7 +1345,7 @@ label.plan-card-chip {
   gap: 8px;
   padding: 9px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: var(--surface);
   color: var(--text-2);
   white-space: nowrap;
