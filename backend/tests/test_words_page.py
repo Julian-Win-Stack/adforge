@@ -1,11 +1,13 @@
 import io
 import subprocess
+import sys
 from pathlib import Path
 from random import Random
 
 import pytest
 from django.conf import settings
 from PIL import Image
+from pytest_django import Settings
 
 from jobs.words_page import (
     DRAW_LIMIT_BYTES,
@@ -115,6 +117,62 @@ def _movie_frames(movie: Path) -> int:
             timeout=20,
         )
     )
+
+
+@pytest.mark.real_words_page
+def test_a_full_screen_gradient_can_move_under_the_disk_limit(tmp_path: Path) -> None:
+    html = """
+      <style>
+        @keyframes shift { to { background-position:100% 0 } }
+        div { position:absolute; inset:0; background:linear-gradient(90deg,#101036,#ed7950);
+              background-size:200% 100%; animation:shift 1s linear both; }
+      </style>
+      <div></div>
+    """
+    output = tmp_path / "gradient.mov"
+    drawing = draw_words_page(html, seconds=1, output=output, byte_limit=12 * 1024 * 1024)
+    assert drawing.value == output, drawing.problems
+    assert _movie_frames(output) == 25
+    assert _frame(output, 0).getpixel((540, 960)) != _frame(output, 0.8).getpixel((540, 960))
+
+
+@pytest.mark.real_words_page
+def test_a_short_encoder_output_is_never_published(tmp_path: Path, settings: Settings) -> None:
+    partial = tmp_path / "one-frame.mov"
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:size=64x32:rate=25",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "qtrle",
+            str(partial),
+        ],
+        check=True,
+        timeout=20,
+    )
+    encoder = tmp_path / "short-encoder"
+    encoder.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "from shutil import copyfile\n"
+        "sys.stdin.buffer.read()\n"
+        f"copyfile({str(partial)!r}, sys.argv[-1])\n"
+    )
+    encoder.chmod(0o700)
+    settings.FFMPEG = str(encoder)
+
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page("<p>Words</p>", seconds=0.2, output=output)
+    assert drawing.value is None
+    assert drawing.technical_failure
+    assert not output.exists()
 
 
 @pytest.mark.real_words_page

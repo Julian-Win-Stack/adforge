@@ -27,13 +27,22 @@ import re
 import subprocess
 import time
 from base64 import b64decode
-from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -886,6 +895,11 @@ class _PageLoadFailed(Exception):
     pass
 
 
+class _DrawSpaceExceeded(ValueError):
+    def __init__(self) -> None:
+        super().__init__(_DRAW_SPACE_PROBLEM)
+
+
 def _remaining(deadline: float) -> float:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -1199,24 +1213,45 @@ def _draw_movie(
     except ValueError as problem:
         return Drawing(None, (str(problem),))
     source = _prepare(html, seconds, cuts, files, brand_colours)
-    inspection = _inspection_for(cuts, seconds) if inspect else None
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             candidate = Path(directory) / "words.mov"
 
-            async def draw(problems: list[str]) -> Draft | None:
+            async def draw_movie(
+                problems: list[str], codec: Literal["qtrle", "copy"]
+            ) -> Draft | None:
+                inspection = _inspection_for(cuts, seconds) if inspect else None
                 frames: dict[float, bytes] = {}
                 sample_indices = (
                     {0, count // 3, 2 * count // 3, count - 1} if sample_frames else set()
                 )
                 movie_limit = byte_limit - _MOV_HEADER_BYTES - count * _MOV_SAMPLE_BYTES
                 if movie_limit <= 0:
-                    raise ValueError(_DRAW_SPACE_PROBLEM)
+                    raise _DrawSpaceExceeded()
 
-                async def draw_frames(stdin: asyncio.StreamWriter) -> None:
+                input_bytes = 0
+                previous_frame: bytes | None = None
+                rgba = b""
+                async with (
+                    asyncio.timeout(_remaining(deadline)),
+                    _encode(candidate, frame_rate, count, movie_limit, problems, codec) as stdin,
+                ):
+
                     async def write_frame(number: int, frame: bytes) -> None:
-                        if number in sample_indices:
-                            frames[number / frame_rate] = _rgba_png(frame)
+                        nonlocal input_bytes, previous_frame, rgba
+                        if codec == "copy" or number in sample_indices:
+                            if frame is not previous_frame:
+                                rgba = _rgba_png(frame)
+                                previous_frame = frame
+                            if number in sample_indices:
+                                frames[number / frame_rate] = rgba
+                        if codec == "copy":
+                            frame = rgba
+                            # The fallback accepts everything the previous PNG renderer
+                            # fit, using its allowance for both the frames and their movie.
+                            input_bytes += len(frame)
+                            if 2 * input_bytes > movie_limit:
+                                raise _DrawSpaceExceeded()
                         stdin.write(frame)
                         await stdin.drain()
 
@@ -1230,10 +1265,9 @@ def _draw_movie(
                         recoveries=recoveries,
                     )
 
-                async with asyncio.timeout(_remaining(deadline)):
-                    await _encode(candidate, frame_rate, count, movie_limit, problems, draw_frames)
                 if problems:
                     return None
+                _check_movie(candidate, count, deadline)
                 try:
                     path = candidate.replace(output)
                 except OSError:
@@ -1246,20 +1280,30 @@ def _draw_movie(
                     inspection.review() if inspection else None,
                 )
 
+            async def draw(problems: list[str]) -> Draft | None:
+                try:
+                    return await draw_movie(problems, "qtrle")
+                except _DrawSpaceExceeded:
+                    # PNG can compress repeated rows in gradients and other moving
+                    # graphics that do not benefit from reusing pixels between frames.
+                    candidate.unlink(missing_ok=True)
+                    return await draw_movie(problems, "copy")
+
             return _render(source, draw)
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)
         return Drawing(None, (*source.problems, _DRAW_OUTPUT_PROBLEM), technical_failure=True)
 
 
+@asynccontextmanager
 async def _encode(
     candidate: Path,
     frame_rate: int,
     count: int,
     size_limit: int,
     problems: list[str],
-    draw_frames: Callable[[asyncio.StreamWriter], Awaitable[None]],
-) -> None:
+    codec: Literal["qtrle", "copy"],
+) -> AsyncIterator[asyncio.StreamWriter]:
     # QuickTime Animation stores only changed pixels after its first frame. Keep the
     # same lossless alpha layer and frame clock without writing PNGs to disk or storing
     # an unchanged photo again when the words above it move.
@@ -1278,37 +1322,55 @@ async def _encode(
         "-i",
         "pipe:0",
         "-c:v",
-        "qtrle",
-        "-pix_fmt",
-        "argb",
-        "-g",
-        str(count),
+        codec,
+        *(("-pix_fmt", "argb", "-g", str(count)) if codec == "qtrle" else ()),
         "-fs",
         str(size_limit),
         str(candidate),
     ]
     encoder = await asyncio.create_subprocess_exec(
-        *command, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        *command,
+        stdin=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
     assert encoder.stdin is not None
-    pipe_closed_early = False
     try:
-        try:
-            await draw_frames(encoder.stdin)
-        except BrokenPipeError, ConnectionResetError:
-            pipe_closed_early = True
+        with suppress(BrokenPipeError, ConnectionResetError):
+            yield encoder.stdin
         if problems:
             return
         encoder.stdin.close()
         _, stderr = await encoder.communicate()
         if candidate.exists() and candidate.stat().st_size >= size_limit:
-            raise ValueError(_DRAW_SPACE_PROBLEM)
+            raise _DrawSpaceExceeded()
         if encoder.returncode:
             raise subprocess.CalledProcessError(encoder.returncode, command, stderr=stderr)
-        if pipe_closed_early:
-            raise ValueError(_DRAW_SPACE_PROBLEM)
     finally:
         if encoder.returncode is None:
             with suppress(ProcessLookupError):
                 encoder.kill()
             await encoder.communicate()
+
+
+def _check_movie(candidate: Path, frames: int, deadline: float) -> None:
+    # A stopped encoder can return success after writing fewer frames than requested.
+    probed = subprocess.run(
+        [
+            settings.FFPROBE,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
+            str(candidate),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=_remaining(deadline),
+    )
+    if probed.stdout.strip() != str(frames).encode():
+        raise ValueError(_DRAW_OUTPUT_PROBLEM)
