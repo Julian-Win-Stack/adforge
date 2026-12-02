@@ -107,8 +107,9 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
     broken = [{**MIXED_PLAN[0], "sound": "music", "line": None}, *complete[1:]]
 
     def plan_from_the_approved_idea(scenes: list[dict[str, Any]]) -> Turn:
-        assert playbooks.read("ad-types") in handoffs("produce")[-1]["snapshot"]
-        conversation = fake_model.turns_taken[-1].handoff.conversation
+        handoff = fake_model.turns_taken[-1].handoff
+        assert playbooks.read("ad-types") in handoff.snapshot
+        conversation = handoff.conversation
         [go] = [
             part.text
             for part in conversation
@@ -122,7 +123,7 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
 
     def request_music_after_checks() -> Turn:
         assert Job.objects.get().status == Job.Status.READY_TO_RENDER
-        assert playbooks.read("ad-types") in handoffs("produce")[-1]["snapshot"]
+        assert playbooks.read("ad-types") in fake_model.turns_taken[-1].handoff.snapshot
         return turn(calls=[("create_music", {})])
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
