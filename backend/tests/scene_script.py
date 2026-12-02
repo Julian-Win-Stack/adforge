@@ -41,7 +41,7 @@ def script_scene_agents(fake_model: FakeModel, *, scenes: int = 1) -> None:
             "scene_agent",
             turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
             turn(calls=[("film", FILM)]),
-            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", "clean_seconds": None})]),
         )
 
 

@@ -28,7 +28,7 @@ from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
 from adforge import celery_app, file_store
-from agents import tasks
+from agents import scene_agent, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
@@ -582,7 +582,14 @@ def side_picker_refused(fake_model: FakeModel) -> None:
 
 
 @pytest.fixture
-def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
+def current_scene_endings() -> None:
+    """Use the current ending-tool contract, including its refusals for missing arguments."""
+
+
+@pytest.fixture
+def fake_model(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[FakeModel]:
     fake = FakeModel()
     monkeypatch.setattr(tasks.run_page_video_watch, "delay", tasks.run_page_video_watch)
     fake.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
@@ -610,6 +617,20 @@ def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted("scene_agent", keep_last_film)
+    if "current_scene_endings" not in request.fixturenames:
+        call_fields = scene_agent._call_fields
+
+        def older_scripted_ending(arguments: dict[str, Any], *, tool: str) -> dict[str, Any]:
+            fields = call_fields(arguments, tool=tool)
+            # Old scripts that test other behavior still stand for pre-release calls.
+            # Explicit schema arguments and all other tools use the real checkpoint fields.
+            if tool == "keep_clip" and "clean_seconds" not in arguments:
+                fields["arguments"].pop("clean_seconds", None)
+            if tool == "give_up" and "alternative" not in arguments:
+                fields["arguments"].pop("alternative", None)
+            return fields
+
+        monkeypatch.setattr(scene_agent, "_call_fields", older_scripted_ending)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -630,7 +651,11 @@ def keep_film_if_ready(request: TurnRequest, *, retry_failure: bool = False) -> 
     found = re.match(r"Try (\d+)\.", last.result)
     if found is None or (retry_failure and "\nIt fails." in last.result):
         return None
-    return turn(calls=[("keep_clip", {"try": int(found.group(1)), "still_wrong": ""})])
+    return turn(
+        calls=[
+            ("keep_clip", {"try": int(found.group(1)), "still_wrong": "", "clean_seconds": None})
+        ]
+    )
 
 
 def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
