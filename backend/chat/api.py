@@ -657,6 +657,8 @@ class SendSerializer(serializers.Serializer[None]):
                 {"text": f"Ensure this field has no more than {MAX_TEXT_CHARACTERS} characters."}
             )
         scenes: list[int] = data["photo_scenes"]  # type: ignore[assignment]
+        ads: list[int] = data["photo_ads"]  # type: ignore[assignment]
+        _check_file_ads(ads, scenes, "photo")
         if scenes:
             if not text.strip():
                 raise serializers.ValidationError(
@@ -666,8 +668,6 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     {"photo_scenes": "Say which scene's note each photo goes with."}
                 )
-            ads: list[int] = data["photo_ads"]  # type: ignore[assignment]
-            _check_file_ads(ads, scenes, "photo")
             notes = list(zip(ads, scenes, strict=True)) if ads else [(0, s) for s in scenes]
             for note in sorted(set(notes)):
                 if notes.count(note) > MAX_PHOTOS_PER_NOTE:
@@ -679,11 +679,8 @@ class SendSerializer(serializers.Serializer[None]):
                             f"one scene's note: {where} has {notes.count(note)}."
                         }
                     )
-        elif data["photo_ads"]:
-            raise serializers.ValidationError(
-                {"photo_ads": "Say which ad's scene each photo goes with."}
-            )
         video_scenes: list[int] = data["video_scenes"]  # type: ignore[assignment]
+        _check_file_ads(data["video_ads"], video_scenes, "video")  # type: ignore[arg-type]
         if video_scenes:
             if not text.strip():
                 raise serializers.ValidationError(
@@ -693,11 +690,6 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     {"video_scenes": "Say which scene's note each video goes with."}
                 )
-            _check_file_ads(data["video_ads"], video_scenes, "video")  # type: ignore[arg-type]
-        elif data["video_ads"]:
-            raise serializers.ValidationError(
-                {"video_ads": "Say which ad's scene each video goes with."}
-            )
         passages: list[PassageInput] = data.get("passages") or []  # type: ignore[assignment]
         if (
             passages
@@ -713,7 +705,8 @@ class SendSerializer(serializers.Serializer[None]):
 
 
 def _check_file_ads(ads: list[int], scenes: list[int], name: str) -> None:
-    """Refuse a list of each file's ad that doesn't pair with its list of scenes."""
+    """Refuse a list of each file's ad that doesn't pair with its list of scenes, as when
+    ads come with no scenes."""
     if ads and len(ads) != len(scenes):
         raise serializers.ValidationError(
             {f"{name}_ads": f"Say which ad's scene each {name} goes with."}

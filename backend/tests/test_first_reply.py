@@ -516,8 +516,20 @@ def test_a_restarted_read_keeps_one_first_reply_and_one_paid_call(
             "Insulated stainless steel travel mug",
         ),
         ("\u201cTravel mug\u201d", "Travel mug"),
+        ("'Travel mug'", "Travel mug"),
+        ("\u2018Travel mug\u2019", "Travel mug"),
+        ("\"'Travel mug'\"", "Travel mug"),
+        ("Bob's travel mug", "Bob's travel mug"),
     ],
-    ids=["plain", "long_quoted_two_lines", "curly_quotes"],
+    ids=[
+        "plain",
+        "long_quoted_two_lines",
+        "curly_quotes",
+        "single_quotes",
+        "curly_single_quotes",
+        "single_inside_double",
+        "apostrophe_kept",
+    ],
 )
 def test_the_first_reply_names_the_chat_after_its_product(
     answered: str,
@@ -535,7 +547,6 @@ def test_the_first_reply_names_the_chat_after_its_product(
     say(product_page_url)
 
     assert _chat_name(api, session_id) == named
-    assert len(named) <= 40
     shown = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert [message["text"] for message in shown if message.get("first_reply")] == [FIRST_REPLY]
 

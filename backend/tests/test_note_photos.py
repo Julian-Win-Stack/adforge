@@ -586,6 +586,28 @@ def test_photos_sent_with_notes_wrongly_are_refused(
     assert not Attachment.objects.exists()
 
 
+@pytest.mark.parametrize(
+    ("field", "upload"),
+    [
+        ("photo", SimpleUploadedFile("p.png", photo(0), content_type="image/png")),
+        ("video", SimpleUploadedFile("movement.mp4", b"video", "video/mp4")),
+    ],
+    ids=["photo", "video"],
+)
+def test_files_sent_with_ads_but_no_scenes_are_refused(
+    api: APIClient, session_id: str, field: str, upload: SimpleUploadedFile
+) -> None:
+    sent = api.post(
+        f"/api/sessions/{session_id}/messages/",
+        {"text": NOTES, f"{field}s": [upload], f"{field}_ads": [1]},
+        format="multipart",
+    )
+
+    assert sent.status_code == 400
+    assert sent.json() == {f"{field}_ads": [f"Say which ad's scene each {field} goes with."]}
+    assert not Attachment.objects.exists()
+
+
 @pytest.mark.parametrize("scene, legacy_talking", [(1, False), (1, True), (2, False)])
 @pytest.mark.parametrize("quotes", [[NOTES], ["Go on"]])
 def test_photo_in_the_library_and_its_actual_note_handoff_reaches_either_scene_agent(
