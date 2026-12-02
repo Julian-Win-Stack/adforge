@@ -337,6 +337,10 @@ _Avoid_: Clip (a clip is a made ad clip), segment
 One action in a page video, with its start and end seconds, numbered per video from 1. A piece is named by its moment's number.
 _Avoid_: Scene, shot, video picture
 
+**Shot**:
+A stretch of a reference ad between two cuts, measured in seconds from the start of the video.
+_Avoid_: Scene, moment, clip
+
 **Watcher**:
 The model that watches a page or owner video. It says whether the video shows this product and writes its moments, look frames and the product's colour. ElevenLabs transcribes its audio before the watch and gives the Watcher the words. The video keeps the transcript with the time of each word.
 _Avoid_: Video reader (the old one)
