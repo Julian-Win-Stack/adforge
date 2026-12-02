@@ -32,19 +32,23 @@ def _opened(key: str) -> PIL.Image.Image:
 
 
 @pytest.mark.parametrize(
-    ("centre_x", "centre_y", "top_left", "bottom_right"),
+    ("centre_x", "centre_y", "closeness", "top_left", "bottom_right"),
     [
-        (50, 50, (76, 76), (178, 178)),  # x and y both cover pixels 90 through 209.
-        (0, 0, (0, 0), (101, 101)),  # x and y both cover pixels 0 through 119.
-        (100, 100, (153, 153), (255, 255)),  # x and y both cover pixels 180 through 299.
-        (0, 50, (0, 76), (101, 178)),  # Clamp x on the left edge without shifting y.
+        (50, 50, 2.5, (76, 76), (178, 178)),  # x and y both cover pixels 90 through 209.
+        (0, 0, 2.5, (0, 0), (101, 101)),  # x and y both cover pixels 0 through 119.
+        (100, 100, 2.5, (153, 153), (255, 255)),  # x and y both cover pixels 180 through 299.
+        (0, 50, 1.5, (0, 42), (169, 212)),  # Clamp x on the left edge without shifting y.
     ],
     ids=["centre", "top-left", "bottom-right", "left-edge"],
 )
-def test_a_crop_keeps_two_fifths_of_each_side_inside_the_picture(
-    centre_x: int, centre_y: int, top_left: tuple[int, int], bottom_right: tuple[int, int]
+def test_a_crop_keeps_the_selected_closeness_inside_the_picture(
+    centre_x: int,
+    centre_y: int,
+    closeness: float,
+    top_left: tuple[int, int],
+    bottom_right: tuple[int, int],
 ) -> None:
-    cut = _opened(crop(_gradient(), centre_x, centre_y))
+    cut = _opened(crop(_gradient(), centre_x, centre_y, closeness))
 
     assert cut.size == (SIZE, SIZE)
     for (x, y), (red, green) in [((0, 0), top_left), ((SIZE - 1, SIZE - 1), bottom_right)]:
