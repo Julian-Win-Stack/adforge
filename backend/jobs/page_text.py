@@ -100,11 +100,11 @@ def filter_page(
     The model classifies numbered blocks. Every word kept comes from the source.
     """
     markdown = download.markdown is not None
-    source = product_page.words if download.markdown is None else shorten_links(download.markdown)
+    source = product_page.words if download.markdown is None else download.markdown
     blocks = split_blocks(source, markdown=markdown)
     flags = FilterAnswer(distractions=[], buyers_words=[])
     fallback = None
-    if len(source) > PAGE_TEXT_FOR_MODEL:
+    if sum(map(len, blocks)) > PAGE_TEXT_FOR_MODEL:
         fallback = f"The page text is too long to classify. {_KEEP_WHOLE}"
     elif blocks:
         try:
@@ -157,6 +157,8 @@ def split_blocks(text: str, *, markdown: bool) -> list[str]:
     blocks: list[str] = []
     for part, after in zip(parts[::2], [*parts[1::2], ""], strict=True):
         if markdown:
+            # Preserve the original paragraph boundary even when it held only an image.
+            part = shorten_links(part)
             # An exceptionally long link can't fit in a block. Retain its visible label.
             part = LINK.sub(
                 lambda link: link[1] if len(link[0]) > MAX_BLOCK_CHARS else link[0], part

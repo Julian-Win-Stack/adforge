@@ -19,7 +19,6 @@ from jobs.page_text import (
     keep_blocks,
     prices,
     record_prices,
-    shorten_links,
     split_blocks,
 )
 from jobs.photos import (
@@ -113,7 +112,7 @@ def test_a_link_crossing_the_block_limit_keeps_its_label_and_path_together() -> 
     target = "https://shop.test/products/espresso(matte)?ref=gear"
     text = "x" * 1187 + f" [Read about the espresso mug]({target}) Includes a lid."
 
-    blocks = split_blocks(shorten_links(text), markdown=True)
+    blocks = split_blocks(text, markdown=True)
 
     assert len(blocks) == 2
     assert blocks[1] == "[Read about the espresso mug](/products/espresso(matte)) Includes a lid."
@@ -121,6 +120,14 @@ def test_a_link_crossing_the_block_limit_keeps_its_label_and_path_together() -> 
         "Read about the espresso mug Includes a lid.",
         [],
     )
+
+
+def test_an_image_only_paragraph_does_not_change_later_block_numbers() -> None:
+    text = "Free shipping.\n\n![A mug](/mug.png)\n\nOther products"
+
+    blocks = split_blocks(text, markdown=True)
+
+    assert blocks == ["Free shipping.\n\n", " \n\n", "Other products"]
 
 
 def test_plain_blocks_follow_lines_and_keep_only_the_words_at_selected_numbers() -> None:
