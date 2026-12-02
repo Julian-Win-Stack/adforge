@@ -151,9 +151,20 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
         end = start + length
         words = f"Bring it along {number}"
         cuts.append(Cut(start, end))
+        if seconds == 3:
+            captions = f'<p style="--length:{length}s">{words}</p>'
+        else:
+            # Timed moves keep the words moving through the whole stretch and let the
+            # renderer reuse each screenshot during its short hold.
+            steps = length * 8
+            captions = "".join(
+                f'<p data-start="{start + index / 8}" data-end="{start + (index + 1) / 8}" '
+                f'style="animation:none;left:{20 + 420 * index / steps}px">{words}</p>'
+                for index in range(steps)
+            )
         sections.append(
             f'<section data-start="{start}" data-end="{end}">'
-            f'<img src="{asset}"><p style="--length:{length}s">{words}</p></section>'
+            f'<img src="{asset}">{captions}</section>'
         )
         start = end
 
@@ -176,7 +187,11 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
             middle.crop((1040, 1800, 1080, 1920)).tobytes()
             == _picture(data).crop((1040, 1800, 1080, 1920)).tobytes()
         )
-        assert (255, 255, 255, 255) in middle.crop((200, 580, 950, 800)).get_flattened_data()
+        words_area = (20, 580, 950, 800)
+        middle_words = middle.crop(words_area)
+        assert (255, 255, 255, 255) in middle_words.get_flattened_data()
+        early = _frame(output, cut.start + 0.25)
+        assert early.crop(words_area).tobytes() != middle_words.tobytes()
 
 
 @pytest.mark.real_words_page
