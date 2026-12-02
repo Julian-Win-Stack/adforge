@@ -14,7 +14,7 @@ from agents.scene_forms import LIP_SYNC_LINE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Said, ToolUse, Turn
-from jobs import colours
+from jobs import colours, work
 from jobs.models import AgentFix, Job, OwnerQuestion, ProducedItem, Scene
 
 from .conftest import (
@@ -326,12 +326,22 @@ def test_imagined_shots_with_a_hand_and_a_faceless_person_film_without_a_present
         assert clip.ruling and clip.ruling["verdict"] == "pass"
 
 
-def test_a_refused_shop_model_redraw_films_a_faceless_alternate_and_reports_it(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+@pytest.mark.parametrize("case", ["redraw", "fallback", "resume"])
+def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
 ) -> None:
     shows = "The shop's model from library photo 1 lifts the mug at the window."
     alternate = "A hand lifts the same mug in the window light, with the face out of frame."
-    report = "The safety filter refused the shop photo, so the shot uses a drawn hand instead."
+    if case == "redraw":
+
+        def room_unavailable(*_: object) -> None:
+            raise work.PlaceNotDrawn(ProducedItem.Kind.ROOM_ALONE)
+
+        monkeypatch.setattr(work, "person_and_room", room_unavailable)
     scene = {
         **MIXED_PLAN[2],
         "shows": shows,
@@ -346,7 +356,10 @@ def test_a_refused_shop_model_redraw_films_a_faceless_alternate_and_reports_it(
     fake_model.respond(
         "pick_side_photos",
         {
-            "sides": [{"side": "front", "ranked": [{"photo": 2, "shows": "the mug alone"}]}],
+            "sides": [
+                {"side": "front", "ranked": [{"photo": 2, "shows": "the mug alone"}]},
+                {"side": "back", "ranked": [{"photo": 1, "shows": "the mug held by the model"}]},
+            ],
             "boxes": [
                 {"photo": 1, "box": {"left": 0.05, "top": 0.1, "right": 0.95, "bottom": 0.9}}
             ],
@@ -358,7 +371,8 @@ def test_a_refused_shop_model_redraw_films_a_faceless_alternate_and_reports_it(
     )
     fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
+    if case != "redraw":
+        fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     fake_model.respond(
         "scene_agent",
         turn(
@@ -379,20 +393,30 @@ def test_a_refused_shop_model_redraw_films_a_faceless_alternate_and_reports_it(
                 )
             ]
         ),
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "person_and_room": alternate,
-                        "picks": [{"item": 2, "take": "Copy the mug's glaze and shape."}],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", {"form": {**FILM["form"], "frame_shows": alternate}})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": report})]),
+    )
+    if case != "redraw":
+        fake_model.respond(
+            "scene_agent",
+            turn(
+                calls=[
+                    (
+                        "draw_starting_picture",
+                        {
+                            **PICTURE_FORM,
+                            "person_and_room": alternate,
+                            "picks": [{"item": 2, "take": "Copy the mug's glaze and shape."}],
+                        },
+                    )
+                ]
+            ),
+        )
+    frame = shows if case == "redraw" else alternate
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("film", {"form": {**FILM["form"], "frame_shows": frame}})]),
+        turn("The scene is filmed.")
+        if case == "resume"
+        else turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.told(
         "Go ahead and film.",
@@ -400,20 +424,37 @@ def test_a_refused_shop_model_redraw_films_a_faceless_alternate_and_reports_it(
         ("start_scene_agent", {"scene": 1, "instruction": shows, "quotes": ["Go ahead"]}),
         "The scene is on its way.",
     )
-    producer.steps_run("The scene uses a drawn hand.")
+    if case == "resume":
+        after_refusal = the_worker_stops(
+            post_save,
+            ToolCall,
+            when=lambda call: call.tool == "draw_starting_picture" and call.finished_at is not None,
+            after_commit=True,
+        )
+        with after_refusal, pytest.raises(WorkerStopped):
+            producer.steps.run_held()
+        tasks.carry_on_after_the_worker_starts()
+    producer.steps_run("The scene is filmed.")
 
     filmed = Scene.objects.get()
     photo = filmed.job.product.photos.get(position=1).file
-    first, second = handoffs("draw_scene_picture")
+    first, *remaining = handoffs("draw_scene_picture")
     assert first["pictures"][0] == photo
     assert "Keep the person, clothes, setting and mug" in first["prompt"]
-    assert photo not in second["pictures"] and alternate in second["prompt"]
-    refused, _ = results_of("draw_starting_picture")
-    assert "Draw the same shot with a hand or a faceless person" in refused
     assert filmed.status == Scene.Status.FINISHED
     clip = filmed.produced.get(kind=ProducedItem.Kind.CLIP)
-    assert clip.sent and alternate in clip.sent["prompt"] and not clip.sent.get("end_picture")
-    assert report in str(handoffs("produce")[-1])
+    assert clip.sent and frame in clip.sent["prompt"] and not clip.sent.get("end_picture")
+    assert not filmed.job.produced.filter(kind=ProducedItem.Kind.ROOM_ALONE).exists()
+    if case != "redraw":
+        (second,) = remaining
+        assert photo not in second["pictures"] and alternate in second["prompt"]
+        refused, _ = results_of("draw_starting_picture")
+        assert "Draw the same shot with a hand or a faceless person" in refused
+        assert clip.picture is not None and clip.picture.sent is not None
+        assert [entry["library_number"] for entry in clip.picture.sent["photos"]] == [2]
+        assert "uses a drawn substitute for the shop model" in str(handoffs("produce")[-1])
+        if case == "resume":
+            assert not ToolCall.objects.filter(tool="keep_clip").exists()
 
 
 def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(

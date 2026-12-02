@@ -22,12 +22,12 @@ from jobs import cut_and_send, notices, owner_checks, owner_parts, page, product
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
-from jobs.scene_paths import is_silent
+from jobs.scene_paths import can_redraw_shop_model, is_silent
 
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
 from .close_frame import ShowCloseFrame
-from .draw_starting_picture import DrawStartingPicture
+from .draw_starting_picture import SHOP_MODEL_FALLBACK, DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
 from .give_up import GiveUp
@@ -397,7 +397,9 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             reason = "the run ended."
         loop._refuse_unrun(call, reason)
     else:
-        if call.tool in {
+        # A shop model redraw brings its own room. Its draw tool prepares a shared place
+        # only if the agent actually chooses the regular drawn path.
+        if not can_redraw_shop_model(fixing.step.scene) and call.tool in {
             "draw_starting_picture",
             "edit_starting_picture",
             "make_end_picture",
@@ -688,8 +690,19 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         if made is not None and (made.ruling or {}).get("verdict") == "not_checked"
         else ""
     )
+    picture = (
+        run.kept.picture if run.kept is not None and run.kept_id != fixing.first_clip_id else None
+    )
+    substitution = (
+        " This clip uses a drawn substitute for the shop model because the picture safety "
+        "filter refused the original photo."
+        if picture is not None
+        and not stale_reason
+        and (picture.sent or {}).get(SHOP_MODEL_FALLBACK)
+        else ""
+    )
     asked = asked_changes.run_ended(step, run)
     return (
         f"Background step finished: scene {step.scene.number}'s agent {end}."
-        f"{_findings(run)}{asked}{unchecked}"
+        f"{_findings(run)}{asked}{unchecked}{substitution}"
     )

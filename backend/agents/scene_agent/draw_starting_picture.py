@@ -44,6 +44,9 @@ from . import lifecycle, page_views, product_logo
 from .photos import MOST_EDIT_PHOTOS, SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check
 
+SHOP_MODEL_FALLBACK = "shop_model_fallback"
+_SHOP_MODEL_REFUSAL = "Draw the same shot with a hand or a faceless person"
+
 
 class Pick(BaseModel):
     item: int = Field(description="A library photo number you have looked at.")
@@ -65,6 +68,22 @@ class DrawStartingPicture(PictureForm, Tool):
 
     def run(self, call: ToolCall) -> ToolResult:
         return make_picture(call, self, self.picks)
+
+
+def _refused_shop_models(window: SceneAgentRun) -> set[int]:
+    """The whole references the filter refused earlier in this run, including after a restart."""
+    calls = lifecycle._calls(window.agent_fix).filter(
+        tool__in=(DrawStartingPicture.name, "edit_starting_picture"),
+        created_at__gte=window.created_at,
+        answer="cant",
+        result__contains=_SHOP_MODEL_REFUSAL,
+    )
+    return {
+        pick["item"]
+        for arguments in calls.values_list("arguments", flat=True)
+        for pick in arguments.get("picks", [])
+        if pick.get("whole_shop_model")
+    }
 
 
 def make_picture(
@@ -102,9 +121,15 @@ def make_picture(
     if any(pick.item not in originals or not pick.take.strip() for pick in picks):
         raise Refused("Pick a library photo and say what to take from it.")
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
+    redraw_allowed = can_redraw_shop_model(scene)
+    inherited_refusals = (editing.sent or {}).get(SHOP_MODEL_FALLBACK, []) if editing else []
+    refused_models = _refused_shop_models(window) if redraw_allowed else set()
+    refused_models.update(inherited_refusals)
+    if any(pick.item in refused_models for pick in picks):
+        raise Refused("Leave out the refused shop model photo and use other product references.")
     shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
     if shop_models and (
-        not can_redraw_shop_model(scene)
+        not redraw_allowed
         or any(
             not (
                 isinstance(photo.source, PagePhoto)
@@ -161,8 +186,20 @@ def make_picture(
         )
     # The shared place's pictures go last, after the product photos and page views.
     place: list[tuple[str, str]] = []
-    # Silent scenes and shop model redraws take their settings from their own scene photos.
-    if editing is None and not is_silent(scene) and not shop_models:
+    fallback = (
+        sorted(refused_models)
+        if not shop_models and (editing is None or inherited_refusals)
+        else []
+    )
+    # Silent scenes, shop model redraws and their substitutes set the location in the draw.
+    if editing is None and not is_silent(scene) and not shop_models and not fallback:
+        if redraw_allowed:
+            step = call.agent_fix.step
+            try:
+                work.person_and_room(step, work.person_shown_in(scene))
+            except work.PlaceNotDrawn as error:
+                work.say_the_place_wasnt_drawn(step, error)
+                raise
         drawn, shared = work.scene_place(scene, scene.person_shown)
         if shared is None:
             raise Refused("The shared picture must be drawn first.")
@@ -170,6 +207,8 @@ def make_picture(
     evidence = photos
     if editing is not None:
         evidence = evidence_photos(editing, adding=photos)
+        if any(photo.library_number in refused_models for photo in evidence):
+            raise Refused("Draw a fresh starting picture without the refused shop model photo.")
         # An edit sends its chain's earlier product photos again (image 1 has the room).
         photos = edit_photos(editing, evidence, adding=photos, making="edited picture")
     # Code adds every page view the picks leave out, to the image model and the check alike.
@@ -180,6 +219,7 @@ def make_picture(
         room=page_views.MOST_PICTURES - (first - 1) - len(place),
         first=first,
         making="edited picture" if editing else "starting picture",
+        refused_models=refused_models,
     )
     product_photos = [*photos, *views]
     photos = product_photos.copy()
@@ -242,9 +282,8 @@ def make_picture(
         refusal = "The picture model's safety filter refused these photos or this picture."
         if shop_models:
             refusal += (
-                " Draw the same shot with a hand or a faceless person using other product "
-                "references. Leave out the shop model photo. If you keep that alternate, "
-                "report the substitution to the Producer in keep_clip."
+                f" {_SHOP_MODEL_REFUSAL} using other product references. "
+                "Leave out the shop model photo."
             )
         raise Refused(refusal) from None
     ruling = check(
@@ -268,6 +307,7 @@ def make_picture(
         previous_picture=previous_picture,
         editing=editing,
         logo_record=logo_record,
+        shop_model_fallback=fallback,
     )
     return result(made)
 
@@ -285,6 +325,7 @@ def keep_picture(
     window: SceneAgentRun | None = None,
     editing: ProducedItem | None = None,
     logo_record: dict[str, Any] | None = None,
+    shop_model_fallback: list[int] | None = None,
 ) -> ProducedItem:
     """Keep the picture at `key` as the scene's next starting picture of the agent's run,
     with what it was made from, and show it in the chat while the scene has no clip."""
@@ -324,6 +365,7 @@ def keep_picture(
                 ),
                 "photos": [photo.model_dump(exclude_none=True) for photo in photos],
                 **({"logo": logo_record} if logo_record is not None else {}),
+                **({SHOP_MODEL_FALLBACK: shop_model_fallback} if shop_model_fallback else {}),
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)
