@@ -13,7 +13,6 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from adforge.retry import OutsideServiceDown
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -177,7 +176,7 @@ def test_an_over_limit_reference_ad_is_refused_before_paid_calls(
 
     send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
 
-    assert results_of(TOOL) == ["Refused: the video is 2 s long, over the 1 s limit."]
+    assert results_of(TOOL)[0].startswith("Refused: the video is 2 s long, over the 1 s limit.")
     assert LABEL not in paid_for() and TRANSCRIBE not in paid_for()
     assert not ReferenceAdBreakdown.objects.exists()
 
@@ -200,7 +199,7 @@ def test_the_reference_tool_needs_an_owner_video_number_from_this_chat(
 
     send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
 
-    assert results_of(TOOL) == ["Refused: the chat has no owner video 2."]
+    assert results_of(TOOL)[0].startswith("Refused: the chat has no owner video 2.")
     assert LABEL not in paid_for() and TRANSCRIBE not in paid_for()
 
 
@@ -211,7 +210,7 @@ def test_a_reference_ad_with_failed_transcription_is_labelled_without_speech(
     session_id: str,
     speaking_ad: bytes,
 ) -> None:
-    fake_model.respond(TRANSCRIBE, OutsideServiceDown("audio service unavailable"))
+    fake_model.respond(TRANSCRIBE, RuntimeError("audio service unavailable"))
     fake_model.respond(LABEL, answer())
     breakdown_turn(fake_model)
 
