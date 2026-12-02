@@ -25,6 +25,7 @@ def test_chat_uses_the_definition_it_was_created_with(
     legacy_chat = api.post("/api/sessions/", {}, format="json").json()["id"]
     settings.ONE_AGENT = True
     new_chat = api.post("/api/sessions/", {}, format="json").json()["id"]
+    assert Session.objects.create().one_agent
     settings.ONE_AGENT = False
 
     # Make the two definitions distinguishable at the model boundary while their
@@ -224,3 +225,65 @@ def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen
         if isinstance(each, ToolUse) and each.tool == "read_earlier_call"
     ]
     assert [shown.key for shown in read_again.pictures] == [frame.key for frame in pictures[:3]]
+
+
+def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
+    api: APIClient,
+    one_agent_session_id: str,
+    fake_model: FakeModel,
+    background_steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    png = picture(8, 8, (215, 201, 182), "PNG")
+    pictures = [
+        Image(label=f"Frame {number}", key=file_store.save(f"frame-{number}.png", png))
+        for number in range(1, MOST_PICTURES + 2)
+    ]
+    monkeypatch.setitem(
+        tasks.STEP_WORK,
+        SceneStep.Kind.STARTING_PICTURE,
+        tasks.StepWork(
+            make=lambda _: None,
+            finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
+            shown=lambda *_: [],
+            pictures=lambda step, _: pictures if step.scene.number == 1 else [],
+        ),
+    )
+    fake_model.respond(
+        "produce",
+        turn(calls=[("start_background_work", {})]),
+        meanwhile(background_steps.run_held, turn()),
+        turn(),
+    )
+    url = f"/api/sessions/{one_agent_session_id}/messages/"
+    response = api.post(url, {"text": "Make two scenes."})
+    assert response.status_code == 201
+
+    first, second = _background_results(fake_model.turns_taken[-1])
+    assert len(first.pictures) == MOST_PICTURES
+    assert not second.pictures
+    reference = f"scene_step_{first.scene_step_id}"
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_earlier_call", {"call_id": reference})]),
+        turn(calls=[("read_earlier_call", {"call_id": f"{reference}_from_26"})]),
+        turn(calls=[("read_earlier_call", {"call_id": f"{reference}_from_51"})]),
+        turn(),
+    )
+    response = api.post(url, {"text": "Show every picture from the first result."})
+    assert response.status_code == 201
+
+    recovered = [
+        next(
+            each
+            for each in reversed(request.handoff.conversation)
+            if isinstance(each, ToolUse) and each.tool == "read_earlier_call"
+        )
+        for request in fake_model.turns_taken[-3:]
+    ]
+    assert f"{reference}_from_26" in recovered[0].result
+    assert f"{reference}_from_51" in recovered[1].result
+    assert [shown.key for answer in recovered for shown in answer.pictures] == [
+        frame.key for frame in pictures
+    ]

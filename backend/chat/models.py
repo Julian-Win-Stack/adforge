@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -18,6 +19,10 @@ class Folder(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+def default_one_agent() -> bool:
+    return bool(settings.ONE_AGENT)
 
 
 class Session(models.Model):
@@ -41,7 +46,7 @@ class Session(models.Model):
         help_text="Where the user filed it in the sidebar. Blank for none.",
     )
     one_agent = models.BooleanField(
-        default=False,
+        default=default_one_agent,
         editable=False,
         help_text="Whether this chat uses the one-agent Producer, set when created.",
     )

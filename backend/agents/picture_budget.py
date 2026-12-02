@@ -16,18 +16,23 @@ MOST_LIBRARY_SHEETS = MOST_PICTURES // 2
 MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
 SCENE_STEP_REFERENCE = "scene_step_"
+_STEP_REFERENCE = re.compile(rf"{SCENE_STEP_REFERENCE}([0-9]{{1,19}})(?:_from_([0-9]{{1,19}}))?")
 type PictureGroup = Literal["library", "see"]
 
 
 def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     if call.tool in PAGE_TOOLS or (call.tool == "see" and call.arguments.get("what") == "library"):
         return "library"
-    if call.tool == "see" or (
-        call.tool == "read_earlier_call"
-        and scene_step_id_from_reference(call.arguments.get("call_id")) is not None
-    ):
+    if call.tool == "see" or _is_step_recovery(call):
         return "see"
     return None
+
+
+def _is_step_recovery(call: ToolCall | ToolUse) -> bool:
+    return (
+        call.tool == "read_earlier_call"
+        and scene_step_page(call.arguments.get("call_id")) is not None
+    )
 
 
 def newest_picture_answers[Call: ToolCall | ToolUse](
@@ -67,6 +72,12 @@ def fit(
         scene_pictures[each.scene_step_id] = kept_pictures
 
     library, look = newest.get("library"), newest.get("see")
+    if look is not None and _is_step_recovery(look):
+        # A requested page should fit even if an older note also has pictures.
+        count = min(len(look.pictures), room)
+        reserved[look.call_id] = count
+        room -= count
+        look = None
     evidence = next(
         (
             each
@@ -140,17 +151,21 @@ def fit(
     return kept[::-1]
 
 
-def scene_step_id_from_reference(reference: object) -> int | None:
-    if isinstance(reference, str) and reference.startswith(SCENE_STEP_REFERENCE):
-        number = reference.removeprefix(SCENE_STEP_REFERENCE)
-        if len(number) <= 19 and number.isascii() and number.isdecimal():
-            return int(number)
+def scene_step_page(reference: object) -> tuple[int, int] | None:
+    """Read the scene step id and first picture number from a result's recovery reference."""
+    if isinstance(reference, str) and (match := _STEP_REFERENCE.fullmatch(reference)):
+        step_id, first = int(match[1]), int(match[2] or 1)
+        if step_id >= 1 and first >= 1:
+            return step_id, first
     return None
 
 
-def step_recovery_hint(step_id: int) -> str:
+def step_recovery_hint(step_id: int, *, first: int = 1) -> str:
+    reference = f"{SCENE_STEP_REFERENCE}{step_id}"
+    if first > 1:
+        reference += f"_from_{first}"
     return (
-        f'Call read_earlier_call with call_id "{SCENE_STEP_REFERENCE}{step_id}" '
+        f'Call read_earlier_call with call_id "{reference}" '
         "to see the pictures from this step again."
     )
 

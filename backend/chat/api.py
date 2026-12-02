@@ -7,7 +7,6 @@ from dataclasses import asdict
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
@@ -343,7 +342,7 @@ def sessions(request: Request) -> Response:
     """List the sessions, newest first, or start a new one. A new session has no name
     until the user's first message names it."""
     if request.method == "POST":
-        session = Session.objects.create(one_agent=settings.ONE_AGENT)
+        session = Session.objects.create()
         return Response(SessionSerializer(session).data, status=status.HTTP_201_CREATED)
     visible = Session.objects.filter(deleted_at__isnull=True)
     return Response(SessionSerializer(visible, many=True).data)

@@ -95,8 +95,7 @@ def _a_planned_scene(
 
 class ReadEarlierCall(Tool):
     """Read the whole answer of one of your earlier tool calls, such as one folded to one
-    line to save room in your conversation, by its call id. Use a finished background step's
-    reference to see its pictures again."""
+    line to save room in your conversation, by its call id."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
@@ -105,8 +104,8 @@ class ReadEarlierCall(Tool):
     call_id: str = Field(description="The call id, as the folded line gives it.")
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        step_id = picture_budget.scene_step_id_from_reference(self.call_id)
-        if step_id is not None:
+        if page := picture_budget.scene_step_page(self.call_id):
+            step_id, first = page
             step = (
                 SceneStep.objects.filter(
                     pk=step_id,
@@ -119,10 +118,12 @@ class ReadEarlierCall(Tool):
             )
             if step is None:
                 raise Refused(f"none of your finished steps has the reference {self.call_id}.")
-            return ToolResult(
-                producer_history.step_answer(step.result),
-                [Image(**picture) for picture in step.pictures],
-            )
+            last = first - 1 + picture_budget.MOST_SEE_PICTURES
+            pictures = [Image(**each) for each in step.pictures[first - 1 : last]]
+            answer = producer_history.step_answer(step.result)
+            if last < len(step.pictures):
+                answer += "\n" + picture_budget.step_recovery_hint(step_id, first=last + 1)
+            return ToolResult(answer, pictures)
         earlier = call.session.tool_calls.filter(
             agent=call.agent, call_id=self.call_id, finished_at__isnull=False
         ).first()
