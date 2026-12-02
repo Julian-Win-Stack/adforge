@@ -391,6 +391,13 @@ def keep_picture(
     scene = step.scene
     description = step.note if producer_step else window.instruction
     with transaction.atomic():
+        if (
+            producer_step
+            and not SceneStep.objects.select_for_update()
+            .filter(pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at)
+            .exists()
+        ):
+            raise Refused("This draw no longer holds the scene's work.")
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).aggregate(
                 last=Max("version")
