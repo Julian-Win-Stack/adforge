@@ -144,22 +144,22 @@ def test_deleting_a_session_hides_its_chat_and_ad_until_restored(api: APIClient)
     assert api.delete(url).status_code == 204
     assert api.get("/api/sessions/").json() == []
     for method, tail in [
-        (api.get, ""),
-        (api.patch, ""),
-        (api.delete, ""),
-        (api.get, "messages/"),
-        (api.post, "messages/"),
-        (api.patch, "messages/1/"),
-        (api.delete, "messages/1/"),
-        (api.post, "pause/"),
-        (api.post, "copy/"),
-        (api.get, "scenes/"),
-        (api.post, "scenes/1/use/"),
-        (api.post, "scenes/1/check/"),
-        (api.get, "warnings/"),
-        (api.post, "plan-cards/1/answer/"),
+        ("GET", ""),
+        ("PATCH", ""),
+        ("DELETE", ""),
+        ("GET", "messages/"),
+        ("POST", "messages/"),
+        ("PATCH", "messages/1/"),
+        ("DELETE", "messages/1/"),
+        ("POST", "pause/"),
+        ("POST", "copy/"),
+        ("GET", "scenes/"),
+        ("POST", "scenes/1/use/"),
+        ("POST", "scenes/1/check/"),
+        ("GET", "warnings/"),
+        ("POST", "plan-cards/1/answer/"),
     ]:
-        assert method(f"{url}{tail}").status_code == 404, tail
+        assert api.generic(method, f"{url}{tail}").status_code == 404, (method, tail)
     assert api.get(f"/api/jobs/{job.pk}/").status_code == 404
 
     session.refresh_from_db()
