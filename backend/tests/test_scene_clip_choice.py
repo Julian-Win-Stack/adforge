@@ -136,7 +136,8 @@ def test_two_failed_clips_can_finish_the_scene_with_a_choice_explained(
         assert section == {"start": 0.5, "end": 3.5, "outside": finding}
     else:
         assert section["start"] is None and section["end"] is None
-    assert clean_section_words(selected) in told
+    step = SceneStep.objects.get(scene__number=2, kind=SceneStep.Kind.SCENE_AGENT)
+    assert clean_section_words(selected) in step.result
     assert (
         any("stopped without choosing" in text for _, text in recorded(api, session_id))
         is not agent_chooses
