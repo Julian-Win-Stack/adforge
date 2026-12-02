@@ -374,4 +374,8 @@ def silent_video_prompt(
     else:
         quiet = form.soundscape.strip().rstrip(".!?") or "room tone"
         sound = f"{quiet}, {SILENT_SOUND}"
-    return f"integrated_multimodal_description: {description}\n{sound}\nnon_diegetic_music: N/A"
+    return (
+        f"integrated_multimodal_description: {description}\n"
+        f"overall_soundscape: {sound}\n"
+        "non_diegetic_music: N/A"
+    )
