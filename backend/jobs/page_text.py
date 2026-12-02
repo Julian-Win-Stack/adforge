@@ -3,6 +3,7 @@
 import json
 import math
 import re
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -15,12 +16,13 @@ from gateway.types import (
     AnswerTookTooLong,
     BlockedBySafetyFilter,
     Handoff,
+    NotSetUp,
     RefusedForMoney,
     UnusableReply,
 )
 
 from . import selling_facts
-from .page import DECLARED_DATA_HEADING, Download, ProductPage, schema_types
+from .page import DECLARED_DATA_HEADING, PAGE_TEXT_FOR_MODEL, Download, ProductPage, schema_types
 
 if TYPE_CHECKING:
     from .models import Job
@@ -39,9 +41,11 @@ PRICES_HEADING = "\n\nPrices in the shop's own record of the product:\n"
 # How many options are named on a price's line; the rest are counted.
 OPTIONS_NAMED = 10
 
-# A markdown image, ![alt](url), and a markdown link, [text](url), its text kept in group 1.
-IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# Inline Markdown links can have parentheses in the destination, as well as a title.
+_INLINE_LINK = r"\[([^\[\]\r\n]*)\]\(((?:\\.|[^()\\\r\n]|\((?:\\.|[^()\\\r\n])*\))*)\)"
+IMAGE = re.compile("!" + _INLINE_LINK)
+LINK = re.compile(_INLINE_LINK)
+_KEEP_WHOLE = "Kept all the page text without separating buyers' words."
 
 FILTER_INSTRUCTIONS = """\
 Read the product page like a shopper who just opened it. The numbered blocks contain the \
@@ -96,11 +100,13 @@ def filter_page(
     The model classifies numbered blocks. Every word kept comes from the source.
     """
     markdown = download.markdown is not None
-    source = product_page.words if download.markdown is None else download.markdown
+    source = product_page.words if download.markdown is None else shorten_links(download.markdown)
     blocks = split_blocks(source, markdown=markdown)
     flags = FilterAnswer(distractions=[], buyers_words=[])
     fallback = None
-    if blocks:
+    if len(source) > PAGE_TEXT_FOR_MODEL:
+        fallback = f"The page text is too long to classify. {_KEEP_WHOLE}"
+    elif blocks:
         try:
             flags = call_model(
                 job=job,
@@ -109,25 +115,21 @@ def filter_page(
                 handoff=NumberedPage(
                     product=product_page.name,
                     page_url=download.final_url,
-                    blocks={
-                        str(number): (shorten_links(block) if markdown else block).strip()
-                        for number, block in enumerate(blocks, 1)
-                    },
+                    blocks={str(number): block.strip() for number, block in enumerate(blocks, 1)},
                 ),
                 output=FilterAnswer,
                 pay_once=True,
+                single_attempt=job is None,
             )
         except (
             AnswerTookTooLong,
             BlockedBySafetyFilter,
+            NotSetUp,
             OutsideServiceDown,
             RefusedForMoney,
             UnusableReply,
         ) as error:
-            fallback = (
-                f"Removing distractions from the page text failed ({error}). "
-                "Kept all the page text without separating buyers' words."
-            )
+            fallback = f"Removing distractions from the page text failed ({error}). {_KEEP_WHOLE}"
     words, reviews = keep_blocks(blocks, flags, markdown=markdown)
     reviews, omitted, shortened = cap_reviews(reviews)
     review_limit_notice = (
@@ -154,13 +156,26 @@ def split_blocks(text: str, *, markdown: bool) -> list[str]:
     parts = boundary.split(text)
     blocks: list[str] = []
     for part, after in zip(parts[::2], [*parts[1::2], ""], strict=True):
-        while len(part) > MAX_BLOCK_CHARS:
+        if markdown:
+            # An exceptionally long link can't fit in a block. Retain its visible label.
+            part = LINK.sub(
+                lambda link: link[1] if len(link[0]) > MAX_BLOCK_CHARS else link[0], part
+            )
+        spans = deque(LINK.finditer(part)) if markdown else deque()
+        start = 0
+        while len(part) - start > MAX_BLOCK_CHARS:
             # Prefer a space when one is nearby. Retain it to rejoin consecutive blocks.
-            cut = part.rfind(" ", MAX_BLOCK_CHARS // 2, MAX_BLOCK_CHARS) + 1
-            cut = cut or MAX_BLOCK_CHARS
-            blocks.append(part[:cut])
-            part = part[cut:]
-        blocks.append(part + after)
+            limit = start + MAX_BLOCK_CHARS
+            cut = part.rfind(" ", start + MAX_BLOCK_CHARS // 2, limit) + 1 or limit
+            while spans and spans[0].end() <= cut:
+                spans.popleft()
+            if spans and spans[0].start() < cut:
+                # If the split lands inside a link, keep its label and path together.
+                link = spans[0]
+                cut = link.start() if link.start() > start else link.end()
+            blocks.append(part[start:cut])
+            start = cut
+        blocks.append(part[start:] + after)
     return blocks
 
 
@@ -191,14 +206,18 @@ def shorten_links(markdown: str) -> str:
     markdown = IMAGE.sub(" ", markdown)
 
     def by_path(link: re.Match[str]) -> str:
-        target = link[2]
+        destination = link[2].strip()
+        if destination.startswith("<") and ">" in destination:
+            target = destination[1 : destination.index(">")]
+        else:
+            target = destination.split(maxsplit=1)[0] if destination else ""
         try:
             path = urlparse(target).path
         except ValueError:
-            path = ""
-        return f"[{link[1]}]({path or target[:60]})"
+            return link[1]
+        return f"[{link[1]}]({path or '/'})"
 
-    return re.sub(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)", by_path, markdown)
+    return LINK.sub(by_path, markdown)
 
 
 def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:

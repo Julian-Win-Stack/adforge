@@ -342,11 +342,11 @@ def test_the_page_text_and_the_html_exactly_as_served_are_kept(
     assert "InStock" in job.product.page_text_full
     check = ModelCall.objects.get(purpose="check_page")
     assert check.handoff["page_text"] == job.product.page_text_full
-    # The copy model copied every line here; "$24.00" is too short to be a sentence. With no
-    # record of the product the price is the one the page declares, under the prices heading:
-    # the declared data keeps its stock, not its price.
+    # The full set of visible words stays in page order. The structured price is also
+    # shown under the prices heading, separate from declared data such as stock.
     assert job.product.page_text.startswith(
-        "Stoneware Mug\nHand-thrown, holds 350 ml, dishwasher safe."
+        "Stoneware Mug | Kiln & Co\nStoneware Mug\n$24.00\n"
+        "Hand-thrown, holds 350 ml, dishwasher safe."
     )
     words, _, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
     assert words.endswith(f"{PRICES_HEADING}24.00 USD")

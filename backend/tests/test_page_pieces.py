@@ -19,6 +19,7 @@ from jobs.page_text import (
     keep_blocks,
     prices,
     record_prices,
+    shorten_links,
     split_blocks,
 )
 from jobs.photos import (
@@ -106,6 +107,20 @@ def test_markdown_blocks_follow_paragraphs_and_split_long_paragraphs() -> None:
     assert len(blocks) == 4
     assert all(len(block.rstrip()) <= MAX_BLOCK_CHARS for block in blocks)
     assert "".join(blocks) == text
+
+
+def test_a_link_crossing_the_block_limit_keeps_its_label_and_path_together() -> None:
+    target = "https://shop.test/products/espresso(matte)?ref=gear"
+    text = "x" * 1187 + f" [Read about the espresso mug]({target}) Includes a lid."
+
+    blocks = split_blocks(shorten_links(text), markdown=True)
+
+    assert len(blocks) == 2
+    assert blocks[1] == "[Read about the espresso mug](/products/espresso(matte)) Includes a lid."
+    assert keep_blocks(blocks, FilterAnswer(distractions=[1], buyers_words=[]), markdown=True) == (
+        "Read about the espresso mug Includes a lid.",
+        [],
+    )
 
 
 def test_plain_blocks_follow_lines_and_keep_only_the_words_at_selected_numbers() -> None:
