@@ -73,7 +73,8 @@ const brandProperties =
   /^(?:color|background(?:-color)?|border(?:-(?:left|inline-start|top-color|bottom-color|left-color|color))?)$/;
 const brandColour =
   /var\(\s*--accent(?:-[\w-]+)?(?=[\s,)])|#(?:ff7a45|ff9a5c|ff5f3a|ffa27a)\b|rgba?\(\s*255[\s,]+(?:122[\s,]+69|110[\s,]+60)\b/i;
-const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|--on-accent\b/i;
+const limeColours =
+  /#c8f04a|#d8f76f|rgba?\(\s*(?:200[\s,]+240[\s,]+74|216[\s,]+247[\s,]+111)\b|--accent-2\b|--on-accent\b/i;
 
 const raisedOverlays = new Set([
   ".menu", // chat and folder menus sit over the sidebar
@@ -277,6 +278,8 @@ test("checks every Ember value, including literals and shadows", () => {
     [".card", "color: rgba(255,110,60,.4)"],
     [".card", "color: var(--accent-tint)"],
     [".card", "--tone: var(--accent-ground)"],
+    [".card", "color: rgb(200 240 74 / .22)"],
+    [".card", "color: rgb(216, 247, 111)"],
   ];
   expect(
     violations(rejected.map(([selector, rule]) => `${selector} { ${rule} }`).join("\n")),
