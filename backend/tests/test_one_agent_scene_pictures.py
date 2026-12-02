@@ -230,6 +230,14 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
         if role == "notice"
     )
 
+    fake_model.respond("produce", turn(calls=[draw()]))
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    say("Please draw it again.")
+    steps.run_held()
+
+    assert len(fake_model.edits_asked) == 2
+    assert recent_results(fake_model)[-1].pictures
+
 
 def test_a_queued_draw_counts_against_the_owner_messages_tool_limit(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, settings: Settings
