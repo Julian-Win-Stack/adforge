@@ -19,7 +19,7 @@ Give each idea one different reason to buy. Keep the product, offer and end card
 | Social proof | Shows quoted reviews, ratings or the number of buyers | The page has enough real review text to quote |
 
 Drop any type the page cannot support before choosing. You can say why in a line, such as leaving out social proof because the page has no review text.
-A talking creator can be one of the three ideas when the page gives her facts to say. She presents the product. She never poses as a customer or gives a review.
+A talking creator can be one of the three ideas when the page gives her facts to say. She presents the product and says only facts from the page. She never poses as a customer or gives a review.
 
 Give each ad its own opening shot. Keep each shot in only one ad, whether it is a shop photo with a camera move or a drawn scene.
 

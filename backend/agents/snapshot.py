@@ -23,6 +23,7 @@ from . import playbooks
 from .page_for_producer import PAGE_HEADING, page_words
 from .plan_tools import failed_shots
 from .scene_agent import NO_USABLE_CLIP
+from .scene_agent.keep_clip import clean_section_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -308,7 +309,11 @@ def _versions(found: Sequence[work.Version]) -> str:
 
 def _made(version: work.Version) -> str:
     made = [name for name, item in (("picture", version.picture), ("clip", version.clip)) if item]
-    return " and ".join(made) if made else "nothing shown yet"
+    description = " and ".join(made) if made else "nothing shown yet"
+    clip = version.clip
+    if clip is not None and "clean_section" in (clip.ruling or {}):
+        description += f"; {clean_section_words(clip).rstrip('.')}"
+    return description
 
 
 def _sent(version: work.Version) -> str:
