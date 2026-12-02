@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
-import type { Message, PlanCard } from "./api";
+import type { CardPlan, Message, PlanCard } from "./api";
 
 const NOW = "2026-11-27T10:00:00Z";
 
@@ -21,6 +21,18 @@ function plan(title: string, seconds = 20) {
   };
 }
 
+function idea(title: string, kind: string, seconds: number): CardPlan {
+  return {
+    kind,
+    seconds,
+    title,
+    built_on: `What ${title} is built on.`,
+    opens: `Opens on ${title}.`,
+    why: `Why ${title} works.`,
+  };
+}
+
+/** An older Plan card: one question, one pick. */
 const CARD: PlanCard = {
   id: 7,
   opening: "I read the page and looked at its photos. Here are 3 plans.",
@@ -37,6 +49,29 @@ const CARD: PlanCard = {
     },
   ],
   longer: "Want 30 seconds? Say so in the chat.",
+  state: "open",
+  answer: null,
+};
+
+/** An Ideas card: three ideas and one more question. */
+const IDEAS: PlanCard = {
+  id: 7,
+  opening: "My advice:\n- **Which mug.** The tall one.",
+  buy: "A considered buy for someone with a long commute.",
+  pick_why: "The commute makes its spill-proof lid easy to understand.",
+  questions: [
+    {
+      key: "plan",
+      asks: "Which idea?",
+      choices: [
+        idea("Hot all morning", "Product demo", 15),
+        idea("Fits the cup holder", "Daily routine", 20),
+        idea("Ten-year guarantee", "Gift", 25),
+      ],
+      pick: 0,
+    },
+    { key: "question_1", asks: "Use voice-over?", choices: ["Yes", "No"], pick: 1 },
+  ],
   state: "open",
   answer: null,
 };
@@ -103,187 +138,184 @@ async function session(messages: Message[], failFirstAnswer = false) {
 }
 
 const LINK = said("user", "Make an ad for https://shop.example/mug");
+const back = () => screen.getByRole("button", { name: "Previous question" });
+const next = () => screen.getByRole("button", { name: "Next question" });
 
-test("the Ideas card shows free-form ideas, how long they run and every question's pick", async () => {
-  const ideas: PlanCard = {
-    ...CARD,
-    longer: undefined,
-    opening: "Here are three directions for your mug.",
-    buy: "A considered buy for someone with a long commute.",
-    pick_why: "The commute makes its spill-proof lid easy to understand.",
-    questions: [
-      {
-        key: "plan",
-        asks: "Which idea?",
-        choices: [
-          {
-            kind: "Product demo",
-            seconds: 42,
-            title: "Coffee on the go",
-            built_on: "Its spill-proof lid.",
-            opens: "Coffee goes into the mug.",
-            why: "Shows it working at once.",
-          },
-          {
-            kind: "Gifting",
-            seconds: 15,
-            title: "Morning gift",
-            built_on: "The bright colours.",
-            opens: "A ribbon comes off.",
-            why: "Gives it a gift setting.",
-          },
-          {
-            kind: "Daily routine",
-            seconds: 20,
-            title: "Commuter",
-            built_on: "Its handle.",
-            opens: "Open on a train platform.",
-            why: "Shows where it fits.",
-          },
-        ],
-        pick: 0,
-      },
-      ...["Use voice-over?", "Mention the guarantee?", "Add a logo?", "Show a hand?"].map(
-        (asks, i) => ({ key: `question_${i + 1}` as const, asks, choices: ["Yes", "No"], pick: 1 }),
-      ),
-    ],
-  };
-  const posted = await session([LINK, said("agent", "", { plan_card: ideas })]);
+test("the opening is agent text above the card, with no grey block after it", async () => {
+  await session([LINK, said("agent", "", { plan_card: IDEAS })]);
+
   const card = screen.getByRole("form", { name: "Ideas card" });
-  expect(within(card).getByText(ideas.buy!).parentElement?.textContent).toBe(
-    `${ideas.buy} ${ideas.pick_why}`,
-  );
-  expect(
-    within(card).getByText((_, node) => node?.textContent === "Product demo · 42 s"),
-  ).toBeTruthy();
-  expect(within(card).getByText("Its spill-proof lid.").parentElement?.textContent).toBe(
-    "Built on Its spill-proof lid. Shows it working at once.",
-  );
-  expect(within(card).getAllByRole("radiogroup")).toHaveLength(4);
-  expect(
-    within(card).getByRole("button", { name: "Coffee on the go", pressed: true }),
-  ).toBeTruthy();
-  expect(within(card).getAllByText("Agent's pick")).toHaveLength(5);
-  expect(within(card).queryByText(/Want 30 seconds/)).toBeNull();
-
-  expect(within(card).queryByRole("button", { name: "Use the agent's picks" })).toBeNull();
-  await userEvent.click(within(card).getByRole("button", { name: "Make this ad" }));
-  await waitFor(() =>
-    expect(posted[0].body).toEqual({
-      choices: { question_1: 1, question_2: 1, question_3: 1, question_4: 1 },
-      ideas: [0],
-    }),
-  );
+  const opening = screen.getByText("Which mug.");
+  expect(opening.tagName).toBe("STRONG");
+  expect(card.contains(opening)).toBe(false);
+  expect(opening.closest(".prose")?.getAttribute("data-passage-text")).toBe(IDEAS.opening);
+  expect(screen.queryByText(IDEAS.buy!)).toBeNull();
+  expect(within(card).getAllByText(IDEAS.pick_why!)).toHaveLength(1);
 });
 
-test("only the reference idea with a difference shows it before the owner goes ahead", async () => {
-  const difference = "A cut from the presenter to the mug replaces the split screen.";
-  const idea = (title: string) => ({
-    ...plan(title),
-    kind: "Product demo",
-    why: "It shows how the mug fits their routine.",
+test("the Ideas card steps through its questions and keeps every tick", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: IDEAS })]);
+  const card = screen.getByRole("form", { name: "Ideas card" });
+
+  expect(within(card).getByText("Question 1 of 2")).toBeTruthy();
+  expect(within(card).getByText("Which ideas should I make?")).toBeTruthy();
+  expect(within(card).getByText("Pick one or more.")).toBeTruthy();
+  expect(back()).toHaveProperty("disabled", true);
+  expect(next()).toHaveProperty("disabled", false);
+  expect(within(card).queryByRole("radiogroup")).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Make all 3" })).toBeNull();
+  expect(within(card).getByRole("button", { name: "Hot all morning", pressed: true })).toBeTruthy();
+  await userEvent.click(within(card).getByRole("button", { name: "Ten-year guarantee" }));
+  expect(within(card).getByRole("button", { name: "Next" })).toBeTruthy();
+
+  await userEvent.click(next());
+  expect(within(card).getByText("Question 2 of 2")).toBeTruthy();
+  expect(next()).toHaveProperty("disabled", true);
+  const voice = within(card).getByRole("radiogroup", { name: "Use voice-over?" });
+  expect(within(voice).getByRole("radio", { name: "No", checked: true })).toBeTruthy();
+  expect(within(voice).getAllByText("Agent's pick")).toHaveLength(1);
+  await userEvent.click(within(voice).getByRole("radio", { name: "Yes" }));
+  expect(within(voice).getByRole("radio", { name: "No", checked: false })).toBeTruthy();
+  expect(within(card).queryByText("Pick one or more.")).toBeNull();
+
+  await userEvent.click(back());
+  expect(within(card).getByText("Question 1 of 2")).toBeTruthy();
+  expect(
+    within(card)
+      .getAllByRole("button", { pressed: true })
+      .map((row) => row.getAttribute("aria-label")),
+  ).toEqual(["Hot all morning", "Ten-year guarantee"]);
+  await userEvent.click(within(card).getByRole("button", { name: "Next" }));
+  expect(within(card).getByRole("radio", { name: "Yes", checked: true })).toBeTruthy();
+  await userEvent.click(within(card).getByRole("button", { name: "Make 2 ads" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({ choices: { question_1: 0 }, ideas: [0, 2] });
+  const folded = await screen.findByRole("button", {
+    name: "You chose Hot all morning · Ten-year guarantee · Yes",
+    expanded: false,
   });
+
+  await userEvent.click(folded);
+  expect(folded.getAttribute("aria-expanded")).toBe("true");
+  expect(within(card).getByText("Question 1 of 2")).toBeTruthy();
+  expect(within(card).queryByRole("button", { name: "Hot all morning" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /^Make|^Next$/ })).toBeNull();
+  await userEvent.click(next());
+  expect(within(card).getByText("Use voice-over?")).toBeTruthy();
+  expect(within(card).queryByRole("radio")).toBeNull();
+  await userEvent.click(folded);
+  expect(folded.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("an idea's row shows its title, kind and seconds and opening; only the pick says why", async () => {
+  const difference = "A cut from the presenter to the mug replaces the split screen.";
   const card: PlanCard = {
-    ...CARD,
-    buy: "An everyday purchase.",
-    longer: undefined,
+    ...IDEAS,
     questions: [
       {
         key: "plan",
         asks: "Which idea?",
         choices: [
-          { ...idea("Follow your video"), different_from_video: difference },
-          { ...idea("On the way to work"), different_from_video: "" },
-          idea("A quiet morning"),
+          { ...idea("Follow your video", "Product demo", 15), different_from_video: difference },
+          { ...idea("On the way to work", "Daily routine", 20), different_from_video: "" },
+          idea("A quiet morning", "Gift", 15),
         ],
         pick: 0,
       },
     ],
   };
   await session([LINK, said("agent", "", { plan_card: card })]);
-
   const form = screen.getByRole("form", { name: "Ideas card" });
-  const [label] = within(form).getAllByText("Different from your video");
-  expect(label.getAttribute("data-passage-text")).toBeNull();
-  expect(within(form).getByText(difference).getAttribute("data-passage-text")).toBe(difference);
-  const recommended = within(form).getByRole("button", { name: "Follow your video" });
-  expect(recommended.getAttribute("aria-pressed")).toBe("true");
+
+  const rows = within(form).getAllByRole("button", { pressed: false });
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+    "On the way to work",
+    "A quiet morning",
+  ]);
+  const pick = within(form).getByRole("button", { name: "Follow your video", pressed: true });
+  expect(within(pick).getByText("Agent's pick")).toBeTruthy();
+  expect(within(pick).getByText(IDEAS.pick_why!)).toBeTruthy();
+  expect(within(pick).getByText("Different from your video")).toBeTruthy();
+  expect(within(pick).getByText(difference).getAttribute("data-passage-text")).toBe(difference);
+  expect(within(rows[1]).getByText((_, node) => node?.textContent === "Gift · 15 s")).toBeTruthy();
+  expect(within(rows[1]).getByText("Opens on A quiet morning.")).toBeTruthy();
+  expect(within(rows[1]).queryByText("Agent's pick")).toBeNull();
+  expect(within(rows[1]).queryByText("Why A quiet morning works.")).toBeNull();
+  expect(within(rows[0]).queryByText("Different from your video")).toBeNull();
+  expect(within(form).queryByText(/is built on/)).toBeNull();
+  expect(within(form).queryByText(/Question \d of/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next question" })).toBeNull();
+  expect(within(form).getByRole("button", { name: "Make this ad" })).toBeTruthy();
 });
 
-test.each([
-  { all: false, ideas: [0, 2] },
-  { all: true, ideas: [0, 1, 2] },
-])("the Ideas card submits several picks together ($all)", async ({ all, ideas }) => {
-  const card = {
-    ...CARD,
-    buy: "An everyday purchase.",
-    longer: undefined,
-    questions: [
-      ...CARD.questions,
-      { key: "question_1" as const, asks: "Show a hand?", choices: ["Yes", "No"], pick: 1 },
-    ],
-  };
-  const posted = await session([LINK, said("agent", "", { plan_card: card })]);
-  const form = screen.getByRole("form", { name: "Ideas card" });
-  await userEvent.click(within(form).getByRole("radio", { name: "Yes" }));
-  if (all) {
-    await userEvent.click(within(form).getByRole("button", { name: "Make all 3" }));
-  } else {
-    await userEvent.click(within(form).getByRole("button", { name: "Ten-year guarantee" }));
-    const second = within(form).getByRole("button", { name: "Fits the cup holder" });
-    second.focus();
-    await userEvent.keyboard(" ");
-    expect(within(form).getByRole("button", { name: "Make 3 ads" })).toBeTruthy();
-    await userEvent.keyboard("{Enter}");
-    await userEvent.click(within(form).getByRole("button", { name: "Make 2 ads" }));
-    const folded = await screen.findByRole("button", {
-      name: "You chose Hot all morning · Ten-year guarantee",
-      expanded: false,
-    });
-    await userEvent.click(folded);
-    expect(folded.getAttribute("aria-expanded")).toBe("true");
-    expect(within(form).getByText("Ten-year guarantee")).toBeTruthy();
-    expect(within(form).queryByRole("button", { name: "Ten-year guarantee" })).toBeNull();
-    await userEvent.click(folded);
-    expect(folded.getAttribute("aria-expanded")).toBe("false");
-  }
+test("Next and Make wait while no idea is ticked and nothing is typed", async () => {
+  await session([LINK, said("agent", "", { plan_card: IDEAS })]);
+  const card = screen.getByRole("form", { name: "Ideas card" });
 
-  await waitFor(() => expect(posted[0].body).toEqual({ choices: { question_1: 0 }, ideas }));
-  expect(posted).toHaveLength(1);
-});
-
-test("an open card shows 3 plans with the agent's pick chosen and both buttons ready", async () => {
-  await session([LINK, said("agent", "", { plan_card: CARD })]);
-
-  const card = screen.getByRole("form", { name: "Plan card" });
-  expect(within(card).getByText(CARD.opening)).toBeTruthy();
-  const plans = within(card).getByRole("group", { name: "Which plan?" });
-  const options = within(plans).getAllByRole("button");
-  expect(options).toHaveLength(3);
-  expect(options[0].getAttribute("aria-pressed")).toBe("true");
-  expect(
-    within(plans).getAllByText((_, node) => node?.textContent === "Person talking · 20 s"),
-  ).toHaveLength(2);
-  expect(
-    within(plans).getByText((_, node) => node?.textContent === "Person talking · 25 s"),
-  ).toBeTruthy();
-  expect(within(plans).getByText(/What makes Hot all morning different\./)).toBeTruthy();
-  expect(within(plans).getByText(/Opens on Hot all morning\./)).toBeTruthy();
-  expect(within(plans).getAllByText("Agent's pick")).toHaveLength(1);
-  expect(within(card).getByText("Want 30 seconds? Say so in the chat.")).toBeTruthy();
+  await userEvent.click(within(card).getByRole("button", { name: "Hot all morning" }));
+  expect(within(card).getByRole("button", { name: "Next" })).toHaveProperty("disabled", true);
+  await userEvent.click(next());
+  expect(within(card).getByRole("button", { name: "Make this ad" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  await userEvent.click(back());
+  const box = within(card).getByRole("textbox", { name: "Or describe your own idea" });
+  await userEvent.type(box, "A mug on a train{Enter}");
+  expect(within(card).getByText("Question 2 of 2")).toBeTruthy();
   expect(within(card).getByRole("button", { name: "Make this ad" })).toHaveProperty(
     "disabled",
     false,
   );
-  expect(document.body.textContent?.toLowerCase()).not.toContain("hero");
 });
 
-test("Make this ad sends the plan picked, and the card then takes no more input", async () => {
-  const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
+test("by keyboard the arrows, rows and main button are reached, and Space ticks a row", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: IDEAS })]);
+  const card = screen.getByRole("form", { name: "Ideas card" });
 
-  await userEvent.click(screen.getByRole("button", { name: "Fits the cup holder" }));
-  expect(screen.getByRole("button", { name: "Hot all morning", pressed: false })).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "Make this ad" }));
+  within(card).getByRole("button", { name: "Hot all morning" }).focus();
+  await userEvent.keyboard(" ");
+  await userEvent.tab();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Fits the cup holder");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.tab({ shift: true });
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(next());
+  await userEvent.keyboard("{Enter}");
+  const yes = within(card).getByRole("radio", { name: "Yes" });
+  yes.focus();
+  await userEvent.keyboard(" ");
+  expect(yes.getAttribute("aria-checked")).toBe("true");
+  await userEvent.tab();
+  await userEvent.tab();
+  expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Make this ad" }));
+  await userEvent.keyboard("{Enter}");
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({ choices: { question_1: 0 }, ideas: [1] });
+});
+
+test("an older Plan card takes one pick and sends it with Make this ad", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
+  const card = screen.getByRole("form", { name: "Plan card" });
+
+  expect(screen.getByText(CARD.opening)).toBeTruthy();
+  expect(within(card).getByText("Which idea should I make?")).toBeTruthy();
+  expect(within(card).queryByText("Pick one or more.")).toBeNull();
+  expect(within(card).queryByText(/Question \d of/)).toBeNull();
+  expect(
+    within(card).getByText((_, node) => node?.textContent === "Person talking · 25 s"),
+  ).toBeTruthy();
+  expect(within(card).getAllByText("Agent's pick")).toHaveLength(1);
+  expect(within(card).getByText("Want 30 seconds? Say so in the chat.")).toBeTruthy();
+  expect(document.body.textContent?.toLowerCase()).not.toContain("hero");
+
+  await userEvent.click(within(card).getByRole("button", { name: "Fits the cup holder" }));
+  expect(
+    within(card).getByRole("button", { name: "Hot all morning", pressed: false }),
+  ).toBeTruthy();
+  await userEvent.click(within(card).getByRole("button", { name: "Make this ad" }));
 
   await waitFor(() => expect(posted).toHaveLength(1));
   expect(posted[0].url).toBe("/api/sessions/session-1/plan-cards/7/answer/");
@@ -291,24 +323,6 @@ test("Make this ad sends the plan picked, and the card then takes no more input"
   await screen.findByText("Which plan? “Fits the cup holder” (Person talking, 20 s)");
   expect(screen.queryByRole("button", { name: "Make this ad" })).toBeNull();
   expect(screen.getByRole("button", { name: "You chose Fits the cup holder" })).toBeTruthy();
-});
-
-test("a card with two ideas has only the lime action", async () => {
-  const card = {
-    ...CARD,
-    buy: "An everyday purchase.",
-    questions: [
-      {
-        key: "plan" as const,
-        asks: "Which idea?",
-        choices: [plan("Hot all morning"), plan("Fits the cup holder")],
-        pick: 0,
-      },
-    ],
-  };
-  await session([LINK, said("agent", "", { plan_card: card })]);
-  expect(screen.queryByRole("button", { name: "Make all 3" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Make this ad" })).toBeTruthy();
 });
 
 test("a card answered before the page was opened shows what was chosen", async () => {
@@ -344,7 +358,7 @@ test("a poll showing an answer from another tab uses the saved answer on a stale
   expect(screen.getByRole("button", { name: "You chose Ten-year guarantee" })).toBeTruthy();
 });
 
-test("a replaced card is greyed with its buttons off, and the newest one is open", async () => {
+test("a replaced card folds to one grey line, and the newest one is open", async () => {
   const newer = { ...CARD, id: 8, opening: "Here are 3 plans at 30 seconds." };
   await session([
     LINK,
@@ -361,14 +375,14 @@ test("a replaced card is greyed with its buttons off, and the newest one is open
   );
 });
 
-test("an idea typed in the box takes the place of a plan and is sent with Make this ad", async () => {
+test("an idea typed in the box takes the place of a pick and is sent with Make this ad", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
 
   const box = screen.getByRole("textbox", { name: "Or describe your own idea" });
   await userEvent.type(box, "Someone drinking it on the train");
 
   expect(screen.queryByRole("button", { name: "Hot all morning", pressed: true })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Make this ad" }));
+  await userEvent.type(box, "{Enter}");
   await waitFor(() => expect(posted).toHaveLength(1));
   expect(posted[0].body).toEqual({ choices: {}, idea: "Someone drinking it on the train" });
   expect(
@@ -388,12 +402,13 @@ test("with no plan picked and an empty box, Make this ad waits", async () => {
   await userEvent.type(box, "an idea");
   await userEvent.click(screen.getByRole("button", { name: "Hot all morning" }));
   expect(screen.getByRole("button", { name: "Make this ad" })).toHaveProperty("disabled", false);
+  expect((box as HTMLTextAreaElement).value).toBe("");
 });
 
 test("a plain chat answer folds an Ideas card without inventing picks", async () => {
   await session([
     LINK,
-    said("agent", "", { plan_card: { ...CARD, buy: "An everyday purchase." } }),
+    said("agent", "", { plan_card: IDEAS }),
     said("user", "Use an idea of my own instead", { answers_plan_card: 7 }),
   ]);
   expect(screen.getByRole("button", { name: "Answered in the chat" })).toBeTruthy();

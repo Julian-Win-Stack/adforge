@@ -383,7 +383,7 @@ function findSaid(text: string) {
 }
 
 function sessionNames() {
-  return within(screen.getByRole("navigation", { name: "Sessions" }))
+  return within(screen.getByRole("navigation", { name: "Chats" }))
     .getAllByRole("listitem")
     .map((item) => item.querySelector("button")?.textContent);
 }
@@ -536,16 +536,18 @@ test("sends an attached video as a video", async () => {
   );
 });
 
-test("renames a session", async () => {
+test("renames a chat from its menu", async () => {
   const backend = fakeBackend();
   backend.existing("Make me an ad for my mug", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
 
   await user.click(await screen.findByRole("button", { name: "Make me an ad for my mug" }));
-  await user.click(screen.getByRole("button", { name: "Rename" }));
-  await user.clear(screen.getByLabelText("Session name"));
-  await user.type(screen.getByLabelText("Session name"), "Kiln & Co mug");
+  const row = screen.getByRole("button", { name: "Make me an ad for my mug" }).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  await user.clear(screen.getByLabelText("Chat name"));
+  await user.type(screen.getByLabelText("Chat name"), "Kiln & Co mug");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   await screen.findByRole("button", { name: "Kiln & Co mug" });
@@ -581,7 +583,7 @@ test("lists sessions newest first and reopens one with its whole history", async
   expect(conversation()).toEqual(["You: Make me an ad for my kettle"]);
 
   // A session started now is the newest of all, so it goes to the top of the list.
-  await user.click(screen.getByRole("button", { name: "New session" }));
+  await user.click(screen.getByRole("button", { name: "New chat" }));
   await user.type(screen.getByLabelText("Message"), "Make me an ad for my teapot");
   await user.click(screen.getByRole("button", { name: "Send" }));
 
@@ -778,6 +780,8 @@ test("says so when a message can't reach the server, keeps it, and sends it on t
 });
 
 test("the send button is off while a message is on its way, so a second tap sends nothing", async () => {
+  // The agent has yet to answer, so a message sent now waits for it.
+  const send = { name: "Send, the agent reads it next" };
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -787,9 +791,9 @@ test("the send button is off while a message is on its way, so a second tap send
   await user.type(screen.getByLabelText("Message"), "Faster");
 
   const release = backend.holdSends();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", send));
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(true);
+  await user.click(screen.getByRole("button", send));
   await user.type(screen.getByLabelText("Message"), "{Enter}");
   expect(backend.requests.filter((request) => request.startsWith("POST"))).toHaveLength(1);
 
@@ -801,7 +805,7 @@ test("the send button is off while a message is on its way, so a second tap send
   expect(backend.sent).toEqual([{ text: "Faster", photos: [] }]);
   // Sent, the box takes the next message.
   await user.type(screen.getByLabelText("Message"), "Slower");
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(false);
 });
 
 test("says when polling loses the server, and stops saying so once it answers again", async () => {
@@ -927,7 +931,7 @@ test("the chat is titled with the open session's name, Untitled without one, or 
   expect(chatTitle()).toBe("Mug ad");
   await user.click(screen.getByRole("button", { name: "Untitled" }));
   expect(chatTitle()).toBe("Untitled");
-  await user.click(screen.getByRole("button", { name: "New session" }));
+  await user.click(screen.getByRole("button", { name: "New chat" }));
   expect(chatTitle()).toBe("New chat");
 });
 
@@ -961,10 +965,10 @@ test("says so when the sessions can't be listed", async () => {
   render(<App />);
 
   const told = await screen.findByRole("alert");
-  expect(told.textContent).toBe("Couldn't load your sessions.");
+  expect(told.textContent).toBe("Couldn't load your chats.");
   expect(told.className).toBe("notice info app-error");
   expect(
-    within(screen.getByRole("navigation", { name: "Sessions" })).queryAllByRole("listitem"),
+    within(screen.getByRole("navigation", { name: "Chats" })).queryAllByRole("listitem"),
   ).toEqual([]);
 });
 
@@ -2373,7 +2377,15 @@ test("the pause button stops the producer until the owner writes, and is offered
   expect(await screen.findByRole("button", { name: "Pause" })).toBeDefined();
 });
 
-test("an open chat has no Make a copy button at its top: the session list row keeps it", async () => {
+/** Opens the ⋯ menu on the session list row of the chat named so, and returns the row. */
+async function openRowMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const row = (await screen.findByRole("button", { name })).closest("li")!;
+  await user.hover(row);
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  return row;
+}
+
+test("a chat's row has one ⋯ button and no copy icon or pencil; its menu offers Duplicate", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -2381,12 +2393,21 @@ test("an open chat has no Make a copy button at its top: the session list row ke
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
+  const row = await openRowMenu(user, "Mug ad");
   expect(
-    within(document.querySelector(".chat-top")!).queryByRole("button", { name: "Make a copy" }),
-  ).toBeNull();
-  const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(row);
-  expect(await within(row).findByRole("button", { name: "Make a copy" })).toBeDefined();
+    within(row)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual([null, "Chat options"]);
+  expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole("menu"))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Rename", "Duplicate", "Delete"]),
+  );
 });
 
 test("a new chat with nothing said has nothing to copy", async () => {
@@ -2395,9 +2416,10 @@ test("a new chat with nothing said has nothing to copy", async () => {
   await screen.findByRole("heading", { name: "What are we making today?" });
 
   expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
 });
 
-test("a session list copy asks first, opens below its original, and leaves the original unchanged", async () => {
+test("Duplicate asks nothing, shows it is working, and opens the copy below its original", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [
     ["user", "Make me an ad for my mug"],
@@ -2409,23 +2431,25 @@ test("a session list copy asks first, opens below its original, and leaves the o
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
 
-  const original = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(original);
-  await user.click(await within(original).findByRole("button", { name: "Make a copy" }));
-  const ask = screen.getByRole("dialog", { name: "Make a copy" });
-  expect(
-    within(ask).getByText(/The copy gets the whole chat, the scenes and every clip/),
-  ).toBeDefined();
-  expect(within(ask).getByText(/never change this chat/)).toBeDefined();
-  expect(backend.requests).not.toContain("POST /api/sessions/session-1/copy/");
-  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
+  const original = await openRowMenu(user, "Mug ad");
   const release = backend.holdCopies();
-  await user.click(within(ask).getByRole("button", { name: "Make a copy" }));
-  expect(within(ask).getByRole("button", { name: "Copying…" }).hasAttribute("disabled")).toBe(true);
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/Make a copy of this chat/)).toBeNull();
+  expect(backend.requests).toContain("POST /api/sessions/session-1/copy/");
+  expect(within(original).getByRole("img", { name: "Duplicating" })).toBeDefined();
+  // Pressed again while the copy is made, the entry does nothing.
+  await user.click(within(original).getByRole("button", { name: "Chat options" }));
+  const again = screen.getByRole("menuitem", { name: "Duplicate" });
+  expect(again.getAttribute("aria-disabled")).toBe("true");
+  await user.click(again);
+  await user.keyboard("{Escape}");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
   release();
 
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(sessionNames()).toEqual(["Kettle ad", "Mug ad", "Copy of Mug ad"]);
+  await waitFor(() => expect(sessionNames()).toEqual(["Kettle ad", "Mug ad", "Copy of Mug ad"]));
+  expect(backend.requests.filter((r) => r.endsWith("/copy/"))).toHaveLength(1);
+  expect(within(original).queryByRole("img", { name: "Duplicating" })).toBeNull();
   expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
   expect(screen.getByRole("status").textContent).toContain("This is a copy of “Mug ad”");
   await findSaid("Here's your mug ad.");
@@ -2440,22 +2464,24 @@ test("a session list copy asks first, opens below its original, and leaves the o
   expect(document.querySelector(".chat-title")?.textContent).toBe("Mug ad");
 });
 
-test("the session list only offers copying sessions with messages, even when their names suggest otherwise", async () => {
+test("the menu only offers Duplicate for chats with messages, even when their names suggest otherwise", async () => {
   const backend = fakeBackend();
   backend.existing("Named but empty", []);
   backend.existing("", [["agent", "Send a product link when you're ready."]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  const empty = (await screen.findByRole("button", { name: "Named but empty" })).closest("li")!;
-  await user.hover(empty);
-  expect(within(empty).queryByRole("button", { name: "Make a copy" })).toBeNull();
+  await openRowMenu(user, "Named but empty");
+  await waitFor(() =>
+    expect(backend.requests).toContain("GET /api/sessions/session-1/messages/?after=0"),
+  );
+  expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
+  await user.keyboard("{Escape}");
 
-  const unnamed = screen.getByRole("button", { name: "Untitled" }).closest("li")!;
-  await user.hover(unnamed);
-  expect(await within(unnamed).findByRole("button", { name: "Make a copy" })).toBeDefined();
+  await openRowMenu(user, "Untitled");
+  expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeDefined();
 });
 
-test("copying an older session from the list keeps the copy in its source's day group", async () => {
+test("duplicating an older chat keeps the copy in its source's day group", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   backend.sessionNamed("Mug ad").created_at = "2026-09-19T10:00:00Z";
@@ -2463,10 +2489,8 @@ test("copying an older session from the list keeps the copy in its source's day 
   vi.setSystemTime(new Date(NOW));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  const row = (await screen.findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.hover(row);
-  await user.click(await within(row).findByRole("button", { name: "Make a copy" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await openRowMenu(user, "Mug ad");
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
   await findSaid("Make me a mug ad");
   expect(sessionNames()).toEqual(["Mug ad", "Copy of Mug ad"]);
@@ -2475,7 +2499,7 @@ test("copying an older session from the list keeps the copy in its source's day 
   );
 });
 
-test("a refused session list copy explains why without changing the open session or either original", async () => {
+test("a refused Duplicate shows the server's reason in the session list and changes nothing", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   backend.existing("Kettle ad", [["user", "Make me a kettle ad"]]);
@@ -2483,51 +2507,45 @@ test("a refused session list copy explains why without changing the open session
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me a kettle ad");
-  const original = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(original);
-  await user.click(await within(original).findByRole("button", { name: "Make a copy" }));
+  const original = await openRowMenu(user, "Mug ad");
   backend.refuseNextCopy("This chat is still working on the ad. Make a copy once it has finished.");
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
-  expect((await screen.findByRole("alert")).textContent).toBe(
+  const list = within(screen.getByRole("navigation", { name: "Chats" }));
+  expect((await list.findByRole("alert")).textContent).toBe(
     "This chat is still working on the ad. Make a copy once it has finished.",
   );
+  expect(within(original).queryByRole("img", { name: "Duplicating" })).toBeNull();
   expect(sessionNames()).toEqual(["Kettle ad", "Mug ad"]);
   expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
   expect(conversation()).toEqual(["You: Make me a kettle ad"]);
-  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("Make me a mug ad");
   expect(conversation()).toEqual(["You: Make me a mug ad"]);
 });
 
-test("the session list copy question opens by keyboard and Escape returns focus without copying", async () => {
+test("a chat can be duplicated by keyboard from its row's ⋯ button", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await screen.findByRole("button", { name: "Mug ad" });
-  // Hide sessions, New session, New folder, then the session and its row actions.
-  await user.tab();
-  await user.tab();
-  await user.tab();
-  await user.tab();
+  // Hide chats, New chat, New folder, then the chat and its ⋯ button.
+  for (let i = 0; i < 5; i++) await user.tab();
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  const trigger = await within(row).findByRole("button", { name: "Make a copy" });
-  await user.tab();
-  await user.tab();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Chat options" }));
   await user.keyboard("{Enter}");
-  expect(document.activeElement).toBe(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }),
-  );
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(backend.requests).not.toContain("POST /api/sessions/session-1/copy/");
+  await screen.findByRole("menuitem", { name: "Duplicate" });
+  expect(document.activeElement?.textContent).toBe("Rename");
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement?.textContent).toBe("Duplicate");
+  await user.keyboard("{Enter}");
+
+  await findSaid("Make me a mug ad");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
 });
 
-test("on a phone a session can be copied inside its folder without hovering or opening it first", async () => {
+test("on a phone a chat can be duplicated inside its folder without hovering or opening it first", async () => {
   const backend = fakeBackend();
   const folder = backend.folder("Round 1");
   backend.existing("Mug ad", [["user", "Make me a mug ad"]], folder);
@@ -2536,10 +2554,10 @@ test("on a phone a session can be copied inside its folder without hovering or o
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await user.click(screen.getByRole("button", { name: "Show chats" }));
-  await user.click(await screen.findByRole("button", { name: "Round 1, 1 session" }));
+  await user.click(await screen.findByRole("button", { name: "Round 1, 1 chat" }));
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.click(await within(row).findByRole("button", { name: "Make a copy" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
   await findSaid("Make me a mug ad");
   expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
@@ -2550,5 +2568,5 @@ test("on a phone a session can be copied inside its folder without hovering or o
   expect(
     members.getAllByRole("listitem").map((item) => item.querySelector("button")?.textContent),
   ).toEqual(["Mug ad", "Copy of Mug ad"]);
-  expect(screen.getByRole("button", { name: "Round 1, 2 sessions" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Round 1, 2 chats" })).toBeDefined();
 });

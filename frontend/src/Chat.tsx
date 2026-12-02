@@ -551,6 +551,7 @@ export function Chat({
                     }
                   : undefined
               }
+              working={agentWorking}
               placeholder={
                 sessionId === null
                   ? "Paste a product link and describe the ad you want..."

@@ -11,9 +11,8 @@ export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [multiAdSession, setMultiAdSession] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The copy just made with Make a copy, and the name of the session it was copied from.
+  // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
@@ -31,7 +30,7 @@ export function App() {
   useEffect(() => {
     listSessions()
       .then(setSessions)
-      .catch(() => setError("Couldn't load your sessions."));
+      .catch(() => setError("Couldn't load your chats."));
     listFolders()
       .then(setFolders)
       .catch(() => setError("Couldn't load your folders."));
@@ -70,7 +69,7 @@ export function App() {
         setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
         if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
       } catch {
-        setError("The folder was deleted, but your sessions couldn't be refreshed.");
+        setError("The folder was deleted, but your chats couldn't be refreshed.");
       }
     } else {
       setSessions((all) =>
@@ -113,7 +112,6 @@ export function App() {
         copiedAfter={copiedAfter}
         folders={folders}
         openId={openId}
-        multipleAds={openId !== null && openId === multiAdSession}
         onOpen={go}
         onNew={() => go(null)}
         onSessionSaved={remember}
@@ -129,7 +127,7 @@ export function App() {
             className="sidebar-resize"
             role="separator"
             tabIndex={0}
-            aria-label="Resize sessions sidebar"
+            aria-label="Resize chat list"
             aria-orientation="vertical"
             aria-controls="session-sidebar"
             aria-valuemin={SIDEBAR_MIN}
@@ -189,7 +187,6 @@ export function App() {
               : all;
           });
         }}
-        onMultipleAds={setMultiAdSession}
         onSent={(sent) => {
           remember(sent.session);
           setOpenId(sent.session.id);

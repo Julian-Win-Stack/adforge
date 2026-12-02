@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Attachment, Message, PlanCard, PlanCardAnswer } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
-import { WaitingMessage } from "./WaitingMessage";
+import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
 import { AgentProse } from "./AgentProse";
 import { ownerLinks } from "./ownerLinks";
 
@@ -33,10 +33,18 @@ export function ChatMessage({
   onEdited: (edited: Message | null) => void;
   onRefresh: () => void;
 }) {
+  const waiting =
+    message.role === "user" &&
+    sessionId !== null &&
+    (message.pasted_page
+      ? pendingPastedPages.includes(message.seq)
+      : producerReadUpTo !== null && message.seq > producerReadUpTo);
+  const waitingLook = useWaitingLook(waiting);
   return (
     <li
-      className={`message ${message.role}`}
+      className={`message ${message.role}${waitingLook.className}`}
       aria-label={message.role === "user" ? "Your message" : "The agent's message"}
+      onClick={waitingLook.onClick}
       data-passage-message={message.role === "agent" ? message.seq : undefined}
     >
       {message.pasted_page ? (
@@ -84,11 +92,7 @@ export function ChatMessage({
           seq={message.seq}
           text={message.text}
           editable={!message.passages?.length}
-          waiting={
-            message.pasted_page
-              ? pendingPastedPages.includes(message.seq)
-              : producerReadUpTo !== null && message.seq > producerReadUpTo
-          }
+          waiting={waiting}
           taken={taken.includes(message.seq) || Boolean(message.answers_plan_card)}
           onChange={onEdited}
           onRefresh={onRefresh}
