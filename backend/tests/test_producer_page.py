@@ -736,7 +736,7 @@ def serve_the_other_photos(httpserver: HTTPServer) -> None:
     )
 
 
-def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
+def test_a_product_page_leaves_out_its_cross_sells(
     api: APIClient,
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -781,7 +781,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
         picker.handoff["official_photos"]
         == (f"R1: {firecrawl.shop}{SHAMPOO_RECORD_PHOTO_PATH}?v=1783623478"[:124])
     )
-    assert "Title: Detox Clarifying Hair Shampoo" in picker.handoff["official_record"]
+    assert "Detox Clarifying Hair Shampoo" in picker.handoff["page_title"]
     assert 'I23: alt="An ivory OUAI Fine Hair Conditioner' in picker.handoff["numbered_pictures"]
     assert "links to /products/fine-hair-conditioner" in picker.handoff["numbered_pictures"]
     # The sentence on the page is kept, the reworded one is kept as the page wrote it, and
@@ -1147,8 +1147,8 @@ def _record_call_fails(firecrawl: FakeFirecrawl) -> None:
             _no_record,
             (
                 "info",
-                "Firecrawl found no record of the product on the page, as on many pages, so its "
-                "photos were picked without the shop's official photos to compare them with.",
+                "Firecrawl found no record of the product on the page, as on many pages, so "
+                "the picker had no official gallery photos to add.",
             ),
             id="no record",
         ),
@@ -1157,9 +1157,8 @@ def _record_call_fails(firecrawl: FakeFirecrawl) -> None:
             (
                 "problem",
                 "Firecrawl couldn't get the shop's record of the product (Firecrawl answered "
-                "400: Product extraction failed), so its photos were picked without the "
-                "official photos to compare them with: a look-alike product's photo is a "
-                "little more likely to get through.",
+                "400: Product extraction failed), so the picker had no official gallery photos "
+                "to add.",
             ),
             id="the record call fails",
         ),
@@ -1183,9 +1182,7 @@ def test_a_page_with_no_product_record_is_picked_without_one(
 
     assert "Kept 1 product photo." in read_page_result()
     (picker,) = ModelCall.objects.filter(purpose="pick_photos")
-    assert picker.handoff["official_record"] == (
-        "Official record of the product: none was found for this page."
-    )
+    assert picker.handoff["official_photos"] == "(none)"
     assert [image["label"] for image in picker.images] == [
         "Part 1 of 3 (from 0 px down the page):",
         "Part 2 of 3 (from 1200 px down the page):",
@@ -1341,8 +1338,8 @@ def test_a_record_that_arrives_when_the_page_is_read_again_is_shown_to_the_picke
     say("Try again")
 
     first, again = ModelCall.objects.filter(purpose="pick_photos").order_by("created_at")
-    assert first.handoff["official_record"].startswith("Official record of the product: none")
-    assert "Title: Detox Clarifying Hair Shampoo" in again.handoff["official_record"]
+    assert first.handoff["official_photos"] == "(none)"
+    assert again.handoff["official_photos"].startswith("R1: ")
     assert [image["label"] for image in again.images][-1] == (
         "Official photos: R1 (each labelled in its black bar)"
     )
@@ -1594,7 +1591,7 @@ def test_the_screenshot_and_the_record_wait_out_a_rate_limit_too(
     assert len(firecrawl.asked("marked")) == len(firecrawl.asked("product")) == 5
     assert waits == [40] * 8
     (picking,) = ModelCall.objects.filter(purpose="pick_photos")
-    assert "Title: Detox Clarifying Hair Shampoo" in picking.handoff["official_record"]
+    assert picking.handoff["official_photos"].startswith("R1: ")
     assert notices(api, session_id) == []
 
 

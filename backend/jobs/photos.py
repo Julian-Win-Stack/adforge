@@ -1,9 +1,8 @@
-"""Picking this product's own photos off its page. Firecrawl's marked screenshot numbers every
-picture a visitor sees (I1, I2, ...) and every piece of text (T0, T1, ...); a model is shown
-the screenshot cut into parts, the lists of numbered pictures and text pieces and, as a
-reference, the shop's official record of the product with its official photos, and answers
-with the numbers of the pictures that show this product. Those photos are then fetched at
-their biggest size, each copy of one photo kept once.
+"""Picking the photos a shop uses to sell what's on a product page. Firecrawl's marked
+screenshot numbers its pictures (I1, I2, ...) and text (T0, T1, ...). The picker sees the
+screenshot in parts, the numbered lists and the official gallery photos. It keeps the
+page's selling photos and any missing gallery shots. They are fetched at their biggest
+size and each distinct photo is kept once.
 
 Ported from the tested scripts: docs/scraping-test/ref-photo-test/scripts/point_ref.py,
 fix-test/scripts/photo_rec.py and screen-test/scripts/compare.py."""
@@ -57,8 +56,8 @@ OPTION_FIELD = """\
 when it shows no single one: packaging, a size chart, a how-to, or several options together."""
 
 PICK_INSTRUCTIONS = f"""\
-You look at one shop's product page the way a shopper would, to pick out the product's own \
-photos and the text about it for an advert. Nothing about other products may get through.
+Look at the whole page the way a shopper would. Pick the photos the shop uses to sell what \
+is on this page.
 
 You get screenshots of the page from top to bottom, cut into parts. Every picture has a blue \
 box with a blue label "I<n>" in its top-left corner. Every piece of text has a red label \
@@ -69,49 +68,19 @@ the numbered pictures (alt text, and where the picture links to if it links to a
 and a list of the numbered text pieces (the piece's first line or heading, and its text, \
 including text a visitor has to click open).
 
-First decide which ONE product the page sells: the one with the page title, price and buy \
-button at the top. If the page lets the shopper choose a colour, flavour, shade or size, that \
-choice is part of the same product.
+Keep every selling picture, wherever it sits: the big photo at the top, the gallery and its \
+thumbnails, photos in the description, lifestyle and in-use photos, how-to pictures, size \
+charts, packaging and pictures of every version the shopper can choose. If the page sells \
+two products together, keep the pictures of both. Keep pictures that show what this page \
+sells next to other items and label them as a line-up, with where it stands (see target below).
 
-Then answer:
-- gallery_images: every picture in that product's own photo gallery (the big photo next to the \
-title and buy button, its thumbnails, and the rest of that gallery), whatever it shows: any angle, \
-close-up, packaging, the product open or in another state, in use or worn by a model, what is \
-inside it, the result of using it, a before/after, a chart, a how-to guide or recipe card, the \
-product next to other things. A picture's place in this product's own gallery is what makes it \
-this product: keep it even when it shows another colour, shade, size or version of the product \
-than the one chosen on the page, and give it the colour it really shows. Leave out only cards made \
-of words alone, and a picture that shows only another product: a different item, not this one in \
-another colour, shade, size or version.
-- more_images: other pictures anywhere else on the page that clearly show this same product.
-- product_sections: the T numbers of pieces whose text describes this product: what it is, \
-materials or ingredients, sizes, fit, dimensions, how to use, benefits, specs, what's in the \
-box, warranty, shipping and returns for this item, its FAQ. T0 is the text before the first \
-heading.
+Leave out only cards made of words alone and distractions: rows sending the shopper to other \
+products, any picture linking to another product's page, ads for something else, the shop logo, \
+icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
+whether a photo is a distraction, keep it.
 
-Judge each piece by its own text, not only by the line above it. Never include pictures or \
-pieces about other products: "you may also like", "shop the look", "pairs well with", \
-"complete the set", bundles and kits, the rest of a collection, other flavours, scents, models \
-or versions sold on their own pages, accessories sold separately, even from the same brand \
-and even if they look alike. A picture that links to another product's page is another \
-product. A picture that shows this product next to other products, such as a line-up, a set \
-or a routine, is kept as a line-up when this exact product is in it, \
-with where it stands among them (see target below). Also leave out reviews, Q&A, navigation, \
-cart, promotions and footer text. When unsure whether a product in a picture outside this \
-product's own gallery is exactly this product, leave it out: a missing photo costs little, a \
-wrong one puts another product in the advert. Inside this product's own gallery, a picture \
-of this product in another colour, shade, size or version is kept even when that version is \
-sold on its own page; but a picture that links to another product's page is another product, \
-even in the gallery.
-
-You also get the shop's official record of the product sold on this page (title, brand, \
-description, the names of its colours, shades or sizes) and its official photos, one per \
-colour or shade, labelled R1, R2, ... Use them to know exactly what this product looks like \
-and to tell it apart from look-alikes: outside this product's own gallery, a picture shows \
-this product only if the product in it matches one of the official photos (any colour, shade \
-or size in the record). A different shape, label, model or design is another product, even \
-from the same brand. The official photos are a guide only: answer with I numbers from the \
-page, never R numbers.
+Answer gallery_images with the I numbers you kept from the product's own gallery and \
+more_images with the I numbers you kept from elsewhere on the page.
 
 Then note faces: face_images are the I numbers, among the ones you picked, of pictures that \
 show a person's face you could recognise. A body, a hand, an arm, lips or a face turned away, \
@@ -120,9 +89,9 @@ cut off or too small to recognise doesn't count.
 Then page_blocked: true when the screenshots show a block, error, login or "verify you're \
 human" page instead of the shop's product page.
 
-Then options: the versions of this product the shopper chooses between on this page \
-(stones, colours, sizes, scents, sets), in the page's own names, each once; empty when the \
-page sells one version only.
+Then options: read every chooser on the page, including ones outside the buy area. List the \
+choices in the page's own names, each once; leave the list empty when the page sells one \
+version only. Give colours in the colour chooser's own names whenever it has one.
 
 Last, pictures: one entry for every picture you picked, in gallery_images, more_images or \
 record_images, each with these fields:
@@ -142,19 +111,18 @@ list says which box each one sits in and which drawn pictures share that box: a 
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
 by the same rules and answer with their I numbers in gallery_images or more_images.
 
-- The official photos R1, R2, ... are no longer a guide only: when an official photo shows \
-this product and no picked I picture is the same photo, put its R number in record_images. \
-Leave out official photos of other products or bundles by the same rules; keep a line-up with \
-this product in it as above.
+- Official photos R1, R2, ... come from the shop's own gallery and can include photos the \
+screenshot didn't show. Apply the same keep rules and put each kept R number in record_images \
+when no picked I picture is a copy of that shot. Use the page itself to decide which I pictures \
+to keep; use the official photos for finding copies and completing the gallery.
 
 - Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
 with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
 with the V numbers of every video that sits in THIS product's own photo gallery: placed with \
 the product photos, as one of the gallery's slides or thumbnails. Where a video sits decides, \
 not what its frame shows: the frame only tells the players apart and is not used to judge what \
-the video shows, which a later step does by watching it. So the rules above about other \
-products and about leaving a picture out when unsure are for pictures only: never leave out a \
-gallery video because its frame looks like another product, shade or version. Never a video \
+the video shows, which a later step does by watching it. The rules above apply only to pictures. \
+Never leave out a gallery video because its frame looks like another product, shade or version. Never a video \
 in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
 a muted background banner. Say in video_notes why you left out each video you did not pick."""
 
@@ -173,8 +141,6 @@ picked off the product's page are labelled. You get the photo, what it was sent 
 show (shows), and the product's own text off its page. "The product" below is what the photo \
 shows. Answer these fields:
 {LABEL_FIELDS}"""
-
-NO_RECORD = "Official record of the product: none was found for this page."
 
 # At most this many of the record's official photos are shown, each picture once.
 MOST_RECORD_PHOTOS = 24
@@ -204,7 +170,6 @@ SEEN_BIG = 150
 
 
 class PickHandoff(Handoff):
-    official_record: str  # The record as text, or NO_RECORD.
     page_url: str
     page_title: str
     numbered_pictures: str
@@ -276,8 +241,6 @@ class PickedPhotos(BaseModel):
     product: str
     gallery_images: list[int]
     more_images: list[int]
-    # Asked for because the picker was tested with it; the text is copied by its own call.
-    product_sections: list[int]
     notes: str
     # After the others, as the picker was tested with it: the marks of picked pictures with a
     # face.
@@ -298,8 +261,8 @@ class PickedPhotos(BaseModel):
     # After the colours, before the pictures, whose options are entries of it (#780).
     options: list[str] = Field(
         default=[],
-        description="The versions of this product the shopper chooses between on this page, in "
-        "the page's own names, each once; empty when it sells one version only.",
+        description="The choices in every product chooser on this page, in the page's own "
+        "names, each once; empty when it sells one version only.",
     )
     # Last, after every answer the picker was tested with: one entry per picture kept.
     pictures: list[PickedPicture] = []
@@ -417,11 +380,9 @@ def label_instructions(job: Job) -> str:
     return f"{instructions}\n{OPTION_ANSWERED}\n{product_options.listing(job)}"
 
 
-def handoff(
-    record: dict[str, Any] | None, marks: dict[str, Any], title: str, shown: ShownLines
-) -> PickHandoff:
-    """What the picker is handed: the record, the page, its numbered pictures and text, and
-    the lines for the pictures shown beside the screenshot."""
+def handoff(marks: dict[str, Any], title: str, shown: ShownLines) -> PickHandoff:
+    """The page, its numbered pictures and text, and the lines for the pictures shown beside
+    the screenshot."""
     page_url = str(marks.get("url") or "")
     pictures = []
     for picture in numbered(marks):
@@ -435,7 +396,6 @@ def handoff(
             text = text[:900] + " … " + text[-300:]
         pieces.append(f"T{piece.get('i')} [{piece.get('heading')}]\n{text}")
     return PickHandoff(
-        official_record=record_text(record) if record else NO_RECORD,
         page_url=page_url,
         page_title=" ".join(title.split()),
         numbered_pictures="\n".join(pictures),
@@ -538,28 +498,6 @@ def seen_small(mark: str, marks: dict[str, Any], shown_tiles: set[str]) -> bool:
     # word, as before.
     drawn = (_side(picture, "w"), _side(picture, "h"))
     return 0 < min(drawn) < SEEN_BIG
-
-
-def record_text(record: dict[str, Any]) -> str:
-    """The shop's record of the product, as text: title, brand, category, page, the names of
-    its variants and its description."""
-    description = " ".join(str(record.get("description") or "(none)").split())
-    if len(description) > 2_000:
-        description = description[:2_000] + " [...]"
-    names: list[str] = []
-    for variant in _variants(record):
-        name = str(variant.get("title") or "")
-        if name and name not in names:
-            names.append(name)
-    listed = "; ".join(names[:40]) + (f"; ... ({len(names)} in all)" if len(names) > 40 else "")
-    return (
-        f"Title: {record.get('title')}\n"
-        f"Brand: {record.get('brand') or '(none)'}\n"
-        f"Category: {record.get('category') or '(none)'}\n"
-        f"Page: {record.get('url')}\n"
-        f"Variants: {listed or '(none)'}\n"
-        f"Description: {description}"
-    )
 
 
 def record_photo_urls(record: dict[str, Any]) -> list[str]:

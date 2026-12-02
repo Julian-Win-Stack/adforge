@@ -4,6 +4,19 @@ import pytest
 
 from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS
 
+# Julian approved keeping selling pictures across the whole page in #953 on Dec 1, 2026.
+PICKER_KEEP_RULE_AS_APPROVED = """\
+Keep every selling picture, wherever it sits: the big photo at the top, the gallery and its \
+thumbnails, photos in the description, lifestyle and in-use photos, how-to pictures, size \
+charts, packaging and pictures of every version the shopper can choose. If the page sells \
+two products together, keep the pictures of both. Keep pictures that show what this page \
+sells next to other items and label them as a line-up, with where it stands (see target below).
+
+Leave out only cards made of words alone and distractions: rows sending the shopper to other \
+products, any picture linking to another product's page, ads for something else, the shop logo, \
+icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
+whether a photo is a distraction, keep it."""
+
 PICKER_SHOWN_BESIDE_AS_TESTED = """\
 Three more kinds of picture come with the screenshots:
 
@@ -14,21 +27,24 @@ list says which box each one sits in and which drawn pictures share that box: a 
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
 by the same rules and answer with their I numbers in gallery_images or more_images.
 
-- The official photos R1, R2, ... are no longer a guide only: when an official photo shows \
-this product and no picked I picture is the same photo, put its R number in record_images. \
-Leave out official photos of other products or bundles by the same rules; keep a line-up with \
-this product in it as above.
+- Official photos R1, R2, ... come from the shop's own gallery and can include photos the \
+screenshot didn't show. Apply the same keep rules and put each kept R number in record_images \
+when no picked I picture is a copy of that shot. Use the page itself to decide which I pictures \
+to keep; use the official photos for finding copies and completing the gallery.
 
 - Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
 with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
 with the V numbers of every video that sits in THIS product's own photo gallery: placed with \
 the product photos, as one of the gallery's slides or thumbnails. Where a video sits decides, \
 not what its frame shows: the frame only tells the players apart and is not used to judge what \
-the video shows, which a later step does by watching it. So the rules above about other \
-products and about leaving a picture out when unsure are for pictures only: never leave out a \
-gallery video because its frame looks like another product, shade or version. Never a video \
+the video shows, which a later step does by watching it. The rules above apply only to pictures. \
+Never leave out a gallery video because its frame looks like another product, shade or version. Never a video \
 in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
 a muted background banner. Say in video_notes why you left out each video you did not pick."""
+
+
+def test_the_photo_picker_keeps_selling_pictures_as_approved() -> None:
+    assert PICKER_KEEP_RULE_AS_APPROVED in PICK_INSTRUCTIONS
 
 
 def test_the_photo_picker_is_told_of_the_pictures_beside_the_screenshot_as_tested() -> None:

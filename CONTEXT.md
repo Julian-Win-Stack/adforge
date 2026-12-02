@@ -276,7 +276,7 @@ The shop's offers in its own words, including bundles of the product, guarantees
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
 **Product photo**:
-A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.
+A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels tell the scene agents which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
 **Hidden picture**:
