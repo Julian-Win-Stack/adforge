@@ -56,7 +56,7 @@ def test_a_recorded_paid_attempt_stops_the_next_payment_but_the_default_gateway_
     billed_failure: bool, tmp_path: Path, fake_model: FakeModel
 ) -> None:
     fake_model.respond(
-        "copy_page_text",
+        "filter_page_text",
         UnusableReply("Billed but incomplete", input_tokens=100, output_tokens=20)
         if billed_failure
         else {"text": "kept"},
@@ -67,8 +67,8 @@ def test_a_recorded_paid_attempt_stops_the_next_payment_but_the_default_gateway_
     def read() -> ReadBack:
         return call_model(
             job=None,
-            purpose="copy_page_text",
-            instructions="Copy the page text.",
+            purpose="filter_page_text",
+            instructions="Classify the page text blocks.",
             handoff=ToRead(text="kept"),
             output=ReadBack,
         )

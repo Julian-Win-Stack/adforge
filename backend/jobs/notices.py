@@ -94,6 +94,7 @@ RECOLOUR_FAILED = _developer("recolour_failed")
 # The shop owner pressed Make a copy while the session was still working (#566): the button
 # tells them why, so it is only kept with the job.
 COPY_REFUSED = _developer("copy_refused", failure=False, product_wide=True)
+DELETE_REFUSED = _developer("delete_refused", failure=False, product_wide=True)
 # A copy kept row ids inside JSON that named no row of the original, as rows deleted since.
 COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids", product_wide=True)
 NO_COLOUR_REFERENCE = _developer("no_colour_reference")
@@ -124,6 +125,9 @@ SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
 SCENE_RECOVERY_BLOCKED = _developer("scene_recovery_blocked")
 SCENE_RECOVERED_WITH_WORDS = _developer("scene_recovered_with_words")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
+# The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
+# seam may show there (the starting picture's check still looks at it).
+REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
@@ -154,7 +158,7 @@ TINY_PAGE_PHOTO = _developer("tiny_page_photo", product_wide=True)
 # How-to photos fill a scene agent's library room (#477), or more than the planner is shown.
 HOW_TO_FILL_THE_ROOM = _developer("how_to_fill_the_room")
 HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
-PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied", product_wide=True)
+PAGE_TEXT_FILTER_FAILED = _developer("page_text_filter_failed", product_wide=True)
 SAVED_DECLARED_DATA_UNREADABLE = _developer("saved_declared_data_unreadable", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)

@@ -179,7 +179,7 @@ def run_note_case(
         "source": {"run": source.run, "scenario": source.scenario, "session_id": source.session_id},
         "copy_session_id": None,
     }
-    original = Session.objects.filter(pk=source.session_id).first()
+    original = Session.objects.filter(pk=source.session_id, deleted_at__isnull=True).first()
     source_job = original.jobs.first() if original is not None else None
     source_ad = _latest_ad(source_job) if source_job is not None else None
     if original is None or source_job is None or source_ad is None:

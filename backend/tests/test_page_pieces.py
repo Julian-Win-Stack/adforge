@@ -8,9 +8,19 @@ import PIL.Image
 import PIL.ImageDraw
 import pytest
 
+from evals.regression.legacy_page_text import match_back
 from jobs import picker_grids
 from jobs.page import DECLARED_DATA_HEADING
-from jobs.page_text import PRICES_HEADING, declared_claims, match_back, prices, record_prices
+from jobs.page_text import (
+    MAX_BLOCK_CHARS,
+    PRICES_HEADING,
+    FilterAnswer,
+    declared_claims,
+    keep_blocks,
+    prices,
+    record_prices,
+    split_blocks,
+)
 from jobs.photos import (
     Copies,
     ShownLines,
@@ -83,6 +93,55 @@ def test_a_copied_sentence_is_kept_only_if_the_page_says_it(
     copied: list[str], kept: list[str]
 ) -> None:
     assert match_back(copied, PAGE) == kept
+
+
+def test_markdown_blocks_follow_paragraphs_and_split_long_paragraphs() -> None:
+    long = "A long line. " * 100 + "It still ends here."
+    text = f"First line\nSecond line\n\n{long}\n\nNext paragraph."
+
+    blocks = split_blocks(text, markdown=True)
+
+    assert blocks[0] == "First line\nSecond line\n\n"
+    assert blocks[-1] == "Next paragraph."
+    assert len(blocks) == 4
+    assert all(len(block.rstrip()) <= MAX_BLOCK_CHARS for block in blocks)
+    assert "".join(blocks) == text
+
+
+def test_a_link_crossing_the_block_limit_keeps_its_label_and_path_together() -> None:
+    target = "https://shop.test/products/espresso(matte)?ref=gear"
+    text = "x" * 1187 + f" [Read about the espresso mug]({target}) Includes a lid."
+
+    blocks = split_blocks(text, markdown=True)
+
+    assert len(blocks) == 2
+    assert blocks[1] == "[Read about the espresso mug](/products/espresso(matte)) Includes a lid."
+    assert keep_blocks(blocks, FilterAnswer(distractions=[1], buyers_words=[]), markdown=True) == (
+        "Read about the espresso mug Includes a lid.",
+        [],
+    )
+
+
+def test_an_image_only_paragraph_does_not_change_later_block_numbers() -> None:
+    text = "Free shipping.\n\n![A mug](/mug.png)\n\nOther products"
+
+    blocks = split_blocks(text, markdown=True)
+
+    assert blocks == ["Free shipping.\n\n", " \n\n", "Other products"]
+
+
+def test_plain_blocks_follow_lines_and_keep_only_the_words_at_selected_numbers() -> None:
+    before = "Length shown beside a U.S. quarter."
+    after = "Ships from our own studio."
+    text = f"{before}\nAd for another mug.\n{after}\nA review.\nAnother review."
+
+    blocks = split_blocks(text, markdown=False)
+    flags = FilterAnswer(distractions=[2, 7], buyers_words=[5, 0, 4, 5])
+
+    assert keep_blocks(blocks, flags, markdown=False) == (
+        f"{before}\n{after}",
+        ["A review.", "Another review."],
+    )
 
 
 def option(title: str, amount: object, currency: object = "USD", **more: object) -> dict[str, Any]:
@@ -178,10 +237,9 @@ def test_declared_data_keeps_everything_but_its_prices_and_buyer_reviews() -> No
     ]
 
 
-def declaring(*offers: Any) -> str:
+def declaring(*offers: Any) -> list[dict[str, Any]]:
     """Product data a page declares: one product for each of `offers`, its offers field."""
-    products = [{"@type": "Product", "name": "Mug", "offers": given} for given in offers]
-    return DECLARED_DATA_HEADING + "\n".join(json.dumps(product) for product in products)
+    return [{"@type": "Product", "name": "Mug", "offers": given} for given in offers]
 
 
 @pytest.mark.parametrize(
@@ -220,9 +278,37 @@ def declaring(*offers: Any) -> str:
             id="a real range",
         ),
         pytest.param(
+            declaring(
+                {
+                    "@type": "AggregateOffer",
+                    "lowPrice": 19,
+                    "highPrice": 24,
+                    "priceCurrency": "USD",
+                    "offers": [
+                        {"price": 19, "name": "Sage"},
+                        {"price": 24, "name": "Sale", "itemOffered": {"name": "Cream"}},
+                    ],
+                }
+            ),
+            "19.00 USD: Sage\n24.00 USD: Cream",
+            id="exact options nested inside a range",
+        ),
+        pytest.param(
             declaring({"@type": "AggregateOffer", "lowPrice": 19}),
             "",
             id="a range with no top",
+        ),
+        pytest.param(
+            declaring(
+                {
+                    "@type": "AggregateOffer",
+                    "lowPrice": 19,
+                    "highPrice": 24,
+                    "offers": {"price": 19, "name": "Sage"},
+                }
+            ),
+            "",
+            id="one exact option does not replace a range",
         ),
         pytest.param(
             declaring(
@@ -237,7 +323,17 @@ def declaring(*offers: Any) -> str:
                 [{"price": 19, "priceCurrency": "USD"}, {"price": 24, "priceCurrency": "USD"}]
             ),
             "",
-            id="options at several prices",
+            id="options at several prices without names",
+        ),
+        pytest.param(
+            declaring(
+                [
+                    {"name": "Cream", "price": 19, "priceCurrency": "USD"},
+                    {"name": "Cream", "price": 24, "priceCurrency": "USD"},
+                ]
+            ),
+            "",
+            id="one option name at several prices",
         ),
         pytest.param(
             declaring({"price": 19, "priceCurrency": "USD"}, {"price": 24, "priceCurrency": "USD"}),
@@ -255,11 +351,11 @@ def declaring(*offers: Any) -> str:
             id="one amount in two currencies",
         ),
         pytest.param(declaring({"price": "ask us"}, None, "x"), "", id="no price that is a number"),
-        pytest.param("", "", id="no declared data"),
+        pytest.param([], "", id="no declared data"),
     ],
 )
-def test_with_no_record_the_one_price_the_page_declares_is_the_price(
-    declared: str, price: str
+def test_with_no_record_the_page_gives_prices_it_declares_unambiguously(
+    declared: list[dict[str, Any]], price: str
 ) -> None:
     assert prices(None, declared) == (f"{PRICES_HEADING}{price}" if price else "")
     # A record with no price for any of its options is the same as none.
@@ -268,12 +364,31 @@ def test_with_no_record_the_one_price_the_page_declares_is_the_price(
     )
 
 
+def test_declared_prices_name_every_option_even_when_many_share_a_price() -> None:
+    names = [f"Shade {n}" for n in range(1, 12)]
+    declared = declaring(
+        [
+            *[{"name": name, "price": 24, "priceCurrency": "USD"} for name in names],
+            {"name": "Shade 1", "price": 24, "priceCurrency": "USD"},
+            {"itemOffered": {"name": "Gift set"}, "price": 35, "priceCurrency": "USD"},
+        ]
+    )
+
+    assert prices(None, declared) == (
+        f"{PRICES_HEADING}24.00 USD: {'; '.join(names)}\n35.00 USD: Gift set"
+    )
+
+
 def test_a_records_prices_win_over_the_ones_the_page_declares() -> None:
     record = {"title": "Mug", "variants": [option("Cream", 445)]}
-
-    assert prices(record, declaring({"price": 99, "priceCurrency": "USD"})) == (
-        f"{PRICES_HEADING}445.00 USD: Cream"
+    declared = declaring(
+        [
+            {"name": "Cream", "price": 99, "priceCurrency": "USD"},
+            {"name": "Sage", "price": 119, "priceCurrency": "USD"},
+        ]
     )
+
+    assert prices(record, declared) == f"{PRICES_HEADING}445.00 USD: Cream"
 
 
 def test_no_declared_data_stays_none() -> None:

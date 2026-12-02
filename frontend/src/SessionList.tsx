@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ApiError,
+  deleteSession,
   getMessagesSince,
   makeFolder,
   moveSession,
@@ -21,7 +22,6 @@ import {
 import {
   ChevronIcon,
   FolderIcon,
-  FolderMoveIcon,
   FolderPlusIcon,
   MoreIcon,
   PencilIcon,
@@ -34,6 +34,7 @@ import { CopyButton } from "./CopyButton";
 
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
+type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string };
 
 /** The sessions on the side: the owner's folders, each holding the sessions filed in it,
  * then every session in no folder, newest first, a way to start another and the one being
@@ -48,6 +49,7 @@ export function SessionList({
   onOpen,
   onNew,
   onSessionSaved,
+  onSessionDeleted,
   onCopied,
   onFolderSaved,
   onFolderRemoved,
@@ -63,10 +65,11 @@ export function SessionList({
   onNew: () => void;
   /** A session the server changed: renamed or filed in another folder. */
   onSessionSaved: (session: Session) => void;
+  onSessionDeleted: (sessionId: string) => void;
   onCopied: (original: Session, copy: Session) => void;
   /** A folder made or renamed. */
   onFolderSaved: (folder: Folder) => void;
-  onFolderRemoved: (folderId: string) => void;
+  onFolderRemoved: (folderId: string, withSessions: boolean) => void | Promise<void>;
   onHide: () => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -78,7 +81,8 @@ export function SessionList({
   const [folderName, setFolderName] = useState("");
   /** A session to file in the folder being made, when it was made from that session's menu. */
   const [fileAfter, setFileAfter] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Removal | null>(null);
+  const [sendingRemoval, setSendingRemoval] = useState(false);
   /** A folder name on its way to the server, so a second Enter sends nothing. */
   const [savingFolder, setSavingFolder] = useState(false);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; for: string } | null>(null);
@@ -198,20 +202,65 @@ export function SessionList({
     }
   }
 
-  async function remove(folderId: string) {
+  function confirmRemoval(removal: Removal) {
+    if (sendingRemoval) return;
+    setNaming(null);
+    setRemoving(removal);
+    setError(null);
+  }
+
+  async function remove(removal: Removal) {
+    if (sendingRemoval) return;
+    setSendingRemoval(true);
     try {
-      await removeFolder(folderId);
+      const { id, kind } = removal;
+      if (kind === "session") {
+        await deleteSession(id);
+        onSessionDeleted(id);
+      } else {
+        const withSessions = kind === "folder-and-sessions";
+        await removeFolder(id, withSessions);
+        setOpened((now) => {
+          const next = new Set(now);
+          next.delete(id);
+          return next;
+        });
+        await onFolderRemoved(id, withSessions);
+      }
       setRemoving(null);
       setError(null);
-      setOpened((now) => {
-        const next = new Set(now);
-        next.delete(folderId);
-        return next;
-      });
-      onFolderRemoved(folderId);
     } catch (e) {
       failed(e);
+    } finally {
+      setSendingRemoval(false);
     }
+  }
+
+  function confirmation(removal: Removal, label: string, description: string) {
+    return (
+      <div className="sidebar-confirmation" role="group" aria-label={label}>
+        <p>{description}</p>
+        <div className="sidebar-confirmation-actions">
+          <button
+            className="text-button"
+            disabled={sendingRemoval}
+            onClick={() => {
+              setRemoving(null);
+              setError(null);
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            className="text-button danger"
+            disabled={sendingRemoval}
+            onClick={() => void remove(removal)}
+          >
+            {removal.kind === "folder" ? "Remove" : "Delete"}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const ordered = useMemo(
@@ -252,10 +301,11 @@ export function SessionList({
 
   function sessionRow(session: Session) {
     const active = session.id === openId;
+    const confirming = removing?.kind === "session" && removing.id === session.id;
     return (
       <li
         key={session.id}
-        className={`session-item${active ? " active" : ""}${session.id === dragging ? " dragging" : ""}`}
+        className={`session-item${active ? " active" : ""}${session.id === dragging ? " dragging" : ""}${confirming ? " confirming" : ""}`}
         onMouseEnter={() => checkCopy(session)}
         onFocus={() => checkCopy(session)}
       >
@@ -296,8 +346,8 @@ export function SessionList({
             </button>
             <button
               className={`icon-button${menu?.for === session.id ? " pressed" : ""}`}
-              aria-label="Move to folder"
-              title="Move to folder"
+              aria-label="Session options"
+              title="Session options"
               aria-haspopup="menu"
               aria-expanded={menu?.for === session.id}
               onClick={(event) =>
@@ -308,7 +358,7 @@ export function SessionList({
                 )
               }
             >
-              <FolderMoveIcon />
+              <MoreIcon />
             </button>
             {copyable.has(session) && (
               <CopyButton
@@ -332,6 +382,12 @@ export function SessionList({
             )}
           </>
         )}
+        {confirming &&
+          confirmation(
+            removing,
+            "Delete session",
+            "Delete this session? It will be gone from your list.",
+          )}
       </li>
     );
   }
@@ -361,6 +417,7 @@ export function SessionList({
   function menuChoices(key: string): MenuChoice[] {
     const folder = folders.find((one) => `folder:${one.id}` === key);
     if (folder !== undefined) {
+      const count = inFolder(folder.id).length;
       return [
         {
           kind: "item",
@@ -373,11 +430,19 @@ export function SessionList({
           label: "Remove folder",
           danger: true,
           icon: <span aria-hidden>×</span>,
-          onPick: () => {
-            setNaming(null);
-            setRemoving(folder.id);
-          },
+          onPick: () => confirmRemoval({ kind: "folder", id: folder.id }),
         },
+        ...(count > 0
+          ? [
+              {
+                kind: "item" as const,
+                label: `Delete folder and its ${sessionCount(count)}`,
+                danger: true,
+                icon: <span aria-hidden>×</span>,
+                onPick: () => confirmRemoval({ kind: "folder-and-sessions", id: folder.id }),
+              },
+            ]
+          : []),
       ];
     }
     const session = sessions.find((one) => one.id === key);
@@ -409,6 +474,14 @@ export function SessionList({
             },
           ]
         : []),
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: "Delete session",
+        danger: true,
+        icon: <span aria-hidden>×</span>,
+        onPick: () => confirmRemoval({ kind: "session", id: session.id }),
+      },
     ];
   }
 
@@ -470,7 +543,7 @@ export function SessionList({
             {ordered.map((folder) => {
               const members = inFolder(folder.id);
               const isOpen = opened.has(folder.id);
-              const count = `${members.length} session${members.length === 1 ? "" : "s"}`;
+              const count = sessionCount(members.length);
               return (
                 <li
                   key={folder.id}
@@ -514,27 +587,24 @@ export function SessionList({
                       </button>
                     </div>
                   )}
-                  {removing === folder.id && (
-                    <div className="folder-remove" role="group" aria-label="Remove folder">
-                      <p>
-                        Remove “{folder.name}”?{" "}
-                        {members.length === 0
+                  {removing?.id === folder.id &&
+                    removing.kind === "folder" &&
+                    confirmation(
+                      removing,
+                      "Remove folder",
+                      `Remove “${folder.name}”? ${
+                        members.length === 0
                           ? "It's empty."
-                          : `Its ${count} ${members.length === 1 ? "stays" : "stay"}, outside any folder.`}
-                      </p>
-                      <div className="folder-remove-actions">
-                        <button className="text-button" onClick={() => setRemoving(null)}>
-                          Cancel
-                        </button>
-                        <button
-                          className="text-button danger"
-                          onClick={() => void remove(folder.id)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                          : `Its ${count} ${members.length === 1 ? "stays" : "stay"}, outside any folder.`
+                      }`,
+                    )}
+                  {removing?.id === folder.id &&
+                    removing.kind === "folder-and-sessions" &&
+                    confirmation(
+                      removing,
+                      "Delete folder and its sessions",
+                      `Delete this folder and its ${count}? They will be gone from your list.`,
+                    )}
                   {isOpen &&
                     (members.length > 0 ? (
                       <ul aria-label={folder.name} className="session-list in-folder">
@@ -542,7 +612,7 @@ export function SessionList({
                       </ul>
                     ) : (
                       <p className="folder-empty">
-                        Empty. Drag a session here, or use its <FolderMoveIcon size={12} /> button.
+                        Empty. Drag a session here, or use its <MoreIcon size={12} /> menu.
                       </p>
                     ))}
                 </li>
@@ -578,13 +648,17 @@ export function SessionList({
       {menu && (
         <Menu
           anchor={menu.anchor}
-          label={menu.for.startsWith("folder:") ? "Folder options" : "Move to folder"}
+          label={menu.for.startsWith("folder:") ? "Folder options" : "Session options"}
           choices={menuChoices(menu.for)}
           onClose={closeMenu}
         />
       )}
     </nav>
   );
+}
+
+function sessionCount(count: number): string {
+  return `${count} session${count === 1 ? "" : "s"}`;
 }
 
 /** The folders left open last time, or none. */
@@ -601,23 +675,29 @@ function readOpenFolders(): Set<string> {
  * typed, which is usually the product's link, and links all look alike, so a name that
  * starts with one shows the product the link names and the shop. Any other name, as one
  * the owner gave it, shows as it is. */
-export function sessionTitle(session: Session): string {
-  if (session.name === "") return "Untitled";
+export function sessionTitleParts(session: Session): { main: string; site?: string } {
+  if (session.name === "") return { main: "Untitled" };
   const [first] = session.name.split(" ");
-  if (!/^(https?:\/\/|www\.)/i.test(first)) return session.name;
+  if (!/^(https?:\/\/|www\.)/i.test(first)) return { main: session.name };
   let link: URL;
   try {
     link = new URL(/^www\./i.test(first) ? `https://${first}` : first);
   } catch {
-    return session.name;
+    return { main: session.name };
   }
-  // The shop as typed, since the parsed one spells a name like müller.de in punycode.
-  const shop = first
-    .replace(/^https?:\/\//i, "")
-    .split(/[/?#:]/)[0]
-    .replace(/^www\./i, "");
+  // Keep the shop as typed, including Unicode, with any credentials and port left out.
+  const authority = first.replace(/^https?:\/\//i, "").split(/[/?#\\]/)[0];
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  const site = host.startsWith("[")
+    ? host.slice(0, host.indexOf("]") + 1)
+    : host.split(":")[0].replace(/^www\./i, "");
   const product = productIn(link.pathname);
-  return product ? `${product} · ${shop}` : shop;
+  return product ? { main: product, site } : { main: site };
+}
+
+export function sessionTitle(session: Session): string {
+  const { main, site } = sessionTitleParts(session);
+  return site ? `${main} · ${site}` : main;
 }
 
 /** Path parts that say where a product is, not which. */

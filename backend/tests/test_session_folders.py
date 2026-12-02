@@ -3,7 +3,16 @@ session into it and out again, rename the folder, and remove it without losing a
 
 import pytest
 from django.db import IntegrityError
+from django.utils import timezone
 from rest_framework.test import APIClient
+
+from adforge import file_store
+from agents import page_video_watch
+from agents.models import ToolCall
+from chat import messages
+from chat.models import Attachment, Message, Session
+from gateway.models import ModelCall
+from jobs.models import Job, PageVideoWatch, SceneStep
 
 pytestmark = pytest.mark.django_db
 
@@ -127,6 +136,195 @@ def test_removing_a_folder_keeps_its_sessions_outside_any_folder(api: APIClient)
     assert api.get("/api/folders/").json() == []
     [kept] = api.get("/api/sessions/").json()
     assert (kept["id"], kept["folder"]) == (session, None)
+
+
+def test_deleting_a_session_hides_its_chat_and_ad_until_restored(api: APIClient) -> None:
+    session = Session.objects.get(pk=_session(api))
+    job = Job.start(session, product_url="https://shop.example/mug", target_seconds=None)
+    url = f"/api/sessions/{session.pk}/"
+
+    assert api.delete(url).status_code == 204
+    assert api.get("/api/sessions/").json() == []
+    for method, tail in [
+        ("GET", ""),
+        ("PATCH", ""),
+        ("DELETE", ""),
+        ("GET", "messages/"),
+        ("POST", "messages/"),
+        ("PATCH", "messages/1/"),
+        ("DELETE", "messages/1/"),
+        ("POST", "pause/"),
+        ("POST", "copy/"),
+        ("GET", "scenes/"),
+        ("POST", "scenes/1/use/"),
+        ("POST", "scenes/1/check/"),
+        ("GET", "warnings/"),
+        ("POST", "plan-cards/1/answer/"),
+    ]:
+        assert api.generic(method, f"{url}{tail}").status_code == 404, (method, tail)
+    assert api.get(f"/api/jobs/{job.pk}/").status_code == 404
+
+    session.refresh_from_db()
+    assert session.deleted_at is not None
+    assert session.jobs.get().pk == job.pk
+    session.deleted_at = None
+    session.save(update_fields=["deleted_at"])
+    assert api.get(url).status_code == 200
+    assert api.get(f"/api/jobs/{job.pk}/").status_code == 200
+
+
+@pytest.mark.parametrize("running", ["producer", "scene step", "page video watch"])
+def test_a_session_cannot_be_deleted_while_it_is_working(api: APIClient, running: str) -> None:
+    session = Session.objects.get(pk=_session(api))
+    job = Job.start(session, product_url="https://shop.example/mug", target_seconds=None)
+    if running == "producer":
+        session.producer_running = True
+        session.save(update_fields=["producer_running"])
+    elif running == "scene step":
+        scene = job.scenes.create(number=1, line="This is my mug.")
+        call = ToolCall.objects.create(
+            session=session,
+            job=job,
+            agent="producer",
+            tool="make_scene",
+            call_id="scene",
+            arguments={},
+        )
+        scene.steps.create(kind=SceneStep.Kind.SCENE_AGENT, tool_call=call, line=scene.line)
+    else:
+        job.product.page_html_key = "accepted.html"
+        job.product.save(update_fields=["page_html_key"])
+        PageVideoWatch.objects.create(
+            job=job, product=job.product, page_key="accepted.html", page_url=job.product.product_url
+        )
+
+    refused = api.delete(f"/api/sessions/{session.pk}/")
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "This session is still making an ad. Pause it first, then delete it once the running "
+        "steps have finished."
+    )
+    assert api.get(f"/api/sessions/{session.pk}/").status_code == 200
+    assert api.get(f"/api/sessions/{session.pk}/").json()["messages"] == []
+    assert [
+        warning["kind"] for warning in api.get(f"/api/sessions/{session.pk}/warnings/").json()
+    ] == ["delete_refused"]
+
+
+@pytest.mark.parametrize("queued", [True, False])
+def test_only_a_queued_watch_can_stay_parked_when_a_paused_session_is_deleted(
+    api: APIClient, queued: bool
+) -> None:
+    session = Session.objects.get(pk=_session(api))
+    session.paused_at = timezone.now()
+    session.save(update_fields=["paused_at"])
+    job = Job.start(session, product_url="https://shop.example/mug", target_seconds=None)
+    job.product.page_html_key = "accepted.html"
+    job.product.save(update_fields=["page_html_key"])
+    watch = PageVideoWatch.objects.create(
+        job=job,
+        product=job.product,
+        page_key="accepted.html",
+        page_url=job.product.product_url,
+        status=PageVideoWatch.Status.QUEUED if queued else PageVideoWatch.Status.RUNNING,
+    )
+    url = f"/api/sessions/{session.pk}/"
+
+    deleted = api.delete(url)
+
+    if queued:
+        assert deleted.status_code == 204
+        assert api.get(url).status_code == 404
+        page_video_watch.run(watch.pk)
+        watch.refresh_from_db()
+        assert watch.status == PageVideoWatch.Status.QUEUED
+    else:
+        assert deleted.status_code == 409
+        assert api.get(url).status_code == 200
+
+
+def test_deleting_a_folder_hides_all_its_sessions(api: APIClient) -> None:
+    folder = _folder(api, "Round 15")
+    first, second, loose = (_session(api) for _ in range(3))
+    for member in [first, second]:
+        assert (
+            api.patch(f"/api/sessions/{member}/", {"folder": folder}, format="json").status_code
+            == 200
+        )
+
+    assert api.delete(f"/api/folders/{folder}/?sessions=delete").status_code == 204
+
+    assert api.get("/api/folders/").json() == []
+    assert [session["id"] for session in api.get("/api/sessions/").json()] == [loose]
+    assert Session.objects.filter(pk__in=[first, second], deleted_at__isnull=False).count() == 2
+
+
+def test_deleting_a_folder_with_a_running_session_changes_nothing(api: APIClient) -> None:
+    folder = _folder(api, "Round 16")
+    idle, busy = _session(api), _session(api)
+    for member, name in [(idle, "Mug ad"), (busy, "Kettle ad")]:
+        assert (
+            api.patch(
+                f"/api/sessions/{member}/", {"folder": folder, "name": name}, format="json"
+            ).status_code
+            == 200
+        )
+    Session.objects.filter(pk=busy).update(producer_running=True)
+
+    refused = api.delete(f"/api/folders/{folder}/?sessions=delete")
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "Kettle ad is still making an ad. Pause it first, then delete the folder once the "
+        "running steps have finished."
+    )
+    assert api.get("/api/folders/").json()[0]["id"] == folder
+    assert {session["id"]: session["folder"] for session in api.get("/api/sessions/").json()} == {
+        idle: folder,
+        busy: folder,
+    }
+    assert api.get(f"/api/sessions/{idle}/warnings/").json() == []
+    assert [warning["kind"] for warning in api.get(f"/api/sessions/{busy}/warnings/").json()] == [
+        "delete_refused"
+    ]
+
+
+@pytest.mark.parametrize("delete_source", [True, False])
+def test_deleting_either_session_keeps_the_other_and_its_shared_file(
+    api: APIClient, delete_source: bool
+) -> None:
+    original = Session.objects.get(pk=_session(api))
+    file = file_store.save(f"sessions/{original.pk}/photo.png", b"existing photo")
+    messages.add(
+        original,
+        role=Message.Role.USER,
+        text="Use this photo.",
+        carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, file)],
+    )
+    receipt = ModelCall.objects.create(
+        session=original,
+        purpose="produce",
+        provider="openai",
+        model="test-model",
+        attempt=1,
+        handoff={},
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        cost_usd="0.1",
+        duration_ms=10,
+    )
+    copied = api.post(f"/api/sessions/{original.pk}/copy/")
+    assert copied.status_code == 201
+    original_id, copy_id = str(original.pk), copied.json()["id"]
+    deleted, kept = (original_id, copy_id) if delete_source else (copy_id, original_id)
+
+    assert api.delete(f"/api/sessions/{deleted}/").status_code == 204
+
+    shown = api.get(f"/api/sessions/{kept}/").json()["messages"][0]
+    assert shown["text"] == "Use this photo."
+    assert shown["attachments"][0]["url"] == file_store.url(file)
+    assert file_store.read(file) == b"existing photo"
+    assert ModelCall.objects.filter(pk=receipt.pk, session=original, cost_usd="0.1").exists()
 
 
 def test_a_folder_that_isnt_there_says_so(api: APIClient) -> None:

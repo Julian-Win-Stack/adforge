@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SparkIcon } from "./icons";
+import type { StepLine } from "./api";
 import type { SceneCard } from "./scenes";
 
 /** What the agent is doing now, in the owner's words, from what the chat already knows:
@@ -27,8 +27,7 @@ export function clockText(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-/** The agent's turn in the chat: its bubble with bouncing dots, what it is doing now, and
- * how long the turn has run since `since` (the owner's last message), ticking each second. */
+/** The agent's current step and how long the turn has run since the owner's last message. */
 export function Working({
   cards,
   since,
@@ -36,34 +35,23 @@ export function Working({
 }: {
   cards: SceneCard[];
   since: string | null;
-  stepLine: string | null;
+  stepLine: StepLine | null;
 }) {
-  const step = stepLine ?? workingStep(cards);
+  const action = stepLine?.action ?? workingStep(cards);
   const now = useNow();
   const started = since === null ? NaN : Date.parse(since);
   return (
     <div className="working" role="group" aria-label="The agent's turn">
-      <strong className="who">
-        <span className="who-mark">
-          <SparkIcon size={11} />
+      <span className="working-ring" aria-hidden="true" />
+      <span className="working-step" aria-live="polite" aria-atomic="true">
+        {stepLine?.place && <span className="working-place">{stepLine.place}</span>}
+        <span className="working-action">{action}</span>
+      </span>
+      {!Number.isNaN(started) && (
+        <span className="working-clock" role="timer">
+          {clockText((now - started) / 1000)}
         </span>
-        Agent
-      </strong>
-      <div className="working-bubble">
-        <span className="dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="working-step" aria-live="polite">
-          {step}
-        </span>
-        {!Number.isNaN(started) && (
-          <span className="working-clock" role="timer">
-            {clockText((now - started) / 1000)}
-          </span>
-        )}
-      </div>
+      )}
     </div>
   );
 }

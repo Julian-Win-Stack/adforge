@@ -23,7 +23,7 @@ import urllib.request
 API = "http://127.0.0.1:8000/api"
 
 
-def warnings(session_id: str) -> list[dict]:
+def warnings(session_id: str) -> list[dict] | None:
     """The session's warnings, then any red chat notice none of them holds. An app from
     before the warnings API (404) is read from its chat notices alone, as before."""
     try:
@@ -33,8 +33,13 @@ def warnings(session_id: str) -> list[dict]:
         if error.code != 404:
             raise
         found = []
-    with urllib.request.urlopen(f"{API}/sessions/{session_id}/") as answer:
-        messages = json.load(answer)["messages"]
+    try:
+        with urllib.request.urlopen(f"{API}/sessions/{session_id}/") as answer:
+            messages = json.load(answer)["messages"]
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
     texts = {w["text"] for w in found}
     found += [
         {"level": m["level"] or "info", "text": m["text"], "kind": "chat notice"}
@@ -48,8 +53,12 @@ def main() -> int:
     sessions = json.load(open(sys.argv[1]))
     lines = ["# Warnings the app recorded", ""]
     red_ads = []
+    visible_count = 0
     for number, session_id in sessions.items():
         found = warnings(session_id)
+        if found is None:
+            continue
+        visible_count += 1
         red = [w for w in found if w.get("level") == "problem"]
         grey = [w for w in found if w.get("level") != "problem"]
         if red:
@@ -59,9 +68,9 @@ def main() -> int:
         lines += [f"- grey [{w.get('kind', '?')}]: {w['text']}" for w in grey]
         lines.append("")
     summary = (
-        f"RED WARNINGS in {len(red_ads)} of {len(sessions)} ads: #{', #'.join(red_ads)}"
+        f"RED WARNINGS in {len(red_ads)} of {visible_count} ads: #{', #'.join(red_ads)}"
         if red_ads
-        else f"No red warnings in {len(sessions)} ads."
+        else f"No red warnings in {visible_count} ads."
     )
     lines.insert(2, f"**{summary}**\n")
     text = "\n".join(lines)

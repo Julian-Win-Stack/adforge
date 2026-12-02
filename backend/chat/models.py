@@ -40,6 +40,11 @@ class Session(models.Model):
         related_name="sessions",
         help_text="Where the user filed it in the sidebar. Blank for none.",
     )
+    deleted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the session was hidden from the app. Clear it to restore the session.",
+    )
     # Both are only changed while holding the session row's lock, as messages are added.
     producer_running = models.BooleanField(
         default=False, help_text="A producer should be working in this session."

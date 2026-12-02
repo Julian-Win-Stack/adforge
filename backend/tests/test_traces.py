@@ -98,7 +98,7 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
             produce (generation)
             read_page (tool)
               check_page (generation)
-              copy_page_text (generation)
+              filter_page_text (generation)
               note_face (generation)
               note_face (generation)
               label_photo (generation)
@@ -680,7 +680,7 @@ def test_a_turn_answered_from_its_record_shows_as_such_with_no_cost(
     assert (answered.name, checked_after.name, copied_after.name, paid.name) == (
         "produce (answered from its record)",
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "produce",
     )
     assert [call.name for call in noted].count("write_product_card") == 1

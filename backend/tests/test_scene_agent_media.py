@@ -6,6 +6,8 @@ import pytest
 
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
+from jobs.models import Job
+from jobs.page import DECLARED_DATA_HEADING, PAGE_TEXT_FOR_MODEL
 
 from .conftest import HeldSteps, facts_ok, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401
@@ -45,6 +47,15 @@ def test_scene_chat_keeps_fault_words_shared_picture_and_latest_frames_under_the
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    product = Job.objects.get().product
+    product.page_text = (
+        "The top of the page.\n"
+        + "x" * PAGE_TEXT_FOR_MODEL
+        + "\nThe tail of the page."
+        + DECLARED_DATA_HEADING
+        + '{"material": "stoneware"}'
+    )
+    product.save(update_fields=["page_text"])
     fake_model.answer_unscripted("check_made_picture", lambda _: PASSES)
     calling(
         fake_model,
@@ -117,6 +128,9 @@ def test_scene_chat_keeps_fault_words_shared_picture_and_latest_frames_under_the
         for each in last.handoff.conversation
     )
     assert FIXED_FORM in words
+    assert "The top of the page." in words
+    assert "The tail of the page." not in words
+    assert '{"material": "stoneware"}' in words
     assert "real_motion" not in words
     assert "The judge left out one detail the references never show: the mug's base." in words
 

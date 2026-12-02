@@ -13,6 +13,7 @@ function fakeBackend() {
   const sessions: Session[] = [];
   const folders: Folder[] = [];
   const requests: { method: string; url: string; body?: unknown }[] = [];
+  let deleteRefusal: string | null = null;
 
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -34,13 +35,16 @@ function fakeBackend() {
       folders.push(folder);
       return Response.json(folder, { status: 201 });
     }
-    const folderUrl = url.match(/^\/api\/folders\/([\w-]+)\/$/);
+    const folderUrl = url.match(/^\/api\/folders\/([\w-]+)\/(\?sessions=delete)?$/);
     if (folderUrl) {
       const index = folders.findIndex((one) => one.id === folderUrl[1]);
       if (method === "DELETE") {
+        if (deleteRefusal) return Response.json({ detail: deleteRefusal }, { status: 409 });
         folders.splice(index, 1);
-        for (const session of sessions) {
-          if (session.folder === folderUrl[1]) session.folder = null;
+        for (let i = sessions.length - 1; i >= 0; i--) {
+          if (sessions[i].folder !== folderUrl[1]) continue;
+          if (folderUrl[2]) sessions.splice(i, 1);
+          else sessions[i].folder = null;
         }
         return new Response(null, { status: 204 });
       }
@@ -48,6 +52,14 @@ function fakeBackend() {
       return Response.json(folders[index]);
     }
     const sessionUrl = url.match(/^\/api\/sessions\/([\w-]+)\/$/);
+    if (sessionUrl && method === "DELETE") {
+      if (deleteRefusal) return Response.json({ detail: deleteRefusal }, { status: 409 });
+      sessions.splice(
+        sessions.findIndex((one) => one.id === sessionUrl[1]),
+        1,
+      );
+      return new Response(null, { status: 204 });
+    }
     if (sessionUrl && method === "PATCH") {
       const session = sessions.find((one) => one.id === sessionUrl[1])!;
       Object.assign(session, body);
@@ -82,8 +94,14 @@ function fakeBackend() {
     folderOf(id: string) {
       return sessions.find((one) => one.id === id)!.folder;
     },
+    move(id: string, folder: string | null) {
+      sessions.find((one) => one.id === id)!.folder = folder;
+    },
     rename(id: string, name: string) {
       sessions.find((one) => one.id === id)!.name = name;
+    },
+    refuseDelete(detail: string) {
+      deleteRefusal = detail;
     },
   };
 }
@@ -247,7 +265,7 @@ test("moves a session into a folder from its menu, and the folder opens to show 
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
   await user.click(screen.getByRole("menuitemradio", { name: "Round 2" }));
 
   await waitFor(() => expect(backend.folderOf(mug)).toBe("folder-1"));
@@ -267,7 +285,7 @@ test("takes a session out of its folder", async () => {
   const row = within(screen.getByRole("list", { name: "Round 2" }))
     .getByRole("button", { name: "Mug ad" })
     .closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
   await user.click(screen.getByRole("menuitem", { name: "Take out of folder" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
@@ -285,7 +303,7 @@ test("the menu marks the folder a session is in, and offers no folders to leave 
   render(<App />);
 
   const kettle = (await sidebar().findByRole("button", { name: "Kettle ad" })).closest("li")!;
-  await user.click(within(kettle).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(kettle).getByRole("button", { name: "Session options" }));
   expect(screen.queryByRole("menuitem", { name: "Take out of folder" })).toBeNull();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
@@ -294,7 +312,7 @@ test("the menu marks the folder a session is in, and offers no folders to leave 
   const mug = within(screen.getByRole("list", { name: "Round 2" }))
     .getByRole("button", { name: "Mug ad" })
     .closest("li")!;
-  await user.click(within(mug).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(mug).getByRole("button", { name: "Session options" }));
   expect(screen.getByRole("menuitemradio", { name: "Round 2" }).getAttribute("aria-checked")).toBe(
     "true",
   );
@@ -310,7 +328,7 @@ test("makes a new folder from a session's menu and moves the session into it", a
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
   await user.click(screen.getByRole("menuitem", { name: "New folder…" }));
   await user.type(screen.getByLabelText("Folder name"), "Round 16{Enter}");
 
@@ -401,6 +419,104 @@ test("removing a folder asks first, then keeps its sessions outside any folder",
   expect(screen.queryByRole("button", { name: /Round 2/ })).toBeNull();
 });
 
+test("deleting the open session asks first and leaves a new empty chat", async () => {
+  const backend = fakeBackend();
+  const id = backend.session("Mug ad");
+  backend.session("Kettle ad");
+  const user = setup();
+  render(<App />);
+
+  const session = await sidebar().findByRole("button", { name: "Mug ad" });
+  const row = session.closest("li")!;
+  await user.click(session);
+  const menu = within(row).getByRole("button", { name: "Session options" });
+  await user.click(menu);
+  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  expect(
+    within(row).getByText("Delete this session? It will be gone from your list."),
+  ).toBeTruthy();
+  await user.click(within(row).getByRole("button", { name: "Cancel" }));
+  expect(backend.requests.some((r) => r.method === "DELETE")).toBe(false);
+
+  await user.click(menu);
+  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(looseSessions()).toEqual(["Kettle ad"]));
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
+  expect(backend.requests).toContainEqual({ method: "DELETE", url: `/api/sessions/${id}/` });
+});
+
+test("the folder menu can delete all its sessions after showing how many", async () => {
+  const backend = fakeBackend();
+  const round = backend.folder("Round 2");
+  backend.session("Mug ad", round);
+  backend.session("Kettle ad", round);
+  backend.session("Jacket ad");
+  const user = setup();
+  render(<App />);
+
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 2 sessions" })).closest(
+    "li",
+  )!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  expect(screen.getByRole("menuitem", { name: "Remove folder" })).toBeTruthy();
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 2 sessions" }));
+  expect(
+    within(row).getByText(
+      "Delete this folder and its 2 sessions? They will be gone from your list.",
+    ),
+  ).toBeTruthy();
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Round 2/ })).toBeNull());
+  expect(looseSessions()).toEqual(["Jacket ad"]);
+  expect(backend.requests).toContainEqual({
+    method: "DELETE",
+    url: `/api/folders/${round}/?sessions=delete`,
+  });
+});
+
+test("the list and open chat follow the server's folder membership when deleting", async () => {
+  const backend = fakeBackend();
+  const round = backend.folder("Round 2");
+  const movedOut = backend.session("Mug ad", round);
+  const movedIn = backend.session("Kettle ad");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await sidebar().findByRole("button", { name: "Kettle ad" }));
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
+  backend.move(movedOut, null);
+  backend.move(movedIn, round);
+
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 session" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 1 session" }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
+});
+
+test("a delete refused by the server keeps the session and shows the reason", async () => {
+  const backend = fakeBackend();
+  backend.session("Mug ad");
+  const detail =
+    "This session is still making an ad. Pause it first, then delete it once the running steps have finished.";
+  backend.refuseDelete(detail);
+  const user = setup();
+  render(<App />);
+
+  const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect((await sidebar().findByRole("alert")).textContent).toBe(detail);
+  expect(looseSessions()).toEqual(["Mug ad"]);
+});
+
 test("a blank folder name makes no folder", async () => {
   const backend = fakeBackend();
   const user = setup();
@@ -458,7 +574,7 @@ test("the chat scrolling leaves a session's menu open; the sidebar scrolling clo
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
   fireEvent.scroll(screen.getByRole("list", { name: "Conversation" }));
   expect(screen.getByRole("menu")).toBeTruthy();
 
@@ -475,10 +591,12 @@ test("arrow keys move through a menu's choices", async () => {
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Move to folder" }));
+  await user.click(within(row).getByRole("button", { name: "Session options" }));
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Round 2"));
   await user.keyboard("{ArrowDown}");
   expect(document.activeElement?.textContent).toBe("Round 3");
   await user.keyboard("{ArrowUp}{ArrowUp}");
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.keyboard("{ArrowUp}");
   expect(document.activeElement?.textContent).toBe("New folder…");
 });

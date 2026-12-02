@@ -10,6 +10,12 @@ A chat app that turns a product page link into a finished short UGC video ad. Th
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project
 
+**Folder**:
+A named group of sessions in the sidebar. Removing a folder keeps its sessions outside any folder. Deleting it with its sessions hides them together.
+
+**Hidden session**:
+A session the owner deleted from the app. Its conversation, ads, files and costs are kept. Clearing its deletion time in the admin restores it.
+
 **Message**:
 One turn in a session, from the user or the producer, or a notice. The only way the user and AdForge communicate.
 _Avoid_: Comment, note, activity entry
@@ -269,7 +275,7 @@ How the presenter is placed with the product in a scene's starting picture.
 _Avoid_: Framing, composition, blocking
 
 **Page text**:
-The shop's words about the product this page sells, copied word for word and matched back to the page, plus its declared product data. The models read this as a source of product facts.
+The shopper-visible words in page order, with distractions and buyers' words removed, followed by prices and declared product data. The models read this as a source of product facts.
 _Avoid_: Page content, scraped text, HTML
 
 **Reviews**:
@@ -282,7 +288,7 @@ The shop's offers in its own words, including bundles of the product, guarantees
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
 **Product photo**:
-A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.
+A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels tell the scene agents which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
 **Hidden picture**:

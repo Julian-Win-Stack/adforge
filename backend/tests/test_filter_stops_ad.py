@@ -16,7 +16,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Turn
 from jobs.models import Job
 
-from .conftest import READABLE, HeldSteps, chat, recorded, results_of
+from .conftest import HeldSteps, chat, recorded, results_of
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -71,10 +71,8 @@ def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
     assert not any(text == KIND_MESSAGE for _, text in chat(api, session_id))
 
 
-@pytest.mark.parametrize("purpose", ["check_page", "copy_page_text"])
 @pytest.mark.parametrize("ads", [1, 2])
 def test_a_blocked_page_read_stops_and_names_the_failed_step(
-    purpose: str,
     ads: int,
     fake_model: FakeModel,
     product_page_url: str,
@@ -86,13 +84,11 @@ def test_a_blocked_page_read_stops_and_names_the_failed_step(
     if ads > 1:
         for _ in range(ads):
             Job.start(session, product_url=product_page_url)
-    if purpose != "check_page":
-        fake_model.respond("check_page", READABLE)
 
     def blocked(_: object) -> dict[str, Any]:
         raise BlockedBySafetyFilter("sexual: medium")
 
-    fake_model.answer_unscripted(purpose, blocked)
+    fake_model.answer_unscripted("check_page", blocked)
     fake_model.respond(
         "produce",
         turn(
