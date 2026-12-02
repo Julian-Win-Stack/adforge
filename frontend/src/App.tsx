@@ -55,12 +55,29 @@ export function App() {
     );
   }
 
-  /** A removed folder's sessions are kept, in no folder, as the server keeps them. */
-  function forgetFolder(folderId: string) {
+  function forgetSessions(ids: Set<string>) {
+    setSessions((all) => all.filter((one) => !ids.has(one.id)));
+    setOpenId((current) => (current !== null && ids.has(current) ? null : current));
+    if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
+  }
+
+  async function forgetFolder(folderId: string, withSessions: boolean) {
+    if (withSessions) {
+      try {
+        const visible = await listSessions();
+        const ids = new Set(visible.map((one) => one.id));
+        setSessions(visible);
+        setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
+        if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
+      } catch {
+        setError("The folder was deleted, but your sessions couldn't be refreshed.");
+      }
+    } else {
+      setSessions((all) =>
+        all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
+      );
+    }
     setFolders((all) => all.filter((one) => one.id !== folderId));
-    setSessions((all) =>
-      all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
-    );
   }
 
   const open = sessions.find((one) => one.id === openId) ?? null;
@@ -100,6 +117,7 @@ export function App() {
         onOpen={go}
         onNew={() => go(null)}
         onSessionSaved={remember}
+        onSessionDeleted={(id) => forgetSessions(new Set([id]))}
         onCopied={openCopy}
         onFolderSaved={rememberFolder}
         onFolderRemoved={forgetFolder}

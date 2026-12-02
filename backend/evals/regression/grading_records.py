@@ -7,12 +7,14 @@ records refer to the scenario's durable media/ folder, copied by the runner.
 
 import json
 import os
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jobs.notices import warnings_for_ad
 
+from . import legacy_page_text
 from .store import atomic_write_text, read_json, write_json
 
 if TYPE_CHECKING:
@@ -127,6 +129,8 @@ def _produced(item: ProducedItem, calls: list[ModelCall]) -> dict[str, Any]:
 
 
 # Why the page read dropped a piece of text or a photo, as the app records it.
+DISTRACTION = "The text filter marked this block as a distraction"
+BUYERS_WORDS = "The text filter separated this block as buyers' words"
 NOT_COPIED = "The copy model left it out as not about this product (it gives no reason per line)"
 NOT_ON_PAGE = "The copy model wrote it, but it isn't on the page word for word, so it was dropped"
 NOT_PICKED = "The photo picker didn't pick it as this product's photo"
@@ -134,8 +138,14 @@ NEVER_SHOWN = "The photo picker was never shown it"
 A_COPY = "A copy of a photo that was kept"
 NO_REASON = "Picked, but not kept; the app recorded no reason"
 VIDEO_NOT_PICKED = "The photo picker didn't pick it as a video in this product's gallery"
-# Notices that say how the page's photos were picked or why some weren't kept.
-PAGE_NOTICES = ("photo_picker", "page_photos_not_kept", "no_product_photo")
+# Notices that explain what the page read kept, or why it fell back.
+PAGE_NOTICES = (
+    "page_text_filter_failed",
+    "page_reviews_capped",
+    "photo_picker",
+    "page_photos_not_kept",
+    "no_product_photo",
+)
 
 
 def _last(calls: list[ModelCall], purpose: str) -> ModelCall | None:
@@ -144,12 +154,38 @@ def _last(calls: list[ModelCall], purpose: str) -> ModelCall | None:
     )
 
 
-def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
-    """What the page read kept and dropped, each drop with the app's recorded reason: the copy
-    call's passages against the page text it was given, and the picker's picks against the
-    page's numbered pictures, the photos kept and the skipped photos' notices."""
-    import re
+def _old_dropped_text(calls: list[ModelCall], kept_text: str) -> list[dict[str, str]]:
+    dropped_text: list[dict[str, str]] = []
+    copy = _last(calls, "copy_page_text")
+    if copy is not None:
+        given = str(copy.handoff.get("page_text", ""))
+        on_the_page = legacy_page_text.markdown_to_text(given)
+        kept = legacy_page_text.norm(kept_text)
 
+        def is_kept(normal: str) -> bool:
+            # Whole words only: a dropped "Size." isn't kept because "oversized" was.
+            return re.search(rf"(?<!\w){re.escape(normal)}(?!\w)", kept) is not None
+
+        seen: set[str] = set()
+        for sentence in legacy_page_text.sentences(on_the_page):
+            normal = legacy_page_text.norm(sentence)
+            if normal in seen or is_kept(normal):
+                continue
+            seen.add(normal)
+            dropped_text.append({"text": sentence, "why": NOT_COPIED})
+        for passage in (copy.output or {}).get("passages", []):
+            words = legacy_page_text.markdown_to_text(str(passage))
+            for sentence in legacy_page_text.sentences(words):
+                normal = legacy_page_text.norm(sentence)
+                if normal in seen or legacy_page_text.match_back([sentence], on_the_page):
+                    continue
+                seen.add(normal)
+                dropped_text.append({"text": sentence, "why": NOT_ON_PAGE})
+    return dropped_text
+
+
+def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
+    """The kept text and photos, with each drop and the reason the app recorded."""
     from adforge import file_store
     from jobs import firecrawl, page_text, photos, picker_grids
 
@@ -158,31 +194,22 @@ def page_read(job: Job, calls: list[ModelCall]) -> dict[str, Any]:
         for warning in warnings_for_ad(job) or []
         if isinstance(warning, dict) and warning.get("kind") in PAGE_NOTICES
     ]
-    dropped_text: list[dict[str, str]] = []
-    copy = _last(calls, "copy_page_text")
-    if copy is not None:
-        given = str(copy.handoff.get("page_text", ""))
-        on_the_page = page_text.markdown_to_text(given)
-        kept = page_text.norm(job.product.page_text)
-
-        def is_kept(normal: str) -> bool:
-            # Whole words only: a dropped "Size." isn't kept because "oversized" was.
-            return re.search(rf"(?<!\w){re.escape(normal)}(?!\w)", kept) is not None
-
-        seen: set[str] = set()
-        for sentence in page_text.sentences(on_the_page):
-            normal = page_text.norm(sentence)
-            if normal in seen or is_kept(normal):
-                continue
-            seen.add(normal)
-            dropped_text.append({"text": sentence, "why": NOT_COPIED})
-        for passage in (copy.output or {}).get("passages", []):
-            for sentence in page_text.sentences(page_text.markdown_to_text(str(passage))):
-                normal = page_text.norm(sentence)
-                if normal in seen or page_text.match_back([sentence], on_the_page):
-                    continue
-                seen.add(normal)
-                dropped_text.append({"text": sentence, "why": NOT_ON_PAGE})
+    filter_call = _last(calls, page_text.PURPOSE)
+    if filter_call is not None:
+        flags = page_text.FilterAnswer.model_validate(filter_call.output)
+        blocks = filter_call.handoff["blocks"]
+        distractions = set(flags.distractions)
+        buyers_words = set(flags.buyers_words)
+        dropped_text = [
+            {
+                "text": page_text.without_markdown_links(blocks[str(number)]),
+                "why": DISTRACTION if number in distractions else BUYERS_WORDS,
+            }
+            for number in sorted(distractions | buyers_words)
+            if blocks.get(str(number))
+        ]
+    else:
+        dropped_text = _old_dropped_text(calls, job.product.page_text)
     record: dict[str, Any] = {
         "text": {"kept": job.product.page_text, "dropped": dropped_text},
         # Media keys of the page's photos the read kept, in the job's order.

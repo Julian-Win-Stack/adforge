@@ -54,7 +54,7 @@ function message(seq: number, role: Message["role"], text: string): Message {
   };
 }
 
-function select(start: Text, from: number, end: Text, to: number) {
+function select(start: Node, from: number, end: Node, to: number) {
   const range = document.createRange();
   range.setStart(start, from);
   range.setEnd(end, to);
@@ -155,6 +155,44 @@ test("selects exact agent words, comments on them, and sends and shows the passa
     expect(screen.queryByRole("textbox", { name: /Comment on passage/ })).toBeNull(),
   );
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe("");
+});
+
+test("selections inside and across bold words quote the same part of the stored message", async () => {
+  const { posted } = mockChat({
+    messages: [message(1, "agent", "Open with the **blue mug** next and finish.")],
+  });
+  render(chat("session-1"));
+  const bold = await screen.findByText("blue mug");
+  const before = screen.getByText("Open with the").firstChild!;
+  const after = screen.getByText("next and finish.").firstChild!;
+
+  select(before, "Open with ".length, after, " next".length);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+  select(bold.firstChild!, "blue ".length, bold.firstChild!, "blue mug".length);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+  const parent = bold.parentElement!;
+  const index = [...parent.childNodes].indexOf(bold);
+  select(parent, index, parent, index + 1);
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+  const comments = ["Make this the opening.", "Use ours.", "Show the handle."];
+  for (const [index, value] of comments.entries()) {
+    fireEvent.change(screen.getByRole("textbox", { name: `Comment on passage ${index + 1}` }), {
+      target: { value },
+    });
+  }
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(posted).toEqual([
+    {
+      text: "",
+      passages: [
+        { message: 1, text: "the **blue mug** next", comment: comments[0] },
+        { message: 1, text: "mug", comment: comments[1] },
+        { message: 1, text: "blue mug", comment: comments[2] },
+      ],
+    },
+  ]);
 });
 
 test("removes a draft and sends two commented passages with a file and no extra text", async () => {

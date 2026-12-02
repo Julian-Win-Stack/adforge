@@ -4,7 +4,6 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 from django.conf import settings
@@ -24,7 +23,7 @@ from .test_regression_grading import DB, serve_page
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
-MADE_UP = "Our shampoo is made from moon dust and starlight."
+CROSS_SELL = "#### Pairs Well With"
 
 
 def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps_reasons(
@@ -42,11 +41,7 @@ def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
 
-    def copy_one_passage_and_make_one_up(request: Any) -> dict[str, Any]:
-        lines = [line for line in request.handoff.page_text.splitlines() if len(line) > 40]
-        return {"product": "Detox Shampoo", "passages": [lines[0], MADE_UP]}
-
-    fake_model.answer_unscripted("copy_page_text", copy_one_passage_and_make_one_up)
+    fake_model.respond("filter_page_text", {"distractions": [13], "buyers_words": []})
     fake_model.respond(
         "pick_photos", shampoo_picked({"gallery_images": [8, 10], "more_images": [15]})
     )
@@ -72,13 +67,8 @@ def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps
 
     assert read["text"]["kept"] == job.product.page_text
     reasons = {line["text"]: line["why"] for line in read["text"]["dropped"]}
-    assert reasons[MADE_UP] == grading_records.NOT_ON_PAGE
-    assert grading_records.NOT_COPIED in reasons.values()
-    assert not any(
-        line in job.product.page_text
-        for line in reasons
-        if reasons[line] != grading_records.NOT_ON_PAGE
-    )
+    assert reasons == {CROSS_SELL: grading_records.DISTRACTION}
+    assert CROSS_SELL not in job.product.page_text
     by_number = {photo["n"]: photo for photo in read["photos"]}
     assert by_number[8]["kept"] is True
     assert by_number[10]["kept"] is False
@@ -108,8 +98,8 @@ def test_the_page_read_shows_what_was_kept_beside_what_was_dropped_with_the_apps
         dropped = tab.locator('[data-side="dropped"]')
         assert kept.locator("pre").inner_text().strip() == job.product.page_text.strip()
         assert kept.locator("img").count() == 1
-        assert dropped.get_by_text(MADE_UP, exact=True).count() == 1
-        assert dropped.get_by_text(grading_records.NOT_ON_PAGE + " (1)", exact=True).count() == 1
+        assert dropped.get_by_text(CROSS_SELL, exact=True).count() == 1
+        assert dropped.get_by_text(grading_records.DISTRACTION + " (1)", exact=True).count() == 1
         assert dropped.get_by_text(by_number[10]["why"] + " (1)", exact=True).count() == 1
         # Kept on the left, dropped on the right.
         assert kept.bounding_box()["x"] < dropped.bounding_box()["x"]  # type: ignore[index]

@@ -253,6 +253,16 @@ class UseRealPhoto(Tool):
                     f"Library item {number}'s original pixels couldn't be pasted back "
                     f"because {error}."
                 ) from error
+        if fitted.unaligned:
+            notices.post_notice(
+                scene.job,
+                notices.REAL_PHOTO_NOT_LINED_UP,
+                f"Scene {scene.number}: library item {number}'s drawn background couldn't be "
+                f"lined up under the photo along its {' and '.join(fitted.unaligned)} "
+                f"{'edges' if len(fitted.unaligned) > 1 else 'edge'}, so a seam may show there.",
+                Message.Level.PROBLEM,
+                scene=scene.number,
+            )
         photos = [
             SelectedPhoto(
                 file=item.file,

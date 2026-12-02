@@ -79,7 +79,6 @@ from jobs.work import SceneBusy as SceneBusy
 from jobs.work import SkippedPhoto as SkippedPhoto
 from jobs.work import TryNotOnOffer as TryNotOnOffer
 from jobs.work import assemble_ad as assemble_ad
-from jobs.work import copy_and_pick as copy_and_pick
 from jobs.work import create_music as create_music
 from jobs.work import create_person as create_person
 from jobs.work import drawn_for as drawn_for

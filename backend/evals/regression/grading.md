@@ -32,8 +32,8 @@ the existing page.
 
 "The page read" shows what the read kept on the left and what it dropped on the
 right, page text and photos, grouped by the app's recorded reason. The export's
-`regression.json` `page_read` holds them: the copy call's passages against the page
-text it was given, and the photo picker's picks against the page's numbered
+`regression.json` `page_read` holds them: the text filter's numbered blocks and
+the photo picker's picks against the page's numbered
 pictures, the kept photos and the skipped photos' notices. Dropped photos are
 shown from the saved page (`pages/<scenario>/manifest.json` downloads), at most
 512 px. A run exported before `page_read` existed shows only what was kept.

@@ -575,9 +575,9 @@ def run_scenario(
         ):
             api = APIClient()
             if resume is not None:
+                carry_on(resume.session_id)
                 result.session_id, result.resumed_from = resume.session_id, resume.label
                 question_starts[result.session_id] = started_at
-                carry_on(result.session_id)
             elif replay is None:
                 made = api.post("/api/sessions/", {}, format="json")
                 if made.status_code != 201:

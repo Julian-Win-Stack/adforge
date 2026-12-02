@@ -20,14 +20,13 @@ from adforge.retry import OutsideServiceDown
 from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
-from jobs import notices, page, photos, product_card
+from jobs import notices, page, page_text, photos, product_card
 from jobs.library_items import add_kept_photos
 from jobs.models import Job
 from jobs.notices import post_notice
 from jobs.work import (
-    PageCopy,
     check_page,
-    copy_page_text,
+    filter_page_text,
     keep_attached_photo,
     keep_page,
     note_face,
@@ -37,7 +36,7 @@ from . import page_video_watch
 from .models import SystemNote
 from .producer import FEWEST_SURE_PHOTOS, listed_numbers
 
-# Why a pasted page whose check or copy couldn't be finished isn't used.
+# Why a pasted page that could not be checked is refused.
 CHECK_FAILED = "I couldn't check it, so nothing was kept. Send it again."
 # Why one sent after the page was already kept isn't.
 ALREADY_KEPT = "The product's page is already read."
@@ -61,7 +60,7 @@ class _Kept:
 
     download: page.Download
     product_page: page.ProductPage
-    text: PageCopy
+    text: page_text.FilteredPage
     # Each new photo's attachment, with its Face note: a copy of one before it is left out.
     photos: list[tuple[Attachment, bool]]
 
@@ -91,7 +90,6 @@ def _take(message: Message) -> None:
         declared="",
         photo_urls=[each.file for each in attached],
         name="",
-        description="",
     )
     try:
         check = check_page(job, download, product_page)
@@ -99,7 +97,7 @@ def _take(message: Message) -> None:
             _refuse(job, message, check.reason)
             return
         product_card.start(job, product_page.text, pasted=True)
-        text = copy_page_text(job, download, product_page, record=None)
+        text = filter_page_text(job, download, product_page, record=None)
         copies = photos.Copies()
         new = [each for each in attached if copies.is_new(each.file, file_store.read(each.file))]
         # The shop owner's photo was never seen by the picker, so it is noted on its own.

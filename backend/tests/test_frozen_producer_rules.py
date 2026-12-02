@@ -66,8 +66,8 @@ KEPT_INSTRUCTIONS = {
     "a2-148": "every clip plays at real-time speed",
 }
 
-# a2-216 is given with a failed copy reply. See the real retry in
-# test_producer_page.test_a_failed_copy_call_leaves_the_page_unread_and_says_so.
+# a2-216 applied to a failed copy reply. The filter now keeps the text on failure (#954),
+# covered in test_producer_page.test_a_failed_text_filter_keeps_the_whole_page_and_records_why.
 DYNAMIC_INSTRUCTIONS = {"a2-216"}
 
 

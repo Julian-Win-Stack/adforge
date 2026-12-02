@@ -167,7 +167,7 @@ def test_a_tool_the_producer_makes_up_or_an_argument_it_adds_is_handed_back_and_
     assert chat(api, session_id)[-1] == ("agent", "Let me do that properly.")
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -325,7 +325,7 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
     assert refused.answer == "cant"
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -373,7 +373,7 @@ def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
     assert ToolCall.objects.filter(tool="create_person").count() == 1
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -416,7 +416,7 @@ def test_every_agents_tool_calls_count_towards_the_limit(
     assert refused.startswith("Refused: this would be tool call 3 since the shop owner's")
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -560,9 +560,9 @@ def test_a_page_without_a_usable_photo_isnt_read_yet_so_a_new_link_is_read_for_t
     assert job.product.photos.count() == 2
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -593,7 +593,7 @@ def test_the_same_link_sent_again_after_a_read_that_kept_no_photo_isnt_checked_a
 
     say("I've added photos to the page, try it again")
 
-    assert paid_for(including_card=False) == ["check_page", "copy_page_text"]
+    assert paid_for(including_card=False) == ["check_page", "filter_page_text"]
     assert results_of("read_page")[1].startswith(
         f"Started job {Job.objects.get().pk} and read {bare}. "
         "The page names the mug, its price and its size."
@@ -628,9 +628,9 @@ def test_another_link_to_the_same_page_after_a_read_that_kept_no_photo_is_checke
 
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
     ]
     assert Job.objects.get().product.product_url == second
 
@@ -751,7 +751,7 @@ def test_once_a_page_has_been_read_a_link_to_another_page_is_refused(
     assert Job.objects.get().product.product_url == page_read
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -777,7 +777,7 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
     )
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -934,7 +934,7 @@ def test_an_ad_isnt_planned_without_a_product_photo(
     assert not Job.objects.get().scenes.exists()
     owner_notices = [text.lower() for role, text in chat(api, session_id) if role == "notice"]
     assert any("photo" in text and "attach" in text for text in owner_notices)
-    assert paid_for(including_card=False) == ["check_page", "copy_page_text"]
+    assert paid_for(including_card=False) == ["check_page", "filter_page_text"]
 
 
 # --- Redoing finished work ---------------------------------------------------------------
@@ -965,7 +965,7 @@ def test_repeating_a_plan_keeps_the_named_scenes_and_waits_without_paying(
     assert "wait for the owner's go" in again
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -999,7 +999,7 @@ def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
     assert not Job.objects.get().produced.filter(kind="voice").exists()
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",

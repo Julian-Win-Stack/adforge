@@ -100,7 +100,10 @@ def prepare(source: ReplaySource, destination: Path, *, needs_ad: bool = False) 
     from jobs.models import Job
 
     with transaction.atomic():
-        job = Job.objects.get(session_id=source.session_id)
+        try:
+            job = Job.objects.get(session_id=source.session_id, session__deleted_at__isnull=True)
+        except Job.DoesNotExist as error:
+            raise MissingPrefix("baseline has no visible session with an ad") from error
         if source.stage in ("pictures", "clips"):
             prefix = read_json(source.folder / "checkpoints/plan/prefix-state.json")
             if str(prefix["job"]["id"]) != str(job.pk):
