@@ -2652,6 +2652,10 @@ button:disabled {
   background: black;
 }
 
+.scene-media:has(> a:hover) {
+  border-color: var(--text-3);
+}
+
 .scene-media :is(a, video):focus-visible {
   outline-offset: -2px;
 }
@@ -2699,7 +2703,7 @@ button:disabled {
   color: var(--text);
 }
 
-/* The progress words sit low on the picture. Clips reserve space for native controls. */
+/* Keep progress low on a still, with a separate line below a clip's native controls. */
 .scene-status.in-progress {
   top: auto;
   bottom: 8px;
@@ -2707,22 +2711,20 @@ button:disabled {
   background: transparent;
 }
 
-.scene-media:has(video) .scene-status.in-progress {
-  bottom: 44px;
+.scene-status.below-clip {
+  position: static;
+  display: flex;
+  max-width: 100%;
+  margin: 4px 2px 0;
 }
 
-.scene-media:has(:is(img, video)):has(.scene-status.in-progress)::after {
+.scene-media:has(> a):has(.scene-status.in-progress)::after {
   position: absolute;
   inset: auto 0 0;
   height: 85px;
   background: linear-gradient(transparent, rgb(0 0 0 / 85%));
   content: "";
   pointer-events: none;
-}
-
-.scene-media:has(video):has(.scene-status.in-progress)::after {
-  bottom: 36px;
-  height: 52px;
 }
 
 .scene-status-ring {
@@ -3064,6 +3066,10 @@ button:disabled {
   text-underline-offset: 2px;
 }
 
+.scene-swapped .scene-undo:hover:not(:disabled) {
+  text-decoration-thickness: 2px;
+}
+
 /* A choice for the owner, not an error: marked like a "needs you" notice, never red. */
 .scene-none-passed {
   margin: 0;
@@ -3274,7 +3280,7 @@ button:disabled {
 
   /* The clip keeps the strip's width whatever the card's, so a card opening or closing
      never makes the strip taller. */
-  .scene-cards .scene-media {
+  .scene-cards .scene-media-block {
     width: 104px;
   }
 
@@ -3331,7 +3337,7 @@ button:disabled {
     gap: 6px 10px;
   }
 
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-media,
+  .scene-cards > li:has(.scene-note-box:focus-within) .scene-media-block,
   .scene-cards > li:has(.scene-note-box:focus-within) .scene-foot {
     grid-column: 1;
   }
@@ -3605,7 +3611,7 @@ button:disabled {
     grid-template-columns: 88px minmax(0, 1fr);
   }
 
-  .scene-cards .scene-media {
+  .scene-cards .scene-media-block {
     width: 88px;
   }
 
@@ -3901,7 +3907,7 @@ button:disabled {
   animation: none;
 }
 
-.scene-card.in-row .scene-media {
+.scene-card.in-row .scene-media-block {
   width: min(200px, 100%);
 }
 

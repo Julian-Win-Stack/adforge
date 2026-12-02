@@ -277,6 +277,16 @@ export function SceneCardView({
     tone = " waiting";
   }
 
+  const progressBelowClip = Boolean(clip && card.busy);
+  const badge = status && !preview && !autoPreview && !inFlight && !justKept && (
+    <span
+      className={`scene-status${card.busy ? " in-progress" : tone}${progressBelowClip ? " below-clip" : ""}`}
+    >
+      {card.busy && <i className="scene-status-ring" aria-hidden="true" />}
+      {status}
+    </span>
+  );
+
   function pick(number: number | null) {
     setPicked({ number, request: watch?.request });
     setSwapped(null);
@@ -316,51 +326,51 @@ export function SceneCardView({
         />
       )}
       {(layout === "card" || preview || autoPreview || waitingForClip) && (
-        <div className={`scene-media${preview || autoPreview ? " previewing" : ""}`}>
-          {clip ? (
-            <SceneClipPlayer
-              key={clip.url}
-              url={clip.url}
-              poster={clip.poster}
-              captions={onShow?.captions ?? []}
-              scene={card.scene}
-              autoPlay={preview !== null}
-              label={
-                preview
-                  ? `${name}'s v${preview.number}`
-                  : autoPreview
-                    ? `${name}'s preview of clip ${live.number}`
-                    : `${name}'s clip`
-              }
-            />
-          ) : waitingForClip ? (
-            <p className="scene-empty" role="status">
-              Loading this clip…
-            </p>
-          ) : startingPicture ? (
-            <a href={startingPicture} target="_blank" rel="noreferrer">
-              <img src={startingPicture} alt={`${name}'s starting picture`} loading="lazy" />
-            </a>
-          ) : (
-            <div className="scene-empty" />
-          )}
-          {status && !preview && !autoPreview && !inFlight && !justKept && (
-            <span className={`scene-status${card.busy ? " in-progress" : tone}`}>
-              {card.busy && <i className="scene-status-ring" aria-hidden="true" />}
-              {status}
-            </span>
-          )}
-          {preview && <span className="scene-status previewing">Previewing v{preview.number}</span>}
-          {autoPreview && (
-            <span className="scene-status previewing">Previewing clip {live.number}</span>
-          )}
-          {clip && card.clipOutOfDate && card.picture && !preview && !autoPreview && (
-            <img
-              className="scene-inset"
-              src={card.picture.url}
-              alt={`${name}'s new starting picture`}
-            />
-          )}
+        <div className="scene-media-block">
+          <div className={`scene-media${preview || autoPreview ? " previewing" : ""}`}>
+            {clip ? (
+              <SceneClipPlayer
+                key={clip.url}
+                url={clip.url}
+                poster={clip.poster}
+                captions={onShow?.captions ?? []}
+                scene={card.scene}
+                autoPlay={preview !== null}
+                label={
+                  preview
+                    ? `${name}'s v${preview.number}`
+                    : autoPreview
+                      ? `${name}'s preview of clip ${live.number}`
+                      : `${name}'s clip`
+                }
+              />
+            ) : waitingForClip ? (
+              <p className="scene-empty" role="status">
+                Loading this clip…
+              </p>
+            ) : startingPicture ? (
+              <a href={startingPicture} target="_blank" rel="noreferrer">
+                <img src={startingPicture} alt={`${name}'s starting picture`} loading="lazy" />
+              </a>
+            ) : (
+              <div className="scene-empty" />
+            )}
+            {!progressBelowClip && badge}
+            {preview && (
+              <span className="scene-status previewing">Previewing v{preview.number}</span>
+            )}
+            {autoPreview && (
+              <span className="scene-status previewing">Previewing clip {live.number}</span>
+            )}
+            {clip && card.clipOutOfDate && card.picture && !preview && !autoPreview && (
+              <img
+                className="scene-inset"
+                src={card.picture.url}
+                alt={`${name}'s new starting picture`}
+              />
+            )}
+          </div>
+          {progressBelowClip && badge}
         </div>
       )}
       {showClipStrip && (
