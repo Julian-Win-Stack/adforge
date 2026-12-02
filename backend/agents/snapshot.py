@@ -16,7 +16,7 @@ from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
 from jobs import ad_words, product_card, work
 from jobs.library import PictureRef, SentList, sent_list_of
-from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+from jobs.models import PICTURE_PLAN_CHOICES, Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import playbooks
@@ -102,8 +102,10 @@ def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
         return []
     lines = ["First-build shot recovery:"]
     attempts: Counter[int] = Counter()
+    latest = {}
     for step in failures:
         attempts[step.scene_id] += 1
+        latest[step.scene_id] = step
         attempt = "original shot" if attempts[step.scene_id] == 1 else "replacement shot"
         use = "removed" if step.scene.removed_at is not None else "current"
         lines.append(f"- Scene {step.scene.number} ({use}), {attempt}: {step.shows} {step.result}")
@@ -111,13 +113,23 @@ def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
         lines.append("Every filmed shot failed. Report this ad as not made with the other ads.")
     else:
         for scene in scenes:
-            if scene.status == Scene.Status.PLANNED and attempts[scene.pk]:
-                next_step = (
-                    "Remove this shot and extend the remaining cuts."
-                    if attempts[scene.pk] >= 2
-                    else "Plan this shot another way and film that replacement once."
-                )
-                lines.append(f"Scene {scene.number}: {next_step}")
+            failed = latest.get(scene.pk)
+            if scene.status != Scene.Status.PLANNED or failed is None:
+                continue
+            if scene.steps.filter(
+                kind=SceneStep.Kind.SCENE_AGENT, status=SceneStep.Status.RUNNING
+            ).exists():
+                continue
+            if attempts[scene.pk] >= 2:
+                next_step = "Remove this shot and extend the remaining cuts."
+            elif failed.shows != scene.shows or any(
+                failed.plan_choices.get(field) != getattr(scene, field)
+                for field in PICTURE_PLAN_CHOICES
+            ):
+                next_step = "The replacement is planned. Film it once."
+            else:
+                next_step = "Plan this shot another way and film that replacement once."
+            lines.append(f"Scene {scene.number}: {next_step}")
     return lines
 
 

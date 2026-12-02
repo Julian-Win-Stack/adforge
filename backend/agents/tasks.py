@@ -45,6 +45,7 @@ from .models import REPLAN_GO, SystemNote
 from .plan_tools import all_shots_failed, failed_shots, first_build
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
+from .producer_versions import show_unposted_ads
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,8 @@ def run_producer(session_id: str) -> None:
         return
     finally:
         tracing.flush()
+    # Keep the first join available even if its review ended with an exception.
+    show_unposted_ads(session)
     # No producer is working any more, so the next message starts one.
     with transaction.atomic():
         loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
@@ -188,6 +191,7 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
         taken = _turns_taken(session)
         try:
             end = _work_on(session)
+            show_unposted_ads(session)
         except BlockedBySafetyFilter as error:
             # Each turn the filter stops gets its own retries: one taken since the last stop
             # starts them afresh.
@@ -230,7 +234,7 @@ def _work_on(session: Session) -> loop.WorkEnd:
     Gives the number of the last message read."""
     page_panel.take_pastes(session)
     card_picks.assemble_after_swaps(session)
-    return loop.run(PRODUCER, session, woken_by=_woken_by(session))
+    return loop.run(PRODUCER, session, woken_by=_woken_by(session), before_reply=show_unposted_ads)
 
 
 def _woken_by(session: Session) -> list[str]:
