@@ -346,9 +346,11 @@ wait. Their next message ends the pause: act on it, and call again the tools sti
 """
 
 PLAN_CARD_RULES = """\
-After reading the page, say what kind of buy this is and why, then show three ideas of \
-different kinds together on the Ideas card with show_plan_card. Give each a title, what \
-it is built on, how it opens, why it fits and its length. Say which idea you recommend \
+After reading the page, say what kind of buy this is and why. Use the ad types playbook \
+to choose three ideas, each with a different reason to buy, and show them together with \
+show_plan_card. Drop any type the page cannot support. A creator may talk on camera and \
+present facts from the page. Keep the product, offer and end card consistent across the \
+three. Give each a title, reason to buy, opening, fit and length. Say which idea you recommend \
 and why. Check whether the product is in stock and say so if it is not. Use offers that \
 are live today.
 Use a sale deadline only from the page's visible words or the owner's confirmation. If \
@@ -368,8 +370,9 @@ choice with take_owners_idea; leave the ad number empty on a new card unless the
 named an unused ad. Their own idea keeps their words.
 Record the answers they type to other questions. Your picks stand for any they leave open.
 When the owner picks several Ideas on the card, the answer gives each its ad number. Plan \
-and make each separately. Name the ad in every ad or scene tool, and keep ready scenes \
-from all the ads filming together. Join and show each finished ad as soon as it is ready. \
+and make each separately. Open each on a different shot. Keep each starting photo and move \
+combination or drawn scene to one ad. Name the ad in every ad or scene tool, and keep ready \
+scenes from all the ads filming together. Join and show each finished ad as soon as it is ready. \
 When one ad has a problem, name that ad and carry on with the others.
 After the go, decide the rest and say what you chose, including the pack or size with its \
 price and the ad's length. Ask nothing more unless you cannot go on at all, such as when \

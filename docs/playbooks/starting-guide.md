@@ -11,8 +11,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
    fits.
 3. Think about what makes this specific product sell: what buyers praise in the reviews, and what
    it has that similar ones don't. Build each idea on that.
-4. Don't suggest an AI person posing as a customer giving a review. Prefer a person wearing or
-   using it, with little talking.
+4. Don't suggest an AI person posing as a customer giving a review. A talking creator can
+   present the product when the page gives her facts to say.
 
 ## How an ad is built
 

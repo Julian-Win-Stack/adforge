@@ -45,6 +45,47 @@ def test_the_live_producer_only_offers_the_checked_plan() -> None:
     )
 
 
+def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    ad_types = playbooks.read("ad-types")
+    planning = "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide"), ad_types))
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", {**CARD, "why": "Give the owner ideas to choose from."})]),
+    )
+    before_page, choosing_ideas = handoffs("produce")
+    assert ad_types not in before_page["snapshot"]
+    assert planning in choosing_ideas["snapshot"]
+
+    fake_model.respond("fact_check", facts_ok(1))
+    brief = "A 20-second instrumental track, 100 BPM, light drums and piano, lift at the reveal."
+    fake_model.respond(
+        "produce",
+        *scripted_turns(
+            ("write_plan", plan(scenes=[MIXED_PLAN[0]], music_mood=brief)),
+            ("run_planning_checks", {}),
+            ("create_music", {}),
+            "The plan and its music are ready.",
+        ),
+    )
+
+    answered = _answer(
+        api, producer.session_id, _the_card(api, producer.session_id)["id"], use_picks=True
+    )
+
+    assert answered.status_code == 201, answered.json()
+    writing_plan, checking_plan, making_music, done = handoffs("produce")[2:]
+    assert planning in writing_plan["snapshot"]
+    assert planning in checking_plan["snapshot"]
+    assert ad_types in making_music["snapshot"]
+    assert ad_types not in done["snapshot"]
+    assert Job.objects.get().status == Job.Status.READY_TO_RENDER
+    assert len(handoffs("make_music")) == 1
+
+
 @pytest.mark.real_ffmpeg
 def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
     producer: ScriptedProducer,
