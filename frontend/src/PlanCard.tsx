@@ -8,6 +8,7 @@ import {
   type PlanCardAnswer,
 } from "./api";
 import { CheckIcon, ChevronIcon } from "./icons";
+import { PickedWords } from "./Passages";
 
 type OtherQuestion = Exclude<CardQuestion, { key: "plan" }>;
 
@@ -298,30 +299,34 @@ function IdeaRow({
       </span>
       <span className="plan-card-row-head">
         <span className="plan-card-title" data-passage-text={choice.title}>
-          {choice.title}
+          <PickedWords text={choice.title} inButton={!readOnly} />
         </span>
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
       </span>
       <span className="plan-card-kind">
         {"kind" in choice ? (
-          <span data-passage-text={choice.kind}>{choice.kind}</span>
+          <span data-passage-text={choice.kind}>
+            <PickedWords text={choice.kind} inButton={!readOnly} />
+          </span>
         ) : (
           choice.style
         )}{" "}
         · {choice.seconds} s
       </span>
       <span className="plan-card-opens" data-passage-text={choice.opens}>
-        {choice.opens}
+        <PickedWords text={choice.opens} inButton={!readOnly} />
       </span>
       {why && (
         <span className="plan-card-why" data-passage-text={why}>
-          {why}
+          <PickedWords text={why} inButton={!readOnly} />
         </span>
       )}
       {"kind" in choice && choice.different_from_video?.trim() && (
         <span className="plan-card-difference">
           <strong>Different from your video</strong>{" "}
-          <span data-passage-text={choice.different_from_video}>{choice.different_from_video}</span>
+          <span data-passage-text={choice.different_from_video}>
+            <PickedWords text={choice.different_from_video} inButton={!readOnly} />
+          </span>
         </span>
       )}
     </>
@@ -364,7 +369,7 @@ function Question({
   return (
     <>
       <p id={name} className="plan-card-question" data-passage-text={question.asks}>
-        {question.asks}
+        <PickedWords text={question.asks} />
       </p>
       <div
         role={readOnly ? undefined : "radiogroup"}
@@ -380,7 +385,7 @@ function Question({
               </span>
               <span className="plan-card-row-head">
                 <span className="plan-card-title" data-passage-text={choice}>
-                  {choice}
+                  <PickedWords text={choice} inButton={!readOnly} />
                 </span>
                 {index === question.pick && <span className="plan-card-pick">Agent's pick</span>}
               </span>

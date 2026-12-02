@@ -28,6 +28,7 @@ import { AttachmentView, attachmentLabel } from "./ChatAttachment";
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
+import { RepliesProvider } from "./Passages";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon, SparkIcon } from "./icons";
 
 const POLL_EVERY_MS = 2000;
@@ -396,7 +397,7 @@ export function Chat({
     <NoticeRow message={message} attachmentView={attachmentView} onWatch={watchNotice} />
   );
 
-  return (
+  const chat = (
     <section className="chat">
       <header className="chat-top">
         {!sidebarOpen && (
@@ -575,6 +576,7 @@ export function Chat({
       </div>
     </section>
   );
+  return <RepliesProvider messages={messages}>{chat}</RepliesProvider>;
 }
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its

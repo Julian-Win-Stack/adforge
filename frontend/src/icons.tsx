@@ -185,3 +185,12 @@ export function ReturnIcon({ size = 18 }: IconProps) {
     </svg>
   );
 }
+
+/** A speech bubble: a reply to the agent's words. */
+export function ChatIcon({ size = 14 }: IconProps) {
+  return (
+    <svg {...base(size)} strokeWidth={1.6}>
+      <path d="M3.75 5.25h16.5v10.5h-9l-4.5 3.75v-3.75h-3z" />
+    </svg>
+  );
+}
