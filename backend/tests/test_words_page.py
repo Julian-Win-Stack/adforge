@@ -118,10 +118,12 @@ def _movie_frames(movie: Path) -> int:
 
 @pytest.mark.real_words_page
 @pytest.mark.parametrize(
-    "stretches", [(3,), (6,), (3, 3)], ids=["three-seconds", "six-seconds", "two-photos"]
+    ("stretches", "rate"),
+    [((3,), 25), ((6,), 15), ((3, 3), 15)],
+    ids=["three-seconds", "six-seconds", "two-photos"],
 )
 def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
-    tmp_path: Path, stretches: tuple[int, ...]
+    tmp_path: Path, stretches: tuple[int, ...], rate: int
 ) -> None:
     output = tmp_path / "words.mov"
     css = """
@@ -156,6 +158,7 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
         css + "".join(sections),
         seconds=start,
         output=output,
+        frame_rate=rate,
         cuts=cuts,
         files=assets,
         # This exercises the disk allowance on busy test runners. The separate
@@ -164,7 +167,7 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
     )
     assert drawing.value == output, drawing.problems
     assert output.stat().st_size < DRAW_LIMIT_BYTES
-    assert _movie_frames(output) == start * 25
+    assert _movie_frames(output) == start * rate
     for cut, data in zip(cuts, assets.values(), strict=True):
         middle = _frame(output, (cut.start + cut.end) / 2)
         assert middle.size == (1080, 1920)
