@@ -1,0 +1,120 @@
+"""Preview the exact free crop a pinned product shot will use."""
+
+from typing import ClassVar
+
+from pydantic import Field
+
+from agents.loop import Tool, ToolResult
+from agents.models import ToolCall
+from chat.models import Message
+from gateway.models import ModelCall
+from gateway.types import Image
+from jobs import notices, real_photo
+from jobs.models import ProducedItem, Scene, SceneAgentRun
+
+from . import lifecycle
+from .film import starting_picture
+from .photos import SelectedPhoto, evidence_photos
+from .still_shot import crop
+
+
+class ShowCloseFrame(Tool):
+    """Show the exact close frame for a pinned product zoom without a paid call. Look at
+    the whole product and the crop before using the same picture, centre and closeness in
+    film_silent. Preview again if any of them change."""
+
+    name: ClassVar[str] = "show_close_frame"
+    picture: int | None = Field(
+        default=None, description="Starting picture ID; omit for the current working picture."
+    )
+    crop_x: int = Field(default=50, ge=0, le=100, description="Crop centre from the left, in %.")
+    crop_y: int = Field(default=50, ge=0, le=100, description="Crop centre from the top, in %.")
+    closeness: float = Field(
+        ge=1.5, le=2.5, description="How many times closer than the whole frame."
+    )
+
+    def run(self, call: ToolCall) -> ToolResult:
+        assert call.agent_fix is not None
+        picture = starting_picture(call, self.picture)
+        scene = call.agent_fix.step.scene
+        source = _detail_source(
+            scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture)
+        )
+        cut = crop(picture.file, self.crop_x, self.crop_y, closeness=self.closeness, source=source)
+        label = _label(picture, self.crop_x, self.crop_y, self.closeness)
+        return ToolResult(
+            f"Look at the whole picture and this close frame before filming. {label}.",
+            [
+                Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
+                Image(label=label, key=cut),
+            ],
+        )
+
+
+def _label(picture: ProducedItem, x: int, y: int, closeness: float) -> str:
+    return f"Close frame of picture {picture.pk} at {x}%, {y}%, {closeness} times closer"
+
+
+def shown_close_frame(
+    call: ToolCall,
+    run: SceneAgentRun,
+    picture: ProducedItem,
+    x: int,
+    y: int,
+    closeness: float,
+) -> str | None:
+    """The frame handed back before this turn, matching the picture and exact framing."""
+    label = _label(picture, x, y, closeness)
+    preview = (
+        ToolCall.objects.filter(
+            scene_run=run,
+            tool=ShowCloseFrame.name,
+            answer="made",
+            finished_at__lte=call.created_at,
+            pictures__contains=[{"label": label}],
+        )
+        .order_by("-finished_at", "-pk")
+        .first()
+    )
+    if preview is None:
+        return None
+    frame = next(image for image in preview.pictures if image["label"] == label)
+    # A finished preview can be left out of the next model turn by the safety filter.
+    shown = ModelCall.objects.filter(
+        tool_call__scene_run=run,
+        tool_call__tool=lifecycle.TURNS,
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        images__contains=[frame],
+        created_at__lte=call.created_at,
+    ).exists()
+    return str(frame["key"]) if shown else None
+
+
+def _detail_source(
+    scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
+) -> real_photo.DetailSource | None:
+    number = form.get("real_photo")
+    if number is None:
+        return None
+    how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
+    source = next((photo for photo in photos if photo.library_number == number), None)
+    reason = "the original photo or its framing is missing"
+    if (
+        source is not None
+        and (how == "cropped" or how == "extended")
+        and isinstance(focus_x, int)
+        and isinstance(focus_y, int)
+    ):
+        try:
+            return real_photo.detail_source(source.file, how, focus_x, focus_y)
+        except real_photo.OriginalNotReadable as error:
+            reason = str(error)
+    notices.post_notice(
+        scene.job,
+        notices.REAL_PHOTO_DETAIL_FELL_BACK,
+        f"Scene {scene.number}: cropped the fitted frame for the close view because "
+        f"library item {number}'s full-size pixels couldn't be used ({reason}).",
+        Message.Level.PROBLEM,
+        scene=scene.number,
+    )
+    return None

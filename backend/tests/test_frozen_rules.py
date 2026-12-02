@@ -34,13 +34,12 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
 
 # #374, approved Nov 4: know-how is fixed in the instructions and tool schema,
 # before the agent fills the tool, rather than added after every failed clip.
-# #408, approved Nov 6: end pictures from the first try, with the four cases as guidance.
+# #947, approved Dec 1: one starting picture by default, with three exceptions.
 END_PICTURE_NOTE = (
     "Edit the starting picture into an end picture: the clip's last frame, sent to H3 with "
-    "the starting picture. Use it, from the first try on, when the clip must end on a result "
-    "where the product touched; when a push-in must end on a crop of the real label; when the "
-    "clip drifts or ends in the wrong place; or when the action must stop at a set point, such "
-    "as a press that stops part way down. These are examples, not a limit. "
+    "the starting picture. Start from one picture by default. Make an end picture when the "
+    "last frame needs to be exact or a prior clip changed shape or drifted near the end. For a "
+    "zoom on the product alone that must land on a real detail, crop the real photo instead. "
     "Each run has six end-picture tries, separate from its six starting-picture tries."
 )
 END_PICTURE_BOXES = {

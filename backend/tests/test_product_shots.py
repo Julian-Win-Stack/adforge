@@ -13,7 +13,6 @@ from rest_framework.test import APIClient
 from adforge.file_store import read
 from agents import playbooks
 from agents.models import ToolCall
-from agents.scene_forms import SilentVideoForm, silent_video_prompt
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
@@ -118,12 +117,13 @@ SILENT_PICTURE: dict[str, Any] = {
     },
 }
 SILENT_FILM: dict[str, Any] = {
-    "move": "push in",
+    "move": "action",
     "crop_x": 50,
     "crop_y": 50,
     "form": {
         "frame_shows": "A white mug on pale stone in morning light.",
         "product": "a white glazed stoneware mug with a round handle",
+        "camera_move": "Slider: travel from the handle toward the rim as the wall slides behind it",
         "light": "a slow soft sweep of light across the glaze",
         "lock_line": "The mug keeps its exact shape, colour and details.",
     },
@@ -204,14 +204,15 @@ def test_a_saved_silent_ad_films_with_no_person_and_no_spoken_line(
     assert paid_for().count("check_clip_pass_through") == 3
     assert "transcribe_line" not in paid_for()
     # Each clip is filmed from the silent video form: no presenter and no line.
-    filmed = silent_video_prompt(SilentVideoForm(**SILENT_FILM["form"]), "push in")
-    assert [sent["prompt"] for sent in handoffs("make_broll_clip")] == [filmed] * 3
+    for number, sent in enumerate(handoffs("make_broll_clip"), 1):
+        assert sent["prompt"].startswith(f"integrated_multimodal_description: [Shot {number}]")
+        assert SILENT_FILM["form"]["camera_move"].casefold() in sent["prompt"].casefold()
     # Each starting picture is drawn by the B-roll path from the photos alone, no shared place.
     for drawn in handoffs("draw_scene_picture"):
         assert SILENT_PICTURE["form"]["setting"].casefold() in drawn["prompt"].casefold()
-    # Each clip is filmed between its starting picture and a crop of it: both ends pinned.
+    # A clip starts with only its starting picture unless its end was chosen explicitly.
     for clip in job.produced.filter(kind=ProducedItem.Kind.CLIP):
-        assert clip.sent is not None and clip.sent["end_picture"] is not None
+        assert clip.sent is not None and clip.sent.get("end_picture") is None
     # Both plans use the same instrumental prompt. This track leaves room to cut on a beat.
     (music,) = handoffs("make_music")
     assert music["prompt"] == work.music_prompt("Calm warm piano")
@@ -437,7 +438,8 @@ def test_a_clip_the_video_model_refuses_is_told_to_the_developer_record(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("show_close_frame", {"closeness": 2.0})]),
+        turn(calls=[("film_silent", {**SILENT_FILM, "move": "push in", "closeness": 2.0})]),
         turn(calls=[("give_up", {"reason": "The video model refused the clip."})]),
     )
 
@@ -635,13 +637,18 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         "background": "the curtain ripples independently behind the mug",
         "lock_line": "The mug holds its position and keeps its exact shape",
     }
+    framing = {"crop_x": 30, "crop_y": 60, "closeness": 2.0}
+    filming = {"move": move, "form": form, **framing}
     one_scene_started(
         producer,
         fake_model,
         product_page_url,
         {**REAL_PHOTO_SCENE, "move": move},
         turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
-        turn(calls=[("film_silent", {"move": move, "form": form, "crop_x": 30, "crop_y": 60})]),
+        turn(calls=[("film_silent", filming)]),
+        turn(calls=[("show_close_frame", framing), ("film_silent", filming)]),
+        turn(calls=[("film_silent", {**filming, "closeness": 2.1})]),
+        turn(calls=[("film_silent", filming)]),
     )
     producer.woken("Scene 1 is filmed.")
 
@@ -665,13 +672,19 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         )
         is not passed
     )
-    # The crop keeps 432 x 768 pixels around (30%, 60%) of the tall frame.
+    # The crop keeps 540 x 960 pixels around (30%, 60%) of the tall frame.
     (sent,) = handoffs("make_broll_clip")
     first, last = sent["starting_picture"], sent["end_picture"]
     whole, detail = (first, last) if move == "push in" else (last, first)
     assert whole == picture.file
-    expected = start.crop((108, 768, 540, 1536)).resize(start.size, PIL.Image.Resampling.LANCZOS)
+    expected = start.crop((54, 672, 594, 1632)).resize(start.size, PIL.Image.Resampling.LANCZOS)
     assert PIL.ImageChops.difference(opened(detail), expected).getbbox() is None
+    preview = ToolCall.objects.get(tool="show_close_frame")
+    assert preview.pictures[1]["key"] == detail
+    assert not preview.model_calls.exists()
+    attempts = results_of("film_silent")
+    assert len(attempts) == 4
+    assert all("Call show_close_frame" in refused for refused in attempts[:3])
     for field in ("camera_move", "light", "background", "lock_line"):
         assert form[field].casefold() in sent["prompt"].casefold()
 
@@ -750,18 +763,19 @@ def test_a_large_real_photo_keeps_its_native_detail_in_the_close_frame(
         httpserver.url_for("/products/mug"),
         REAL_PHOTO_SCENE,
         turn(calls=[("use_real_photo", {})]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(calls=[("show_close_frame", {"closeness": 2.0})]),
+        turn(calls=[("film_silent", {**SILENT_FILM, "move": "push in", "closeness": 2.0})]),
     )
     producer.woken("Scene 1 is filmed.")
 
     (sent,) = handoffs("make_broll_clip")
     first, close = opened(sent["starting_picture"]), opened(sent["end_picture"])
     # The square photo occupies rows 420..1499 of the tall frame at half resolution.
-    # Its centred 432 x 768 close frame therefore reads the original pixels below.
-    source_box = (648, 312, 1512, 1848)
+    # Its centred 540 x 960 close frame therefore reads the original pixels below.
+    source_box = (540, 120, 1620, 2040)
     expected = photo.crop(source_box).resize(first.size, PIL.Image.Resampling.LANCZOS)
     assert PIL.ImageChops.difference(close, expected).getbbox() is None
-    fitted_close = first.crop((324, 576, 756, 1344)).resize(
+    fitted_close = first.crop((270, 480, 810, 1440)).resize(
         first.size, PIL.Image.Resampling.LANCZOS
     )
     assert PIL.ImageChops.difference(close, fitted_close).getbbox() is not None
@@ -786,6 +800,93 @@ def test_a_drawn_product_action_films_with_only_the_starting_frame(
     assert sent["starting_picture"] == starting.file
     assert sent.get("end_picture") is None
     assert action in sent["prompt"]
+
+
+def test_a_shop_photo_films_from_one_frame_by_default_and_can_add_spare_seconds(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    form = {
+        **SILENT_FILM["form"],
+        "camera_move": "Slider: move from the whole mug to its handle as the wall shifts behind it",
+        "light": "sunlight travels from left to right across the mug's rim",
+        "background": "the curtain lifts and settles behind the mug",
+        "action": "The hand reaches for the handle, turns the mug, then holds it facing the camera",
+        "soundscape": "Quiet room tone and cloth rustling from the window",
+    }
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(calls=[("use_real_photo", {})]),
+        turn(
+            calls=[
+                (
+                    "film_silent",
+                    {
+                        "form": {
+                            **form,
+                            "light": "not needed here",
+                            "background": "Not needed here.",
+                        }
+                    },
+                )
+            ]
+        ),
+        turn(calls=[("film_silent", {"form": form, "spare_seconds": 2.5})]),
+        turn(calls=[("film_silent", {"form": form, "spare_seconds": 1.5})]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    (sent,) = handoffs("make_broll_clip")
+    starting = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert sent["starting_picture"] == starting.file
+    assert sent.get("end_picture") is None
+    assert sent["seconds"] == 7
+    description, soundscape, music = sent["prompt"].splitlines()
+    assert description.startswith("integrated_multimodal_description: [Shot 1]")
+    for box in ("frame_shows", "camera_move", "light", "background", "action"):
+        assert form[box].casefold() in description.casefold()
+    assert soundscape.startswith("overall_soundscape: ")
+    assert form["soundscape"] in soundscape
+    assert music == "non_diegetic_music: N/A"
+    assert "Name at least one visible movement" in results_of("film_silent")[0]
+    assert "spare_seconds" in results_of("film_silent")[1]
+
+
+def test_a_product_shot_can_use_an_edited_end_picture_for_an_exact_ending(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    def film_with_end() -> Turn:
+        end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+        return turn(calls=[("film_silent", {**SILENT_FILM, "end_picture": end.pk})])
+
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        THREE_SCENES[0],
+        turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
+        turn(
+            calls=[
+                (
+                    "make_end_picture",
+                    {
+                        "keep": ["The mug shape, handle and setting"],
+                        "change": "The camera faces the mug's original printed mark squarely",
+                        "anything_else": "not needed here",
+                    },
+                )
+            ]
+        ),
+        film_with_end,
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    (sent,) = handoffs("make_broll_clip")
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert [sent["starting_picture"], sent["end_picture"]] == [start.file, end.file]
 
 
 def test_the_planned_small_photo_can_remain_the_real_starting_frame(

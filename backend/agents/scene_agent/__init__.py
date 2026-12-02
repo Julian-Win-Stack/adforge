@@ -25,6 +25,7 @@ from jobs.scene_paths import is_silent
 
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
+from .close_frame import ShowCloseFrame
 from .draw_starting_picture import DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
@@ -67,6 +68,8 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     LookAtTry,
     UseRealPhoto,
     DrawSilentPicture,
+    ShowCloseFrame,
+    MakeEndPicture,
     FilmSilent,
     KeepClip,
     GiveUp,
@@ -75,7 +78,7 @@ AGENT_SPEC = loop.Agent(
     name=AGENT,
     purpose=PURPOSE,
     instructions=INSTRUCTIONS,
-    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, FilmSilent],
+    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, ShowCloseFrame, FilmSilent],
 )
 
 
@@ -85,7 +88,16 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
     if not scene.on_screen:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
-    return [LookAtLibrary, LookAtTry, picture, FilmSilent, KeepClip, GiveUp]
+    return [
+        LookAtLibrary,
+        LookAtTry,
+        picture,
+        ShowCloseFrame,
+        MakeEndPicture,
+        FilmSilent,
+        KeepClip,
+        GiveUp,
+    ]
 
 
 @cache
@@ -375,7 +387,7 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             "edit_starting_picture",
             "make_end_picture",
             "film",
-        }:
+        } and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene)):
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
@@ -478,7 +490,9 @@ def run(step: SceneStep) -> ProducedItem | None:
                     job=step.scene.job,
                     agent=AGENT,
                     agent_fix=fixing,
-                    scene_run=window if window.asked_filing_id is not None else None,
+                    scene_run=window
+                    if window.asked_filing_id is not None or asked.tool == ShowCloseFrame.name
+                    else None,
                     tool=asked.tool,
                     call_id=asked.call_id,
                     **_call_fields(asked.arguments),
