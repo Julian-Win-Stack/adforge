@@ -1098,6 +1098,10 @@ button:disabled {
   padding-inline-start: 20px;
 }
 
+.prose ul {
+  list-style-type: disc;
+}
+
 .prose li + li {
   margin-block-start: 6px;
 }
