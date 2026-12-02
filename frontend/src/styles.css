@@ -3916,7 +3916,7 @@ label.plan-card-chip {
 }
 
 .ad-bar-part.on {
-  border-color: var(--border-strong);
+  border-color: var(--text-3);
 }
 
 .ad-bar-part.on span {

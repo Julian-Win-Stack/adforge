@@ -12,6 +12,11 @@ const corners = new Map([
   ["--radius-l", "10px"],
 ]);
 const fontSizeToken = /var\(--font-size-(?:12|13|14|15|20)\)/;
+const fontShorthand = new RegExp(
+  String.raw`^(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d{1,4})\s+)*` +
+    fontSizeToken.source +
+    String.raw`(?=[\s/])`,
+);
 const cornerToken = /^var\(--radius-[sml]\)$/;
 
 const circles = new Set([
@@ -33,7 +38,10 @@ const raisedOverlays = new Set([
 
 function violations(css: string): string[] {
   const found: string[] = [];
-  parse(css).walkDecls(({ prop, value, parent }) => {
+  parse(css).walkDecls(({ prop: sourceProperty, value, parent }) => {
+    const prop = sourceProperty.startsWith("--")
+      ? sourceProperty
+      : sourceProperty.toLowerCase().replace(/^-(?:webkit|moz)-/, "");
     const rule = parent?.type === "rule" ? parent.selector : (parent?.type ?? "<stylesheet>");
     const selectors = rule.split(",").map((selector) => selector.trim());
     const permittedTokenValue = fontSizes.get(prop) ?? corners.get(prop);
@@ -42,17 +50,17 @@ function violations(css: string): string[] {
     const isShadow =
       prop === "box-shadow" ||
       prop === "text-shadow" ||
-      (prop === "filter" && value.includes("drop-shadow("));
+      (prop === "filter" && value.toLowerCase().includes("drop-shadow("));
 
     let valid = true;
     if (permittedTokenValue) {
       valid = value === permittedTokenValue;
     } else if (isSize) {
       valid =
-        value === "inherit" ||
+        value.toLowerCase() === "inherit" ||
         (prop === "font-size"
           ? value.match(fontSizeToken)?.[0] === value
-          : fontSizeToken.test(value));
+          : fontShorthand.test(value));
     } else if (isCorner) {
       valid = value
         .split(/[\s/]+/)
@@ -63,9 +71,11 @@ function violations(css: string): string[] {
             (part === "50%" && selectors.every((selector) => circles.has(selector))),
         );
     } else if (isShadow) {
-      valid = value === "none" || selectors.every((selector) => raisedOverlays.has(selector));
+      valid =
+        value.toLowerCase() === "none" ||
+        selectors.every((selector) => raisedOverlays.has(selector));
     }
-    if (!valid) found.push(`${rule} { ${prop}: ${value} }`);
+    if (!valid) found.push(`${rule} { ${sourceProperty}: ${value} }`);
   });
   return found;
 }
@@ -73,6 +83,22 @@ function violations(css: string): string[] {
 test("the app stylesheet uses Sharp sizes, corners and shadows", () => {
   const css = readFileSync(resolve("src/styles.css"), "utf8");
   expect(violations(css)).toEqual([]);
+});
+
+test("checks browser aliases and the actual size in a font shorthand", () => {
+  expect(
+    violations(`
+      .label { FONT-SIZE: 13.5px; }
+      .card { BORDER-RADIUS: 20px; -webkit-box-shadow: 0 2px 6px #000; }
+      .quote { font: 13.5px "var(--font-size-13)"; }
+      .heading { font: 700 var(--font-size-20)/1.2 var(--font); }
+    `),
+  ).toEqual([
+    ".label { FONT-SIZE: 13.5px }",
+    ".card { BORDER-RADIUS: 20px }",
+    ".card { -webkit-box-shadow: 0 2px 6px #000 }",
+    '.quote { font: 13.5px "var(--font-size-13)" }',
+  ]);
 });
 
 test("names the rules and values for a fractional size, oversized corner and added shadow", () => {
