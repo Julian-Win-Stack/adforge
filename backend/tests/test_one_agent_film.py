@@ -10,11 +10,13 @@ from agents import tasks
 from agents.scene_forms import LIP_SYNC_LINE, PRODUCT_DESIGN_LINE, REFERENCE_START
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem
+from jobs.pace import h3_clip_seconds
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, WorkerStopped, handoffs, results_of
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, write_through_chat
+from .test_write_plan import plan as legacy_plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -42,6 +44,15 @@ def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
         "clean_seconds": None,
         **details,
     }
+
+
+def plan(**changes: Any) -> dict[str, Any]:
+    saved = legacy_plan(idea="Make the first task of the morning feel easier.", **changes)
+    saved["scenes"] = [
+        {**scene, "purpose": "Show how the product fits into an everyday routine."}
+        for scene in saved["scenes"]
+    ]
+    return saved
 
 
 def product_plan() -> dict[str, Any]:
@@ -83,7 +94,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
     assert len(producer.steps.held) == 2
     producer.steps.run_next()
     first = recent_results(fake_model)[-1]
-    assert "Scene 1" in first.text and "clips 1 of 2" in first.text
+    assert "Scene 1" in first.text and "clips 1 of 4" in first.text
     assert first.pictures and "s" in first.pictures[0].label
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
@@ -131,7 +142,7 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     api: APIClient,
 ) -> None:
     line = "I reach for the same cup before I open the curtains in the morning."
-    spoken = {**MIXED_SCENES[0], "line": line, "seconds": 7}
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": h3_clip_seconds(len(line.split()))}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw the opening.", draw(), "I started the drawing.")
@@ -175,11 +186,14 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
+    line = (
+        "I always pick up the same cup first thing in the morning and set it beside "
+        "the kitchen window while I make breakfast."
+    )
     spoken = {
         **MIXED_SCENES[0],
-        "line": "I always pick up the same cup first thing in the morning and set it beside "
-        "the kitchen window while I make breakfast.",
-        "seconds": 10,
+        "line": line,
+        "seconds": h3_clip_seconds(len(line.split())),
     }
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
@@ -196,7 +210,7 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     assert "spoken line cannot fit" in speech and "shorten or split" in speech
     assert not producer.steps.held
 
-    for _ in range(2):
+    for _ in range(4):
         producer.told("Try filming it now.", film(), "I started the clip.")
         producer.steps.run_next()
     producer.told(
@@ -208,8 +222,8 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
         ),
         "I'll use another angle.",
     )
-    assert "used both of its clips" in results_of("film")[-1]
+    assert "All four clip tries" in results_of("film")[-1]
     assert "ended without a new clip" in results_of("give_up")[-1]
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
-    assert len(card["versions"]) == 2
+    assert len(card["versions"]) == 4
     assert not any(version["in_ad"] for version in card["versions"])
