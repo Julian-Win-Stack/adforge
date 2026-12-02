@@ -295,11 +295,20 @@ export async function renameFolder(folderId: string, name: string): Promise<Fold
   return readJson<Folder>(await fetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { name })));
 }
 
-/** Removes a folder. Its sessions are kept, in no folder. */
-export async function removeFolder(folderId: string): Promise<void> {
-  const response = await fetch(`/api/folders/${folderId}/`, { method: "DELETE" });
+export async function deleteSession(sessionId: string): Promise<void> {
+  const response = await fetch(`/api/sessions/${sessionId}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
 }
+
+/** Removes a folder and keeps its sessions loose, or hides them when asked. */
+export async function removeFolder(folderId: string, withSessions = false): Promise<void> {
+  const query = withSessions ? "?sessions=delete" : "";
+  const response = await fetch(`/api/folders/${folderId}/${query}`, { method: "DELETE" });
+  if (!response.ok) await refused(response);
+}
+
+/** The current action and its ad or scene, when it has one. */
+export type StepLine = { place: string; action: string };
 
 /** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
@@ -308,7 +317,7 @@ export type Polled = {
   paused: boolean;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
-  stepLine: string | null;
+  stepLine: StepLine | null;
   change: number | null;
   removed: readonly number[];
   taken: readonly number[];
@@ -321,10 +330,13 @@ export async function getMessagesSince(
   changedAfter: number | null = null,
 ): Promise<Polled> {
   const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
-  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`);
+  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`, {
+    headers: { "X-Step-Line-Format": "parts" },
+  });
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
-  const line = response.headers.get("X-Step-Line");
+  const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as
+    StepLine | string | null;
   const change = response.headers.get("X-Message-Change");
   const name = response.headers.get("X-Session-Name");
   return {
@@ -336,7 +348,7 @@ export async function getMessagesSince(
     change: change === null ? null : Number(change),
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
-    stepLine: line === null ? null : (JSON.parse(line) as string),
+    stepLine: typeof line === "string" ? { place: "", action: line } : line,
     scenePlan: scenePlanOf(response),
   };
 }

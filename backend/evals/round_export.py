@@ -307,7 +307,11 @@ def export_run(ads: dict[str, str], out: Path, name: str) -> None:
     results: dict[str, dict[str, Any]] = {}
     costs: dict[str, dict[str, float]] = {}
     for folder, session in ads.items():
-        job = Job.objects.filter(session_id=session).order_by("-created_at").first()
+        job = (
+            Job.objects.filter(session_id=session, session__deleted_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
         if job is None:
             print(f"{folder}: no ad made in session {session}", file=sys.stderr)
             continue

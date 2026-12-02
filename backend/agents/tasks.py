@@ -66,6 +66,8 @@ def run_producer(session_id: str) -> None:
     sends is its to answer. A turn the safety filter stopped is taken again by itself, and if
     it can't carry on, the chat is told, plainly, and the developer record why."""
     session = Session.objects.get(pk=session_id)
+    if session.deleted_at is not None:
+        return
     copy = _take_the_session(session)
     if copy is None:
         return
@@ -145,7 +147,7 @@ def _take_the_session(session: Session) -> UUID | None:
     copy = uuid4()
     now = timezone.now()
     taken = (
-        Session.objects.filter(pk=session.pk, producer_running=True)
+        Session.objects.filter(pk=session.pk, producer_running=True, deleted_at__isnull=True)
         .filter(Q(producer_copy__isnull=True) | Q(producer_beat_at__lt=_producer_dead_since()))
         .update(producer_copy=copy, producer_beat_at=now, producer_seen_at=now)
     )
@@ -513,7 +515,7 @@ def wake_producer(session_id: str) -> None:
     (fix triage DW-bug-1)."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
-        if _filter_stop_waits_for_owner(session):
+        if session.deleted_at is not None or _filter_stop_waits_for_owner(session):
             return
         if session.producer_running and _a_copy_is_on_its_way(session):
             return
@@ -567,12 +569,16 @@ def another_session_is_busy(session: Session) -> bool:
     off, as for a run of several ads at once."""
     if not settings.ONE_AD_AT_A_TIME:
         return False
-    others = Session.objects.exclude(pk=session.pk)
+    others = Session.objects.filter(deleted_at__isnull=True).exclude(pk=session.pk)
     if others.filter(producer_running=True).exists():
         return True
     since = _step_dead_since()
     return (
-        SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=since)
+        SceneStep.objects.filter(
+            status=SceneStep.Status.RUNNING,
+            seen_at__gt=since,
+            tool_call__session__deleted_at__isnull=True,
+        )
         .exclude(tool_call__session=session)
         .exists()
     ) or (
@@ -664,6 +670,8 @@ def run_scene_step(step_id: int) -> None:
     result on its next turn, started if it isn't working once the step failed or no other
     step of the ad runs (see _finish)."""
     step = SceneStep.objects.select_related("scene__job", "tool_call__session").get(pk=step_id)
+    if step.tool_call.session.deleted_at is not None:
+        return
     if _scene_agent_children().filter(pk=step.pk).exists():
         SceneStep.objects.filter(pk=step.pk, status=SceneStep.Status.RUNNING).update(
             status=SceneStep.Status.FINISHED
@@ -995,7 +1003,8 @@ def _end_keeping_the_clip(step: SceneStep, reason: str) -> None:
 def restart_dead_producers() -> None:
     """Start the producer again in every session where it died, so the session carries on
     without the user having to send anything. Run every minute."""
-    for session_id in Session.objects.filter(producer_running=True).values_list("pk", flat=True):
+    running = Session.objects.filter(producer_running=True, deleted_at__isnull=True)
+    for session_id in running.values_list("pk", flat=True):
         wake_producer(str(session_id))
 
 
@@ -1068,7 +1077,10 @@ def fail_dead_steps() -> None:
     dead_since = timezone.now() - timedelta(seconds=settings.STEP_FAILED_AFTER_SECONDS)
     dead = (
         SceneStep.objects.filter(
-            status=SceneStep.Status.RUNNING, taken_at__isnull=False, seen_at__lt=dead_since
+            status=SceneStep.Status.RUNNING,
+            taken_at__isnull=False,
+            seen_at__lt=dead_since,
+            tool_call__session__deleted_at__isnull=True,
         )
         .exclude(pk__in=_scene_agent_children().values("pk"))
         .select_related("scene", "tool_call")
@@ -1090,24 +1102,24 @@ def carry_on_after_the_worker_starts() -> None:
     with transaction.atomic():
         hold_one_at_a_time_lock()
         step_lines.clear_abandoned_chat_lines()
-        sessions = set(Session.objects.filter(producer_running=True).values_list("pk", flat=True))
-        _scene_agent_children().filter(status=SceneStep.Status.RUNNING).update(
+        visible = Session.objects.filter(deleted_at__isnull=True)
+        sessions = set(visible.filter(producer_running=True).values_list("pk", flat=True))
+        running = SceneStep.objects.filter(
+            status=SceneStep.Status.RUNNING, tool_call__session__deleted_at__isnull=True
+        )
+        running.filter(pk__in=_scene_agent_children().values("pk")).update(
             status=SceneStep.Status.FINISHED
         )
-        resumable = SceneStep.objects.filter(
-            status=SceneStep.Status.RUNNING, kind=SceneStep.Kind.SCENE_AGENT
-        )
+        resumable = running.filter(kind=SceneStep.Kind.SCENE_AGENT)
         for step_id in resumable.values_list("pk", flat=True):
             resumable.filter(pk=step_id).update(taken_at=None, seen_at=timezone.now())
             transaction.on_commit(partial(run_scene_step.delay, step_id))
         stopped = _end_stopped(
-            SceneStep.objects.filter(status=SceneStep.Status.RUNNING)
-            .exclude(kind=SceneStep.Kind.SCENE_AGENT)
-            .select_related("scene", "tool_call"),
+            running.exclude(kind=SceneStep.Kind.SCENE_AGENT).select_related("scene", "tool_call"),
             "The worker restarted while it was being made.",
         )
         sessions.update(step.tool_call.session_id for step in stopped)
-        for session in Session.objects.filter(pk__in=sessions):
+        for session in visible.filter(pk__in=sessions):
             if another_session_is_busy(session):
                 continue
             # Not seen since the worker stopped, so wake_producer starts it again, and no

@@ -73,9 +73,6 @@ class ProductPage:
     declared: str  # DECLARED_DATA_HEADING and the declared product data, or "" if none.
     photo_urls: list[str]
     name: str  # The declared product's name, else the page's title, else "".
-    description: str  # The declared product's description, else the page's own, else "".
-    # The page's own description: og:description, else the meta description, else "".
-    own_description: str = ""
     # The address the page names as its own (rel=canonical, else og:url), made whole, or "".
     canonical: str = ""
     # Kept separately so ProductGroup and variant prices do not change how a price is picked.
@@ -241,13 +238,6 @@ def parse(page: Download) -> ProductPage:
     ]
     canonical = _canonical(soup, page.final_url)
     name = _first_text(product.get("name") for product in described) or _title(soup)
-    declared_description = _first_text(product.get("description") for product in described)
-    own_description = _first_text(
-        meta.get("content") for meta in soup.find_all("meta", property="og:description")
-    ) or _first_text(
-        meta.get("content") for meta in soup.find_all("meta", attrs={"name": "description"})
-    )
-    description = declared_description or own_description
     for hidden in soup(["script", "style", "noscript", "template", "svg"]):
         hidden.decompose()
     words = soup.get_text("\n", strip=True)
@@ -261,8 +251,6 @@ def parse(page: Download) -> ProductPage:
         declared=declared,
         photo_urls=photo_urls,
         name=name,
-        description=description,
-        own_description=own_description,
         canonical=canonical,
         product_groups=groups,
         shop_logo_urls=logo_urls,
@@ -329,9 +317,10 @@ def _without_deadline(obj: dict[str, Any]) -> dict[str, Any]:
 def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
     """Schema.org Product and ProductGroup objects from the page's JSON-LD blocks."""
     products: list[dict[str, Any]] = []
+    decoder = json.JSONDecoder(object_hook=_without_deadline)
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.get_text(), object_hook=_without_deadline)
+            data, _ = decoder.raw_decode(script.get_text().lstrip())
         except json.JSONDecodeError:
             continue
         products.extend(_products(data))

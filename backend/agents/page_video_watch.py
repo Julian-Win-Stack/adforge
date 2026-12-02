@@ -79,7 +79,9 @@ def _retire_notes(job: Job) -> None:
 
 def accepted_watches() -> QuerySet[PageVideoWatch]:
     """The watches whose saved input still belongs to the accepted page."""
-    return PageVideoWatch.objects.exclude(page_key="").filter(page_key=F("product__page_html_key"))
+    return PageVideoWatch.objects.exclude(page_key="").filter(
+        page_key=F("product__page_html_key"), product__session__deleted_at__isnull=True
+    )
 
 
 def resume(job: Job, *, retry_failed: bool = False) -> bool:
@@ -181,7 +183,11 @@ def _claim(watch_id: int) -> PageVideoWatch | None:
             # Pause uses the same row lock: either it holds before we start, or the worker
             # has taken the watch and will finish it.
             session = Session.objects.select_for_update().get(pk=watch.product.session_id)
-            if session.paused_at is not None or another_session_is_busy(session):
+            if (
+                session.deleted_at is not None
+                or session.paused_at is not None
+                or another_session_is_busy(session)
+            ):
                 return None
         queued.update(status=PageVideoWatch.Status.RUNNING, seen_at=timezone.now())
         return watch
@@ -235,7 +241,9 @@ def _failed(watch: PageVideoWatch, reason: str) -> None:
 def recover(*, worker_started: bool = False) -> None:
     """Fail abandoned watches and send pending work if its original task was lost."""
     cut_off = timezone.now() - timedelta(seconds=settings.STEP_FAILED_AFTER_SECONDS)
-    active = PageVideoWatch.objects.filter(status__in=_ACTIVE)
+    active = PageVideoWatch.objects.filter(
+        status__in=_ACTIVE, product__session__deleted_at__isnull=True
+    )
     if not worker_started:
         active = active.filter(seen_at__lt=cut_off)
     for candidate in active.only("product_id").iterator():

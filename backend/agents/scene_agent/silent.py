@@ -1,6 +1,6 @@
 """Make a product shot from a shop photo fitted to the tall frame or a drawn picture.
 
-Film either between the picture and a crop, or from a drawn picture alone for an action.
+Film from one picture by default. Pinned zooms use a previewed crop as their other frame.
 The usual scene try (film.py) makes, judges and settles the clip.
 """
 
@@ -13,7 +13,6 @@ from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
 from agents.scene_forms import (
     PULL_BACK,
-    PUSH_IN,
     SilentMove,
     SilentPictureForm,
     SilentVideoForm,
@@ -33,14 +32,14 @@ from jobs import (
     step_lines,
     work,
 )
-from jobs.models import ProducedItem, Scene
+from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 
 from . import lifecycle, media, page_views
-from . import still_shot as stills
+from .close_frame import shown_close_frame
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
 from .film import render_try, starting_picture, submit_try
-from .instructions import KEEP_CLIP, SECOND_CLIP
+from .instructions import END_PICTURE_GUIDANCE, KEEP_CLIP, SECOND_CLIP
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
 
@@ -67,12 +66,23 @@ Call draw_silent_picture with product photos you pick from the library and the p
 Draw the product as its photos show it. Use your scene's description for its setting and \
 who appears."""
 _SILENT_FILM = f"""\
-Then film_silent. For a shot pinned at both ends, centre the crop on the detail with crop_x \
-and crop_y. A push in ends close on it; a pull back starts close. Describe the camera move \
-across the whole shot, light travelling over the product, and how the background itself \
-moves. Keep the product's position and shape locked. Light or the background may move slowly. \
-For an action on a drawn starting picture, choose action: only that picture is pinned and \
-the scene's words say what happens. Avoid slowly or gently in an action shot. \
+Then film_silent. {END_PICTURE_GUIDANCE}
+Name what moves as plain visible events. The product keeps its shape. Move the camera, name \
+what the light or background does, and keep any person in the shot alive with visible motion. \
+Describe a planned action as ordered events that take the whole clip at real speed. Leave out \
+restrained, faint, subtle, barely, slight, modest and minimal. Slowly and smoothly can describe \
+the camera move.
+For a pinned zoom, use show_close_frame before filming. The wide frame shows the whole product. \
+The close frame shows the whole product with room around it, or one real detail that fills the \
+frame on purpose. If an edge cuts the product by accident, move the centre, go less close or \
+go all the way to the detail. Below about 1.8 times closer it reads as a still photo. If the \
+whole product does not fit at 1.8 times, end on a detail or pull back from it.
+For an exact ending or a drift retry that needs an edited end, use make_end_picture and pass \
+its ID to film_silent. For a pinned zoom use push in or pull back with the previewed framing.
+For hands or a person doing an action, allow 0.5 to 1 second spare to trim a bad first or last \
+moment. A held moment can use a second or more. A zoom pinned to an end picture uses no spare: \
+keep its ending and trim from the moving start. A shot of 4 seconds or less from a 5-second \
+clip already has spare footage.
 Read the clip judge's answer and the frames. Each run can film two clips. {SECOND_CLIP} \
 {KEEP_CLIP} \
 Every picture and clip result says how many tries the run has used. \
@@ -174,7 +184,7 @@ class UseRealPhoto(Tool):
 
         assert call.agent_fix is not None
         scene = call.agent_fix.step.scene
-        window = current_run(call.agent_fix)
+        window = call.scene_run or current_run(call.agent_fix)
         old = scene.produced.filter(
             kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
         ).first()
@@ -253,6 +263,16 @@ class UseRealPhoto(Tool):
                     f"Library item {number}'s original pixels couldn't be pasted back "
                     f"because {error}."
                 ) from error
+        if fitted.unaligned:
+            notices.post_notice(
+                scene.job,
+                notices.REAL_PHOTO_NOT_LINED_UP,
+                f"Scene {scene.number}: library item {number}'s drawn background couldn't be "
+                f"lined up under the photo along its {' and '.join(fitted.unaligned)} "
+                f"{'edges' if len(fitted.unaligned) > 1 else 'edge'}, so a seam may show there.",
+                Message.Level.PROBLEM,
+                scene=scene.number,
+            )
         photos = [
             SelectedPhoto(
                 file=item.file,
@@ -286,6 +306,7 @@ class UseRealPhoto(Tool):
                 **({"saved_person_portrait": portrait_key} if scene.saved_person_in_shot else {}),
             },
             previous_picture=current_picture(call),
+            window=window,
         )
         return result(made)
 
@@ -297,23 +318,40 @@ def _saved_person_unavailable(scene: Scene, reason: str) -> Refused:
 
 
 class FilmSilent(Tool):
-    """Film a current starting picture. Push in or pull back between the
-    picture and its crop around crop_x, crop_y, or choose action to film the scene's words
-    from a drawn picture alone. The clip judge answers and you see its frames."""
+    """Film from a starting picture. Use one frame by default, a previewed close frame for
+    a pinned zoom, or an explicit edited end picture when the ending needs one. The judge
+    answers and you see the clip's frames."""
 
     name: ClassVar[str] = "film_silent"
     picture: int | None = Field(
         default=None, description="Starting picture ID; omit for the current working picture."
     )
     move: SilentMove = Field(
+        default="action",
         description='"push in" ends on the detail, "pull back" starts on it, and "action" '
-        "pins only a drawn starting picture so the planned action can happen."
+        "uses the camera and action in the form from any starting picture. Use action for "
+        "an unpinned camera move or when supplying an edited end picture.",
     )
     crop_x: int = Field(
         default=50, ge=0, le=100, description="The crop's centre: percent of width from left."
     )
     crop_y: int = Field(
         default=50, ge=0, le=100, description="The crop's centre: percent of height from top."
+    )
+    closeness: float | None = Field(
+        default=None,
+        ge=1.5,
+        le=2.5,
+        description="For a pinned zoom, times closer than the whole frame.",
+    )
+    end_picture: int | None = Field(
+        default=None, description="For an exact ending or drift retry: the edited end picture ID."
+    )
+    spare_seconds: float = Field(
+        default=0,
+        ge=0,
+        le=2,
+        description="Extra room to cut. Rounded to H3's whole seconds, at most 15.",
     )
     form: SilentVideoForm
 
@@ -325,11 +363,13 @@ class FilmSilent(Tool):
         scene = fixing.step.scene
         row = fixing.tries.filter(tool_call=call).first()
         if row is None:
-            window = current_run(fixing)
+            window = call.scene_run or current_run(fixing)
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
+            if problem := self.form.motion_problem():
+                raise Refused(problem)
             try:
-                seconds = clip_seconds(scene)
+                seconds = h3_planned_clip_seconds(clip_seconds(scene) + self.spare_seconds)
             except ValueError as error:
                 raise Refused(str(error)) from error
             voice = work.voice_words(scene.job) if scene.sound == "voice_over" else None
@@ -343,10 +383,11 @@ class FilmSilent(Tool):
                     )
             # The clip judge gets the photos and page views the picture was drawn with.
             evidence = evidence_photos(picture)
-            first, last = self._frames(scene, picture, evidence)
+            first, last, end = self._frames(call, window, picture)
             prompt = silent_video_prompt(
                 self.form,
-                self.move,
+                shot=scene.number,
+                pinned=last is not None,
                 action=scene.shows,
                 line=scene.line if voice is not None else "",
                 voice_words=voice or "",
@@ -367,6 +408,12 @@ class FilmSilent(Tool):
                 mode="start_frame",
                 starting_picture=library.StartingPicture(file=first),
                 end_picture=library.StartingPicture(file=last) if last else None,
+                keep_final_frame=last is not None,
+                failed_end_picture_id=(
+                    end.pk
+                    if end is not None and (end.ruling or {}).get("status") == "failed"
+                    else None
+                ),
                 scene_run=window.pk,
                 picture_photos=[
                     library.SentPicture(
@@ -383,54 +430,33 @@ class FilmSilent(Tool):
                 seconds=seconds,
                 voice_words=voice,
             )
-            execution_boundary.before_film(call, fixing, picture, None)
+            execution_boundary.before_film(call, fixing, picture, end)
             row = submit_try(fixing, call, window, picture, prompt, sent)
         # Read the sound from the submitted try, including when recovering a paid render.
         window = render_try(fixing, row, transcribe=(row.sent or {}).get("voice_words") is not None)
         return lifecycle._told(row, window)
 
     def _frames(
-        self, scene: Scene, picture: ProducedItem, photos: list[SelectedPhoto]
-    ) -> tuple[str, str | None]:
-        form = (picture.sent or {}).get("form") or {}
-        if self.move == "action":
-            if starts_on(scene) == REAL_PHOTO or "real_photo" in form:
-                raise Refused("Filming an action from one frame needs a drawn starting picture.")
-            return picture.file, None
-        return stills.frames(
-            picture.file,
-            PUSH_IN if self.move == "push in" else PULL_BACK,
-            self.crop_x,
-            self.crop_y,
-            source=_detail_source(scene, form, photos),
-        )
-
-
-def _detail_source(
-    scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
-) -> real_photo.DetailSource | None:
-    number = form.get("real_photo")
-    if number is None:
-        return None
-    how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
-    source = next((photo for photo in photos if photo.library_number == number), None)
-    reason = "the original photo or its framing is missing"
-    if (
-        source is not None
-        and (how == "cropped" or how == "extended")
-        and isinstance(focus_x, int)
-        and isinstance(focus_y, int)
-    ):
-        try:
-            return real_photo.detail_source(source.file, how, focus_x, focus_y)
-        except real_photo.OriginalNotReadable as error:
-            reason = str(error)
-    notices.post_notice(
-        scene.job,
-        notices.REAL_PHOTO_DETAIL_FELL_BACK,
-        f"Scene {scene.number}: cropped the fitted frame for the close view because "
-        f"library item {number}'s full-size pixels couldn't be used ({reason}).",
-        Message.Level.PROBLEM,
-        scene=scene.number,
-    )
-    return None
+        self, call: ToolCall, run: SceneAgentRun, picture: ProducedItem
+    ) -> tuple[str, str | None, ProducedItem | None]:
+        if self.move != "action":
+            if self.end_picture is not None:
+                raise Refused("Use either a previewed zoom or an edited end picture.")
+            if self.closeness is None:
+                raise Refused("Name the closeness for the pinned zoom, from 1.5 to 2.5.")
+            close = shown_close_frame(call, run, picture, self.crop_x, self.crop_y, self.closeness)
+            if close is None:
+                raise Refused(
+                    "Call show_close_frame with this picture, centre and closeness first."
+                )
+            if self.move == PULL_BACK:
+                return close, picture.file, None
+            return picture.file, close, None
+        if self.end_picture is None:
+            return picture.file, None, None
+        end = ProducedItem.objects.filter(
+            pk=self.end_picture, kind=ProducedItem.Kind.END_PICTURE, made_from=picture
+        ).first()
+        if end is None:
+            raise Refused("Name an end picture made from this starting picture.")
+        return picture.file, end.file, end

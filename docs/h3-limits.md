@@ -30,6 +30,10 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 Planning checks tell the Producer when an app-written line leaves a long pause. A short
 line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.
 
+The Producer can plan a 20- to 30-second creator ad by spreading the hook, product
+demonstration and call to action across several shots. Each clip still follows H3's length
+limits. [Creator recipe](playbooks/ad-types.md#recipes)
+
 ## 1. It copies whatever is in the pictures
 
 - **What H3 does:** It copies more than the product's look: a leg, the background, props, another product, a stranger's face. Prompt words didn't stop it.
@@ -82,7 +86,7 @@ line can still be filmed in a five-second clip. The spoken maximum remains 14 se
 - **What H3 does:** Gel thickens on its own, a stain vanishes where nothing touched it, a scoop refills, a toilet flushes before the button. It makes up what contents look like and how they change (melting, softening, soaking in or dissolving) whenever a movement works them, even with starting and end pictures. Baseline-2 Jones Road Miracle Balm scene 2 showed fingers massaging balm until it softened and melted; Julian passed the ad but said only a real owner could tell whether that behaviour was real (#653).
 - **How we get around it:**
   - Rule: a result shows only where the product touched.
-  - From the first try the scene agent can draw an end picture as the clip's last frame (`agents/scene_agent/make_end_picture.py:MakeEndPicture`). If H3 refuses it, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
+  - A clip starts from one picture by default. The scene agent uses an end picture for a product-alone zoom to a real detail, when the last frame must be exact, or for a retry after the product changes shape or drifts near the end. An exact ending can use an edited end picture (`agents/scene_agent/make_end_picture.py:MakeEndPicture`). A pinned product zoom uses a close crop the scene agent has already seen at its chosen centre and 1.5 to 2.5 times closer (`agents/scene_agent/close_frame.py:ShowCloseFrame`). If H3 refuses a clip with its end picture, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
   - Starting and end pictures each get six tries per run, stored on the run (`SceneAgentRun`). The picture check reports its findings to the scene agent. If it films a picture that failed its check, the clip is recorded in a developer notice (`FAILED_STARTING_PICTURE_FILMED` or `FAILED_END_PICTURE_FILMED`).
   - The scene agent can attempt two clips in one run (`agents/scene_agent/lifecycle.py:MOST_TRIES`). An owner's remake starts a new run with its own picture and clip budgets.
   - The scene playbooks suggest describing the result as a finished state backed by a short "no X".
@@ -195,6 +199,7 @@ line can still be filmed in a five-second clip. The spoken maximum remains 14 se
 - **How we get around it:**
   - Lines use everyday words from her side, a setup then a payoff, facts and names unchanged; her own opinion needs no source (`jobs/planning.py:SPOKEN_LINE_RULE`, `NOT_A_CLAIM`, `jobs/work.py:_rewrite_scene`). The hook (about 20 words, at most 26) is her problem, then the product as her answer (`HOOK_RULE`, `HOOK_WORDS`). The last line recommends it casually, with price and brand as planned (`PLAN_INSTRUCTIONS`).
   - The closing scene may be talking or B-roll, in the first plan and later scene changes; a product-shot ending is allowed (`jobs/plan_rules.py`, #556).
+  - The Producer gets the shop's option names beside their declared prices when the page provides different prices. Firecrawl's product record takes precedence when it has prices (`jobs/page_text.py:prices`, #952).
   - The talking-scene playbook suggests conversational delivery, a small relaxed cue in the hook, natural movement while speaking and a few concrete sounds. The video form lets the agent describe the delivery, expression, product movement and sounds for its clip.
   - `video_prompt` sets the order (delivery, line, lip sync, product move, feeling, after-last-word, references, lock line, sound) and ends the sound on "her clear close voice. No music."
 - **Proof:** Prototype grades only: 8 of 8 re-filmed talking scenes felt real; 5 of 5 calm hooks passed (round 13's acted hooks looked fake).
@@ -212,7 +217,7 @@ line can still be filmed in a five-second clip. The spoken maximum remains 14 se
 - **What H3 does:** A planned still shot (a showcase with no hand) is 5 to 7 seconds of nothing, while code's lines ask for "movement from the very first frame" and the B-roll opener said "handheld". H3 fills the clip by moving the product itself: a drawer slides open (R13 Dash s2), a sprayer moves (R12 Bissell).
 - **How we get around it:**
   - A B-roll still shot pins the whole picture and a crop in either order. The scene agent picks `still_shot` and a crop centre. Code keeps 40% of each side for the close frame (`agents/scene_agent/still_shot.py:frames`, `agents/scene_agent/film.py:Film.run`). The B-roll prompt keeps its camera-only direction (`agents/scene_forms.py:STILL_SHOT_CAMERA`).
-  - A product shot also pins the whole picture and a 40% crop in either order. When the shop photo has more pixels than the fitted frame, the close shot uses its original pixels wherever they cover the crop, with the fitted frame supplying the extended background. The prompt describes the camera's travel, light travelling over the product, natural movement in the background and the product's fixed position and shape. Slow light or background motion is allowed in this prompt. For a drawn scene with an action, the video model receives only its starting frame and the action from the plan. When the plan calls for voice-over, the same product-shot prompt gives H3 the exact line and an off-camera voice. The render follows the regular spoken clip pace and the finished ad gets captions from its transcript (`agents/scene_agent/silent.py:FilmSilent`).
+  - A product shot starts from one picture by default. A pinned product zoom moves between that picture and the close crop the scene agent already previewed. When the shop photo has more pixels than the fitted frame, the close shot uses its original pixels wherever they cover the crop, with the fitted frame supplying the extended background. The prompt describes the camera's travel, light travelling over the product, natural movement in the background and the product's fixed position and shape. Slow light or background motion is allowed in this prompt. For a drawn scene with an action, the video model receives only its starting frame and the action from the plan. When the plan calls for voice-over, the same product-shot prompt gives H3 the exact line and an off-camera voice. The render follows the regular spoken clip pace and the finished ad gets captions from its transcript (`agents/scene_agent/silent.py:FilmSilent`).
   - The scene agent is told code's exact fixed lines, so it never writes against them (`agents/scene_forms.py:CODE_LINES` in `agents/scene_agent/instructions.py:INSTRUCTIONS`).
 - **Proof:** Physics try (Nov 9): 5 of 5 still shots used the camera move; Julian passed R13 Dash s2 2 of 2.
 - **Status:** In code.

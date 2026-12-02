@@ -56,15 +56,28 @@ function said(role: Message["role"], text: string, more: Partial<Message> = {}):
 }
 
 /** Opens a session whose server holds `messages`, and records what the card posts. */
-async function session(messages: Message[]) {
+async function session(messages: Message[], failFirstAnswer = false) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   const posted: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
-      posted.push({ url, body: JSON.parse(String(init.body)) });
+      const sent = JSON.parse(String(init.body)) as {
+        choices?: PlanCard["answer"];
+        ideas?: number[];
+        idea?: string;
+      };
+      posted.push({ url, body: sent });
+      if (failFirstAnswer && posted.length === 1) {
+        return Response.json({ detail: "Try answering again." }, { status: 400 });
+      }
       const answer = said("user", "Which plan? “Fits the cup holder” (Person talking, 20 s)", {
         seq: numbered.length + 1,
         answers_plan_card: 7,
+        plan_card_answer: {
+          ...sent.choices,
+          ...(sent.ideas ? { plan: sent.ideas } : {}),
+          ...(sent.idea ? { idea: sent.idea } : {}),
+        },
       });
       return Response.json(
         { session: { id: "session-1", name: "Mug" }, message: answer },
@@ -137,19 +150,30 @@ test("the Ideas card shows free-form ideas, how long they run and every question
   };
   const posted = await session([LINK, said("agent", "", { plan_card: ideas })]);
   const card = screen.getByRole("form", { name: "Ideas card" });
-  expect(within(card).getByText(ideas.buy!)).toBeTruthy();
-  expect(within(card).getByText(ideas.pick_why!)).toBeTruthy();
-  expect(within(card).getByText("Product demo").parentElement?.textContent).toBe(
-    "Product demo · 42 s",
+  expect(within(card).getByText(ideas.buy!).parentElement?.textContent).toBe(
+    `${ideas.buy} ${ideas.pick_why}`,
   );
-  expect(within(card).getByText("Shows it working at once.")).toBeTruthy();
+  expect(
+    within(card).getByText((_, node) => node?.textContent === "Product demo · 42 s"),
+  ).toBeTruthy();
+  expect(within(card).getByText("Its spill-proof lid.").parentElement?.textContent).toBe(
+    "Built on Its spill-proof lid. Shows it working at once.",
+  );
   expect(within(card).getAllByRole("radiogroup")).toHaveLength(4);
-  expect(within(card).getAllByRole("checkbox")).toHaveLength(3);
+  expect(
+    within(card).getByRole("button", { name: "Coffee on the go", pressed: true }),
+  ).toBeTruthy();
   expect(within(card).getAllByText("Agent's pick")).toHaveLength(5);
   expect(within(card).queryByText(/Want 30 seconds/)).toBeNull();
 
-  await userEvent.click(within(card).getByRole("button", { name: "Use the agent's picks" }));
-  await waitFor(() => expect(posted[0].body).toEqual({ use_picks: true }));
+  expect(within(card).queryByRole("button", { name: "Use the agent's picks" })).toBeNull();
+  await userEvent.click(within(card).getByRole("button", { name: "Make this ad" }));
+  await waitFor(() =>
+    expect(posted[0].body).toEqual({
+      choices: { question_1: 1, question_2: 1, question_3: 1, question_4: 1 },
+      ideas: [0],
+    }),
+  );
 });
 
 test.each([
@@ -169,10 +193,25 @@ test.each([
   const form = screen.getByRole("form", { name: "Ideas card" });
   await userEvent.click(within(form).getByRole("radio", { name: "Yes" }));
   if (all) {
-    await userEvent.click(within(form).getByRole("button", { name: "Do all 3" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Make all 3" }));
   } else {
-    await userEvent.click(within(form).getByRole("checkbox", { name: /Ten-year guarantee/ }));
-    await userEvent.click(within(form).getByRole("button", { name: "Make these ads" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Ten-year guarantee" }));
+    const second = within(form).getByRole("button", { name: "Fits the cup holder" });
+    second.focus();
+    await userEvent.keyboard(" ");
+    expect(within(form).getByRole("button", { name: "Make 3 ads" })).toBeTruthy();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(within(form).getByRole("button", { name: "Make 2 ads" }));
+    const folded = await screen.findByRole("button", {
+      name: "You chose Hot all morning · Ten-year guarantee",
+      expanded: false,
+    });
+    await userEvent.click(folded);
+    expect(folded.getAttribute("aria-expanded")).toBe("true");
+    expect(within(form).getByText("Ten-year guarantee")).toBeTruthy();
+    expect(within(form).queryByRole("button", { name: "Ten-year guarantee" })).toBeNull();
+    await userEvent.click(folded);
+    expect(folded.getAttribute("aria-expanded")).toBe("false");
   }
 
   await waitFor(() => expect(posted[0].body).toEqual({ choices: { question_1: 0 }, ideas }));
@@ -184,12 +223,16 @@ test("an open card shows 3 plans with the agent's pick chosen and both buttons r
 
   const card = screen.getByRole("form", { name: "Plan card" });
   expect(within(card).getByText(CARD.opening)).toBeTruthy();
-  const plans = within(card).getByRole("radiogroup", { name: "Which plan?" });
-  const options = within(plans).getAllByRole("radio");
+  const plans = within(card).getByRole("group", { name: "Which plan?" });
+  const options = within(plans).getAllByRole("button");
   expect(options).toHaveLength(3);
-  expect((options[0] as HTMLInputElement).checked).toBe(true);
-  expect(within(plans).getAllByText("Person talking · 20 s")).toHaveLength(2);
-  expect(within(plans).getByText("Person talking · 25 s")).toBeTruthy();
+  expect(options[0].getAttribute("aria-pressed")).toBe("true");
+  expect(
+    within(plans).getAllByText((_, node) => node?.textContent === "Person talking · 20 s"),
+  ).toHaveLength(2);
+  expect(
+    within(plans).getByText((_, node) => node?.textContent === "Person talking · 25 s"),
+  ).toBeTruthy();
   expect(within(plans).getByText(/What makes Hot all morning different\./)).toBeTruthy();
   expect(within(plans).getByText(/Opens on Hot all morning\./)).toBeTruthy();
   expect(within(plans).getAllByText("Agent's pick")).toHaveLength(1);
@@ -204,26 +247,34 @@ test("an open card shows 3 plans with the agent's pick chosen and both buttons r
 test("Make this ad sends the plan picked, and the card then takes no more input", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
 
-  await userEvent.click(screen.getByRole("radio", { name: /Fits the cup holder/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Fits the cup holder" }));
+  expect(screen.getByRole("button", { name: "Hot all morning", pressed: false })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Make this ad" }));
 
   await waitFor(() => expect(posted).toHaveLength(1));
   expect(posted[0].url).toBe("/api/sessions/session-1/plan-cards/7/answer/");
   expect(posted[0].body).toEqual({ choices: { plan: 1 } });
   await screen.findByText("Which plan? “Fits the cup holder” (Person talking, 20 s)");
-  expect(screen.getByRole("button", { name: "Make this ad" })).toHaveProperty("disabled", true);
-  expect(screen.getAllByRole("radio").every((radio) => (radio as HTMLInputElement).disabled)).toBe(
-    true,
-  );
+  expect(screen.queryByRole("button", { name: "Make this ad" })).toBeNull();
+  expect(screen.getByRole("button", { name: "You chose Fits the cup holder" })).toBeTruthy();
 });
 
-test("Use the agent's picks answers the whole card at once", async () => {
-  const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
-
-  await userEvent.click(screen.getByRole("button", { name: "Use the agent's picks" }));
-
-  await waitFor(() => expect(posted).toHaveLength(1));
-  expect(posted[0].body).toEqual({ use_picks: true });
+test("a card with two ideas has only the lime action", async () => {
+  const card = {
+    ...CARD,
+    buy: "An everyday purchase.",
+    questions: [
+      {
+        key: "plan" as const,
+        asks: "Which idea?",
+        choices: [plan("Hot all morning"), plan("Fits the cup holder")],
+        pick: 0,
+      },
+    ],
+  };
+  await session([LINK, said("agent", "", { plan_card: card })]);
+  expect(screen.queryByRole("button", { name: "Make all 3" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Make this ad" })).toBeTruthy();
 });
 
 test("a card answered before the page was opened shows what was chosen", async () => {
@@ -235,10 +286,15 @@ test("a card answered before the page was opened shows what was chosen", async (
     }),
   ]);
 
-  const chosen = screen.getByRole("radio", { name: /Ten-year guarantee/ }) as HTMLInputElement;
-  expect(chosen.checked).toBe(true);
-  expect(chosen.disabled).toBe(true);
-  expect(screen.getByText("Answered")).toBeTruthy();
+  const summary = screen.getByRole("button", {
+    name: "You chose Ten-year guarantee",
+    expanded: false,
+  });
+  await userEvent.click(summary);
+  expect(
+    within(screen.getByRole("form", { name: "Plan card" })).getByText("Ten-year guarantee"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ten-year guarantee" })).toBeNull();
 });
 
 test("a poll showing an answer from another tab uses the saved answer on a stale card", async () => {
@@ -251,9 +307,7 @@ test("a poll showing an answer from another tab uses the saved answer on a stale
     }),
   ]);
 
-  const chosen = screen.getByRole("radio", { name: /Ten-year guarantee/ }) as HTMLInputElement;
-  expect(chosen.checked).toBe(true);
-  expect(chosen.disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "You chose Ten-year guarantee" })).toBeTruthy();
 });
 
 test("a replaced card is greyed with its buttons off, and the newest one is open", async () => {
@@ -265,14 +319,8 @@ test("a replaced card is greyed with its buttons off, and the newest one is open
     said("agent", "", { plan_card: newer }),
   ]);
 
-  const [old, open] = screen.getAllByRole("form", { name: "Plan card" });
-  expect(old.className).toContain("replaced");
-  expect(within(old).getByText("Replaced")).toBeTruthy();
-  expect(within(old).getByRole("button", { name: "Make this ad" })).toHaveProperty(
-    "disabled",
-    true,
-  );
-  expect(within(old).queryByRole("button", { name: "Use the agent's picks" })).toBeNull();
+  const open = screen.getByRole("form", { name: "Plan card" });
+  expect(screen.getByRole("button", { name: "Replaced by a newer card" })).toBeTruthy();
   expect(within(open).getByRole("button", { name: "Make this ad" })).toHaveProperty(
     "disabled",
     false,
@@ -282,20 +330,21 @@ test("a replaced card is greyed with its buttons off, and the newest one is open
 test("an idea typed in the box takes the place of a plan and is sent with Make this ad", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
 
-  const box = screen.getByRole("textbox", { name: "Or tell me what you'd rather have" });
+  const box = screen.getByRole("textbox", { name: "Or describe your own idea" });
   await userEvent.type(box, "Someone drinking it on the train");
 
-  expect(screen.getAllByRole("radio").some((radio) => (radio as HTMLInputElement).checked)).toBe(
-    false,
-  );
+  expect(screen.queryByRole("button", { name: "Hot all morning", pressed: true })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Make this ad" }));
   await waitFor(() => expect(posted).toHaveLength(1));
   expect(posted[0].body).toEqual({ choices: {}, idea: "Someone drinking it on the train" });
+  expect(
+    await screen.findByRole("button", { name: "You chose Someone drinking it on the train" }),
+  ).toBeTruthy();
 });
 
 test("with no plan picked and an empty box, Make this ad waits", async () => {
   await session([LINK, said("agent", "", { plan_card: CARD })]);
-  const box = screen.getByRole("textbox", { name: "Or tell me what you'd rather have" });
+  const box = screen.getByRole("textbox", { name: "Or describe your own idea" });
 
   await userEvent.type(box, "x");
   await userEvent.clear(box);
@@ -303,6 +352,29 @@ test("with no plan picked and an empty box, Make this ad waits", async () => {
   expect(screen.getByRole("button", { name: "Make this ad" })).toHaveProperty("disabled", true);
   // Picking a plan again is the answer, whatever the box holds.
   await userEvent.type(box, "an idea");
-  await userEvent.click(screen.getByRole("radio", { name: /Hot all morning/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Hot all morning" }));
   expect(screen.getByRole("button", { name: "Make this ad" })).toHaveProperty("disabled", false);
+});
+
+test("a plain chat answer folds an Ideas card without inventing picks", async () => {
+  await session([
+    LINK,
+    said("agent", "", { plan_card: { ...CARD, buy: "An everyday purchase." } }),
+    said("user", "Use an idea of my own instead", { answers_plan_card: 7 }),
+  ]);
+  expect(screen.getByRole("button", { name: "Answered in the chat" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Make this ad" })).toBeNull();
+});
+
+test("a rejected answer keeps the card open and can be sent again", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: CARD })], true);
+  const action = screen.getByRole("button", { name: "Make this ad" });
+  await userEvent.click(action);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Try answering again.");
+  expect(action).toHaveProperty("disabled", false);
+  await userEvent.click(action);
+  expect(await screen.findByRole("button", { name: "You chose Hot all morning" })).toBeTruthy();
+  expect(posted).toHaveLength(2);
+  expect(posted[1].body).toEqual(posted[0].body);
 });
