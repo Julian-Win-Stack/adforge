@@ -174,7 +174,7 @@ test("three finished ads make three tabs, each with its own video and versions o
   expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
 });
 
-test("a notice's link to a clip of an ad still being made opens the panel there, and its note reaches that ad", async () => {
+test("a notice's link to a clip of an ad still being made opens the panel there; notes on both ads and a reply go in one message", async () => {
   const conversation = [
     message(1, { role: "user", text: "Make two ads for my mug." }),
     message(2, {
@@ -194,6 +194,7 @@ test("a notice's link to a clip of an ad still being made opens the panel there,
       text: "Watch the close-up in ad 2.",
       watch: { scene: 1, clip: 22 },
     }),
+    message(6, { text: "Ad 2 opens on the close-up of the mug." }),
   ];
   const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
   const sent: unknown[] = [];
@@ -206,10 +207,11 @@ test("a notice's link to a clip of an ad still being made opens the panel there,
         ad: form.get("ad"),
         text: form.get("text"),
         photoScenes: form.getAll("photo_scenes"),
+        photoAds: form.getAll("photo_ads"),
         photos: form.getAll("photos").map((file) => (file as File).name),
+        passages: JSON.parse(String(form.get("passages"))),
       });
       const added = message(conversation.length + 1, {
-        ad: 2,
         role: "user",
         text: String(form.get("text")),
       });
@@ -228,11 +230,12 @@ test("a notice's link to a clip of an ad still being made opens the panel there,
   fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Keep the wide angle." },
   });
+  fireEvent.click(panel().getByRole("button", { name: "Add" }));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Watch the close-up in ad 2." }));
   });
 
-  const tab = panel().getByRole("tab", { name: "Ad 2" });
+  const tab = panel().getByRole("tab", { name: /^Ad 2/ });
   expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(panel().getByText("This ad is still being made.")).toBeTruthy();
   expect(panel().queryByLabelText(/video$/)).toBeNull();
@@ -245,23 +248,87 @@ test("a notice's link to a clip of an ad still being made opens the panel there,
   expect(
     (second.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement).value,
   ).toBe("");
+  // Ad 1's tab carries the dot of its note; Ad 2's has none yet.
+  expect(panel().getByRole("tab", { name: "Ad 1, has notes" })).toBeTruthy();
+  expect(tab.querySelector(".ads-panel-tab-noted")).toBeNull();
   fireEvent.change(second.getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Use this mug." },
   });
   fireEvent.change(second.getByLabelText("Photos or videos for scene 1"), {
     target: { files: [new File(["photo"], "mug.png", { type: "image/png" })] },
   });
-  await act(async () => {
-    fireEvent.click(panel().getByRole("button", { name: "Fix 1 scene" }));
-  });
-  expect(sent).toEqual([
-    { ad: "2", text: "Scene 1: Use this mug.", photoScenes: ["1"], photos: ["mug.png"] },
+  fireEvent.click(panel().getByRole("button", { name: "Add" }));
+  expect(tab.querySelector(".ads-panel-tab-noted")).toBeTruthy();
+  const rows = within(screen.getByRole("list", { name: "2 scene notes" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Ad 1 · Scene 1Keep the wide angle.",
+    "Ad 2 · Scene 1Use this mug.1 photo",
   ]);
 
-  const retained = openScene(1, 1).getByRole("textbox", {
-    name: "Note for scene 1",
-  }) as HTMLTextAreaElement;
-  expect(retained.value).toBe("Keep the wide angle.");
+  // A reply to the agent's words goes with them.
+  vi.spyOn(HTMLDivElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 900, 700),
+  );
+  const words = screen.getByText("Ad 2 opens on the close-up of the mug.").firstChild!;
+  const range = document.createRange();
+  range.setStart(words, "Ad 2 opens on ".length);
+  range.setEnd(words, "Ad 2 opens on the close-up".length);
+  range.getBoundingClientRect = () => new DOMRect(100, 120, 140, 20);
+  range.getClientRects = () => [new DOMRect(100, 120, 140, 20)] as unknown as DOMRectList;
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Note" }), { key: "Enter" });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  expect(sent).toEqual([
+    {
+      ad: null,
+      text: "Ad 1, scene 1: Keep the wide angle.\nAd 2, scene 1: Use this mug.",
+      photoScenes: ["1"],
+      photoAds: ["2"],
+      photos: ["mug.png"],
+      passages: [{ message: 6, text: "the close-up", comment: "" }],
+    },
+  ]);
+  expect(screen.queryByRole("button", { name: /scene notes?$/ })).toBeNull();
+  expect(panel().queryByRole("tab", { name: /has notes/ })).toBeNull();
+});
+
+test("notes on one ad of several carry that ad's number", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    finished(2, 1),
+    finished(3, 2),
+  ];
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/"))
+      return Response.json([1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] })));
+    if (request?.method === "POST") {
+      sent.push(JSON.parse(String(request.body)));
+      const added = message(conversation.length + 1, { role: "user", text: "sent" });
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const box = openScene(2, 1).getByRole("textbox", { name: "Note for scene 1" });
+  fireEvent.change(box, { target: { value: "Slower." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.change(box, { target: { value: "Brighter." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+
+  expect(sent).toEqual([{ text: "Ad 2, scene 1: Slower.\nAd 2, scene 1: Brighter.", ad: 2 }]);
 });
 
 test.each(["before", "after"])(
@@ -286,8 +353,7 @@ test.each(["before", "after"])(
 
     const messages = [message(1, { ad: 1 }), message(2, { ad: 2 })];
     const { result, rerender } = renderHook(
-      (history) =>
-        useSceneWork({ sessionId: "session-1", messages: history, watch: null, onSend: vi.fn() }),
+      (history) => useSceneWork({ sessionId: "session-1", messages: history, watch: null }),
       { initialProps: messages },
     );
     await act(async () => {});
@@ -350,6 +416,14 @@ test("replanning ad 2 keeps ad 1's open scene, focus and unsent note", async () 
     openScene(ad, scene).getByRole("textbox", {
       name: `Note for scene ${scene}`,
     }) as HTMLTextAreaElement;
+  // A note in the message box on each ad: the replanned ad's goes, the other's stays.
+  for (const [ad, scene, words] of [
+    [2, 2, "Retire this."],
+    [1, 1, "Wider."],
+  ] as const) {
+    fireEvent.change(note(ad, scene), { target: { value: words } });
+    fireEvent.keyDown(note(ad, scene), { key: "Enter" });
+  }
   fireEvent.change(note(2, 2), { target: { value: "This scene will be retired." } });
   const first = note(1, 1);
   fireEvent.change(first, { target: { value: "Keep the wide shot." } });
@@ -365,6 +439,8 @@ test("replanning ad 2 keeps ad 1's open scene, focus and unsent note", async () 
   expect(note(2, 1).value).toBe("");
   expect(panel().queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
   expect(panel().queryByRole("button", { name: "Scene 2" })).toBeNull();
+  const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["Ad 1 · Scene 1Wider."]);
 });
 
 test("late scene polls and swaps cannot restore clips from ad 2's earlier plan", async () => {
@@ -392,7 +468,7 @@ test("late scene polls and swaps cannot restore clips from ad 2's earlier plan",
   const revised: ScenePlanRevision = { version: 24, byAd: { 2: 24 } };
   const { result, rerender } = renderHook(
     ({ messages, scenePlan }) =>
-      useSceneWork({ sessionId: "session-1", messages, scenePlan, watch: null, onSend: vi.fn() }),
+      useSceneWork({ sessionId: "session-1", messages, scenePlan, watch: null }),
     { initialProps: { messages: history, scenePlan: unchanged } },
   );
   await act(async () => {});

@@ -3,7 +3,7 @@ import type { Attachment, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
 import { CloseIcon } from "./icons";
 import { SceneCardView } from "./ScenePanel";
-import { fixLabel, wordlessHint, type SceneAsk, type SceneWork, type WatchClip } from "./sceneWork";
+import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -30,8 +30,9 @@ export function isNarrow(): boolean {
 /** The right side of a chat: this chat's ads (spec #1006). One tab per ad when there are
  * several. A finished ad shows its newest video, Download, its earlier videos, and a bar with
  * a button per scene in play order: a press plays the ad from that scene and opens it, to
- * preview and swap in its versions and write a note. "Fix N scenes" sends the notes. An ad
- * still being made shows only when the app asks the owner about one of its scenes. On a
+ * preview and swap in its versions and write notes, which Add moves to the message box. A
+ * scene with a note there is marked on the bar, and its ad's tab with a dot. An ad still being
+ * made shows only when the app asks the owner about one of its scenes. On a
  * narrow screen it covers the chat, and a swipe to the right closes it. */
 export function AdsPanel({
   id,
@@ -54,8 +55,6 @@ export function AdsPanel({
     null,
   );
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
-  const work = shown.work;
-  const hint = wordlessHint(work.wordless);
 
   function onTabKey(event: KeyboardEvent, index: number) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -143,25 +142,6 @@ export function AdsPanel({
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
         />
-      </div>
-      <div className="ad-fix">
-        {work.error && (
-          <p role="alert" className="notice info inline">
-            {work.error}
-          </p>
-        )}
-        <p className="ad-fix-hint">
-          {hint ??
-            "Write notes on as many scenes as you like, then fix them together. The other scenes stay as they are."}
-        </p>
-        <button
-          type="button"
-          className="scene-send-button"
-          disabled={work.sending || !work.sendable}
-          onClick={() => void work.send()}
-        >
-          {fixLabel(work.noted.length)}
-        </button>
       </div>
     </section>
   );

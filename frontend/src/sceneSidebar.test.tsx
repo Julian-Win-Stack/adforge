@@ -61,7 +61,7 @@ function Panel({
   messages: Message[];
   scene?: number;
 }) {
-  const work = useSceneWork({ sessionId, messages, watch: null, onSend: async () => {} });
+  const work = useSceneWork({ sessionId, messages, watch: null });
   const first = work.byAd.get(1);
   if (!first) return null;
   const ad: PanelAd = { ad: 1, label: "Your ad", work: first, videos: [], cut: true };
@@ -401,7 +401,11 @@ test("the note box grows to fit what is typed", async () => {
   showPanel(SCENES);
   const box = screen.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement;
 
-  await userEvent.type(box, "one{Enter}two{Enter}three{Enter}four");
+  // Enter adds the note; Shift+Enter starts a new line.
+  await userEvent.type(
+    box,
+    "one{Shift>}{Enter}{/Shift}two{Shift>}{Enter}{/Shift}three{Shift>}{Enter}{/Shift}four",
+  );
   expect(box.style.getPropertyValue("--note-height")).toBe("92px");
 
   await userEvent.type(box, "{Backspace}".repeat("\nthree\nfour".length));

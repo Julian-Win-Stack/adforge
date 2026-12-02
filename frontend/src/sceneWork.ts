@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ApiError,
   INITIAL_SCENE_PLAN,
   getSceneVersions,
   putVersionInAd,
@@ -18,12 +17,12 @@ import {
   adsInHistory,
   emptySceneCard,
   messagesForAd,
-  nonBlankNotes,
-  notesMessage,
+  notesInOrder,
   sceneCards,
   sceneNotes,
   suggestedNotes,
   suggestionShown,
+  type ListedNote,
   type SceneCard,
   type TypedNote,
 } from "./scenes";
@@ -33,8 +32,56 @@ export const MOST_NOTE_PHOTOS = 3;
 
 const SCENE_POLL_MS = 2000;
 
-/** A photo or video sent with a scene's note, and that scene. */
-export type NoteAttachment = { file: File; scene: number };
+/** A note the owner added on a scene, with the photos and videos that go with it. */
+export type SceneNote = ListedNote & { files: File[] };
+
+/** The chat's one list of scene notes, shown and sent by the message box. */
+export type NoteList = {
+  /** In the order the list shows and sends them. */
+  notes: SceneNote[];
+  /** The chat has several ads: each note names its ad. */
+  multiAd: boolean;
+  /** Whether the message box shows the list: it opens whenever a note is added. */
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  /** Changes a note's words; empty words remove it. */
+  change: (id: number, text: string) => void;
+  remove: (id: number) => void;
+  /** After a send: the list, the marks and every note box are empty. */
+  clear: () => void;
+};
+
+/** What a message carrying `notes` sends besides its words: every note's files in the list's
+ * order, each with its scene and, in a chat with several ads, its ad; and the message's own
+ * ad when every note is on one ad of such a chat. */
+export function noteFiles(
+  notes: readonly SceneNote[],
+  multiAd: boolean,
+): {
+  files: File[];
+  ad?: number;
+  photoScenes: number[];
+  photoAds?: number[];
+  videoScenes: number[];
+  videoAds?: number[];
+} {
+  const sent = notesInOrder(notes).flatMap(({ ad, scene, files }) =>
+    files.map((file) => ({ file, ad, scene, video: file.type.startsWith("video/") })),
+  );
+  const ads = new Set(notes.map(({ ad }) => ad));
+  const photos = sent.filter(({ video }) => !video);
+  const videos = sent.filter(({ video }) => video);
+  return {
+    files: sent.map(({ file }) => file),
+    ad: multiAd && ads.size === 1 ? [...ads][0] : undefined,
+    photoScenes: photos.map(({ scene }) => scene),
+    videoScenes: videos.map(({ scene }) => scene),
+    ...(multiAd && {
+      photoAds: photos.map(({ ad }) => ad),
+      videoAds: videos.map(({ ad }) => ad),
+    }),
+  };
+}
 
 /** A chat notice asks for this exact clip to be opened; each tap is a new request. */
 export type WatchClip = { ad: number; scene: number; clip: number; request: number };
@@ -57,20 +104,23 @@ export type SceneWork = {
   /** Put a scene's version in the ad; rejects with the server's reason when it can't. */
   putInAd: (scene: number, version: number) => Promise<void>;
   /** What each scene's note box holds: what the owner typed, else the suggestion. */
-  notes: ReadonlyMap<number, string>;
-  /** The scenes whose note is still the agent's suggestion, untouched by the owner. */
+  drafts: ReadonlyMap<number, string>;
+  /** The scenes whose note box still holds the agent's suggestion, untouched by the owner. */
   suggested: ReadonlySet<number>;
-  setNote: (scene: number, note: string) => void;
+  setDraft: (scene: number, note: string) => void;
+  /** The files in each scene's note box. */
   attachments: ReadonlyMap<number, File[]>;
   addAttachments: (scene: number, files: Iterable<File>) => void;
   removeAttachment: (scene: number, index: number) => void;
-  /** The scenes with words in their note, in scene order. */
+  /** Moves a scene's note box, words and files, into the chat's list of notes, and empties
+   * it. Nothing moves without words. */
+  add: (scene: number) => void;
+  /** Puts a note of the app's own words straight into the list, as "Ask to refilm" does. */
+  addNote: (scene: number, text: string) => void;
+  /** The photos a scene's notes hold, in the list and in its note box. */
+  photosOn: (scene: number) => number;
+  /** The scenes with a note in the list, in scene order. */
   noted: number[];
-  /** Scenes with a file but no words saying what to take from it, in scene order. */
-  wordless: [number, File[]][];
-  sendable: boolean;
-  sending: boolean;
-  error: string | null;
   /** The scene opened in the ads panel (null once the owner closed it again), and the app's
    * ask it answers, so a later ask opens its own scene. Kept here, not in the panel, so a
    * rebuilt ad landing as the newest one keeps the scene open. */
@@ -80,9 +130,6 @@ export type SceneWork = {
    * null when no clip was in the ad before it. Kept here for the same reason. */
   swap: { scene: number; to: number; from: number | null } | null;
   setSwap: (swap: { scene: number; to: number; from: number | null } | null) => void;
-  /** Sends every note as one message, one "Scene N: ..." line each, every file with its
-   * scene; the notes clear once it is taken. */
-  send: () => Promise<void>;
 };
 
 type AdEdits = {
@@ -90,8 +137,6 @@ type AdEdits = {
   attachments: ReadonlyMap<number, File[]>;
   opened: SceneWork["opened"];
   swap: SceneWork["swap"];
-  sending: boolean;
-  error: string | null;
 };
 
 const NO_EDITS: AdEdits = {
@@ -99,9 +144,9 @@ const NO_EDITS: AdEdits = {
   attachments: new Map(),
   opened: null,
   swap: null,
-  sending: false,
-  error: null,
 };
+
+const isPhoto = (file: File) => !file.type.startsWith("video/");
 
 function sceneKey({ ad = 1, scene }: Pick<SceneVersions, "ad" | "scene">) {
   return `${ad}:${scene}`;
@@ -112,15 +157,14 @@ export function useSceneWork({
   messages,
   watch,
   scenePlan = INITIAL_SCENE_PLAN,
-  onSend,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
   scenePlan?: ScenePlanRevision;
-  onSend: (text: string, attachments: NoteAttachment[], ad?: number) => Promise<void>;
 }): {
   byAd: ReadonlyMap<number, SceneWork>;
+  noteList: NoteList;
   cards: SceneCard[];
   multiAd: boolean;
   waitingOnNotes: boolean;
@@ -135,6 +179,9 @@ export function useSceneWork({
   }, [messages]);
   const [saved, setSaved] = useState<SceneVersions[]>([]);
   const [edits, setEdits] = useState<ReadonlyMap<number, AdEdits>>(new Map());
+  // The chat's scene notes, in the order they were added.
+  const [listed, setListed] = useState<SceneNote[]>([]);
+  const [listOpen, setListOpen] = useState(false);
   const [knownPlan, setKnownPlan] = useState(scenePlan);
   if (!sameScenePlan(knownPlan, scenePlan)) {
     // Only the changed ad's scene numbers may now point to different rows.
@@ -142,6 +189,8 @@ export function useSceneWork({
     setKnownPlan(scenePlan);
     setSaved(saved.filter(({ ad = 1 }) => unchanged(ad)));
     setEdits(new Map([...edits].filter(([ad]) => unchanged(ad))));
+    // A replanned ad's scene numbers may name other scenes now: its notes go.
+    setListed(listed.filter(({ ad }) => unchanged(ad)));
   }
   const currentPlan = useRef(scenePlan);
   useLayoutEffect(() => {
@@ -213,20 +262,29 @@ export function useSceneWork({
     (a, b) => a - b,
   );
   const multiAd = ads.length > 1 || ads.some((ad) => ad !== 1);
+
+  function listNote(ad: number, scene: number, text: string, files: File[]) {
+    if (!text.trim() || !currentFor(ad)) return;
+    // Later than every note in the list, so the list's order says when each was added.
+    const id = (all: SceneNote[]) => Math.max(0, ...all.map((note) => note.id)) + 1;
+    setListed((all) => [...all, { id: id(all), ad, scene, text: text.trim(), files }]);
+    setListOpen(true);
+  }
+
   const byAd = new Map<number, SceneWork>();
   for (const ad of ads) {
     const group = history.get(ad);
-    const { typed, attachments, opened, swap, sending, error } = edits.get(ad) ?? NO_EDITS;
+    const { typed, attachments, opened, swap } = edits.get(ad) ?? NO_EDITS;
     const suggestions = group?.suggestions ?? new Map();
-    const notes = sceneNotes(suggestions, typed);
-    const noted = nonBlankNotes(notes)
-      .map(([scene]) => scene)
-      .sort((a, b) => a - b);
-    // A file goes only with words saying what to take from it.
-    const wordless = [...attachments]
-      .filter(([scene, added]) => added.length > 0 && !notes.get(scene)?.trim())
-      .sort(([a], [b]) => a - b);
-    const sendable = noted.length > 0 && wordless.length === 0;
+    const drafts = sceneNotes(suggestions, typed);
+    const onAd = listed.filter((note) => note.ad === ad);
+    const noted = [...new Set(onAd.map(({ scene }) => scene))].sort((a, b) => a - b);
+    const listedPhotos = (scene: number) =>
+      onAd.filter((note) => note.scene === scene).flatMap(({ files }) => files.filter(isPhoto))
+        .length;
+    // What the owner typed in a scene's box, over the suggestion it holds.
+    const typedOver = (had: AdEdits, scene: number, text: string) =>
+      new Map(had.typed).set(scene, { text, over: suggestions.get(scene)?.seq ?? null });
 
     const current = saved.filter((one) => (one.ad ?? 1) === ad);
     const cards = new Map(group?.cards.map((card) => [card.scene, card]));
@@ -237,6 +295,9 @@ export function useSceneWork({
         cards.set(scene, card);
       }
     }
+    // The handlers below read the current plan's ref only when called, after render. (The
+    // check couldn't see this while the hook held a try/finally, which it skips.)
+    // eslint-disable-next-line react-hooks/refs
     byAd.set(ad, {
       ad,
       revision: revisionOf(scenePlan, ad),
@@ -259,15 +320,10 @@ export function useSceneWork({
           { ...before.find((one) => sceneKey(one) === key), ...after, ad },
         ]);
       },
-      notes,
+      drafts,
       suggested: suggestionShown(suggestions, typed),
-      setNote(scene, note) {
-        updateAd(ad, (had) => ({
-          typed: new Map(had.typed).set(scene, {
-            text: note,
-            over: suggestions.get(scene)?.seq ?? null,
-          }),
-        }));
+      setDraft(scene, note) {
+        updateAd(ad, (had) => ({ typed: typedOver(had, scene, note) }));
       },
       attachments,
       addAttachments(scene, files) {
@@ -275,7 +331,7 @@ export function useSceneWork({
           const have = had.attachments.get(scene) ?? [];
           // Every pasted screenshot is named alike, so only the very same file is one already in.
           const fresh = [...new Set(files)].filter((file) => !have.includes(file));
-          let photoCount = have.filter((file) => !file.type.startsWith("video/")).length;
+          let photoCount = have.filter(isPhoto).length + listedPhotos(scene);
           const accepted = fresh.filter(
             (file) => file.type.startsWith("video/") || ++photoCount <= MOST_NOTE_PHOTOS,
           );
@@ -291,54 +347,64 @@ export function useSceneWork({
         }));
       },
       opened,
+      add(scene) {
+        const text = drafts.get(scene) ?? "";
+        if (!text.trim()) return;
+        listNote(ad, scene, text, attachments.get(scene) ?? []);
+        updateAd(ad, (had) => ({
+          typed: typedOver(had, scene, ""),
+          attachments: new Map(had.attachments).set(scene, []),
+        }));
+      },
+      addNote(scene, text) {
+        listNote(ad, scene, text, []);
+      },
+      photosOn: (scene) =>
+        listedPhotos(scene) + (attachments.get(scene) ?? []).filter(isPhoto).length,
+      noted,
       open: (scene, request) => updateAd(ad, () => ({ opened: { scene, request } })),
       swap,
       setSwap: (swap) => updateAd(ad, () => ({ swap })),
-      noted,
-      wordless,
-      sendable,
-      sending,
-      error,
-      async send() {
-        if (sending || !sendable || !currentFor(ad)) return;
-        updateAd(ad, () => ({ sending: true, error: null }));
-        try {
-          await onSend(
-            notesMessage(notes),
-            [...attachments]
-              .sort(([a], [b]) => a - b)
-              .flatMap(([scene, added]) => added.map((file) => ({ file, scene }))),
-            multiAd ? ad : undefined,
-          );
-          updateAd(ad, () => ({ typed: new Map(), attachments: new Map() }));
-        } catch (e) {
-          updateAd(ad, () => ({
-            error: e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.",
-          }));
-        } finally {
-          updateAd(ad, () => ({ sending: false }));
-        }
-      },
     });
   }
   return {
     byAd,
+    noteList: {
+      notes: notesInOrder(listed),
+      multiAd,
+      open: listOpen,
+      setOpen: setListOpen,
+      change(id, text) {
+        setListed((all) =>
+          text.trim()
+            ? all.map((note) => (note.id === id ? { ...note, text: text.trim() } : note))
+            : all.filter((note) => note.id !== id),
+        );
+      },
+      remove: (id) => setListed((all) => all.filter((note) => note.id !== id)),
+      clear() {
+        setListed([]);
+        setListOpen(false);
+        // Every note box, words and files; an untouched suggestion goes once the message is in.
+        setEdits(
+          (all) =>
+            new Map(
+              [...all].map(([ad, had]) => [
+                ad,
+                {
+                  ...had,
+                  typed: new Map(
+                    [...had.typed].map(([scene, note]) => [scene, { ...note, text: "" }]),
+                  ),
+                  attachments: new Map(),
+                },
+              ]),
+            ),
+        );
+      },
+    },
     cards: [...byAd.values()].flatMap((work) => work.cards),
     multiAd,
     waitingOnNotes: [...history.values()].some(({ suggestions }) => suggestions.size > 0),
   };
-}
-
-/** The send button's words: "Fix scenes" with no note, else how many scenes it fixes. */
-export function fixLabel(noted: number): string {
-  return noted === 0 ? "Fix scenes" : `Fix ${noted} scene${noted === 1 ? "" : "s"}`;
-}
-
-/** What the owner must still write before notes can go: the first scene with a file and no
- * words, or null. */
-export function wordlessHint(wordless: [number, File[]][]): string | null {
-  if (wordless.length === 0) return null;
-  const [scene, files] = wordless[0];
-  const kind = files.some((file) => file.type.startsWith("video/")) ? "attachment" : "photo";
-  return `Say in scene ${scene}'s note what to take from its ${kind}${files.length === 1 ? "" : "s"}.`;
 }

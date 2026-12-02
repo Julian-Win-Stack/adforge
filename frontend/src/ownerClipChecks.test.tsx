@@ -131,9 +131,9 @@ test("a message posted just before a scene note is sent still shows, in its plac
   });
   await user.type(
     screen.getByRole("textbox", { name: "Note for scene 2" }),
-    "Show the other side.",
+    "Show the other side.{Enter}",
   );
-  await user.click(screen.getByRole("button", { name: "Fix 1 scene" }));
+  await user.click(screen.getByRole("button", { name: /^Send/ }));
 
   expect(await screen.findByText("Making scene 3's clip.")).toBeTruthy();
   const said = within(screen.getByRole("list", { name: "Conversation" }))
