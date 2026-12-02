@@ -130,6 +130,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
+from .one_agent_scenes import DrawScenePicture
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
@@ -268,11 +269,20 @@ If write_plan refuses it, fix what it reports and submit the corrected plan in t
 turn. Run the planning checks and tell the owner the planned length with the end card.
 Then create the person when a scene calls for them and make the music. A text-only scene
 keeps its planned length and gets its words and background from the words page.
+"""
+
+SCENE_AGENT_WORK_ORDER = """\
 Start a scene agent for each scene that needs filming, with your instruction and exact
 quotes from the owner's messages. When planning to redraw the shop's model, name the
 library photo in the scene description and that instruction. The scene agent draws the
 starting picture when needed, films and checks the clip. Code makes shared room and
 presenter pictures as needed.
+"""
+
+DIRECT_SCENE_WORK_ORDER = """\
+Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
+words and say what to take from each reference. Start the independent draws in one turn.
+Each answer arrives with the picture and its check as soon as it is ready.
 """
 
 CHECKS_RULES = """\
@@ -565,6 +575,7 @@ INSTRUCTIONS = (
     + PLAN_CARD_RULES
     + REFERENCE_AD_RULES
     + WORK_ORDER_RULES
+    + SCENE_AGENT_WORK_ORDER
     + SCENE_WORK_RULES
     + CHECKS_RULES
     + CUT_WINDOW_RULES
@@ -647,7 +658,37 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-ONE_AGENT_PRODUCER = replace(PRODUCER, tools=list(PRODUCER.tools))
+ONE_AGENT_PRODUCER = replace(
+    PRODUCER,
+    tools=[
+        DrawScenePicture if tool is StartSceneAgent else tool
+        for tool in PRODUCER.tools
+        if tool is not PassNote
+    ],
+    instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
+    .replace(
+        "pass the quoted passage to a scene agent as an owner quote.",
+        "treat the quoted passage as the owner's own words.",
+    )
+    .replace(
+        "when a step fails, and once no step is still running, of every step that "
+        "finished meanwhile.",
+        "as soon as each step finishes or fails.",
+    )
+    .replace(
+        "Wait until every scene agent has reported how its latest run ended before joining.",
+        "Wait for each scene's background steps to finish before joining.",
+    )
+    .replace("edit_scene and start its agent", "edit_scene and draw its new starting picture")
+    .replace(
+        "When a scene agent returns hand_back, read its reason and keep on-screen words "
+        "for the edit.\n",
+        "",
+    )
+    .replace(SCENE_NOTE_RULES, "")
+    .replace(ASKED_CHANGE_RULES, "")
+    .replace(IN_FLIGHT_MESSAGE_RULES, "Answer owner questions as soon as they come in.\n"),
+)
 
 
 def producer_for(session: Session, *, legacy: Agent | None = None) -> Agent:

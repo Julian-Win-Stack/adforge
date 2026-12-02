@@ -18,6 +18,7 @@ class SelectedPhoto(BaseModel):
     # The shared person/room picture is a produced picture, not a library item.
     library_number: int | None = None
     original_file: str | None = None
+    scene_picture: int | None = Field(default=None, exclude_if=lambda value: value is None)
     # A view of the product off its page that code added beside the agent's picks
     # (page_views); left out of stored records when false, as before views existed.
     page_view: bool = Field(default=False, exclude_if=lambda value: not value)

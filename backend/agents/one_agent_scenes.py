@@ -1,0 +1,186 @@
+"""Run the Producer's own scene steps using the saved runs that the cards read."""
+
+from django.db import transaction
+from pydantic import BaseModel, Field
+
+from chat import messages
+from chat.models import Attachment
+from gateway.types import Image
+from jobs import library_items, scene_references, work
+from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.picture_rules import OPEN_RULE, SIDE_RULE
+
+from . import hard_list, scene_agent
+from .loop import Refused
+from .models import ToolCall
+from .producer_common import AdTool, _a_checked_scene
+from .producer_scenes import _start_step
+from .scene_agent import lifecycle, page_views
+from .scene_agent.draw_starting_picture import (
+    Pick,
+    ProsePicture,
+    draw_starting_picture,
+    result,
+)
+
+MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE,)
+
+
+def open_run(scene: Scene) -> SceneAgentRun | None:
+    """The unfinished run of scene work that the Producer itself started."""
+    return (
+        SceneAgentRun.objects.filter(
+            agent_fix__step__scene=scene,
+            agent_fix__step__kind__in=MAKING_STEPS,
+            finished_at__isnull=True,
+        )
+        .select_related("agent_fix")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+
+
+def start_making_step(
+    call: ToolCall,
+    scene: Scene,
+    kind: SceneStep.Kind,
+    *,
+    run: SceneAgentRun | None,
+    note: str,
+) -> SceneStep:
+    """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
+    if scene.steps.filter(kind__in=MAKING_STEPS, status=SceneStep.Status.RUNNING).exists():
+        raise Refused(f"Scene {scene.number} already has work in progress. Wait for its result.")
+    step = _start_step(
+        call, scene, kind, busy=f"Scene {scene.number} already has work in progress.", note=note
+    )
+    if run is None:
+        run = scene_agent.current_run(scene_agent.started(step))
+    call.agent_fix = run.agent_fix
+    call.scene_run = run
+    call.save(update_fields=["agent_fix", "scene_run"])
+    return step
+
+
+class LibraryPick(BaseModel):
+    library_item: int = Field(description="The number of a photo in the ad's library.")
+    take: str = Field(description="What to take from this photo.")
+
+
+class EarlierPicturePick(BaseModel):
+    picture: int = Field(description="The number returned when an earlier scene picture was made.")
+    take: str = Field(description="What to take from this picture.")
+
+
+class DrawScenePicture(AdTool):
+    """Draw a scene's starting picture in the background. The answer arrives with the
+    picture and its check findings. Send draws for independent scenes in the same turn.
+    Code adds the ad's product photos and labels the references. Give the picture in your
+    own words, including what's visible at the start.
+    """
+
+    name = "draw_scene_picture"
+    scene: int
+    description: str = Field(description=f"Describe the picture. {SIDE_RULE} {OPEN_RULE}")
+    picks: list[LibraryPick | EarlierPicturePick] = Field(default_factory=list)
+
+    def run(self, call: ToolCall) -> str:
+        with transaction.atomic():
+            started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
+            if started is None:
+                scene = _a_checked_scene(call, self.scene, ad=self.ad)
+                Job.objects.select_for_update().get(pk=scene.job_id)
+                locked = _a_checked_scene(call, self.scene, ad=self.ad)
+                if locked.pk != scene.pk:
+                    raise Refused("The scene changed. Read the current plan and choose its scene.")
+                run = open_run(locked)
+                if run is not None and run.starting_pictures >= run.starting_picture_limit:
+                    raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
+                self.references(locked)
+                start_making_step(
+                    call,
+                    locked,
+                    SceneStep.Kind.DRAW_SCENE_PICTURE,
+                    run=run,
+                    note=self.description,
+                )
+        return f"Started scene {self.scene}'s starting picture. You'll see it when it's ready."
+
+    def references(self, scene: Scene) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...]]:
+        originals = {item.number for item in library_items.originals(scene.job)}
+        library_picks = [pick for pick in self.picks if isinstance(pick, LibraryPick)]
+        earlier_picks = [pick for pick in self.picks if isinstance(pick, EarlierPicturePick)]
+        named = {pick.library_item for pick in library_picks}
+        if missing := sorted(named - originals):
+            raise Refused(
+                f"Library photos {', '.join(map(str, missing))} are unavailable for this ad. "
+                "Choose existing photos from the ad's library."
+            )
+        if scene_references.excluded_among(scene, named):
+            raise Refused("The owner excluded a picked photo. Choose another library photo.")
+        hard_list.refuse_part_picture_elsewhere(scene, list(named))
+        hard_list.refuse_how_to_photo(scene.job, list(named))
+
+        earlier = ProducedItem.objects.filter(
+            job__session_id=scene.job.session_id,
+            kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
+            step__status=SceneStep.Status.FINISHED,
+        ).exclude(file="")
+        by_number = earlier.in_bulk({pick.picture for pick in earlier_picks})
+        if missing := sorted({pick.picture for pick in earlier_picks} - by_number.keys()):
+            raise Refused(
+                f"No finished scene pictures {', '.join(map(str, missing))} in this chat. "
+                "Use the picture number returned for a finished draw."
+            )
+        if any(not pick.take.strip() for pick in self.picks):
+            raise Refused("Say what to take from each reference photo or picture.")
+
+        planned = [
+            number for number in dict.fromkeys(scene.job.product_photos) if number in originals
+        ]
+        excluded = set(scene_references.excluded_among(scene, planned))
+        picks = [Pick(item=pick.library_item, take=pick.take) for pick in library_picks]
+        picks.extend(
+            Pick(item=number, take="The ad's product. Match its design, colours and lettering.")
+            for number in planned
+            if number not in named and number not in excluded
+        )
+        if len(picks) + len(earlier_picks) > page_views.MOST_PICTURES:
+            raise Refused(
+                f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
+                "including the ad's product photos. Remove some of your picks."
+            )
+        return picks, tuple((by_number[pick.picture], pick.take) for pick in earlier_picks)
+
+
+def draw(step: SceneStep) -> ProducedItem:
+    tool = DrawScenePicture.model_validate(step.tool_call.arguments)
+    picks, earlier = tool.references(step.scene)
+    return draw_starting_picture(
+        step.tool_call,
+        ProsePicture(description=tool.description),
+        picks,
+        step=step,
+        earlier=earlier,
+    )
+
+
+def finished(step: SceneStep, made: ProducedItem | None) -> str:
+    assert made is not None
+    return f"Scene {step.scene.number}'s starting picture is ready. {result(made).text}"
+
+
+def pictures(step: SceneStep, made: ProducedItem | None) -> list[Image]:
+    assert made is not None
+    return result(made).pictures
+
+
+def shown(step: SceneStep, made: ProducedItem | None) -> list[messages.AttachedFile]:
+    assert made is not None
+    if step.scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
+        return []
+    return [
+        messages.AttachedFile(
+            Attachment.Kind.PICTURE, made.file, step.scene.number, work.version_label(made)
+        )
+    ]

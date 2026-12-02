@@ -25,7 +25,7 @@ from agents import card_picks, page_panel, pause, plan_card
 from agents.models import REPLAN_GO
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
-from jobs import card_versions, notices, owner_checks, step_lines, work
+from jobs import card_versions, notices, owner_checks, scene_pictures, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
 from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
@@ -1112,8 +1112,9 @@ def _kept_pictures(scene: Scene, clips: list[card_versions.CardVersion]) -> list
     """
     made = list(
         scene.produced.filter(
+            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
             kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
-            step__kind=SceneStep.Kind.SCENE_AGENT,
+            step__kind__in=scene_pictures.DRAWING_STEPS,
         )
         .exclude(file="")
         .select_related("made_from")

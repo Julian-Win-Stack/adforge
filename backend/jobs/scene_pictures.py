@@ -2,11 +2,14 @@
 
 from typing import Literal
 
+from django.db.models import Q
+
 from . import cut_and_send, library_items
 from .library import PagePhoto
 from .models import PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
 
 type PictureKind = Literal["starting_picture", "end_picture"]
+DRAWING_STEPS = (SceneStep.Kind.SCENE_AGENT, SceneStep.Kind.DRAW_SCENE_PICTURE)
 
 
 def numbered(scene: Scene, kind: PictureKind, number: int) -> ProducedItem | None:
@@ -15,13 +18,15 @@ def numbered(scene: Scene, kind: PictureKind, number: int) -> ProducedItem | Non
 
 
 def from_agent(picture: ProducedItem) -> bool:
-    return picture.step is not None and picture.step.kind == SceneStep.Kind.SCENE_AGENT
+    return picture.step is not None and picture.step.kind in DRAWING_STEPS
 
 
 def current(scene: Scene) -> ProducedItem | None:
     picture = (
         scene.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, step__kind=SceneStep.Kind.SCENE_AGENT
+            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
+            kind=ProducedItem.Kind.STARTING_PICTURE,
+            step__kind__in=DRAWING_STEPS,
         )
         .order_by("-created_at", "-pk")
         .first()
@@ -29,7 +34,7 @@ def current(scene: Scene) -> ProducedItem | None:
     clip = (
         scene.produced.filter(
             kind=ProducedItem.Kind.CLIP,
-            picture__step__kind=SceneStep.Kind.SCENE_AGENT,
+            picture__step__kind__in=DRAWING_STEPS,
             step__status=SceneStep.Status.FINISHED,
         )
         .select_related("picture")
@@ -111,7 +116,7 @@ def _place_inputs(picture: ProducedItem) -> list[str]:
         files = [
             str(photo["file"])
             for photo in record.get("photos", [])
-            if not photo.get("library_number")
+            if not photo.get("library_number") and not photo.get("scene_picture")
         ]
         if files:
             return files
@@ -137,7 +142,9 @@ def visible(picture: ProducedItem) -> bool:
         return False
     newest = (
         scene.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, step__kind=SceneStep.Kind.SCENE_AGENT
+            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
+            kind=ProducedItem.Kind.STARTING_PICTURE,
+            step__kind__in=DRAWING_STEPS,
         )
         .order_by("-created_at", "-pk")
         .first()

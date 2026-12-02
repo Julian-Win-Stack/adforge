@@ -47,6 +47,7 @@ from jobs.work import (
 from . import (
     card_picks,
     loop,
+    one_agent_scenes,
     page_panel,
     page_video_watch,
     plan_card,
@@ -882,6 +883,12 @@ RETIRED_STEP = StepWork(
 
 
 STEP_WORK = {
+    SceneStep.Kind.DRAW_SCENE_PICTURE: StepWork(
+        make=one_agent_scenes.draw,
+        finished=one_agent_scenes.finished,
+        shown=one_agent_scenes.shown,
+        pictures=one_agent_scenes.pictures,
+    ),
     SceneStep.Kind.SCENE_AGENT: StepWork(
         make=scene_agent.run,
         finished=scene_agent.finished,
@@ -1012,7 +1019,8 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
         tracing.flush()
     # Whatever stops the step, it isn't left running: the producer is told why.
     except Exception as error:
-        if not isinstance(error, EXPECTED_FAILURES):
+        refused = isinstance(error, loop.Refused) and step.kind in one_agent_scenes.MAKING_STEPS
+        if not refused and not isinstance(error, EXPECTED_FAILURES):
             logger.exception("Scene step %s failed", step_id)
         tracing.flush()
         with transaction.atomic():
@@ -1022,8 +1030,8 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                 return
             _fail(
                 step,
-                why_it_failed(error, "the step"),
-                why_it_failed_plainly(error),
+                str(error) if refused else why_it_failed(error, "the step"),
+                str(error) if refused else why_it_failed_plainly(error),
                 owner_can_help=isinstance(error, ReferencePhotoUnusable),
             )
             _told_it_ended(step)
@@ -1214,6 +1222,8 @@ def _ended_partway_ways_on(step: SceneStep) -> str:
     """The ways on from a step whose work stopped partway and can't be carried on, as a dead
     worker's (spec #247 point 8): start it again, or skip it, as a sentence to follow another."""
     number = step.scene.number
+    if step.kind == SceneStep.Kind.DRAW_SCENE_PICTURE:
+        return f"Call draw_scene_picture again for scene {number} if it still needs a picture. "
     # Only a clip made for the scene as it stands can be kept: a stale one can't be assembled.
     current = stale.current_clip(Scene.objects.get(pk=step.scene_id))
     skip = (
@@ -1296,7 +1306,7 @@ def _end_stopped(
                     continue
                 # Before the step ends, so its scene is as the fixing agent's give-up
                 # leaves it.
-                if step.kind != SceneStep.Kind.SCENE_AGENT:
+                if step.kind not in (SceneStep.Kind.SCENE_AGENT, *one_agent_scenes.MAKING_STEPS):
                     end_the_agents_fixing(step)
                 if carries_its_fix_on(step):
                     _end_keeping_the_clip(step, reason)
@@ -1360,9 +1370,8 @@ def fail_dead_steps() -> None:
 
 def carry_on_after_the_worker_starts() -> None:
     """Deal with whatever the worker was doing when it stopped. There is one worker, so as
-    it starts nothing from before can still be running. Each scene step still marked running
-    is failed, and its producer told: running it again could run it twice at once, as
-    Celery may hand it out again too. Each producer that should be working is started again
+    it starts nothing from before can still be running. Checkpointed scene steps resume;
+    any remaining steps fail and their producer is told. Each producer that should be working starts
     straight away rather than once its heartbeat has been missed, unless another session
     started while the worker was down."""
     page_video_watch.recover(worker_started=True)
@@ -1377,12 +1386,18 @@ def carry_on_after_the_worker_starts() -> None:
         running.filter(pk__in=_scene_agent_children().values("pk")).update(
             status=SceneStep.Status.FINISHED
         )
-        resumable = running.filter(kind=SceneStep.Kind.SCENE_AGENT)
-        for step_id in resumable.values_list("pk", flat=True):
-            resumable.filter(pk=step_id).update(taken_at=None, seen_at=timezone.now())
+        resumable_kinds = (SceneStep.Kind.SCENE_AGENT, *one_agent_scenes.MAKING_STEPS)
+        resumable = running.filter(kind__in=resumable_kinds)
+        for step_id, kind, taken_at in resumable.values_list("pk", "kind", "taken_at"):
+            if kind in one_agent_scenes.MAKING_STEPS and taken_at is not None:
+                # The next worker can take the checkpoint. Pause still recognises it as
+                # already started while it waits in the queue.
+                resumable.filter(pk=step_id).update(seen_at=_step_dead_since())
+            else:
+                resumable.filter(pk=step_id).update(taken_at=None, seen_at=timezone.now())
             transaction.on_commit(partial(run_scene_step.delay, step_id))
         stopped = _end_stopped(
-            running.exclude(kind=SceneStep.Kind.SCENE_AGENT).select_related("scene", "tool_call"),
+            running.exclude(kind__in=resumable_kinds).select_related("scene", "tool_call"),
             "The worker restarted while it was being made.",
         )
         sessions.update(step.tool_call.session_id for step in stopped)
