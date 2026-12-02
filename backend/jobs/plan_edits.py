@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message
 
-from . import notices, stale
+from . import notices, product_options, stale
 from .library import library_of
 from .models import (
     BROLL_FIELDS,
@@ -290,8 +290,10 @@ def _check_form(
         candidate,
         library_of(job),
         listed_options=job.product.product_options,
-        owner_option=(job.chosen_plan or {}).get("product_option"),
+        owner_option=product_options.owner_choice(job),
+        suggested_option=(job.chosen_plan or {}).get("product_option"),
         listed_colours=job.product.colours if free_scenes else [],
+        target_seconds=job.target_seconds if free_scenes else None,
         free_scenes=free_scenes,
     )
     findings = checked.warnings if free_scenes else checked.problems

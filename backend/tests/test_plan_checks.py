@@ -49,6 +49,19 @@ def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     ]
 
 
+def test_free_scene_checks_separate_source_length_from_the_planned_cut() -> None:
+    shot = {**MIXED_SCENES[0], "seconds": 3.5}
+    form = PlanForm.model_validate(plan(scenes=[shot]))
+    checked = check_plan(form, [photo(1, "green"), photo(2, "green")], free_scenes=True)
+    assert not checked.problems
+    assert any("cannot fit in 3.5 seconds" in warning for warning in checked.warnings)
+
+    longer = PlanForm.model_validate(plan(scenes=[{**shot, "seconds": 10}]))
+    checked = check_plan(longer, [photo(1, "green"), photo(2, "green")], free_scenes=True)
+    assert not checked.problems
+    assert any("Shorten the planned cut" in warning for warning in checked.warnings)
+
+
 @pytest.mark.parametrize(
     "source", [Made(references=[1]), OwnerPhoto(original="owner/original.jpg")]
 )

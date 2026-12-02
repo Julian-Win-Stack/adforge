@@ -7,7 +7,7 @@ from django.db import transaction
 from pydantic import Field, field_validator, model_validator
 
 from chat.models import Message
-from jobs import colours, notices, plan_edits, work
+from jobs import colours, notices, plan_edits, product_options, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
@@ -122,7 +122,8 @@ class WritePlan(_PlanTarget, PlanForm):
                 self,
                 library,
                 listed_options=job.product.product_options,
-                owner_option=(job.chosen_plan or {}).get("product_option"),
+                owner_option=product_options.owner_choice(job),
+                suggested_option=(job.chosen_plan or {}).get("product_option"),
                 listed_colours=job.product.colours,
                 target_seconds=target,
                 free_scenes=free_scenes,

@@ -125,17 +125,19 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     answers = results_of("write_plan")
     assert all(answer.startswith("Refused:") and answer.count("?") == 0 for answer in answers)
     assert "give this scene a purpose" in answers[0]
-    assert "Choose 5 to 15 whole seconds" in answers[1]
+    assert "Choose a cut above zero and at most 15 seconds" in answers[1]
     assert "At most 14 words fit" in answers[2] and "Shorten the line" in answers[2]
     assert "no picture 999" in answers[3] and "Use an existing library number" in answers[3]
     assert not Job.objects.get().scenes.exists()
 
 
+@pytest.mark.parametrize("explicit", [False, True])
 def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owner(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     labelled_page: str,  # noqa: F811
     api: APIClient,
+    explicit: bool,
 ) -> None:
     _read_with_options(
         producer,
@@ -149,7 +151,10 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
     assert 'does not show the chosen option, "Jade"' in first and "findings are advice" in first
     card = _the_card(api, producer.session_id)
     fake_model.respond("produce", turn(says="I will use Jade."))
-    picked = _answer(api, producer.session_id, card["id"], choices={"question_1": 0, "plan": 0})
+    choices = {"plan": 0}
+    if explicit:
+        choices["question_1"] = 0
+    picked = _answer(api, producer.session_id, card["id"], choices=choices)
     assert picked.status_code == 201
 
     producer.told(
@@ -162,8 +167,12 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
         "Use the Jade option and its photos.",
     )
     _, option, photo = results_of("write_plan")
-    assert option.startswith("Refused:") and "Use their choice" in option
-    assert photo.startswith("Refused:") and "Choose a photo of the shop owner's option" in photo
+    if explicit:
+        assert option.startswith("Refused:") and "Use their choice" in option
+        assert photo.startswith("Refused:") and "Choose a photo of the shop owner's option" in photo
+    else:
+        assert option.startswith("Saved 1 scene") and "findings are advice" in option
+        assert photo.startswith("Saved 1 scene") and "findings are advice" in photo
 
 
 def test_scene_edits_return_advice_and_keep_the_changes(
@@ -172,7 +181,10 @@ def test_scene_edits_return_advice_and_keep_the_changes(
     shot = free_scene()
     text = free_scene(text_only=True, seconds=2, line="Say this in a text-only scene.")
     write_through_chat(
-        producer, fake_model, product_page_url, free_plan(shot, voice="A calm voice")
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(shot, voice="A calm voice", target_seconds=2),
     )
     producer.told(
         "Add a scene and move it to the start.",
@@ -185,8 +197,16 @@ def test_scene_edits_return_advice_and_keep_the_changes(
     for tool in ("add_scene", "reorder_scenes", "edit_scene", "remove_scene"):
         [answer] = results_of(tool)
         assert answer.startswith("Changed the plan:") and "findings are advice" in answer
+    assert "seconds over the 2-second target" in results_of("reorder_scenes")[-1].split("advice")[1]
     remaining = Job.objects.get().scenes.get()
     assert remaining.kind == Scene.Kind.TEXT and remaining.purpose == text["purpose"]
+    producer.told(
+        "Replace the last scene.",
+        ("remove_scene", {"scene": 1}),
+        ("add_scene", {"at": 1, "scene_plan": shot}),
+        "The replacement scene is ready.",
+    )
+    assert results_of("add_scene")[-1].startswith("Changed the plan:")
 
 
 @pytest.mark.real_ffmpeg

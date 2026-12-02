@@ -10,12 +10,13 @@ from .assembly import FRAME_RATE
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
 from .models import Job, Scene
 from .pace import (
+    END_CARD_SECONDS,
     FIXED_WORDS_PER_SECOND,
     LONGEST_BROLL_LINE_SECONDS,
     LONGEST_CLIP_SECONDS,
-    SHORTEST_CLIP_SECONDS,
     ad_seconds,
     h3_line_problem,
+    h3_planned_clip_seconds,
     target_length_finding,
 )
 from .plan_form import PlanForm, ScenePlan
@@ -36,9 +37,14 @@ class CheckedPlan:
 class _Finding:
     text: str
     fix: str = ""
+    refuses_free_plan: bool = False
 
     def with_prefix(self, prefix: str) -> _Finding:
-        return _Finding(prefix + self.text, self.fix)
+        return _Finding(prefix + self.text, self.fix, self.refuses_free_plan)
+
+
+def _refusal(text: str, fix: str) -> _Finding:
+    return _Finding(text, fix, refuses_free_plan=True)
 
 
 def advice(warnings: Sequence[str]) -> str:
@@ -88,6 +94,7 @@ def check_plan(
     *,
     listed_options: Sequence[str] = (),
     owner_option: object = None,
+    suggested_option: object = None,
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
     free_scenes: bool = False,
@@ -107,7 +114,7 @@ def check_plan(
             finding = "The shop owner chose all product options on the plan card."
         else:
             finding = f'The shop owner chose "{chosen}" on the plan card.'
-        findings.append(_Finding(finding, "Use their choice or leave the option empty to keep it."))
+        findings.append(_refusal(finding, "Use their choice or leave the option empty to keep it."))
     if requested == product_options.ALL and not chosen:
         findings.append(
             _Finding("Choose one product option. The shop owner can choose all options.")
@@ -124,6 +131,8 @@ def check_plan(
             )
         elif len(listed_options) == 1:
             selected = listed_options[0]
+        elif free_scenes:
+            selected = _option_name(suggested_option, listed_options)
     option = product_options.named_in(listed_options, selected)
     shop_photos = usable_shop_photos(library)
     missing = any(scene.on_screen != "text" for scene in plan.scenes) and not any(
@@ -177,24 +186,27 @@ def check_plan(
         else:
             paths.append(path)
         findings.extend(finding.with_prefix(f"Scene {number}: ") for finding in scene_findings)
-    length_finding = target_length_finding(
-        ad_seconds([scene.seconds for scene in plan.scenes]), target_seconds
-    )
+    cuts = [scene.seconds for scene in plan.scenes]
+    duration = ad_seconds(cuts)
     if not free_scenes:
         return CheckedPlan(
             paths,
             [finding.text for finding in findings],
             selected,
             needs_product_photo,
-            length_finding,
+            target_length_finding(duration, target_seconds),
         )
+    if all(seconds is not None and math.isfinite(seconds) and seconds > 0 for seconds in cuts):
+        duration = sum(seconds for seconds in cuts if seconds is not None) + END_CARD_SECONDS
+    if length_finding := target_length_finding(duration, target_seconds):
+        findings.append(_Finding(length_finding))
     return CheckedPlan(
         paths,
-        [f"{finding.text} {finding.fix}" for finding in findings if finding.fix],
+        [f"{finding.text} {finding.fix}" for finding in findings if finding.refuses_free_plan],
         selected,
         needs_product_photo,
-        length_finding,
-        [finding.text for finding in findings if not finding.fix],
+        "",
+        [finding.text for finding in findings if not finding.refuses_free_plan],
     )
 
 
@@ -314,31 +326,29 @@ def _free_length_findings(scene: ScenePlan) -> list[_Finding]:
     if scene.on_screen == "text":
         if seconds is None or not math.isfinite(seconds) or seconds < 1 / FRAME_RATE:
             return [
-                _Finding(
+                _refusal(
                     "A words-page scene needs a playable length.",
                     "Give it at least one video frame.",
                 )
             ]
         return []
-    if (
-        seconds is None
-        or not math.isfinite(seconds)
-        or not seconds.is_integer()
-        or not SHORTEST_CLIP_SECONDS <= seconds <= LONGEST_CLIP_SECONDS
-    ):
+    if seconds is None or not math.isfinite(seconds) or not 0 < seconds <= LONGEST_CLIP_SECONDS:
         return [
-            _Finding(
+            _refusal(
                 "The length cannot be filmed.",
-                f"Choose {SHORTEST_CLIP_SECONDS} to {LONGEST_CLIP_SECONDS} whole seconds.",
+                f"Choose a cut above zero and at most {LONGEST_CLIP_SECONDS} seconds.",
             )
         ]
     words = len((scene.line or "").split())
-    limit = math.floor(min(seconds, LONGEST_BROLL_LINE_SECONDS) * FIXED_WORDS_PER_SECOND)
+    source_seconds = h3_planned_clip_seconds(seconds)
+    limit = math.floor(min(source_seconds, LONGEST_BROLL_LINE_SECONDS) * FIXED_WORDS_PER_SECOND)
     if words > limit:
-        problem = h3_line_problem(words, cut_seconds=seconds)
+        problem = h3_line_problem(words, cut_seconds=source_seconds)
         return [
-            _Finding(problem, f"At most {limit} words fit. Shorten the line or split the scene.")
+            _refusal(problem, f"At most {limit} words fit. Shorten the line or split the scene.")
         ]
+    if words and (problem := h3_line_problem(words, cut_seconds=seconds)):
+        return [_Finding(problem)]
     return []
 
 
@@ -360,7 +370,7 @@ def _photo_problems(
     photo = library.get(number)
     if photo is None:
         return [
-            _Finding(f"The library has no picture {number}.", "Use an existing library number.")
+            _refusal(f"The library has no picture {number}.", "Use an existing library number.")
         ]
     problems: list[_Finding] = []
     if option and photo.option not in ("", option):
@@ -368,6 +378,7 @@ def _photo_problems(
             _Finding(
                 f'Library picture {number} does not show the chosen option, "{option}".',
                 "Choose a photo of the shop owner's option." if owner_chose else "",
+                refuses_free_plan=owner_chose,
             )
         )
     original = isinstance(photo.source, (PagePhoto, OwnerPhoto))
@@ -376,7 +387,7 @@ def _photo_problems(
     )
     if real_start and (not original or (free_scenes and processed_owner_photo)):
         problems.append(
-            _Finding(
+            _refusal(
                 f"Library picture {number} is not an original shop photo.",
                 "Choose an original shop photo or leave start_photo null to draw a picture.",
             )

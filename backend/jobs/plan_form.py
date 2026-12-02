@@ -69,7 +69,7 @@ class FreeScenePlan(BaseModel):
     shows: str = Field(description="Who is there, what happens and where, in your own words.")
     saved_person_in_shot: bool = Field(description="Whether the ad's saved person appears.")
     line: str | None = Field(default=None, description="The words to say, or null for no speech.")
-    seconds: float = Field(description="The length. Film 5 to 15 whole seconds per clip.")
+    seconds: float = Field(description="The planned cut in seconds before the edit.")
     start_photo: int | None = Field(
         default=None, description="The library number of an original shop photo, or null to draw."
     )

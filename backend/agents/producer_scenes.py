@@ -630,7 +630,13 @@ class OneAgentAddScene(_FreeSceneChanges):
     scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
 
     def run(self, call: ToolCall) -> str:
-        job = _a_planned_job(call, ad=self.ad)
+        job = _the_ad(call, self.ad)
+        if job is None or not (
+            job.idea
+            or job.status in (Job.Status.PLANNED, Job.Status.READY_TO_RENDER)
+            or job.scenes.exists()
+        ):
+            raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
         return _run_form_edit(
             call,
             job,
