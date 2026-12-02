@@ -239,8 +239,11 @@ After the owner's go, build each ad's plan around its approved Idea and save it 
 write_plan. Imagine the shots before choosing photos. In shows, say who or what is in
 each shot, what visibly happens and where. Then give its sound and length. In photo_check,
 name the library photo that already shows the exact shot or say 'none shows it' before
-choosing real_photo or drawn. A drawn shot can use a shop photo as a reference: name the
-library item in shows and the instruction to the scene agent, and leave start_photo null.
+choosing real_photo or drawn. When the shop's model is already framed for the shot,
+use the photo as a single starting picture and describe how the person moves naturally.
+Draw from the photo when the pose or framing needs to change or the subject touches the
+top or bottom. Name the reference in shows and in the scene agent's instruction and
+leave start_photo null for a drawn shot.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
 or has a voice-over. Choose each ad's music mood and match the product, option, colour
 and offer across the ads unless the owner directs otherwise.
