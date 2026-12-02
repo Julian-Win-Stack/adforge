@@ -113,7 +113,7 @@ def test_a_late_single_frame_shot_is_seen_at_its_measured_time(
 
     call = ModelCall.objects.get(purpose=LABEL, outcome=ModelCall.Outcome.SUCCEEDED)
     assert call.handoff["shots"][1]["start"] == pytest.approx(100.666667)
-    white_times = []
+    white_times: list[float] = []
     for image in call.images:
         times = [float(time) for time in re.findall(r"([\d.]+) s", image["label"])]
         with PIL.Image.open(io.BytesIO(file_store.read(image["key"]))) as sheet:

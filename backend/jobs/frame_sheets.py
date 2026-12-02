@@ -91,7 +91,7 @@ def _sheets(
 
 def _joined(sources: Sequence[str | Path], columns: int | None) -> bytes:
     with ExitStack() as opened:
-        pictures = [
+        pictures: list[PIL.Image.Image] = [
             opened.enter_context(
                 PIL.Image.open(
                     source if isinstance(source, Path) else io.BytesIO(file_store.read(source))
