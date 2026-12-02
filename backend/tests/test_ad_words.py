@@ -207,10 +207,14 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
     p { top:300px;left:200px;font:bold 70px Inter;color:white }
     .panel { top:620px;left:100px;width:200px;height:130px;background:lime }
     .card { inset:0;background:yellow }
+    .first { opacity:0;transition:opacity .12s ease }
+    .first[data-active] { opacity:1 }
+    @keyframes enter { from {opacity:0} to {opacity:1} }
+    .third { animation:enter .3s ease both }
     </style>
-    <p data-end=".48">First</p>
+    <p class="first" data-end=".48">First</p>
     <p data-start=".48" data-end=".96">Second larger</p>
-    <p data-start=".96" data-end="cut:1:end">Third</p>
+    <p class="third" data-start=".96" data-end="cut:1:end">Third</p>
     <div class="panel" data-start=".65" data-end="cut:2:end"></div>
     <div class="card" data-start="end-card:start">
       End card <img src="picture-1.png" width="100">
@@ -228,6 +232,7 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
     assert drawn.value is not None, drawn.problems
     assert drawn.value.content is not None
     assert drawn.value.content.cuts_with_text == {0}
+    assert set(drawn.value.content.static_text) == {"Second larger", "End card"}
     assert set(drawn.value.content.card_text) == {"End card"}
     assert drawn.value.content.card_pictures == {"picture-1.png"}
     assert set(drawn.value.text) == {"First", "Second larger", "Third", "End card"}
@@ -302,6 +307,7 @@ def test_the_words_page_uses_named_assets_and_reports_its_facts(
     assert all(asset in written.result for asset in ("picture-1.png", "shop-logo.png", "#64C480"))
     assert "The end card has no product photo" in written.result
     assert "The end card has no price" in written.result
+    assert '"$900.00"' in written.result and "no CSS entrance animation" in written.result
     with PIL.Image.open(BytesIO(file_store.read(written.pictures[0]["key"]))) as frame:
         assert frame.convert("RGB").getpixel((90, 90)) == (100, 196, 128)
     checked = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]

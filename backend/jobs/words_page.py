@@ -157,6 +157,11 @@ _FRAME_CONTENT = r"""
         ).join(""));
     };
     const texts = [];
+    const staticTexts = [];
+    const addText = (text, element, pseudo) => {
+        texts.push(text);
+        if (!window.wordsPageEntrance(element, pseudo)) staticTexts.push(text);
+    };
     const pictures = new Set();
     const addPicture = source => {
         if (!source) return;
@@ -173,7 +178,7 @@ _FRAME_CONTENT = r"""
         const text = clean(node.textContent || "");
         if (!text || !visible(node.parentElement)) continue;
         range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(onScreen)) texts.push(text);
+        if ([...range.getClientRects()].some(onScreen)) addText(text, node.parentElement);
     }
     for (const element of document.querySelectorAll("*")) {
         if (!onScreen(element.getBoundingClientRect()) || !visible(element)) continue;
@@ -193,15 +198,15 @@ _FRAME_CONTENT = r"""
             addCssPictures(style.backgroundImage);
             addCssPictures(content);
             const text = generated(content);
-            if (text) texts.push(text);
+            if (text) addText(text, element, pseudo);
         }
         if (element.matches("input:not([type=password]), textarea, select")) {
             const shown = element instanceof HTMLSelectElement
                 ? element.selectedOptions[0]?.text : element.value || element.placeholder;
-            if (shown && clean(shown)) texts.push(clean(shown));
+            if (shown && clean(shown)) addText(clean(shown), element);
         }
     }
-    return {texts, pictures: [...pictures]};
+    return {texts, staticTexts, pictures: [...pictures]};
 }
 """
 
@@ -225,21 +230,50 @@ _SETUP_CLOCK = """
     for (const element of timed.keys()) element.setAttribute("data-active", "");
     document.documentElement.getBoundingClientRect();
 
+    const entrances = new WeakMap();
+    const entranceProperties = [
+        "transform", "translate", "scale", "clipPath", "maskSize", "maskPosition",
+        "filter", "left", "top", "right", "bottom", "width", "height", "fontSize",
+    ];
     const animations = document.getAnimations().map(source => {
         const effect = source.effect;
         const target = effect.target;
+        const element = target instanceof Element ? target : target?.element;
+        const keyframes = effect.getKeyframes();
+        const timing = effect.getTiming();
+        const [start, end] = bounds(element);
+        if (element && timing.duration > 0 && start + timing.delay < end) {
+            const reversed = timing.direction.endsWith("reverse");
+            const ordered = reversed ? keyframes.toReversed() : keyframes;
+            const [opening, ...next] = ordered;
+            const fadesIn = next.some(frame => Number(frame.opacity) > Number(opening?.opacity));
+            const movesIn = entranceProperties.some(property =>
+                next.some(frame => frame[property] !== opening?.[property]));
+            if (fadesIn || movesIn) {
+                const parts = entrances.get(element) ?? new Set();
+                parts.add(effect.pseudoElement || "");
+                entrances.set(element, parts);
+            }
+        }
         let animation = source;
         if (source instanceof CSSTransition) {
             // Keep entry transitions while disabling browser-triggered transitions on
             // timed elements. Their paint must stop immediately at the end of a window.
-            animation = new Animation(new KeyframeEffect(target, effect.getKeyframes(), {
-                ...effect.getTiming(), pseudoElement: effect.pseudoElement ?? undefined,
+            animation = new Animation(new KeyframeEffect(target, keyframes, {
+                ...timing, pseudoElement: effect.pseudoElement ?? undefined,
             }), document.timeline);
             source.cancel();
         }
         animation.pause();
-        return [animation, bounds(target instanceof Element ? target : target?.element)[0]];
+        return [animation, start];
     });
+    window.wordsPageEntrance = (element, pseudo) => {
+        if (pseudo && entrances.get(element)?.has(pseudo)) return true;
+        for (let current = element; current; current = current.parentElement) {
+            if (entrances.get(current)?.has("")) return true;
+        }
+        return false;
+    };
     const authorOpacity = new Map();
     for (const element of timed.keys()) {
         const style = element.style;
@@ -311,12 +345,14 @@ class PageContent:
 
     cuts: Sequence[TimelineCut]
     text: dict[str, None] = field(default_factory=dict)
+    static_text: dict[str, None] = field(default_factory=dict)
     cuts_with_text: set[int] = field(default_factory=set)
     card_text: dict[str, None] = field(default_factory=dict)
     card_pictures: set[str] = field(default_factory=set)
 
     def add_frame(self, second: float, frame: _FrameContent) -> None:
         self.text.update(dict.fromkeys(frame["texts"]))
+        self.static_text.update(dict.fromkeys(frame["staticTexts"]))
         if self.cuts and second >= self.cuts[-1].end:
             self.card_text.update(dict.fromkeys(frame["texts"]))
             self.card_pictures.update(frame["pictures"])
@@ -328,6 +364,7 @@ class PageContent:
 
 class _FrameContent(TypedDict):
     texts: list[str]
+    staticTexts: list[str]
     pictures: list[str]
 
 
@@ -744,7 +781,7 @@ async def _draw(
                 {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
             )
             frame = None
-            frame_content: _FrameContent = {"texts": [], "pictures": []}
+            frame_content: _FrameContent = {"texts": [], "staticTexts": [], "pictures": []}
             input_bytes = 0
             last_visibility = None
             for number, second in enumerate(seconds):

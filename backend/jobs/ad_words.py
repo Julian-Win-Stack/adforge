@@ -127,6 +127,9 @@ def findings_of(draft: words_page.Draft, job: Job, timeline: AdTimeline) -> list
             findings.append(
                 f"Scene {cut.scene} has no speech or words on screen. Add one short text."
             )
+    findings.extend(
+        f'This text has no CSS entrance animation: "{text}".' for text in content.static_text
+    )
     return findings
 
 
