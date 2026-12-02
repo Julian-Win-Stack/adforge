@@ -250,12 +250,18 @@ def prices(
 def declared_price(declared: str, *, products: Sequence[dict[str, Any]] = ()) -> str:
     """List named option prices for the identified product. When the page declares
     several products without identifying which is sold, keep only a common price."""
-    if not products and declared:
-        products = [
-            json.loads(line) for line in declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
-        ]
-    if not products:
+    if products:
+        options: dict[str, list[str]] = {}
+        for product in products:
+            for price, names in _declared_prices(product).items():
+                kept = options.setdefault(price, [])
+                kept.extend(name for name in names if name not in kept)
+        return _price_lines(options)
+    if not declared:
         return ""
+    products = [
+        json.loads(line) for line in declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
+    ]
     if len(products) == 1:
         return _price_lines(_declared_prices(products[0]))
     found: set[str] = set()
