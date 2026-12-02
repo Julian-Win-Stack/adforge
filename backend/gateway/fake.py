@@ -9,7 +9,8 @@ plain picture of its own from other pictures, designs a numbered voice, speaks a
 words it spoke. Script an error for their purpose
 to make one fail (a picture made from other pictures also fails on one scripted for
 "make_starting_picture", whatever its purpose), or script a transcript for
-"transcribe_line" or "transcribe_product_video" to have something else heard.
+"transcribe_line", "transcribe_product_video" or "transcribe_reference_ad" to have something
+else heard. Script "label_reference_ad" with the hook, pace and the measured shots' labels.
 
 Music needs no script either: each piece asked for is a low hum as long as was asked, with
 its number written into it so each is its own. Script an error for "make_music" to make one

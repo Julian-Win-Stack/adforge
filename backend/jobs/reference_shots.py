@@ -5,6 +5,7 @@ A slow cross-fade can be missed. A sudden flash or very fast motion can split a 
 
 import json
 import math
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +16,9 @@ from adforge.media import VIDEO_FILE_ONLY
 
 SCENE_CHANGE_THRESHOLD = 10
 SHORTEST_SHOT_SECONDS = 0.3
+TIMESTAMP_PRECISION = 1_000_000  # FFmpeg's AVTB time base is in microseconds.
 _TIMEOUT_SECONDS = 120
+_CUT_PTS = re.compile(r"^frame:\s*\d+\s+pts:\s*(-?\d+)")
 
 
 class VideoUnreadable(Exception):
@@ -44,7 +47,7 @@ def measure_shots(file: Path) -> ShotMeasurement:
             [settings.FFMPEG, "-nostdin", "-loglevel", "error", "-xerror", *VIDEO_FILE_ONLY]
             + ["-i", str(file), "-map", "0:V:0", "-vf"]
             + [
-                f"scdet=threshold={SCENE_CHANGE_THRESHOLD},"
+                f"settb=AVTB,scdet=threshold={SCENE_CHANGE_THRESHOLD},"
                 "metadata=mode=print:key=lavfi.scd.time:file=-",
                 "-fps_mode",
                 "passthrough",
@@ -55,10 +58,11 @@ def measure_shots(file: Path) -> ShotMeasurement:
                 "-",
             ]
         ).splitlines()
+        # The metadata filter prints an integer PTS next to each detected cut. Older
+        # FFmpeg builds round the neighbouring lavfi.scd.time value to six significant
+        # digits, which can move the cut after the only frame of a shot.
         times = [
-            float(line.removeprefix("lavfi.scd.time="))
-            for line in decoded
-            if line.startswith("lavfi.scd.time=")
+            int(cut[1]) / TIMESTAMP_PRECISION for line in decoded if (cut := _CUT_PTS.match(line))
         ]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise VideoUnreadable("Couldn't read the attached file as a video.") from error

@@ -174,6 +174,7 @@ from .producer_pictures import _library_picture as _library_picture
 from .producer_pictures import _owner_videos as _owner_videos
 from .producer_pictures import _part_drawn as _part_drawn
 from .producer_pictures import _what_went_in as _what_went_in
+from .producer_reference_ads import BreakDownReferenceAd
 from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
@@ -555,6 +556,7 @@ PRODUCER = Agent(
         SeePage,
         CorrectProductCard,
         AddToLibrary,
+        BreakDownReferenceAd,
         CantUseOwnerFiles,
         ShowPlanCard,
         TakeOwnersIdea,
