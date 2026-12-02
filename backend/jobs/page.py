@@ -19,7 +19,7 @@ from django.conf import settings
 from adforge import monitoring
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
-from . import notices, page_branding
+from . import page_branding
 from .page_source import current_source
 from .photo_urls import same_key
 
@@ -311,8 +311,10 @@ def _without_declared_deadline(line: str) -> str:
     try:
         data = json.loads(line, object_hook=_without_deadline)
     except json.JSONDecodeError:
+        from .notices import SAVED_DECLARED_DATA_UNREADABLE
+
         monitoring.failed(
-            notices.SAVED_DECLARED_DATA_UNREADABLE.name,
+            SAVED_DECLARED_DATA_UNREADABLE.name,
             "A saved product declaration could not be read and was left out of the page view.",
         )
         return ""
