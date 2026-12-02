@@ -8,7 +8,7 @@ from typing import Any
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from pydantic import create_model
+from pydantic import ValidationError, create_model
 
 from agents import asked_changes, loop
 from agents.models import ToolCall
@@ -22,12 +22,18 @@ from jobs import cut_and_send, notices, owner_checks, owner_parts, page, product
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
-from jobs.scene_paths import is_silent
+from jobs.scene_paths import can_redraw_shop_model, is_silent
 
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
 from .close_frame import ShowCloseFrame
-from .draw_starting_picture import DrawStartingPicture
+from .draw_starting_picture import (
+    SHOP_MODEL_FALLBACK,
+    SHOP_MODEL_REDRAW,
+    DrawStartingPicture,
+    current_picture,
+    refused_shop_models,
+)
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
 from .give_up import GiveUp
@@ -115,14 +121,19 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
 @cache
 def _tool_spec(tool: type[loop.Tool]) -> ToolSpec:
     """Offer a step line alongside the arguments the tool needs to do its work."""
-    arguments = create_model(tool.__name__, __base__=tool, step_line=(str | None, None))
-    return replace(tool.spec(), arguments=arguments)
+    spec = tool.spec()
+    arguments = create_model(tool.__name__, __base__=spec.arguments, step_line=(str | None, None))
+    return replace(spec, arguments=arguments)
 
 
-def _call_fields(arguments: dict[str, Any]) -> dict[str, Any]:
+def _call_fields(arguments: dict[str, Any], *, tool: str) -> dict[str, Any]:
     """Keep the full line on the checkpoint, apart from the tool's arguments and history."""
     tool_arguments = arguments.copy()
     line = step_line_text(tool_arguments.pop("step_line", None))
+    if tool == UseRealPhoto.name:
+        # A missing choice on a new call stays invalid even if this checkpoint restarts.
+        # Older checkpoints were written without a method field at all.
+        tool_arguments.setdefault("method", None)
     return {"arguments": tool_arguments, "why": line or ""}
 
 
@@ -161,13 +172,15 @@ def started(step: SceneStep) -> AgentFix:
         return fixing
 
 
-def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None) -> None:
+def finish(
+    fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None, finding: str = ""
+) -> None:
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
         if run.finished_at is not None or (expected is not None and expected.pk != run.pk):
             return
-        if keep_latest(fixing, run, reason):
+        if keep_latest(fixing, run, reason, finding=finding):
             return
         fixing.gave_up = reason
         fixing.finished_at = timezone.now()
@@ -397,12 +410,17 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             reason = "the run ended."
         loop._refuse_unrun(call, reason)
     else:
-        if call.tool in {
-            "draw_starting_picture",
-            "edit_starting_picture",
-            "make_end_picture",
-            "film",
-        } and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene)):
+        if (
+            call.tool
+            in {
+                DrawStartingPicture.name,
+                EditStartingPicture.name,
+                MakeEndPicture.name,
+                Film.name,
+            }
+            and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene))
+            and not _uses_shop_setting(fixing, call)
+        ):
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
@@ -411,6 +429,42 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
                 work.say_the_place_wasnt_drawn(step, error)
                 raise
         loop.settle(AGENT_SPEC, call, counted=False)
+
+
+def _uses_shop_setting(fixing: AgentFix, call: ToolCall) -> bool:
+    """Only a shop model redraw or its faceless substitute supplies its own setting."""
+    scene = fixing.step.scene
+    if not can_redraw_shop_model(scene):
+        return False
+    if call.tool in {DrawStartingPicture.name, EditStartingPicture.name}:
+        form = DrawStartingPicture if call.tool == DrawStartingPicture.name else EditStartingPicture
+        try:
+            picks = form.model_validate(call.arguments).picks
+        except ValidationError:
+            return False
+        if any(pick.whole_shop_model for pick in picks):
+            return True
+        if call.tool == DrawStartingPicture.name:
+            return bool(refused_shop_models(current_run(fixing)))
+
+    if call.tool == Film.name:
+        reserved = fixing.tries.filter(tool_call=call).select_related("picture").first()
+        if reserved is not None:
+            picture = reserved.picture
+        else:
+            try:
+                requested = Film.model_validate(call.arguments).picture
+            except ValidationError:
+                return False
+            picture = (
+                scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE, pk=requested).first()
+                if requested is not None
+                else current_picture(call)
+            )
+    else:
+        picture = current_picture(call)
+    sent = (picture.sent or {}) if picture is not None else {}
+    return bool(sent.get(SHOP_MODEL_REDRAW) or sent.get(SHOP_MODEL_FALLBACK))
 
 
 def _has_silent_receipt(fixing: AgentFix, call: ToolCall) -> bool:
@@ -522,7 +576,7 @@ def run(step: SceneStep) -> ProducedItem | None:
                     else None,
                     tool=asked.tool,
                     call_id=asked.call_id,
-                    **_call_fields(asked.arguments),
+                    **_call_fields(asked.arguments, tool=asked.tool),
                 )
                 for asked in turn.calls
             ]
@@ -688,8 +742,19 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         if made is not None and (made.ruling or {}).get("verdict") == "not_checked"
         else ""
     )
+    picture = (
+        run.kept.picture if run.kept is not None and run.kept_id != fixing.first_clip_id else None
+    )
+    substitution = (
+        " This clip uses a drawn substitute for the shop model because the picture safety "
+        "filter refused the redraw."
+        if picture is not None
+        and not stale_reason
+        and (picture.sent or {}).get(SHOP_MODEL_FALLBACK)
+        else ""
+    )
     asked = asked_changes.run_ended(step, run)
     return (
         f"Background step finished: scene {step.scene.number}'s agent {end}."
-        f"{_findings(run)}{asked}{unchecked}"
+        f"{_findings(run)}{asked}{unchecked}{substitution}"
     )

@@ -4,9 +4,8 @@ import json
 import math
 from collections.abc import Iterable, Iterator
 from typing import Any, TypedDict
-from urllib.parse import urljoin
 
-from .page import DECLARED_DATA_HEADING, ProductPage
+from .page import DECLARED_DATA_HEADING, ProductPage, matching_products
 
 NOT_ON_PAGE = "not on the page"
 AVAILABILITY = {
@@ -53,21 +52,7 @@ def declared_for_page(page: ProductPage, page_url: str) -> list[dict[str, Any]]:
         if line and isinstance(product := json.loads(line), dict)
     ]
     products.extend(group for group in page.product_groups if group not in products)
-    addresses = {page_url.rstrip("/"), page.canonical.rstrip("/")}
-    matched = []
-    for product in products:
-        url = _text(product.get("url"))
-        if not url:
-            continue
-        try:
-            address = urljoin(page_url, url).rstrip("/")
-        except ValueError:
-            continue
-        if address in addresses:
-            matched.append(product)
-    if matched:
-        return matched
-    return products if len(products) == 1 and not products[0].get("url") else []
+    return matching_products(products, page_url, page.canonical)
 
 
 def _objects(value: Any) -> Iterator[dict[str, Any]]:

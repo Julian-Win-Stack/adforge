@@ -13,11 +13,12 @@ from agents.models import ToolCall
 from agents.scene_forms import LIP_SYNC_LINE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import Said, ToolUse, Turn
-from jobs import colours
+from gateway.types import BlockedBySafetyFilter, Said, ToolUse, Turn
+from jobs import colours, work
 from jobs.models import AgentFix, Job, OwnerQuestion, ProducedItem, Scene
 
 from .conftest import (
+    LABELLED,
     NO_CHOICES,
     READABLE,
     ScriptedProducer,
@@ -231,6 +232,267 @@ def test_a_checked_music_only_scene_can_be_filmed_without_a_product_colour(
     assert clip.sent is not None and clip.sent["colour"] == colours.NONE
 
 
+def test_imagined_shots_with_a_hand_and_a_faceless_person_film_without_a_presenter(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    hand = "A hand slides the mug into the light beside a table setting."
+    person = "A person lifts the mug to the window light, framed from the shoulders down."
+    scenes = [
+        {
+            "shows": shows,
+            "on_screen": on_screen,
+            "sound": "music",
+            "seconds": 3,
+            "line": None,
+            "saved_person_in_shot": False,
+            "photo_check": "none shows it",
+            "starts_from": "drawn",
+            "start_photo": None,
+        }
+        for shows, on_screen in [(hand, "product"), (person, "using")]
+    ]
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=scenes, person=None, voice=None)
+    )
+
+    write_tools = [
+        tool
+        for request in fake_model.turns_taken
+        for tool in request.tools
+        if tool.name == "write_plan"
+    ]
+    schema = write_tools[0].arguments.model_json_schema()
+    fields = schema["$defs"]["ReplannedScene"]["properties"]
+    assert list(fields) == [*scenes[0], "same_as"]
+    assert results_of("write_plan") == ["Saved 2 scenes with a total scene length of 6 seconds."]
+    saved = ToolCall.objects.get(tool="write_plan")
+    assert saved.arguments["scenes"] == scenes
+    assert "photo_check" not in handoffs("produce")[-1]["snapshot"]
+    owner_scenes = api.get(f"/api/sessions/{producer.session_id}/scenes/")
+    assert owner_scenes.status_code == 200
+    assert "photo_check" not in owner_scenes.content.decode()
+
+    fake_model.respond("fact_check", facts_ok(1, 2))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    keep = turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})])
+    fake_model.respond(
+        "scene_agent",
+        turn(
+            calls=[
+                (
+                    "draw_silent_picture",
+                    {**SILENT_PICTURE, "form": {**SILENT_PICTURE["form"], "anything_else": hand}},
+                )
+            ]
+        ),
+        turn(
+            calls=[
+                (
+                    "film_silent",
+                    {
+                        **SILENT_FILM,
+                        "move": "action",
+                        "form": {**SILENT_FILM["form"], "frame_shows": hand},
+                    },
+                )
+            ]
+        ),
+        keep,
+        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "pose": person})]),
+        turn(calls=[("film", {"form": {**FILM["form"], "frame_shows": person}})]),
+        keep,
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        *[
+            (
+                "start_scene_agent",
+                {"scene": number, "instruction": shows, "quotes": ["Go ahead"]},
+            )
+            for number, shows in enumerate((hand, person), 1)
+        ],
+        "Both scenes are on their way.",
+    )
+    producer.steps_run("Both scenes are filmed.")
+
+    job = Job.objects.get()
+    assert list(job.scenes.values_list("status", flat=True)) == [Scene.Status.FINISHED] * 2
+    assert not job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
+    clips = list(job.produced.filter(kind=ProducedItem.Kind.CLIP).order_by("scene__number"))
+    assert len(clips) == 2
+    for clip, shows in zip(clips, (hand, person), strict=True):
+        assert clip.sent and shows in clip.sent["prompt"] and not clip.sent.get("end_picture")
+        assert clip.ruling and clip.ruling["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("case", ["redraw", "edit", "fallback", "resume_tool", "resume_refusal"])
+def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    shows = "The shop's model from library photo 1 lifts the mug at the window."
+    alternate = "A hand lifts the same mug in the window light, with the face out of frame."
+    shop_model = case in ("redraw", "edit")
+    if shop_model:
+
+        def room_unavailable(*_: object) -> None:
+            raise work.PlaceNotDrawn(ProducedItem.Kind.ROOM_ALONE)
+
+        monkeypatch.setattr(work, "person_and_room", room_unavailable)
+    scene = {
+        **MIXED_PLAN[2],
+        "shows": shows,
+        "starts_from": "drawn",
+        "start_photo": None,
+    }
+    fake_model.respond(
+        "label_photo",
+        {**LABELLED, "alone": "no", "label": "The shop model with the mug."},
+        LABELLED,
+    )
+    fake_model.respond(
+        "pick_side_photos",
+        {
+            "sides": [
+                {"side": "front", "ranked": [{"photo": 2, "shows": "the mug alone"}]},
+                {"side": "back", "ranked": [{"photo": 1, "shows": "the mug held by the model"}]},
+            ],
+            "boxes": [
+                {"photo": 1, "box": {"left": 0.05, "top": 0.1, "right": 0.95, "bottom": 0.9}}
+            ],
+            "left_out": [],
+        },
+    )
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=[scene], person=None, voice=None)
+    )
+    fake_model.respond("fact_check", facts_ok(1))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    if not shop_model:
+        fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
+    fake_model.respond(
+        "scene_agent",
+        turn(
+            calls=[
+                (
+                    "draw_starting_picture",
+                    {
+                        **PICTURE_FORM,
+                        "person_and_room": shows,
+                        "picks": [
+                            {
+                                "item": 1,
+                                "take": "Keep the person, clothes, setting and mug.",
+                                "whole_shop_model": True,
+                            }
+                        ],
+                    },
+                )
+            ]
+        ),
+    )
+    if not shop_model:
+        fake_model.respond(
+            "scene_agent",
+            turn(
+                calls=[
+                    (
+                        "draw_starting_picture",
+                        {
+                            **PICTURE_FORM,
+                            "person_and_room": alternate,
+                            "picks": [{"item": 2, "take": "Copy the mug's glaze and shape."}],
+                        },
+                    )
+                ]
+            ),
+        )
+    if case == "edit":
+        fake_model.respond(
+            "scene_agent",
+            turn(
+                calls=[
+                    (
+                        "edit_starting_picture",
+                        {
+                            "keep": ["the setting"],
+                            "change": "Frame the hand more closely.",
+                            "anything_else": "not needed here",
+                            "picks": [],
+                        },
+                    )
+                ]
+            ),
+        )
+    frame = shows if shop_model else alternate
+    resumed = case.startswith("resume_")
+    fake_model.respond(
+        "scene_agent",
+        turn(calls=[("film", {"form": {**FILM["form"], "frame_shows": frame}})]),
+        turn("The scene is filmed.")
+        if resumed
+        else turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+    )
+    producer.told(
+        "Go ahead and film.",
+        ("run_planning_checks", NO_CHOICES),
+        ("start_scene_agent", {"scene": 1, "instruction": shows, "quotes": ["Go ahead"]}),
+        "The scene is on its way.",
+    )
+    if case == "resume_tool":
+        after_refusal = the_worker_stops(
+            post_save,
+            ToolCall,
+            when=lambda call: call.tool == "draw_starting_picture" and call.finished_at is not None,
+            after_commit=True,
+        )
+        with after_refusal, pytest.raises(WorkerStopped):
+            producer.steps.run_held()
+        tasks.carry_on_after_the_worker_starts()
+    if case == "resume_refusal":
+        after_model_refusal = the_worker_stops(
+            post_save,
+            ModelCall,
+            when=lambda call: (
+                call.purpose == "draw_scene_picture" and call.outcome == ModelCall.Outcome.FAILED
+            ),
+            after_commit=True,
+        )
+        with after_model_refusal, pytest.raises(WorkerStopped):
+            producer.steps.run_held()
+        tasks.carry_on_after_the_worker_starts()
+    producer.steps_run("The scene is filmed.")
+
+    filmed = Scene.objects.get()
+    photo = filmed.job.product.photos.get(position=1).file
+    first, *remaining = handoffs("draw_scene_picture")
+    assert first["pictures"][0] == photo
+    assert "Keep the person, clothes, setting and mug" in first["prompt"]
+    assert filmed.status == Scene.Status.FINISHED
+    clip = filmed.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert clip.sent and frame in clip.sent["prompt"] and not clip.sent.get("end_picture")
+    assert not filmed.job.produced.filter(kind=ProducedItem.Kind.ROOM_ALONE).exists()
+    if case == "edit":
+        (second,) = remaining
+        assert clip.picture is not None and clip.picture.sent is not None
+        assert clip.picture.sent["edited_from"] is not None
+        assert second["pictures"][0] != photo
+    if not shop_model:
+        (second,) = remaining
+        assert photo not in second["pictures"] and alternate in second["prompt"]
+        refused, _ = results_of("draw_starting_picture")
+        assert "Draw the same shot with a hand or a faceless person" in refused
+        assert clip.picture is not None and clip.picture.sent is not None
+        assert [entry["library_number"] for entry in clip.picture.sent["photos"]] == [2]
+        assert "uses a drawn substitute for the shop model" in str(handoffs("produce")[-1])
+        if resumed:
+            assert not ToolCall.objects.filter(tool="keep_clip").exists()
+
+
 def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -274,7 +536,7 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", {"method": "crop"})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
@@ -456,7 +718,7 @@ def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene], voice=None))
     fake_model.respond("fact_check", facts_ok(1))
-    photo = turn(calls=[("use_real_photo", {})])
+    photo = turn(calls=[("use_real_photo", {"method": "crop"})])
 
     def lose_the_portrait() -> None:
         Job.objects.get().produced.filter(kind=ProducedItem.Kind.PORTRAIT).delete()

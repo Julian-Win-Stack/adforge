@@ -24,6 +24,8 @@ SIDE_PHOTOS_LOCK = 10
 PRODUCT_CARD_LOCK = 11
 PAGE_VIDEO_WATCH_LOCK = 12
 VIDEO_SAVE_LOCK = 13
+# A reference ad's breakdown is paid for and kept once for its session and file.
+REFERENCE_AD_LOCK = 14
 
 
 @contextmanager

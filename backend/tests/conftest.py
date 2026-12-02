@@ -755,6 +755,7 @@ class FakeFirecrawl:
         self.page_read: dict[str, Any] = json.loads(
             re.sub(r"https?://theouai\.com", self.shop, FIRECRAWL_PAGE_READ)
         )
+        self.page_reads: dict[str, dict[str, Any]] = {}
         shop_links = r"(?:https?:)?//(?:theouai\.com|cdn\.shopify\.com)"
         self.marked: dict[str, Any] = json.loads(re.sub(shop_links, self.shop, FIRECRAWL_MARKED))
         self.marked["data"]["actions"]["screenshots"] = [f"{self.shop}/firecrawl/screenshot.png"]
@@ -790,7 +791,11 @@ class FakeFirecrawl:
         call = _which_call(asked)
         if call == "page":
             time.sleep(self.takes_seconds)
-        answers = {"page": self.page_read, "marked": self.marked, "product": self.product}
+        answers = {
+            "page": self.page_reads.get(asked["url"], self.page_read),
+            "marked": self.marked,
+            "product": self.product,
+        }
         headers: dict[str, str] = {}
         if call is None:
             status, body = 400, {"success": False, "error": f"Unknown formats {asked['formats']}"}

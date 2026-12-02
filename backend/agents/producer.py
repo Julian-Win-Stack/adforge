@@ -143,6 +143,7 @@ from .producer_common import _scenes as _scenes
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
+from .producer_comparison import CompareProductPages
 from .producer_cuts import SetCutWindows
 from .producer_page import FEWEST_SURE_PHOTOS as FEWEST_SURE_PHOTOS
 from .producer_page import PAGE_NOT_OPENED as PAGE_NOT_OPENED
@@ -173,6 +174,7 @@ from .producer_pictures import _library_picture as _library_picture
 from .producer_pictures import _owner_videos as _owner_videos
 from .producer_pictures import _part_drawn as _part_drawn
 from .producer_pictures import _what_went_in as _what_went_in
+from .producer_reference_ads import BreakDownReferenceAd
 from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
@@ -235,10 +237,26 @@ several ads, pass the ad number to tools that work on an ad or scene. Name both 
 referring to a scene, as in ad 2, scene 3. The product page and library are shared.
 """
 
+PRODUCT_COMPARISON_RULES = """\
+When the owner sends more than one product link and the chat has no product page yet, use
+compare_product_pages with all their links before reading a page for an ad. If the tool
+refuses because there are too many links, ask which up to five they want compared. Say which
+links could not be read and why. If none could be read, ask for working product links.
+Recommend one of the products you could read using the available prices, offers, stock,
+reviews and photos, recommend a colour or
+version, and describe the three kinds of ads you would make and why they fit. Ask which
+product to go with and clearly mark your pick.
+If they already asked you to choose, read your recommended link with read_page in the
+same turn and say which you chose and why. Otherwise wait for their pick, then read only
+that link with read_page. Follow the usual Ideas card and approval flow for the chosen
+product. A comparison can also answer a question after a product has been read. The chat's
+ads still use the product already read.
+"""
+
 WORK_ORDER_RULES = """\
-After the owner's go, build each ad's plan around its approved Idea and save it with
-write_plan. Choose what is on screen, whether it starts from a shop photo or a drawn
-picture, what is heard and the length of each scene. Say who appears and what happens.
+After the owner's go, imagine each shot from the approved Idea. Say who or what appears,
+what visibly happens and where. Then check whether a library photo already shows that
+shot before choosing a shop photo or drawn starting picture. Save the plan with write_plan.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
 or has a voice-over. Pick each ad's music mood and product option, colour and photos to
 fit its idea and product.
@@ -248,8 +266,10 @@ turn. Run the planning checks and tell the owner the planned length with the end
 Then create the person when a scene calls for them and make the music. A text-only scene
 keeps its planned length and gets its words and background from the words page.
 Start a scene agent for each scene that needs filming, with your instruction and exact
-quotes from the owner's messages. The scene agent draws the picture, films and checks the
-clip. Code makes shared room and presenter pictures as needed.
+quotes from the owner's messages. When planning to redraw the shop's model, name the
+library photo in the scene description and that instruction. The scene agent draws the
+starting picture when needed, films and checks the clip. Code makes shared room and
+presenter pictures as needed.
 """
 
 CHECKS_RULES = """\
@@ -500,6 +520,7 @@ INSTRUCTIONS = (
     ROLE_RULES
     + TOOL_RULES
     + PAGE_VIEW_RULES
+    + PRODUCT_COMPARISON_RULES
     + PLAN_CARD_RULES
     + WORK_ORDER_RULES
     + SCENE_WORK_RULES
@@ -536,10 +557,12 @@ PRODUCER = Agent(
     instructions=f"{INSTRUCTIONS}\n{hard_limits()}\n{current_limits()}\n\n{IN_FLIGHT_MESSAGE_RULES}",
     tools=[
         ReadPage,
+        CompareProductPages,
         UsePhotos,
         SeePage,
         CorrectProductCard,
         AddToLibrary,
+        BreakDownReferenceAd,
         CantUseOwnerFiles,
         ShowPlanCard,
         TakeOwnersIdea,

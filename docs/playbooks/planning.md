@@ -15,6 +15,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Use the real logo and real screen text whenever the shot needs them.
 - Look at every reference picture and write down what it is, such as the logo or a product shot. Each clip must match these references.
 - Take claims, numbers, prices and guarantees only from the owner or the page, in their real wording.
+- Never invent the shop's packaging, workshop, team or customers and show them as real. Words on screen may state what the page says about them.
 - Ask only what is missing, in a few short questions.
 - Give options with each question, mark your own pick and use that pick if they skip the question.
 - Choose what the page already answers and name the choice in one line.
@@ -24,6 +25,10 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## The plan
 
+- Imagine the shots from the idea and what sells the product. Write who or what is in each shot, what visibly happens and where. Then check the library for that exact shot.
+- Start from a shop photo when the product is clear, the setting fits and the photo already contains everything the shot needs, or when the real pixels matter, such as a hallmark, signature or texture. Draw everything else with the shop's photos as product references.
+- Keep at least one shot where something visibly happens, such as a hand lifting the product or the product opening. A zoom on a photo cannot carry the whole ad. Normally use at most one zoom that lands on a fixed end picture.
+- Follow the ad type's recipe for shot count and length. A shot usually plays for two to five seconds, with two seconds as the minimum. Cut a shorter shot from a five-second source clip and choose which part plays. One longer shot can carry two beats. Follow the owner's requested number of shots, photos or length.
 - For a long ad with several beats, plan three or four shots of three to five seconds. Let one shot carry several beats when it can.
 - Plan at least two seconds per shot, including rapid cuts.
 - Start moving in the first second, with the camera already moving or a hand coming in. Skip a held still or a fade from black.
@@ -32,3 +37,19 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - "No audio" means a silent video: no clip sound, no music.
 - Reuse what is already made. Never make it again.
 - Start the music early, while the first shots film.
+
+## People in shots
+
+- Give each shot one clear action. Keep faces small or out of frame except for a talking creator. Never zoom on a frozen person. Breathing, a hand or hair moving a little, or life in the background can be enough. Use a bigger move only where the idea needs it.
+- When the shop's model is already framed for the action, plan a person using the product starting from the shop photo. Film from that starting picture alone.
+- When the framing or pose needs to change, including a head or anything else touching the top or bottom edge, plan a drawn shot of the person using the product without a saved presenter. Name the original shop photo in `shows` and in the instruction to the scene agent. Draw it tall, keeping the person, clothes, setting and product. Keep their face out of frame when the picture allows and film from the starting picture alone.
+- A drawn product shot can include a hand, and someone can use the product with their face out of frame. Neither requires a saved presenter. If a safety filter refuses a redraw of the shop's model, the scene agent draws the same shot with a hand or a faceless person without using the shop photo as the person reference and reports the change.
+
+## What each kind of shot can do
+
+- **Shop photo.** The fitted photo opens the shot. When filming from that frame alone, the camera, light, background and people who are already there can move naturally. Keep to what the photo shows. Plan a drawn picture for a new hand, a new pose or a different place, and only show sides the library has. The app crops the photo around the focus when enough of the original fits. Otherwise it adds drawn bands above and below. A head or an object touching either edge can show a join, so plan those shots as drawn.
+- **Drawn.** Plan the setting, hands, person and action the shot needs. Use the shop's photos to keep the product accurate.
+- **Talking.** The drawn, saved presenter speaks a line on camera.
+- **Voice-over.** Use it over a product shot or a drawn shot of someone using the product. A shot starting from a shop photo of someone using the product supports music only.
+- **Clip length.** A source clip is five to fifteen seconds. Cut any shorter shot from a five-second clip. Give the action the seconds it takes at real speed so the model does not stretch it out.
+- **Text only.** The words page draws it and the scene has no clip.

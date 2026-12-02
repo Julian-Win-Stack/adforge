@@ -11,6 +11,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Insert owner's footage unchanged: movement reference only.
 
+- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the product whose page was read for the ad. A comparison can advise on other products, and a new product needs a new chat.
+
 ## Developer notes
 
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
