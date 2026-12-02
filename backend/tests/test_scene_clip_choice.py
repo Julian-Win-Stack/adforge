@@ -70,6 +70,14 @@ def test_a_clip_is_given_back_for_the_agent_to_keep(
     )
     verdict = "pass" if quality_checks else "not_checked"
     assert [(clip["verdict"], clip["status"]) for clip in card["versions"]] == [(verdict, "kept")]
+    saved = ProducedItem.objects.get(kind="clip", scene__number=2)
+    section = (saved.ruling or {})["clean_section"]
+    if quality_checks:
+        assert section == {"start": 0, "end": saved.seconds, "outside": ""}
+        assert "Clean throughout" in str(handoffs("produce")[-1])
+    else:
+        assert section == {"start": None, "end": None, "outside": ""}
+        assert "Clean seconds were not confirmed" in str(handoffs("produce")[-1])
     if not quality_checks:
         assert "You may keep this clip." in results_of("film")[-1]
         assert "It passes." not in results_of("film")[-1]
@@ -87,14 +95,21 @@ def test_two_failed_clips_can_finish_the_scene_with_a_choice_explained(
     session_id: str,
     agent_chooses: bool,
 ) -> None:
-    finding = "The handle is still floating above the mug."
+    finding = "After that, the handle floats above the mug."
     fake_model.answer_unscripted("check_clip_product", lambda _: failing(FLOATS))
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
         turn(calls=[("film", {"form": {**FILM["form"], "camera": "The camera tracks the mug."}})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": finding})])
+        turn(
+            calls=[
+                (
+                    "keep_clip",
+                    {"try": 1, "still_wrong": finding, "clean_start": 0.5, "clean_end": 3.5},
+                )
+            ]
+        )
         if agent_chooses
         else turn(says="I can't think of another approach."),
     )
@@ -111,7 +126,16 @@ def test_two_failed_clips_can_finish_the_scene_with_a_choice_explained(
     )
     [kept] = [clip for clip in card["versions"] if clip["status"] == "kept"]
     assert (kept["number"], kept["verdict"]) == (1 if agent_chooses else 2, "fail")
-    assert (finding if agent_chooses else FLOATS) in str(handoffs("produce")[-1])
+    told = str(handoffs("produce")[-1])
+    assert (finding if agent_chooses else FLOATS) in told
+    selected = ProducedItem.objects.filter(kind="clip", scene__number=2).latest("pk")
+    section = (selected.ruling or {})["clean_section"]
+    if agent_chooses:
+        assert section == {"start": 0.5, "end": 3.5, "outside": finding}
+        assert "Clean from 0.5 to 3.5 s." in told
+    else:
+        assert section["start"] is None and section["end"] is None
+        assert "Clean seconds were not confirmed" in told
     assert (
         any("stopped without choosing" in text for _, text in recorded(api, session_id))
         is not agent_chooses
@@ -259,7 +283,12 @@ def test_a_dead_worker_leaves_its_last_saved_clip_even_if_checking_never_finishe
     )
     [kept] = [clip for clip in scene["versions"] if clip["status"] == "kept"]
     assert (kept["number"], kept["verdict"]) == (2, "not_checked")
-    assert "before its check finished" in str(handoffs("produce")[-1])
+    told = str(handoffs("produce")[-1])
+    assert "before its check finished" in told
+    assert "Clean seconds were not confirmed" in told
+    saved.refresh_from_db()
+    section = (saved.ruling or {})["clean_section"]
+    assert section["start"] is None and section["end"] is None
 
 
 def test_stopping_a_replacement_run_preserves_the_clip_kept_before_the_step(

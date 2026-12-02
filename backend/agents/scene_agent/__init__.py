@@ -31,7 +31,7 @@ from .film import Film
 from .give_up import REPLACEMENT_SHOT, GiveUp
 from .hand_back import HANDED_BACK, HandBack
 from .instructions import INSTRUCTIONS, instructions_for
-from .keep_clip import KeepClip, keep_latest, kept_before, restore_earlier
+from .keep_clip import KeepClip, clean_section_words, keep_latest, kept_before, restore_earlier
 from .look_at_library import LookAtLibrary
 from .look_at_try import LookAtTry
 from .make_end_picture import MakeEndPicture
@@ -73,6 +73,7 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     FilmSilent,
     KeepClip,
     GiveUp,
+    HandBack,
 ]
 AGENT_SPEC = loop.Agent(
     name=AGENT,
@@ -97,6 +98,7 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
         FilmSilent,
         KeepClip,
         GiveUp,
+        HandBack,
     ]
 
 
@@ -599,18 +601,23 @@ def failed(step: SceneStep) -> tuple[bool, str]:
 
 
 def _findings(run: SceneAgentRun) -> str:
-    findings = f" What is still wrong: {run.still_wrong}" if run.still_wrong else ""
-    clip = run.kept or run.agent_fix.passed
+    findings = ""
+    changed = bool(run.still_wrong)
+    clip = run.kept or run.agent_fix.passed or run.agent_fix.kept
     if clip is not None:
+        findings = f" {clean_section_words(clip)}"
+        if run.still_wrong and "clean_section" not in (clip.ruling or {}):
+            findings += f" What is still wrong: {run.still_wrong}"
         filmed = run.agent_fix.tries.filter(clip=clip).select_related("picture").last()
         if filmed is not None and filmed.picture is not None:
             form = (filmed.picture.sent or {}).get("form") or {}
             if form.get("shop_model_fallback"):
+                changed = True
                 findings += (
                     " The picture model declined the shop model photo, so this scene was "
                     "redrawn with hands or a faceless person using product references."
                 )
-    if findings:
+    if changed:
         findings += (
             " Decide what to do next yourself. After the owner's go, report the change once "
             "with the finished video."

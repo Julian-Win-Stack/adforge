@@ -27,7 +27,23 @@ class KeepClip(Tool):
 
     name: ClassVar[str] = "keep_clip"
     try_number: int = Field(alias="try", ge=0, description="The filmed try number, or 0 as above.")
-    still_wrong: str = Field(description="What is still wrong with that clip. Empty if nothing.")
+    still_wrong: str = Field(
+        description="What is wrong outside the clean part, including which side of the cut. "
+        "Leave empty if the whole clip is clean."
+    )
+    clean_start: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="First clean second in the source clip. Use 0 when the opening is clean.",
+    )
+    clean_end: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="End of the clean moving section in source seconds. For a wholly clean clip, "
+        "use its actual duration. Give both times, or leave both blank if you cannot tell.",
+    )
 
     def run(self, call: ToolCall) -> str:
         from . import current_run
@@ -57,11 +73,19 @@ class KeepClip(Tool):
                 clip = filmed.clip
                 snapshot = filmed.scene_row
             words = self.still_wrong.strip()
-            _keep(fixing, window, clip, snapshot=snapshot, still_wrong=words)
+            _keep(
+                fixing,
+                window,
+                clip,
+                snapshot=snapshot,
+                still_wrong=words,
+                clean_start=self.clean_start,
+                clean_end=self.clean_end,
+            )
             label = "the earlier clip" if self.try_number == 0 else f"try {self.try_number}"
-            call.result = f"Kept {label} for scene {fixing.step.scene.number}."
-            if words:
-                call.result += f" What is still wrong: {words}"
+            call.result = (
+                f"Kept {label} for scene {fixing.step.scene.number}. {clean_section_words(clip)}"
+            )
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
         return call.result
@@ -187,12 +211,15 @@ def _keep(
     snapshot: dict[str, Any],
     still_wrong: str,
     reason: str = "",
+    clean_start: float | None = None,
+    clean_end: float | None = None,
 ) -> None:
     scene = Scene.objects.select_for_update().get(pk=fixing.step.scene_id)
     restore_edits(scene, fixing.scene_runs.all(), snapshot)
     if not work.says_the_line_as_it_stands(scene, clip):
         raise Refused(work.stale_clip_reason(scene, clip))
 
+    _record_clean_section(clip, still_wrong, clean_start, clean_end)
     kept = _select_clip(scene, clip)
     window.kept = clip
     window.still_wrong = still_wrong
@@ -213,6 +240,40 @@ def _keep(
             Message.Level.PROBLEM,
             scene=scene.number,
         )
+
+
+def _record_clean_section(
+    clip: ProducedItem, outside: str, start: float | None, end: float | None
+) -> None:
+    ruling = clip.ruling or {}
+    if start is not None or end is not None:
+        if start is None or end is None or clip.seconds is None or not start < end <= clip.seconds:
+            raise Refused("Give both clean times in order, within the clip's actual duration.")
+    elif not outside:
+        if "clean_section" in ruling:
+            return
+        if clip.seconds and ruling.get("verdict") == "pass":
+            start, end = 0.0, clip.seconds
+    clip.ruling = {**ruling, "clean_section": {"start": start, "end": end, "outside": outside}}
+    clip.save(update_fields=["ruling"])
+
+
+def clean_section_words(clip: ProducedItem) -> str:
+    """Report source seconds and defects of the selected clip, including restored versions."""
+    ruling = clip.ruling or {}
+    section = ruling.get("clean_section")
+    if section is None:
+        if clip.seconds and ruling.get("verdict") == "pass":
+            return f"Clean throughout (0 to {clip.seconds:g} s)."
+        return "Clean seconds were not confirmed."
+    start, end, outside = section["start"], section["end"], section["outside"]
+    if start is None or end is None:
+        words = "Clean seconds were not confirmed."
+    elif start == 0 and end == clip.seconds and not outside:
+        words = f"Clean throughout (0 to {end:g} s)."
+    else:
+        words = f"Clean from {start:g} to {end:g} s."
+    return f"{words} {outside}" if outside else words
 
 
 def _select_clip(scene: Scene, clip: ProducedItem) -> ProducedItem:

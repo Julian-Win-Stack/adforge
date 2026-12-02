@@ -32,22 +32,33 @@ def striped(width: int, height: int) -> PIL.Image.Image:
 
 
 @pytest.mark.parametrize(
-    ("width", "height", "focus_x", "box"),
+    ("width", "height", "focus_x", "fit_method", "box"),
     [
         # Taller than the frame: the whole width, the middle of the height.
-        (900, 2000, 50, (0, 200, 900, 1800)),
-        (300, 600, 50, (0, 34, 300, 567)),
-        (900, 4000, 50, (0, 1200, 900, 2800)),
+        (900, 2000, 50, None, (0, 200, 900, 1800)),
+        (300, 600, 50, None, (0, 34, 300, 567)),
+        (900, 4000, 50, None, (0, 1200, 900, 2800)),
         # A little wider: the whole height, the width around the focus.
-        (1200, 1800, 100, (188, 0, 1200, 1800)),
+        (1200, 1800, 100, None, (188, 0, 1200, 1800)),
+        # A chosen square crop uses its own pixels even below the old width cutoff.
+        (1200, 1200, 50, "cropped", (262, 0, 937, 1200)),
     ],
 )
 def test_a_photo_is_cropped_to_the_tall_frame_with_its_own_pixels(
-    width: int, height: int, focus_x: int, box: tuple[int, int, int, int]
+    width: int,
+    height: int,
+    focus_x: int,
+    fit_method: real_photo.FitMethod | None,
+    box: tuple[int, int, int, int],
 ) -> None:
     photo = striped(width, height)
 
-    fitted = real_photo.fit(None, saved(photo), focus_x=focus_x)  # type: ignore[arg-type]
+    fitted = real_photo.fit(
+        None,  # type: ignore[arg-type]
+        saved(photo),
+        focus_x=focus_x,
+        fit_method=fit_method,
+    )
 
     assert fitted.how == "cropped"
     expected = photo.crop(box).resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)

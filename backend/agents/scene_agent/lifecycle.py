@@ -307,7 +307,9 @@ def _told(
         Image(label=each.label, key=each.key) for each in _frames(row.clip, f"{label}, new clip")
     ]
     words = [
-        f"{label}.",
+        f"{label}. Source clip: {row.clip.seconds:g} seconds."
+        if row.clip.seconds is not None
+        else f"{label}.",
         *([f"Changed: {', '.join(changed) or 'only the prompts'}."] if changed is not None else []),
         *(
             [sent_list_words(library.SentList.model_validate(row.sent), whose=f"{label}'s clip")]
