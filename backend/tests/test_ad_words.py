@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
-from jobs import assembly, words_page
+from jobs import assembly, page_text, words_page
 from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
@@ -111,39 +111,50 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     def ffmpeg(*arguments: str) -> None:
         Path(arguments[-1]).write_bytes(b"the finished ad")
 
+    job.product.page_text = "The product listing." + page_text.PRICES_HEADING + "24.00"
+    job.product.save(update_fields=["page_text"])
+    job.produced.filter(kind=ProducedItem.Kind.TRANSCRIPT, scene__number=2).update(words=[])
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
     styles = """
     <style>
     @keyframes enter { from { opacity: 0; transform: translateY(20px) } to { opacity: 1 } }
     @keyframes leave { to { opacity: 0 } }
+    @keyframes slideAway { from { transform: translateY(0) } to { transform: translateY(-15px) } }
     .entry { animation: enter .3s both }
-    .late { animation: leave .25s 1s both }
-    .exit { animation: leave .25s both }
+    .late { animation: leave .25s 1s both; position:relative; z-index:11 }
+    .exit { animation: slideAway .25s both; position:relative; z-index:11 }
+    .cover { position:fixed; inset:0; background:white; z-index:10; pointer-events:none }
     </style>
-    <p class="entry" data-end="cut:1:end">$24.00</p>
+    <p class="entry" data-end="cut:1:end">The opening words</p>
     """
     unfinished = (
         styles
         + """
     <div data-start="end-card:start">
-      <img src="picture-2.png" hidden>
+      <img src="picture-2.png" width="100" height="100">
+      <p>$24.00</p>
       <p class="late">Shop now</p>
       <p class="exit">Limited offer</p>
+      <div class="cover"></div>
     </div>
     """
     )
     fixed = (
         styles
         + """
+    <p class="entry" data-start="cut:2:start" data-end="cut:2:end">Find your new favourite</p>
     <p class="entry" data-start="cut:3:start" data-end="cut:3:end">Made for the everyday</p>
     <div data-start="end-card:start">
       <div style="background-image:url(picture-2.png);width:100px;height:100px"></div>
       <p class="entry">Shop now</p>
-      <p class="entry"><span>$</span><span>24.00</span></p>
+      <p class="entry"><span>From</span> <span>24.00</span></p>
     </div>
     """
     )
 
+    unfinished_review = words_page.Review(
+        False, ("Shop now",), (2, 3), ("Shop now", "Limited offer")
+    )
     if not real_browser:
 
         def draw(
@@ -151,13 +162,18 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
         ) -> words_page.Drawing[words_page.Draft]:
             output.write_bytes(b"the words layer")
             review = (
-                words_page.Review(False, ("Shop now",), (3,), ("Shop now", "Limited offer"))
+                unfinished_review
                 if html == unfinished
-                else words_page.Review(True, ("Shop now $ 24.00",), (), ())
+                else words_page.Review(True, ("Shop now From 24.00",), (), ())
             )
             return words_page.Drawing(words_page.Draft(output, {}, (), review))
 
         monkeypatch.setattr(words_page, "draw_words_draft", draw)
+        monkeypatch.setattr(
+            words_page,
+            "inspect_words_page",
+            lambda *args, **kwargs: words_page.Drawing(unfinished_review),
+        )
 
     def notices_of_findings() -> list[str]:
         return [
@@ -173,19 +189,28 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     for finding in (
         "end card has no product picture",
         "end card has no price",
+        "Scene 2 has no text",
         "Scene 3 has no text",
         "“Shop now” has no entrance animation",
         "“Limited offer” has no entrance animation",
     ):
         assert finding in answer
-    assert "Scene 2 has no text" not in answer
+    assert "Scene 1 has no text" not in answer
     assert notices_of_findings() == []
+
+    # A layer saved before reviews existed is inspected when used for its next join.
+    job.refresh_from_db()
+    assert job.words_page is not None and "$24.00" not in job.words_page["text"]
+    original = job.words_page.copy()
+    job.words_page.pop("review", None)
+    job.save(update_fields=["words_page"])
 
     producer.told("Join the video.", ("assemble_ad", {"ad": 1}), "Here it is.")
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
     (notice,) = notices_of_findings()
     assert "end card has no product picture" in notice and "Scene 3 has no text" in notice
     job.refresh_from_db()
+    assert job.words_page == original
     assert any(
         warning["kind"] == "words_page_findings" and warning["text"] == notice
         for warning in warnings_for_ad(job)
@@ -200,6 +225,46 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     assert "Findings" not in results_of("write_words_page")[-1]
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 2
     assert notices_of_findings() == [notice]
+
+
+@pytest.mark.parametrize(
+    ("plan_price", "card_text", "warn"),
+    [
+        ("", "Shop now", False),
+        ("$24.00", "Free shipping over $50", True),
+        ("$24.00", "Free shipping on orders over $24.00", True),
+        ("$24.00", "Free shipping on orders over $24.00. Now $24.00", False),
+    ],
+)
+def test_shipping_offers_do_not_count_as_the_product_price(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan_price: str,
+    card_text: str,
+    warn: bool,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.product.page_text = "Free shipping on orders over $50."
+    job.product.save(update_fields=["page_text"])
+    job.end_card_price = plan_price
+    job.save(update_fields=["end_card_price"])
+
+    def draft(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
+        output.write_bytes(b"the words layer")
+        review = words_page.Review(True, (card_text,), (), ())
+        return words_page.Drawing(words_page.Draft(output, {}, (card_text,), review))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    producer.told(
+        "Check the price on the end card.",
+        ("write_words_page", {"ad": 1, "html": f"<p>{card_text}</p>"}),
+        "The page is ready.",
+    )
+
+    assert ("end card has no price" in results_of("write_words_page")[-1]) is warn
 
 
 def test_the_producer_stores_words_and_joins_them_above_saved_clips(
@@ -545,7 +610,9 @@ def test_words_page_geometry_instructions_use_the_frame_constants() -> None:
 
     assert f"{assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT}" in WORDS_PAGE_RULES
     assert f"{assembly.FRAME_RATE} frames per second" in WORDS_PAGE_RULES
-    assert "top 285" in WORDS_PAGE_RULES
+    assert words_page.SAFE_TOP == 285
+    assert str(words_page.SAFE_TOP) in WORDS_PAGE_RULES
+    assert assembly.SAFE_TOP == 220
     assert f"bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM}" in WORDS_PAGE_RULES
     assert assembly.SAFE_RIGHT == assembly.FRAME_WIDTH // 10
     assert f"right {assembly.SAFE_RIGHT} pixels" in WORDS_PAGE_RULES

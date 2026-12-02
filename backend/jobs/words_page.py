@@ -139,6 +139,13 @@ _FONT_SIZES = {
 
 _VISIBLE_CONTENT = r"""
 (onCard) => {
+    const elements = [document.body, ...document.body.querySelectorAll("*")];
+    // Hit-test paint even when an author disabled interaction on a foreground layer.
+    const restored = elements.filter(element => getComputedStyle(element).pointerEvents === "none")
+        .map(element => [element, element.getAttribute("style")]);
+    for (const [element] of restored) {
+        element.style.setProperty("pointer-events", "auto", "important");
+    }
     const visible = element => {
         for (let current = element; current; current = current.parentElement) {
             const style = getComputedStyle(current);
@@ -147,7 +154,26 @@ _VISIBLE_CONTENT = r"""
         }
         return getComputedStyle(element).visibility === "visible";
     };
-    const onScreen = (rect, ancestor) => {
+    const checkOpaque = element => {
+        const style = getComputedStyle(element);
+        const colour = style.backgroundColor;
+        const alpha = colour.startsWith("rgba(") ? colour.slice(5, -1).split(",").at(-1) :
+            (colour.split("/")[1] ?? "1").replace(")", "");
+        if (Number(alpha) !== 1 || style.mixBlendMode !== "normal" ||
+            style.backgroundClip === "text") return false;
+        for (let surface = element; surface; surface = surface.parentElement) {
+            const surfaceStyle = getComputedStyle(surface);
+            if (Number(surfaceStyle.opacity) !== 1 || surfaceStyle.maskImage !== "none" ||
+                surfaceStyle.filter !== "none") return false;
+        }
+        return true;
+    };
+    const paint = new Map();
+    const opaque = element => {
+        if (!paint.has(element)) paint.set(element, checkOpaque(element));
+        return paint.get(element);
+    };
+    const onScreen = (rect, element, ancestor) => {
         let left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth);
         let top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
         for (let parent = ancestor; parent; parent = parent.parentElement) {
@@ -164,7 +190,17 @@ _VISIBLE_CONTENT = r"""
                 bottom = Math.min(bottom, clip.bottom);
             }
         }
-        return right > left && bottom > top;
+        if (right <= left || bottom <= top) return false;
+        return [0.1, 0.5, 0.9].some(x => [0.1, 0.5, 0.9].some(y => {
+            const stack = document.elementsFromPoint(
+                left + (right - left) * x, top + (bottom - top) * y
+            );
+            for (const above of stack) {
+                if (element.contains(above) || above.contains(element)) return true;
+                if (opaque(above)) return false;
+            }
+            return true;
+        }));
     };
     const clean = value => value.trim().replace(/\s+/g, " ");
     const generated = source => {
@@ -202,13 +238,15 @@ _VISIBLE_CONTENT = r"""
         const text = clean(node.textContent || "");
         if (!text || !visible(node.parentElement)) continue;
         range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(rect => onScreen(rect, node.parentElement))) {
+        if ([...range.getClientRects()].some(
+            rect => onScreen(rect, node.parentElement, node.parentElement)
+        )) {
             noteText(text, node.parentElement, node);
         }
     }
-    for (const element of [document.body, ...document.body.querySelectorAll("*")]) {
-        if (!onScreen(element.getBoundingClientRect(), element.parentElement) ||
-            !visible(element)) continue;
+    for (const element of elements) {
+        if (!visible(element) ||
+            !onScreen(element.getBoundingClientRect(), element, element.parentElement)) continue;
         const parent = getComputedStyle(element);
         if (onCard && !productPicture) {
             productPicture = usesPicture(parent) ||
@@ -235,6 +273,10 @@ _VISIBLE_CONTENT = r"""
             if (shown && clean(shown)) noteText(clean(shown), element, element);
         }
     }
+    for (const [element, style] of restored) {
+        if (style === null) element.removeAttribute("style");
+        else element.setAttribute("style", style);
+    }
     return {text, withoutEntrance, productPicture};
 }
 """
@@ -245,7 +287,7 @@ document.addEventListener("securitypolicyviolation", event => {
 });
 """
 
-_SETUP_CLOCK = """
+_SETUP_CLOCK = r"""
 (intervals) => {
     const timed = new Map([...document.querySelectorAll("[data-words-page-item]")]
         .map(element => [element, intervals[Number(element.dataset.wordsPageItem)]]));
@@ -260,6 +302,18 @@ _SETUP_CLOCK = """
     document.documentElement.getBoundingClientRect();
 
     const entrances = new Map();
+    const neutral = (property, value) => {
+        if (!value || value === "none") return true;
+        if (property === "transform") {
+            try {
+                return new DOMMatrixReadOnly(value).isIdentity;
+            } catch {
+                return false;
+            }
+        }
+        const base = property === "scale" ? 1 : 0;
+        return value.split(/\s+/).every(part => parseFloat(part) === base);
+    };
     const animations = document.getAnimations().map(source => {
         const effect = source.effect;
         const target = effect.target;
@@ -276,11 +330,16 @@ _SETUP_CLOCK = """
         const element = target instanceof Element ? target : target?.element;
         const timing = effect.getTiming();
         const keyframes = effect.getKeyframes();
-        const fadesOut = Number(keyframes[0]?.opacity ?? 1) >
-            Number(keyframes.at(-1)?.opacity ?? 1);
+        const first = timing.direction.endsWith("reverse") ? keyframes.at(-1) : keyframes[0];
+        const last = timing.direction.endsWith("reverse") ? keyframes[0] : keyframes.at(-1);
+        const opacityGain = Number(last?.opacity ?? 1) - Number(first?.opacity ?? 1);
+        const travelsAway = ["transform", "translate", "scale", "rotate"].some(property =>
+            neutral(property, first?.[property]) && !neutral(property, last?.[property])
+        );
+        const exits = opacityGain < 0 || (opacityGain === 0 && travelsAway);
         const moves = ["opacity", "transform", "translate", "scale", "rotate",
                        "filter", "clipPath", "top", "left", "right", "bottom"];
-        if (element && !fadesOut && timing.duration > 0 && timing.iterations === 1 &&
+        if (element && !exits && timing.duration > 0 && timing.iterations === 1 &&
             moves.some(property => new Set(keyframes.map(frame => frame[property])).size > 1)) {
             const events = entrances.get(element) ?? [];
             events.push([animation, effect.pseudoElement ?? "", timing.delay, timing.duration]);
@@ -370,6 +429,21 @@ class Review:
     card_text: tuple[str, ...]
     scenes_without_text: tuple[int, ...]
     text_without_entrance: tuple[str, ...]
+
+    def record(self) -> ReviewRecord:
+        return {
+            "product_picture": self.product_picture,
+            "card_text": self.card_text,
+            "scenes_without_text": self.scenes_without_text,
+            "text_without_entrance": self.text_without_entrance,
+        }
+
+
+class ReviewRecord(TypedDict):
+    product_picture: bool
+    card_text: Sequence[str]
+    scenes_without_text: Sequence[int]
+    text_without_entrance: Sequence[str]
 
 
 class _Content(TypedDict):
@@ -844,6 +918,8 @@ async def _draw(
                         content = cast(_Content, await page.evaluate(_VISIBLE_CONTENT, on_card))
                         inspected_card = on_card
                     inspection.note(second, content)
+                    if folder is None:
+                        continue
                 if frame is None or changed:
                     picture = await compositor.send(
                         "Page.captureScreenshot",
@@ -988,6 +1064,40 @@ def draw_words_draft(
     )
 
 
+def inspect_words_page(
+    html: str,
+    *,
+    seconds: float,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    brand_colours: Sequence[str] = (),
+) -> Drawing[Review]:
+    """Review a saved layer's HTML on its clock without drawing a replacement layer."""
+    deadline = time.monotonic() + DRAW_LIMIT_SECONDS
+    count = frame_count(seconds, FRAME_RATE)
+    inspection = _inspection_for(cuts, seconds)
+    return _render(
+        _prepare(html, seconds, cuts, files, brand_colours),
+        (index / FRAME_RATE for index in range(count)),
+        None,
+        deadline,
+        DRAW_LIMIT_BYTES,
+        lambda _: inspection.review(),
+        inspection=inspection,
+    )
+
+
+def _inspection_for(cuts: Sequence[TimelineCut], seconds: float) -> _Inspection:
+    return _Inspection(
+        cuts[-1].end if cuts else seconds,
+        {
+            cut.scene: (cut.start, cut.end)
+            for cut in cuts
+            if isinstance(cut, AssemblyCut) and cut.clip is not None and cut.start < cut.end
+        },
+    )
+
+
 def _draw_movie(
     html: str,
     seconds: float,
@@ -1008,21 +1118,7 @@ def _draw_movie(
     except ValueError as problem:
         return Drawing(None, (str(problem),))
     source = _prepare(html, seconds, cuts, files, brand_colours)
-    inspection = (
-        _Inspection(
-            cuts[-1].end if cuts else seconds,
-            {
-                cut.scene: (cut.start, cut.end)
-                for cut in cuts
-                if isinstance(cut, AssemblyCut)
-                and cut.clip is not None
-                and not cut.sounded
-                and cut.start < cut.end
-            },
-        )
-        if inspect
-        else None
-    )
+    inspection = _inspection_for(cuts, seconds) if inspect else None
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             folder = Path(directory)

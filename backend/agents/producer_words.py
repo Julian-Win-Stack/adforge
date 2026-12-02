@@ -107,7 +107,8 @@ class WriteWordsPage(AdTool):
                             "state and try again."
                         )
                     draft = drafted.value
-                    findings = ad_words.findings_for(current, draft)
+                    review = draft.review.record() if draft.review is not None else None
+                    findings = ad_words.findings_for(current, review, newest)
                     page: ad_words.Page = {
                         "html": self.html,
                         "end_card_seconds": seconds,
@@ -116,7 +117,7 @@ class WriteWordsPage(AdTool):
                         "brand_colours": assets.colours,
                         "layer": file_store.save_file("words-page.mov", draft.path),
                         "text": list(draft.text),
-                        "findings": findings,
+                        "review": review,
                     }
                     pictures = [
                         Image(
