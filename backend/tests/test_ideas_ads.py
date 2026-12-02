@@ -105,12 +105,15 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
         "Here is ad 3.",
     )
     finished = ads[2].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    look = ToolCall.objects.get(session_id=session_id, tool="see")
+    assert look.job_id == ads[2].pk, look.result
+    assert look.answer == "made", look.result
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert any(
         finished.file in item["url"] and item["kind"] == "video"
         for message in messages
         for item in message["attachments"]
-    )
+    ), (look.finished_at, finished.created_at)
     assert ads[0].scenes.get().steps.filter(status=SceneStep.Status.RUNNING).exists()
 
     pending.reverse()
