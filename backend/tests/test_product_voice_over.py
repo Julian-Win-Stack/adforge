@@ -17,7 +17,7 @@ from .conftest import (
     paid_for,
     results_of,
 )
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE
+from .test_product_shots import SILENT_FILM, SILENT_PICTURE, film_silent
 from .test_scene_pictures import PICTURE_PASSES
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
@@ -59,7 +59,7 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     fake_model.respond(
         "scene_agent",
         turn(calls=[picture]),
-        turn(calls=[("film_silent", {**SILENT_FILM, "move": move, "form": form})]),
+        *film_silent({**SILENT_FILM, "move": move, "form": form}),
     )
     message = "Film the mug with the voice over."
     producer.told(

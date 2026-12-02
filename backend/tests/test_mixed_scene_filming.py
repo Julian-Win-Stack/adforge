@@ -29,7 +29,7 @@ from .conftest import (
 )
 from .test_owner_answer import WORDS, send_photo
 from .test_producer_restarts import WorkerStopped, the_worker_stops
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE, opened
+from .test_product_shots import SILENT_FILM, SILENT_PICTURE, film_silent, opened
 from .test_scene_agent_changes import change
 from .test_scene_face_swap import FACE_PASSES, one_side  # noqa: F401 (a fixture)
 from .test_scene_film import FILM
@@ -214,7 +214,7 @@ def test_a_checked_music_only_scene_can_be_filmed_without_a_product_colour(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
     )
     producer.told(
         "Go ahead and film.",
@@ -272,10 +272,10 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         turn(calls=[("film", FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("use_real_photo", {})]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     producer.steps_run("All three scenes are filmed.")
@@ -327,6 +327,8 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     scene = {
         **MIXED_PLAN[1],
         "on_screen": "using",
+        "sound": "music",
+        "line": "",
         "saved_person_in_shot": saved_person,
         "shows": action,
     }
@@ -364,7 +366,7 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     job = Job.objects.get()
     assert job.product.photos.get(position=1).has_face
     clip = job.produced.get(kind=ProducedItem.Kind.CLIP)
-    [first, _, _] = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
+    first = next(each for each in fake_model.turns_taken if each.purpose == "scene_agent")
     intro = first.handoff.conversation[0]
     assert isinstance(intro, Said) and action in intro.text
     assert playbooks.read("people") in first.instructions
@@ -464,7 +466,7 @@ def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
     fake_model.respond(
         "scene_agent",
         meanwhile(lose_the_portrait, photo) if problem == "missing portrait" else photo,
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
         *([turn(calls=[("give_up", {"reason": problem})])] if problem else []),
     )
     producer.told(
@@ -505,7 +507,7 @@ def test_a_drawn_product_scene_can_film_without_a_planned_photo_or_move(
         "on_screen": "product",
         "starts_from": "drawn",
         "start_photo": None,
-        "shows": "Steam rises from the mug while the glaze catches the light.",
+        "shows": "A hand lifts the mug while steam rises.",
     }
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     write_through_chat(
@@ -515,7 +517,21 @@ def test_a_drawn_product_scene_can_film_without_a_planned_photo_or_move(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        turn(
+            calls=[
+                (
+                    "film_silent",
+                    {
+                        **SILENT_FILM,
+                        "move": "action",
+                        "form": {
+                            **SILENT_FILM["form"],
+                            "action_beats": [scene["shows"]],
+                        },
+                    },
+                )
+            ]
+        ),
     )
     producer.told(
         "Go ahead and film.",
@@ -534,3 +550,7 @@ def test_a_drawn_product_scene_can_film_without_a_planned_photo_or_move(
     assert "use_real_photo" not in first.instructions
     assert playbooks.read("product-shot") in first.instructions
     assert Scene.objects.get().produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    [picture_check] = handoffs("check_scene_picture")
+    assert picture_check["scene_action"] == scene["shows"]
+    [clip_check] = handoffs("check_clip_pass_through")
+    assert scene["shows"] in clip_check["order"]

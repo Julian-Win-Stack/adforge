@@ -48,6 +48,11 @@ from .picture_check import check
 class Pick(BaseModel):
     item: int = Field(description="A library photo number you have looked at.")
     take: str = Field(description="One line on what to take from this photo.")
+    redraw_shop_model: bool = Field(
+        default=False,
+        description="Use the whole photo when the plan names it as the shop model to redraw "
+        "with the same person, clothes, setting and product.",
+    )
 
 
 class DrawStartingPicture(PictureForm, Tool):
@@ -60,6 +65,12 @@ class DrawStartingPicture(PictureForm, Tool):
 
     def run(self, call: ToolCall) -> ToolResult:
         return make_picture(call, self, self.picks)
+
+
+SHOP_MODEL_FILTER_FALLBACK = (
+    "The picture model declined the shop model photo. Draw the same action with a hand or "
+    "faceless person, using product photos that do not show that model."
+)
 
 
 def make_picture(
@@ -114,7 +125,11 @@ def make_picture(
         )
     for number, pick in enumerate(picks, 2 if editing else 1):
         original = originals[pick.item]
-        item = swapped(scene, list(originals.values()), original)
+        item = (
+            original
+            if pick.redraw_shop_model
+            else swapped(scene, list(originals.values()), original)
+        )
         photos.append(
             SelectedPhoto(
                 file=item.file,
@@ -171,6 +186,14 @@ def make_picture(
         .order_by("created_at", "pk")
         .first()
     )
+    shop_model_pick = any(pick.redraw_shop_model for pick in picks)
+    shop_model_fallback = (
+        not shop_model_pick
+        and call.agent_fix.tool_calls.filter(
+            created_at__gte=window.created_at,
+            result__contains=SHOP_MODEL_FILTER_FALLBACK,
+        ).exists()
+    )
     try:
         if previous and previous.output:
             key = str(previous.output["file"])
@@ -213,6 +236,8 @@ def make_picture(
         notices.post_refused_by_the_filter(
             scene.job, "the scene's selected photos", "no starting picture was drawn"
         )
+        if shop_model_pick:
+            raise Refused(SHOP_MODEL_FILTER_FALLBACK) from None
         raise Refused(
             "The picture model's safety filter refused these photos or this picture."
         ) from None
@@ -232,7 +257,10 @@ def make_picture(
         ruling=ruling,
         photos=photos,
         colour=colour,
-        form=form.model_dump(),
+        form={
+            **form.model_dump(),
+            **({"shop_model_fallback": True} if shop_model_fallback else {}),
+        },
         previous_picture=previous_picture,
         editing=editing,
         logo_record=logo_record,

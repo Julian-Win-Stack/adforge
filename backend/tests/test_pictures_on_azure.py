@@ -216,10 +216,10 @@ def test_without_azure_set_up_a_picture_refused_for_money_fails_saying_so(
     assert "out of money" in result
     assert not ProducedItem.objects.filter(kind="starting_picture").exists()
     assert scene_picture_providers()[drawn_before:] == ["openai"]
-    # The producer receives the reason; the owner sees a plain status, without provider details.
+    # The producer receives the reason and handles recovery.
     red_lines(api, session_id)
     assert "The picture could not be drawn." in ToolCall.objects.get(tool="give_up").result
-    assert any("couldn't be filmed as planned" in text for _, text in chat(api, session_id))
+    assert not any("couldn't be filmed as planned" in text for _, text in chat(api, session_id))
 
 
 def test_when_azure_refuses_for_money_too_the_step_fails_saying_so(

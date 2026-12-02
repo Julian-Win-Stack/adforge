@@ -7,7 +7,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.
 - The same broken move tends to fail when shortened or slowed, so try a physically possible version, a different action that leaves the breaking part alone, or the result at the spot the product touched.
 - The clip tends to repeat a problem its inputs left in place. Fix it by where the clip first goes wrong. Wrong in the first frame: draw a new starting picture. Goes wrong during the move: switch at once to a different action. Ends wrong, or must stop at a set point: make an end picture.
-- A silent remake tends to inherit its first try's problem, so change what caused it, such as the picture, crop centre, move or light description.
+- A silent remake tends to inherit its first try's problem, so change what caused it, such as the picture, crop centre, closeness, move or light description. Preview the revised close frame before you film. After two failed fits of the same shop photo, tell the Producer what touches the edge and suggest another shot.
 - The model tends to invent unseen parts or draw the product closed for an action that needs it open, so inspect the back, inside and any opened parts against the photos and look at whether the picture fits the action.
 
 ## When you check a clip

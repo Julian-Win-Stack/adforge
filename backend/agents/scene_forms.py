@@ -299,38 +299,45 @@ def silent_picture_prompt(form: SilentPictureForm, picture_jobs: Sequence[str]) 
 
 
 class SilentVideoForm(BaseModel):
-    """A product shot's clip prompt, box by box. Code adds speed, first-frame motion and
-    the planned sound. For a drawn action it also adds the scene's planned action."""
+    """Describe the visible movement and the place's own quiet sound for a product shot."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    frame_shows: str = Field(description="What the starting picture shows, in plain words.")
+    frame_shows: str = Field(description="The opening shot size, what is in frame and where it is.")
     product: str = Field(description="The product in one phrase: colour, material and shape.")
     camera_move: str = Field(
         default="",
-        description="The camera's movement across the whole shot, including the detail and "
-        "how the background shifts. Follow the chosen direction between pinned frames.",
+        description="Name the move, such as Push In, Pull Out, Arc Shot, Pan, Tilt or Slider. "
+        "Say where it opens, how it moves across the whole clip, where it ends and how the "
+        "background shifts in parallax. Follow the chosen direction between pinned frames.",
     )
     light: str = Field(
-        description="How the light travels across the product, named from this scene. "
-        'Write "not needed here" if there is no light movement.'
+        description="Name the direction the light travels and the part of the product it "
+        'crosses, or write "not needed here" if the background itself moves.'
     )
     background: str = Field(
         default="",
-        description="Natural movement of the background itself, based on what the frame "
-        'shows, or "not needed here". This is separate from the camera move.',
+        description="Name the visible movement of the background itself, such as a curtain "
+        'swaying, or write "not needed here" if the light moves.',
+    )
+    action_beats: list[str] = Field(
+        default_factory=list,
+        description="For a drawn action, describe the visible events in order so they fill "
+        "the clip. Leave empty for a pinned shot.",
     )
     lock_line: str = Field(
-        description="Lock the product's shape, colour and details. In a pinned shot it also "
-        "holds its position. For a drawn action let the planned movement happen."
+        description="One closing line saying the product keeps its exact shape, colour and "
+        "details. In a pinned shot say it lies still.",
+    )
+    soundscape: str = Field(
+        default="room tone",
+        description="The place's own quiet sound without any speech or music.",
     )
 
 
-SILENT_SOUND = "Sound: none. No speech, no voices, no music."
-SPEED_LINE = "Film this in real-time speed."
-FIRST_FRAME_LINE = "Movement starts from the very first frame, never a still opening."
+SILENT_SOUND = "no speech, murmurs, or vocal sounds."
 _CAMERA_FOR_SAVED_CALL = {
-    "push in": "Track smoothly from the whole product to the detail in the last frame.",
-    "pull back": "Track smoothly from the detail to the whole product in the last frame.",
+    "push in": "Push In: track from the whole product to the close frame.",
+    "pull back": "Pull Out: track from the close frame to the whole product.",
 }
 
 
@@ -338,24 +345,33 @@ def silent_video_prompt(
     form: SilentVideoForm,
     move: SilentMove,
     *,
+    shot: int = 1,
     action: str = "",
     line: str = "",
     voice_words: str = "",
 ) -> str:
-    return " ".join(
+    description = " ".join(
         filter(
             None,
-            [
-                SPEED_LINE,
-                FIRST_FRAME_LINE,
+            (
+                f"[Shot {shot}]",
                 _box(form.frame_shows),
                 _box(form.product),
                 _box(form.camera_move) or _CAMERA_FOR_SAVED_CALL.get(move, ""),
-                _box(action) if move == "action" else "",
                 _box(form.light),
                 _box(form.background),
+                *(
+                    (tuple(map(_box, form.action_beats)) or (_box(action),))
+                    if move == "action"
+                    else ()
+                ),
                 _box(form.lock_line),
-                _off_camera_voice(line, voice_words) if line else SILENT_SOUND,
-            ],
+            ),
         )
     )
+    if line:
+        sound = _off_camera_voice(line, voice_words)
+    else:
+        quiet = form.soundscape.strip().rstrip(".!?") or "room tone"
+        sound = f"{quiet}, {SILENT_SOUND}"
+    return f"integrated_multimodal_description: {description}\n{sound}\nnon_diegetic_music: N/A"
