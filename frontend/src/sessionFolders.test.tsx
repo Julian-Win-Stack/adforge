@@ -377,6 +377,31 @@ test("the folder list can be left without moving the chat", async () => {
   expect(backend.requests.some((r) => r.method === "PATCH")).toBe(false);
 });
 
+test("the arrow keys go into the folder list and back out of it", async () => {
+  const backend = fakeBackend();
+  backend.folder("Round 2");
+  const mug = backend.session("Mug ad");
+  const user = setup();
+  render(<App />);
+
+  await openMenu(user, "Mug ad");
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement?.textContent).toBe("Move to folder");
+  await user.keyboard("{ArrowRight}");
+  expect(menuEntries()).toEqual(["Back", "Round 2"]);
+  // The first folder takes the focus, past Back.
+  expect(document.activeElement?.textContent).toBe("Round 2");
+  await user.keyboard("{ArrowLeft}");
+  expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
+  // Out again, the focus is back on the entry that led in.
+  expect(document.activeElement?.textContent).toBe("Move to folder");
+  // ArrowRight on an entry with no list under it does nothing.
+  await user.keyboard("{ArrowUp}{ArrowRight}");
+  expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
+  expect(document.activeElement?.textContent).toBe("Rename");
+  expect(backend.folderOf(mug)).toBeNull();
+});
+
 test("renames a chat from its menu in the row; Escape leaves the name as it was", async () => {
   const backend = fakeBackend();
   backend.session("Mug ad");
