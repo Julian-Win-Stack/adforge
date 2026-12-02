@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ApiError,
+  copySession,
   deleteSession,
   getMessagesSince,
   makeFolder,
@@ -24,28 +25,26 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MoreIcon,
-  PencilIcon,
   PlusIcon,
   SidebarIcon,
   SparkIcon,
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
-import { CopyButton } from "./CopyButton";
 
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
 type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string };
 
-/** The sessions on the side: the owner's folders, each holding the sessions filed in it,
- * then every session in no folder, newest first, a way to start another and the one being
- * read. A session has no name until its first message gives it one. A session is filed by
- * its menu or by dragging it onto a folder, and taken out the same ways. */
+/** The sessions on the side, called chats on screen: the owner's folders, each holding the
+ * sessions filed in it, then every session in no folder, newest first, a way to start
+ * another and the one being read. A session has no name until its first message gives it
+ * one. Each row has one ⋯ menu: Rename, Duplicate, Move to folder and Delete. A session is
+ * filed by that menu or by dragging it onto a folder, and taken out the same ways. */
 export function SessionList({
   sessions,
   copiedAfter = {},
   folders,
   openId,
-  multipleAds = false,
   onOpen,
   onNew,
   onSessionSaved,
@@ -60,7 +59,6 @@ export function SessionList({
   copiedAfter?: Record<string, string>;
   folders: Folder[];
   openId: string | null;
-  multipleAds?: boolean;
   onOpen: (sessionId: string) => void;
   onNew: () => void;
   /** A session the server changed: renamed or filed in another folder. */
@@ -79,8 +77,6 @@ export function SessionList({
   /** The folder whose name is being typed: "new" for one being made. */
   const [naming, setNaming] = useState<string | null>(null);
   const [folderName, setFolderName] = useState("");
-  /** A session to file in the folder being made, when it was made from that session's menu. */
-  const [fileAfter, setFileAfter] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Removal | null>(null);
   const [sendingRemoval, setSendingRemoval] = useState(false);
   /** A folder name on its way to the server, so a second Enter sends nothing. */
@@ -95,6 +91,8 @@ export function SessionList({
   }
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [copyable, setCopyable] = useState<Set<Session>>(() => new Set());
+  /** Sessions whose copy is being made, so Duplicate can't be pressed twice. */
+  const [duplicating, setDuplicating] = useState<Set<string>>(() => new Set());
   const checkedForCopy = useRef(new WeakSet<Session>());
 
   // The list carries no message count. Check only rows the owner reaches; touch screens
@@ -109,7 +107,7 @@ export function SessionList({
       })
       .catch(() => {
         checkedForCopy.current.delete(session);
-        setError("Couldn't check whether this session can be copied. Try again.");
+        setError("Couldn't check whether this chat can be duplicated. Try again.");
       });
   }, []);
 
@@ -165,17 +163,34 @@ export function SessionList({
     }
   }
 
-  function startNaming(folder: Folder | null, filing: string | null = null) {
+  /** Copies a session at once; the copy opens below it. A refusal, as while something in
+   * it is still being made, shows the server's reason and changes nothing. */
+  async function duplicate(session: Session) {
+    if (duplicating.has(session.id)) return;
+    setDuplicating((now) => new Set(now).add(session.id));
+    setError(null);
+    try {
+      onCopied(session, await copySession(session.id));
+    } catch (e) {
+      failed(e);
+    } finally {
+      setDuplicating((now) => {
+        const next = new Set(now);
+        next.delete(session.id);
+        return next;
+      });
+    }
+  }
+
+  function startNaming(folder: Folder | null) {
     setNaming(folder?.id ?? "new");
     setFolderName(folder?.name ?? "");
-    setFileAfter(filing);
     setRemoving(null);
     setError(null);
   }
 
   function stopNaming() {
     setNaming(null);
-    setFileAfter(null);
     setError(null);
   }
 
@@ -189,12 +204,7 @@ export function SessionList({
       const saved =
         naming === "new" ? await makeFolder(trimmed) : await renameFolder(naming, trimmed);
       onFolderSaved(saved);
-      const filing = fileAfter;
       stopNaming();
-      if (filing !== null) {
-        onSessionSaved(await moveSession(filing, saved.id));
-        open(saved.id);
-      }
     } catch (e) {
       failed(e);
     } finally {
@@ -302,6 +312,7 @@ export function SessionList({
   function sessionRow(session: Session) {
     const active = session.id === openId;
     const confirming = removing?.kind === "session" && removing.id === session.id;
+    const menuOpen = menu?.for === session.id;
     return (
       <li
         key={session.id}
@@ -312,7 +323,7 @@ export function SessionList({
         {renaming === session.id ? (
           <form className="rename-form" onSubmit={save}>
             <input
-              aria-label="Session name"
+              aria-label="Chat name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
@@ -344,50 +355,26 @@ export function SessionList({
             >
               {sessionTitle(session)}
             </button>
+            {duplicating.has(session.id) && (
+              <span className="spinner session-spinner" role="img" aria-label="Duplicating" />
+            )}
             <button
-              className={`icon-button${menu?.for === session.id ? " pressed" : ""}`}
-              aria-label="Session options"
-              title="Session options"
+              className={`icon-button${menuOpen ? " pressed" : ""}`}
+              aria-label="Chat options"
+              title="Chat options"
               aria-haspopup="menu"
-              aria-expanded={menu?.for === session.id}
-              onClick={(event) =>
-                setMenu(
-                  menu?.for === session.id
-                    ? null
-                    : { anchor: event.currentTarget, for: session.id },
-                )
-              }
+              aria-expanded={menuOpen}
+              onClick={(event) => {
+                checkCopy(session);
+                setMenu(menuOpen ? null : { anchor: event.currentTarget, for: session.id });
+              }}
             >
               <MoreIcon />
             </button>
-            {copyable.has(session) && (
-              <CopyButton
-                sessionId={session.id}
-                iconOnly
-                onCopied={(copy) => onCopied(session, copy)}
-              />
-            )}
-            {active && (
-              <button
-                className="icon-button"
-                aria-label="Rename"
-                title="Rename"
-                onClick={() => {
-                  setRenaming(session.id);
-                  setName(session.name);
-                }}
-              >
-                <PencilIcon />
-              </button>
-            )}
           </>
         )}
         {confirming &&
-          confirmation(
-            removing,
-            "Delete session",
-            "Delete this session? It will be gone from your list.",
-          )}
+          confirmation(removing, "Delete chat", "Delete this chat? It will be gone from your list.")}
       </li>
     );
   }
@@ -419,26 +406,19 @@ export function SessionList({
     if (folder !== undefined) {
       const count = inFolder(folder.id).length;
       return [
-        {
-          kind: "item",
-          label: "Rename folder",
-          icon: <PencilIcon />,
-          onPick: () => startNaming(folder),
-        },
+        { kind: "item", label: "Rename folder", onPick: () => startNaming(folder) },
         {
           kind: "item",
           label: "Remove folder",
           danger: true,
-          icon: <span aria-hidden>×</span>,
           onPick: () => confirmRemoval({ kind: "folder", id: folder.id }),
         },
         ...(count > 0
           ? [
               {
                 kind: "item" as const,
-                label: `Delete folder and its ${sessionCount(count)}`,
+                label: `Delete folder and its ${chatCount(count)}`,
                 danger: true,
-                icon: <span aria-hidden>×</span>,
                 onPick: () => confirmRemoval({ kind: "folder-and-sessions", id: folder.id }),
               },
             ]
@@ -449,37 +429,56 @@ export function SessionList({
     if (session === undefined) return [];
     const current = session.folder ?? null;
     return [
-      ...(ordered.length > 0 ? [{ kind: "heading" as const, label: "Move to" }] : []),
-      ...ordered.map((folder): MenuChoice => ({
-        kind: "radio",
-        label: folder.name,
-        checked: folder.id === current,
-        icon: <FolderIcon size={14} />,
-        onPick: () => void file(session.id, folder.id),
-      })),
-      ...(ordered.length > 0 ? [{ kind: "separator" as const }] : []),
       {
         kind: "item",
-        label: "New folder…",
-        icon: <FolderPlusIcon size={14} />,
-        onPick: () => startNaming(null, session.id),
+        label: "Rename",
+        onPick: () => {
+          setRenaming(session.id);
+          setName(session.name);
+        },
       },
-      ...(current !== null && known.has(current)
+      ...(copyable.has(session)
         ? [
             {
               kind: "item" as const,
-              label: "Take out of folder",
-              icon: <span aria-hidden>↩</span>,
-              onPick: () => void file(session.id, null),
+              label: "Duplicate",
+              disabled: duplicating.has(session.id),
+              onPick: () => void duplicate(session),
             },
           ]
         : []),
-      { kind: "separator" },
+      ...(ordered.length > 0
+        ? [
+            {
+              kind: "submenu" as const,
+              label: "Move to folder",
+              choices: [
+                ...ordered.map(
+                  (folder): MenuChoice => ({
+                    kind: "radio",
+                    label: folder.name,
+                    checked: folder.id === current,
+                    onPick: () => void file(session.id, folder.id),
+                  }),
+                ),
+                ...(current !== null && known.has(current)
+                  ? [
+                      {
+                        kind: "radio" as const,
+                        label: "No folder",
+                        checked: false,
+                        onPick: () => void file(session.id, null),
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ]
+        : []),
       {
         kind: "item",
-        label: "Delete session",
+        label: "Delete",
         danger: true,
-        icon: <span aria-hidden>×</span>,
         onPick: () => confirmRemoval({ kind: "session", id: session.id }),
       },
     ];
@@ -491,7 +490,7 @@ export function SessionList({
   return (
     <nav
       id="session-sidebar"
-      aria-label="Sessions"
+      aria-label="Chats"
       className="sidebar"
       // A drag over no place to drop it (dragover fires all the time a drag goes on)
       // takes the highlight off; so does one leaving the sidebar.
@@ -509,14 +508,14 @@ export function SessionList({
           </span>
           <span className="brand-name">AdForge</span>
           <span className="brand-spacer" />
-          <button className="icon-button" onClick={onHide} aria-label="Hide sessions">
+          <button className="icon-button" onClick={onHide} aria-label="Hide chats" title="Hide chats">
             <SidebarIcon />
           </button>
         </div>
 
         <button className="new-session" onClick={onNew}>
           <PlusIcon size={16} />
-          New session
+          New chat
         </button>
 
         {error && (
@@ -537,13 +536,12 @@ export function SessionList({
               <FolderPlusIcon size={15} />
             </button>
           </div>
-          {naming === "new" &&
-            nameForm(fileAfter === null ? "Folder name" : "New folder for this session")}
+          {naming === "new" && nameForm("Folder name")}
           <ul aria-label="Folders" className="folder-list">
             {ordered.map((folder) => {
               const members = inFolder(folder.id);
               const isOpen = opened.has(folder.id);
-              const count = sessionCount(members.length);
+              const count = chatCount(members.length);
               return (
                 <li
                   key={folder.id}
@@ -602,7 +600,7 @@ export function SessionList({
                     removing.kind === "folder-and-sessions" &&
                     confirmation(
                       removing,
-                      "Delete folder and its sessions",
+                      "Delete folder and its chats",
                       `Delete this folder and its ${count}? They will be gone from your list.`,
                     )}
                   {isOpen &&
@@ -611,17 +609,12 @@ export function SessionList({
                         {members.map(sessionRow)}
                       </ul>
                     ) : (
-                      <p className="folder-empty">
-                        Empty. Drag a session here, or use its <MoreIcon size={12} /> menu.
-                      </p>
+                      <p className="folder-empty">Empty</p>
                     ))}
                 </li>
               );
             })}
           </ul>
-          {ordered.length === 0 && naming !== "new" && (
-            <p className="folder-empty top">Group sessions, as one folder per round.</p>
-          )}
 
           <section
             aria-label="Not in a folder"
@@ -640,15 +633,11 @@ export function SessionList({
             ))}
           </section>
         </div>
-
-        <div className="sidebar-foot">
-          One agent. One box. {multipleAds ? "Multiple ads." : "One finished ad."}
-        </div>
       </div>
       {menu && (
         <Menu
           anchor={menu.anchor}
-          label={menu.for.startsWith("folder:") ? "Folder options" : "Session options"}
+          label={menu.for.startsWith("folder:") ? "Folder options" : "Chat options"}
           choices={menuChoices(menu.for)}
           onClose={closeMenu}
         />
@@ -657,8 +646,8 @@ export function SessionList({
   );
 }
 
-function sessionCount(count: number): string {
-  return `${count} session${count === 1 ? "" : "s"}`;
+function chatCount(count: number): string {
+  return `${count} chat${count === 1 ? "" : "s"}`;
 }
 
 /** The folders left open last time, or none. */

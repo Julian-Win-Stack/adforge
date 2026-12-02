@@ -119,7 +119,7 @@ afterEach(() => {
 });
 
 function sidebar() {
-  return within(screen.getByRole("navigation", { name: "Sessions" }));
+  return within(screen.getByRole("navigation", { name: "Chats" }));
 }
 
 test("the chat header and sidebar follow a session name changed by a message edit", async () => {
@@ -151,7 +151,7 @@ function looseSessions() {
 /** The folders, top to bottom, as each one's toggle names it. */
 function folderNames() {
   return within(screen.getByRole("list", { name: "Folders" }))
-    .getAllByRole("button", { name: /, \d+ sessions?$/ })
+    .getAllByRole("button", { name: /, \d+ chats?$/ })
     .map((button) => button.getAttribute("aria-label"));
 }
 
@@ -169,8 +169,8 @@ test("folders are listed in number order, closed, each saying how many sessions 
   backend.session("Teapot ad");
   render(<App />);
 
-  await sidebar().findByRole("button", { name: "Round 2, 2 sessions" });
-  expect(folderNames()).toEqual(["Round 2, 2 sessions", "Round 10, 1 session"]);
+  await sidebar().findByRole("button", { name: "Round 2, 2 chats" });
+  expect(folderNames()).toEqual(["Round 2, 2 chats", "Round 10, 1 chat"]);
   expect(sidebar().queryByRole("button", { name: "Mug ad" })).toBeNull();
   expect(looseSessions()).toEqual(["Teapot ad"]);
 });
@@ -183,7 +183,7 @@ test("a folder opens to show its sessions, newest first, and closes again", asyn
   const user = setup();
   render(<App />);
 
-  const toggle = await sidebar().findByRole("button", { name: "Round 2, 2 sessions" });
+  const toggle = await sidebar().findByRole("button", { name: "Round 2, 2 chats" });
   await user.click(toggle);
 
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -203,7 +203,7 @@ test("a folder stays open after the page is loaded again", async () => {
   backend.session("Mug ad", round2);
   const user = setup();
   const { unmount } = render(<App />);
-  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 session" }));
+  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
   unmount();
 
   render(<App />);
@@ -220,7 +220,7 @@ test("makes a new named folder", async () => {
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "Round 16{Enter}");
 
-  await sidebar().findByRole("button", { name: "Round 16, 0 sessions" });
+  await sidebar().findByRole("button", { name: "Round 16, 0 chats" });
   expect(backend.requests).toContainEqual({
     method: "POST",
     url: "/api/folders/",
@@ -256,7 +256,46 @@ test("says why a folder can't be made, and keeps what was typed", async () => {
   expect((screen.getByLabelText("Folder name") as HTMLInputElement).value).toBe("round 3");
 });
 
-test("moves a session into a folder from its menu, and the folder opens to show it", async () => {
+/** Opens the ⋯ menu of the chat named so, in `scope`, and returns its row. */
+async function openMenu(user: ReturnType<typeof setup>, name: string, scope = sidebar()) {
+  const row = (await scope.findByRole("button", { name })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  return row;
+}
+
+/** The menu's entries, top to bottom, as the owner reads them, a ticked one marked ✓. */
+function menuEntries() {
+  return [...screen.getByRole("menu").querySelectorAll("[role^=menuitem]")].map(
+    (item) => item.textContent,
+  );
+}
+
+test("a chat's menu offers Rename, Move to folder and Delete, in words, and no loose icons", async () => {
+  const backend = fakeBackend();
+  backend.folder("Round 2");
+  backend.session("Mug ad");
+  const user = setup();
+  render(<App />);
+
+  const row = await openMenu(user, "Mug ad");
+  expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
+  expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+    null,
+    "Chat options",
+  ]);
+});
+
+test("Move to folder is offered only when a folder exists", async () => {
+  const backend = fakeBackend();
+  backend.session("Mug ad");
+  const user = setup();
+  render(<App />);
+
+  await openMenu(user, "Mug ad");
+  expect(menuEntries()).toEqual(["Rename", "Delete"]);
+});
+
+test("moves a chat into a folder from its menu, and the folder opens to show it", async () => {
   const backend = fakeBackend();
   backend.folder("Round 2");
   const mug = backend.session("Mug ad");
@@ -264,8 +303,8 @@ test("moves a session into a folder from its menu, and the folder opens to show 
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
+  await openMenu(user, "Mug ad");
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
   await user.click(screen.getByRole("menuitemradio", { name: "Round 2" }));
 
   await waitFor(() => expect(backend.folderOf(mug)).toBe("folder-1"));
@@ -274,26 +313,24 @@ test("moves a session into a folder from its menu, and the folder opens to show 
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-test("takes a session out of its folder", async () => {
+test("takes a chat out of its folder", async () => {
   const backend = fakeBackend();
   const round2 = backend.folder("Round 2");
   const mug = backend.session("Mug ad", round2);
   const user = setup();
   render(<App />);
 
-  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 session" }));
-  const row = within(screen.getByRole("list", { name: "Round 2" }))
-    .getByRole("button", { name: "Mug ad" })
-    .closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
-  await user.click(screen.getByRole("menuitem", { name: "Take out of folder" }));
+  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
+  await openMenu(user, "Mug ad", within(screen.getByRole("list", { name: "Round 2" })));
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  await user.click(screen.getByRole("menuitemradio", { name: "No folder" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
   expect(backend.folderOf(mug)).toBeNull();
-  expect(sidebar().getByRole("button", { name: "Round 2, 0 sessions" })).toBeTruthy();
+  expect(sidebar().getByRole("button", { name: "Round 2, 0 chats" })).toBeTruthy();
 });
 
-test("the menu marks the folder a session is in, and offers no folders to leave when it is in none", async () => {
+test("the folder list ticks the chat's folder, and offers No folder only to a chat in one", async () => {
   const backend = fakeBackend();
   const round2 = backend.folder("Round 2");
   backend.folder("Round 3");
@@ -302,17 +339,16 @@ test("the menu marks the folder a session is in, and offers no folders to leave 
   const user = setup();
   render(<App />);
 
-  const kettle = (await sidebar().findByRole("button", { name: "Kettle ad" })).closest("li")!;
-  await user.click(within(kettle).getByRole("button", { name: "Session options" }));
-  expect(screen.queryByRole("menuitem", { name: "Take out of folder" })).toBeNull();
+  await openMenu(user, "Kettle ad");
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  expect(menuEntries()).toEqual(["Back", "Round 2", "Round 3"]);
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
 
-  await user.click(sidebar().getByRole("button", { name: "Round 2, 1 session" }));
-  const mug = within(screen.getByRole("list", { name: "Round 2" }))
-    .getByRole("button", { name: "Mug ad" })
-    .closest("li")!;
-  await user.click(within(mug).getByRole("button", { name: "Session options" }));
+  await user.click(sidebar().getByRole("button", { name: "Round 2, 1 chat" }));
+  await openMenu(user, "Mug ad", within(screen.getByRole("list", { name: "Round 2" })));
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  expect(menuEntries()).toEqual(["Back", "Round 2✓", "Round 3", "No folder"]);
   expect(screen.getByRole("menuitemradio", { name: "Round 2" }).getAttribute("aria-checked")).toBe(
     "true",
   );
@@ -321,19 +357,69 @@ test("the menu marks the folder a session is in, and offers no folders to leave 
   );
 });
 
-test("makes a new folder from a session's menu and moves the session into it", async () => {
+test("the folder list can be left without moving the chat", async () => {
   const backend = fakeBackend();
+  backend.folder("Round 2");
   const mug = backend.session("Mug ad");
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
-  await user.click(screen.getByRole("menuitem", { name: "New folder…" }));
-  await user.type(screen.getByLabelText("Folder name"), "Round 16{Enter}");
+  const row = await openMenu(user, "Mug ad");
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  await user.click(screen.getByRole("menuitem", { name: "Back" }));
+  expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
+  await user.keyboard("{Escape}");
 
-  await waitFor(() => expect(backend.folderOf(mug)).toBe("folder-1"));
-  expect(within(screen.getByRole("list", { name: "Round 16" })).getByText("Mug ad")).toBeTruthy();
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Chat options" }));
+  expect(backend.folderOf(mug)).toBeNull();
+  expect(backend.requests.some((r) => r.method === "PATCH")).toBe(false);
+});
+
+test("renames a chat from its menu in the row; Escape leaves the name as it was", async () => {
+  const backend = fakeBackend();
+  backend.session("Mug ad");
+  const user = setup();
+  render(<App />);
+
+  let row = await openMenu(user, "Mug ad");
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  const name = within(row).getByLabelText("Chat name") as HTMLInputElement;
+  expect(name.value).toBe("Mug ad");
+  await user.clear(name);
+  await user.type(name, "Mug teaser{Escape}");
+  expect(within(row).queryByLabelText("Chat name")).toBeNull();
+  expect(looseSessions()).toEqual(["Mug ad"]);
+
+  row = await openMenu(user, "Mug ad");
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  await user.clear(within(row).getByLabelText("Chat name"));
+  await user.type(within(row).getByLabelText("Chat name"), "Mug teaser{Enter}");
+
+  await waitFor(() => expect(looseSessions()).toEqual(["Mug teaser"]));
+  expect(backend.requests).toContainEqual({
+    method: "PATCH",
+    url: "/api/sessions/session-1/",
+    body: { name: "Mug teaser" },
+  });
+});
+
+test("an open folder with nothing in it says Empty, and no helper lines show", async () => {
+  const backend = fakeBackend();
+  backend.session("Mug ad");
+  const user = setup();
+  render(<App />);
+  await sidebar().findByRole("button", { name: "Mug ad" });
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  expect(nav.textContent).not.toMatch(/Group sessions|One agent|session/i);
+
+  await user.click(sidebar().getByRole("button", { name: "New folder" }));
+  await user.type(screen.getByLabelText("Folder name"), "Round 3{Enter}");
+  await user.click(await sidebar().findByRole("button", { name: "Round 3, 0 chats" }));
+
+  const folder = sidebar().getByRole("button", { name: "Round 3, 0 chats" }).closest("li")!;
+  expect(folder.querySelector(".folder-empty")?.textContent).toBe("Empty");
+  expect(nav.textContent).not.toMatch(/session|One agent/i);
 });
 
 test("drops a dragged session onto a folder to move it there", async () => {
@@ -343,7 +429,7 @@ test("drops a dragged session onto a folder to move it there", async () => {
   render(<App />);
 
   const session = await sidebar().findByRole("button", { name: "Mug ad" });
-  const folder = sidebar().getByRole("button", { name: "Round 2, 0 sessions" });
+  const folder = sidebar().getByRole("button", { name: "Round 2, 0 chats" });
   fireEvent.dragStart(session);
   fireEvent.dragEnter(folder);
   fireEvent.dragOver(folder);
@@ -363,7 +449,7 @@ test("drops a session from a folder onto the loose list to take it out", async (
   const user = setup();
   render(<App />);
 
-  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 session" }));
+  await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
   const session = within(screen.getByRole("list", { name: "Round 2" })).getByRole("button", {
     name: "Mug ad",
   });
@@ -381,7 +467,7 @@ test("renames a folder", async () => {
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Rnd 2, 0 sessions" })).closest("li")!;
+  const row = (await sidebar().findByRole("button", { name: "Rnd 2, 0 chats" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
   await user.click(screen.getByRole("menuitem", { name: "Rename folder" }));
   const name = screen.getByLabelText("Folder name");
@@ -389,7 +475,7 @@ test("renames a folder", async () => {
   await user.clear(name);
   await user.type(name, "Round 2{Enter}");
 
-  await sidebar().findByRole("button", { name: "Round 2, 0 sessions" });
+  await sidebar().findByRole("button", { name: "Round 2, 0 chats" });
   expect(backend.requests).toContainEqual({
     method: "PATCH",
     url: "/api/folders/folder-1/",
@@ -404,10 +490,10 @@ test("removing a folder asks first, then keeps its sessions outside any folder",
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 session" })).closest("li")!;
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 chat" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
   await user.click(screen.getByRole("menuitem", { name: "Remove folder" }));
-  expect(row.textContent).toContain("Its 1 session stays");
+  expect(row.textContent).toContain("Its 1 chat stays");
   await user.click(within(row).getByRole("button", { name: "Cancel" }));
   expect(backend.requests.some((r) => r.method === "DELETE")).toBe(false);
 
@@ -429,17 +515,17 @@ test("deleting the open session asks first and leaves a new empty chat", async (
   const session = await sidebar().findByRole("button", { name: "Mug ad" });
   const row = session.closest("li")!;
   await user.click(session);
-  const menu = within(row).getByRole("button", { name: "Session options" });
+  const menu = within(row).getByRole("button", { name: "Chat options" });
   await user.click(menu);
-  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
   expect(
-    within(row).getByText("Delete this session? It will be gone from your list."),
+    within(row).getByText("Delete this chat? It will be gone from your list."),
   ).toBeTruthy();
   await user.click(within(row).getByRole("button", { name: "Cancel" }));
   expect(backend.requests.some((r) => r.method === "DELETE")).toBe(false);
 
   await user.click(menu);
-  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Kettle ad"]));
@@ -456,15 +542,15 @@ test("the folder menu can delete all its sessions after showing how many", async
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Round 2, 2 sessions" })).closest(
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 2 chats" })).closest(
     "li",
   )!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
   expect(screen.getByRole("menuitem", { name: "Remove folder" })).toBeTruthy();
-  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 2 sessions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 2 chats" }));
   expect(
     within(row).getByText(
-      "Delete this folder and its 2 sessions? They will be gone from your list.",
+      "Delete this folder and its 2 chats? They will be gone from your list.",
     ),
   ).toBeTruthy();
   await user.click(within(row).getByRole("button", { name: "Delete" }));
@@ -490,9 +576,9 @@ test("the list and open chat follow the server's folder membership when deleting
   backend.move(movedOut, null);
   backend.move(movedIn, round);
 
-  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 session" })).closest("li")!;
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 chat" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
-  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 1 session" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 1 chat" }));
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
@@ -509,8 +595,8 @@ test("a delete refused by the server keeps the session and shows the reason", as
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
-  await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   expect((await sidebar().findByRole("alert")).textContent).toBe(detail);
@@ -540,7 +626,7 @@ test("a second Enter while a folder is being made sends nothing more", async () 
   fireEvent.submit(name.closest("form")!);
   fireEvent.submit(name.closest("form")!);
 
-  await sidebar().findByRole("button", { name: "Round 16, 0 sessions" });
+  await sidebar().findByRole("button", { name: "Round 16, 0 chats" });
   expect(backend.requests.filter((r) => r.method === "POST")).toHaveLength(1);
 });
 
@@ -574,7 +660,7 @@ test("the chat scrolling leaves a session's menu open; the sidebar scrolling clo
   render(<App />);
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
   fireEvent.scroll(screen.getByRole("list", { name: "Conversation" }));
   expect(screen.getByRole("menu")).toBeTruthy();
 
@@ -582,21 +668,24 @@ test("the chat scrolling leaves a session's menu open; the sidebar scrolling clo
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-test("arrow keys move through a menu's choices", async () => {
+test("the menu works by keyboard: arrows move, Enter picks, Escape closes", async () => {
   const backend = fakeBackend();
   backend.folder("Round 2");
   backend.folder("Round 3");
-  backend.session("Mug ad");
+  const mug = backend.session("Mug ad");
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.click(within(row).getByRole("button", { name: "Session options" }));
-  await waitFor(() => expect(document.activeElement?.textContent).toBe("Round 2"));
+  await openMenu(user, "Mug ad");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Rename"));
   await user.keyboard("{ArrowDown}");
-  expect(document.activeElement?.textContent).toBe("Round 3");
+  expect(document.activeElement?.textContent).toBe("Move to folder");
   await user.keyboard("{ArrowUp}{ArrowUp}");
-  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Delete session" }));
-  await user.keyboard("{ArrowUp}");
-  expect(document.activeElement?.textContent).toBe("New folder…");
+  expect(document.activeElement?.textContent).toBe("Delete");
+  await user.keyboard("{ArrowUp}{Enter}");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Round 2"));
+  await user.keyboard("{ArrowDown}{Enter}");
+
+  await waitFor(() => expect(backend.folderOf(mug)).toBe("folder-2"));
+  expect(screen.queryByRole("menu")).toBeNull();
 });
