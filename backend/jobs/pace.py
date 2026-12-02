@@ -19,10 +19,22 @@ LONGEST_BROLL_LINE_SECONDS = 14
 SECONDS_AFTER_THE_LINE = 0.6
 SHORTEST_CLIP_SECONDS = 5
 LONGEST_CLIP_SECONDS = 15
-# The end card counts toward the ad's length. The extra three seconds allow a 15-second
-# request to fit three of H3's shortest clips and the three-second end card.
+# Legacy end card and the plan's allowance above its requested length.
 END_CARD_SECONDS = 3
 LENGTH_ALLOWANCE_SECONDS = 3
+SHORT_AD_SECONDS = 20
+SHORT_END_CARD_SECONDS = 2.4
+MIN_END_CARD_SECONDS = 2
+SHORT_END_CARD_MAX = 2.5
+LONG_END_CARD_MAX = 4
+
+
+def end_card_limits(target: int | None, planned_cuts: float) -> tuple[float, float]:
+    """Default and maximum words-page end-card length for the planned ad."""
+    planned_ad = target if target is not None else planned_cuts + SHORT_END_CARD_SECONDS
+    if planned_ad <= SHORT_AD_SECONDS:
+        return SHORT_END_CARD_SECONDS, SHORT_END_CARD_MAX
+    return END_CARD_SECONDS, LONG_END_CARD_MAX
 
 
 def h3_clip_seconds(word_count: int) -> int:

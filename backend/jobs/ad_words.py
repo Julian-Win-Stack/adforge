@@ -1,6 +1,7 @@
 """The saved words page and the named files it may draw from."""
 
 import re
+import unicodedata
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, step_lines, words_page
+from . import library, notices, page_text, step_lines, words_page
 from .models import Job
 
 if TYPE_CHECKING:
@@ -23,6 +24,7 @@ class RenderedPage(TypedDict):
     timings: list[list[float]]
     layer: str
     text: list[str]
+    findings: NotRequired[list[str]]
 
 
 class Page(RenderedPage):
@@ -146,6 +148,13 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
         file_store.copy_to(saved["layer"], path)
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
+    if findings := saved.get("findings"):
+        notices.post_notice(
+            job,
+            notices.WORDS_PAGE_FINDINGS,
+            "Words page findings at the join. " + " ".join(findings),
+            Message.Level.PROBLEM,
+        )
     return path
 
 
@@ -189,6 +198,7 @@ def _redraw(needed: _RedrawNeeded) -> None:
     redrawn: RenderedPage = {
         "timings": timings_of(timeline),
         "text": list(drawn.value.text),
+        "findings": findings_for(job, drawn.value),
         "layer": layer,
     }
     updated = page.copy()
@@ -197,3 +207,44 @@ def _redraw(needed: _RedrawNeeded) -> None:
     # The render and readable text describe the same cut times even if the edit moves again.
     if Job.objects.filter(pk=job.pk, words_page=page).update(words_page=updated):
         job.words_page = updated
+
+
+_CURRENCY = (
+    r"(?:\$|\b(?:USD|CAD|AUD|NZD|GBP|EUR|JPY|CNY|INR|KRW|CHF|HKD|SGD|SEK|"
+    r"NOK|DKK|PLN|MXN|BRL|AED|SAR|ZAR|THB|IDR|MYR|PHP|TWD|VND|dollars?|"
+    r"euros?|pounds?|yen)\b)"
+)
+_PRICE = re.compile(
+    rf"{_CURRENCY}[\s\u200e\u200f]*\d|\d[\s\u200e\u200f]*{_CURRENCY}"
+    r"|\b(?:price|costs?)\s*:?\s*\d",
+    re.IGNORECASE,
+)
+
+
+def _has_price(text: str) -> bool:
+    # Different locales put the currency before or after the amount.
+    standardised = "".join("$" if unicodedata.category(char) == "Sc" else char for char in text)
+    return _PRICE.search(standardised) is not None
+
+
+def findings_for(job: Job, draft: words_page.Draft) -> list[str]:
+    """Find gaps in the rendered page without judging or changing the ad."""
+    review = draft.review
+    if review is None:
+        return []
+    findings = []
+    if not review.product_picture:
+        findings.append("The end card has no product picture from the library.")
+    source = job.product.page_text
+    if (page_text.PRICES_HEADING in source or _has_price(source)) and not any(
+        _has_price(text) for text in review.card_text
+    ):
+        findings.append("The end card has no price, and the product page gives one.")
+    findings.extend(
+        f"Scene {number} has no text over its filmed shot and no speech."
+        for number in review.scenes_without_text
+    )
+    findings.extend(
+        f"“{text[:120]}” has no entrance animation." for text in review.text_without_entrance
+    )
+    return findings

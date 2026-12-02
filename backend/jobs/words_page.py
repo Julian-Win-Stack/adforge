@@ -28,11 +28,11 @@ import subprocess
 import time
 from base64 import b64decode
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 DRAW_LIMIT_SECONDS = 180.0
 DRAW_LIMIT_BYTES = 256 * 1024 * 1024
+SAFE_TOP = 285
 _DRAW_SPACE_PROBLEM = "Drawing the words page would use too much disk space."
 _DRAW_OUTPUT_PROBLEM = "The words page could not be written to its output file."
 # MOV copies the PNG packets and adds metadata and sample tables. Leave room for both
@@ -136,8 +137,8 @@ _FONT_SIZES = {
     "math",
 }
 
-_READABLE_TEXT = r"""
-() => {
+_VISIBLE_CONTENT = r"""
+(onCard) => {
     const visible = element => {
         for (let current = element; current; current = current.parentElement) {
             const style = getComputedStyle(current);
@@ -146,8 +147,25 @@ _READABLE_TEXT = r"""
         }
         return getComputedStyle(element).visibility === "visible";
     };
-    const onScreen = rect => rect.width > 0 && rect.height > 0 && rect.right > 0 &&
-        rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+    const onScreen = (rect, ancestor) => {
+        let left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth);
+        let top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
+        for (let parent = ancestor; parent; parent = parent.parentElement) {
+            if (right <= left || bottom <= top) return false;
+            const style = getComputedStyle(parent);
+            if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+            const clip = parent.getBoundingClientRect();
+            if (style.overflowX !== "visible") {
+                left = Math.max(left, clip.left);
+                right = Math.min(right, clip.right);
+            }
+            if (style.overflowY !== "visible") {
+                top = Math.max(top, clip.top);
+                bottom = Math.min(bottom, clip.bottom);
+            }
+        }
+        return right > left && bottom > top;
+    };
     const clean = value => value.trim().replace(/\s+/g, " ");
     const generated = source => {
         if (!source.startsWith('"')) return "";
@@ -156,7 +174,27 @@ _READABLE_TEXT = r"""
                 hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10FFFF)) : escaped)
         ).join(""));
     };
-    const texts = [];
+    const text = [], withoutEntrance = [];
+    const seen = window.wordsSeenText ??= new WeakMap();
+    const noteText = (words, element, identity, pseudo = "") => {
+        text.push(words);
+        if (!seen.has(identity)) seen.set(identity, new Set());
+        const appearances = seen.get(identity);
+        const key = pseudo + words;
+        if (!appearances.has(key) && !window.wordsEntrance(element, pseudo)) {
+            withoutEntrance.push(words);
+        }
+        appearances.add(key);
+    };
+    const namedPicture = address => {
+        if (!address) return false;
+        const url = new URL(address, location.href);
+        return url.origin === location.origin && /^\/picture-\d+\.[a-z]+$/i.test(url.pathname);
+    };
+    const usesPicture = style => [style.backgroundImage, style.content].some(value =>
+        [...value.matchAll(/url\("([^"]+)"\)/g)].some(([, url]) => namedPicture(url))
+    );
+    let productPicture = false;
     const range = document.createRange();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
@@ -164,29 +202,40 @@ _READABLE_TEXT = r"""
         const text = clean(node.textContent || "");
         if (!text || !visible(node.parentElement)) continue;
         range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(onScreen)) texts.push(text);
+        if ([...range.getClientRects()].some(rect => onScreen(rect, node.parentElement))) {
+            noteText(text, node.parentElement, node);
+        }
     }
-    for (const element of document.body.querySelectorAll("*")) {
-        if (!onScreen(element.getBoundingClientRect()) || !visible(element)) continue;
+    for (const element of [document.body, ...document.body.querySelectorAll("*")]) {
+        if (!onScreen(element.getBoundingClientRect(), element.parentElement) ||
+            !visible(element)) continue;
+        const parent = getComputedStyle(element);
+        if (onCard && !productPicture) {
+            productPicture = usesPicture(parent) ||
+                (element instanceof HTMLImageElement && element.complete &&
+                 element.naturalWidth > 0 && namedPicture(element.currentSrc)) ||
+                (element instanceof SVGImageElement && namedPicture(element.href.baseVal));
+        }
         for (const pseudo of ["::before", "::after", "::marker"]) {
             const style = getComputedStyle(element, pseudo);
             if (style.display === "none" || style.visibility === "hidden"
                 || Number(style.opacity) === 0) continue;
-            const parent = getComputedStyle(element);
             if (pseudo === "::marker" && !parent.display.split(" ").includes("list-item"))
                 continue;
+            if (onCard && !productPicture && style.content !== "none" &&
+                style.content !== "normal") productPicture = usesPicture(style);
             const content = pseudo === "::marker" && style.content === "normal"
                 ? parent.listStyleType : style.content;
             const text = generated(content);
-            if (text) texts.push(text);
+            if (text) noteText(text, element, element, pseudo);
         }
         if (element.matches("input:not([type=password]), textarea, select")) {
             const shown = element instanceof HTMLSelectElement
                 ? element.selectedOptions[0]?.text : element.value || element.placeholder;
-            if (shown && clean(shown)) texts.push(clean(shown));
+            if (shown && clean(shown)) noteText(clean(shown), element, element);
         }
     }
-    return texts;
+    return {text, withoutEntrance, productPicture};
 }
 """
 
@@ -210,6 +259,7 @@ _SETUP_CLOCK = """
     for (const element of timed.keys()) element.setAttribute("data-active", "");
     document.documentElement.getBoundingClientRect();
 
+    const entrances = new Map();
     const animations = document.getAnimations().map(source => {
         const effect = source.effect;
         const target = effect.target;
@@ -223,8 +273,30 @@ _SETUP_CLOCK = """
             source.cancel();
         }
         animation.pause();
-        return [animation, bounds(target instanceof Element ? target : target?.element)[0]];
+        const element = target instanceof Element ? target : target?.element;
+        const timing = effect.getTiming();
+        const keyframes = effect.getKeyframes();
+        const fadesOut = Number(keyframes[0]?.opacity ?? 1) >
+            Number(keyframes.at(-1)?.opacity ?? 1);
+        const moves = ["opacity", "transform", "translate", "scale", "rotate",
+                       "filter", "clipPath", "top", "left", "right", "bottom"];
+        if (element && !fadesOut && timing.duration > 0 && timing.iterations === 1 &&
+            moves.some(property => new Set(keyframes.map(frame => frame[property])).size > 1)) {
+            const events = entrances.get(element) ?? [];
+            events.push([animation, effect.pseudoElement ?? "", timing.delay, timing.duration]);
+            entrances.set(element, events);
+        }
+        return [animation, bounds(element)[0]];
     });
+    window.wordsEntrance = (element, pseudo) => {
+        for (let current = element; current; current = current.parentElement) {
+            if (entrances.get(current)?.some(([animation, target, delay, duration]) =>
+                (target === "" || current === element && target === pseudo) &&
+                animation.currentTime >= delay && animation.currentTime <= delay + duration
+            )) return true;
+        }
+        return false;
+    };
     const authorOpacity = new Map();
     for (const element of timed.keys()) {
         const style = element.style;
@@ -287,6 +359,56 @@ class Draft:
     path: Path
     frames: dict[float, bytes]
     text: tuple[str, ...]
+    review: Review | None = None
+
+
+@dataclass(frozen=True)
+class Review:
+    """What was visible on the end card and over the filmed cuts."""
+
+    product_picture: bool
+    card_text: tuple[str, ...]
+    scenes_without_text: tuple[int, ...]
+    text_without_entrance: tuple[str, ...]
+
+
+class _Content(TypedDict):
+    text: list[str]
+    withoutEntrance: list[str]
+    productPicture: bool
+
+
+@dataclass
+class _Inspection:
+    card_start: float
+    silent_cuts: dict[int, tuple[float, float]]
+    text: dict[str, None] = field(default_factory=dict)
+    card_text: dict[str, None] = field(default_factory=dict)
+    without_entrance: dict[str, None] = field(default_factory=dict)
+    product_picture: bool = False
+
+    def note(self, second: float, content: _Content) -> None:
+        self.without_entrance.update(dict.fromkeys(content["withoutEntrance"]))
+        texts = content["text"]
+        if not texts and not content["productPicture"]:
+            return
+        self.text.update(dict.fromkeys(texts))
+        if second >= self.card_start:
+            self.product_picture |= content["productPicture"]
+            if texts:
+                self.card_text.setdefault(" ".join(texts), None)
+        elif texts:
+            for scene, (start, end) in list(self.silent_cuts.items()):
+                if start <= second < end:
+                    del self.silent_cuts[scene]
+
+    def review(self) -> Review:
+        return Review(
+            self.product_picture,
+            tuple(self.card_text),
+            tuple(self.silent_cuts),
+            tuple(self.without_entrance),
+        )
 
 
 @dataclass(frozen=True)
@@ -629,7 +751,7 @@ async def _draw(
     deadline: float,
     byte_limit: int,
     problems: list[str],
-    readable: dict[str, None] | None,
+    inspection: _Inspection | None,
 ) -> bytes | None:
     loaded: dict[str, bytes] = {}
 
@@ -704,6 +826,8 @@ async def _draw(
             frame = None
             input_bytes = 0
             last_visibility = None
+            content: _Content | None = None
+            inspected_card = False
             for number, second in enumerate(seconds):
                 if problems:
                     return None
@@ -714,10 +838,13 @@ async def _draw(
                         "(second) => window.drawWordsClock(second)", second
                     )
                     last_visibility = visibility
+                if inspection is not None:
+                    on_card = second >= inspection.card_start
+                    if content is None or changed or on_card != inspected_card:
+                        content = cast(_Content, await page.evaluate(_VISIBLE_CONTENT, on_card))
+                        inspected_card = on_card
+                    inspection.note(second, content)
                 if frame is None or changed:
-                    if readable is not None:
-                        for text in cast(list[str], await page.evaluate(_READABLE_TEXT)):
-                            readable.setdefault(text, None)
                     picture = await compositor.send(
                         "Page.captureScreenshot",
                         {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
@@ -759,7 +886,7 @@ def _render[Value](
     byte_limit: int,
     finish: Callable[[bytes | None], Value | None],
     *,
-    readable: dict[str, None] | None = None,
+    inspection: _Inspection | None = None,
 ) -> Drawing[Value]:
     if source.problems:
         return Drawing(None, source.problems)
@@ -768,7 +895,7 @@ def _render[Value](
     technical_failure = False
     try:
         frame = asyncio.run(
-            _draw(source, seconds, folder, deadline, byte_limit, problems, readable)
+            _draw(source, seconds, folder, deadline, byte_limit, problems, inspection)
         )
         if not problems:
             value = finish(frame)
@@ -881,7 +1008,21 @@ def _draw_movie(
     except ValueError as problem:
         return Drawing(None, (str(problem),))
     source = _prepare(html, seconds, cuts, files, brand_colours)
-    readable: dict[str, None] | None = {} if inspect else None
+    inspection = (
+        _Inspection(
+            cuts[-1].end if cuts else seconds,
+            {
+                cut.scene: (cut.start, cut.end)
+                for cut in cuts
+                if isinstance(cut, AssemblyCut)
+                and cut.clip is not None
+                and not cut.sounded
+                and cut.start < cut.end
+            },
+        )
+        if inspect
+        else None
+    )
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             folder = Path(directory)
@@ -895,7 +1036,12 @@ def _draw_movie(
                         for index in sorted(indices)
                     }
                 path = _encode(folder, output, frame_rate, deadline, byte_limit)
-                return Draft(path, frames, tuple(readable or {}))
+                return Draft(
+                    path,
+                    frames,
+                    tuple(inspection.text) if inspection else (),
+                    inspection.review() if inspection else None,
+                )
 
             return _render(
                 source,
@@ -904,7 +1050,7 @@ def _draw_movie(
                 deadline,
                 byte_limit,
                 finish,
-                readable=readable,
+                inspection=inspection,
             )
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)
