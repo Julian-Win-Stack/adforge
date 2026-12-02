@@ -111,7 +111,7 @@ def make_picture(
             created_at__gte=window.created_at,
             result__contains=SHOP_MODEL_FILTER_FALLBACK,
         ).values_list("arguments", flat=True)
-        for pick in arguments["picks"]
+        for pick in arguments.get("picks", [])
         if pick.get("redraw_shop_model")
     }
     if declined_model_photos.intersection(pick.item for pick in picks):

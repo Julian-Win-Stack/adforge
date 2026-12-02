@@ -131,7 +131,7 @@ SILENT_FILM: dict[str, Any] = {
 
 
 def film_silent(arguments: dict[str, Any] = SILENT_FILM) -> tuple[Turn, Turn]:
-    preview = {
+    preview: dict[str, Any] = {
         field: arguments[field]
         for field in ("picture", "crop_x", "crop_y", "closeness")
         if field in arguments
