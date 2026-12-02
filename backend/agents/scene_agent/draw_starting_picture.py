@@ -45,6 +45,7 @@ from .photos import MOST_EDIT_PHOTOS, SelectedPhoto, edit_photos, evidence_photo
 from .picture_check import check
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
+SHOP_MODEL_REDRAW = "shop_model_redraw"
 _SHOP_MODEL_REFUSAL = "Draw the same shot with a hand or a faceless person"
 
 
@@ -70,7 +71,7 @@ class DrawStartingPicture(PictureForm, Tool):
         return make_picture(call, self, self.picks)
 
 
-def _refused_shop_models(window: SceneAgentRun) -> set[int]:
+def refused_shop_models(window: SceneAgentRun) -> set[int]:
     """The whole references the filter refused earlier in this run, including after a restart."""
     calls = lifecycle._calls(window.agent_fix).filter(
         tool__in=(DrawStartingPicture.name, "edit_starting_picture"),
@@ -123,7 +124,7 @@ def make_picture(
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
     redraw_allowed = can_redraw_shop_model(scene)
     inherited_refusals = (editing.sent or {}).get(SHOP_MODEL_FALLBACK, []) if editing else []
-    refused_models = _refused_shop_models(window) if redraw_allowed else set()
+    refused_models = refused_shop_models(window) if redraw_allowed else set()
     refused_models.update(inherited_refusals)
     if any(pick.item in refused_models for pick in picks):
         raise Refused("Leave out the refused shop model photo and use other product references.")
@@ -193,13 +194,6 @@ def make_picture(
     )
     # Silent scenes, shop model redraws and their substitutes set the location in the draw.
     if editing is None and not is_silent(scene) and not shop_models and not fallback:
-        if redraw_allowed:
-            step = call.agent_fix.step
-            try:
-                work.person_and_room(step, work.person_shown_in(scene))
-            except work.PlaceNotDrawn as error:
-                work.say_the_place_wasnt_drawn(step, error)
-                raise
         drawn, shared = work.scene_place(scene, scene.person_shown)
         if shared is None:
             raise Refused("The shared picture must be drawn first.")
@@ -316,6 +310,9 @@ def make_picture(
         editing=editing,
         logo_record=logo_record,
         shop_model_fallback=fallback,
+        shop_model_redraw=bool(
+            shop_models or (editing and (editing.sent or {}).get(SHOP_MODEL_REDRAW))
+        ),
     )
     return result(made)
 
@@ -334,6 +331,7 @@ def keep_picture(
     editing: ProducedItem | None = None,
     logo_record: dict[str, Any] | None = None,
     shop_model_fallback: list[int] | None = None,
+    shop_model_redraw: bool = False,
 ) -> ProducedItem:
     """Keep the picture at `key` as the scene's next starting picture of the agent's run,
     with what it was made from, and show it in the chat while the scene has no clip."""
@@ -374,6 +372,7 @@ def keep_picture(
                 "photos": [photo.model_dump(exclude_none=True) for photo in photos],
                 **({"logo": logo_record} if logo_record is not None else {}),
                 **({SHOP_MODEL_FALLBACK: shop_model_fallback} if shop_model_fallback else {}),
+                **({SHOP_MODEL_REDRAW: True} if shop_model_redraw else {}),
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)

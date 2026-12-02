@@ -326,7 +326,7 @@ def test_imagined_shots_with_a_hand_and_a_faceless_person_film_without_a_present
         assert clip.ruling and clip.ruling["verdict"] == "pass"
 
 
-@pytest.mark.parametrize("case", ["redraw", "fallback", "resume_tool", "resume_refusal"])
+@pytest.mark.parametrize("case", ["redraw", "edit", "fallback", "resume_tool", "resume_refusal"])
 def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -336,7 +336,8 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
 ) -> None:
     shows = "The shop's model from library photo 1 lifts the mug at the window."
     alternate = "A hand lifts the same mug in the window light, with the face out of frame."
-    if case == "redraw":
+    shop_model = case in ("redraw", "edit")
+    if shop_model:
 
         def room_unavailable(*_: object) -> None:
             raise work.PlaceNotDrawn(ProducedItem.Kind.ROOM_ALONE)
@@ -371,7 +372,7 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
     )
     fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    if case != "redraw":
+    if not shop_model:
         fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     fake_model.respond(
         "scene_agent",
@@ -394,7 +395,7 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
             ]
         ),
     )
-    if case != "redraw":
+    if not shop_model:
         fake_model.respond(
             "scene_agent",
             turn(
@@ -410,7 +411,24 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
                 ]
             ),
         )
-    frame = shows if case == "redraw" else alternate
+    if case == "edit":
+        fake_model.respond(
+            "scene_agent",
+            turn(
+                calls=[
+                    (
+                        "edit_starting_picture",
+                        {
+                            "keep": ["the setting"],
+                            "change": "Frame the hand more closely.",
+                            "anything_else": "not needed here",
+                            "picks": [],
+                        },
+                    )
+                ]
+            ),
+        )
+    frame = shows if shop_model else alternate
     resumed = case.startswith("resume_")
     fake_model.respond(
         "scene_agent",
@@ -458,7 +476,12 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
     clip = filmed.produced.get(kind=ProducedItem.Kind.CLIP)
     assert clip.sent and frame in clip.sent["prompt"] and not clip.sent.get("end_picture")
     assert not filmed.job.produced.filter(kind=ProducedItem.Kind.ROOM_ALONE).exists()
-    if case != "redraw":
+    if case == "edit":
+        (second,) = remaining
+        assert clip.picture is not None and clip.picture.sent is not None
+        assert clip.picture.sent["edited_from"] is not None
+        assert second["pictures"][0] != photo
+    if not shop_model:
         (second,) = remaining
         assert photo not in second["pictures"] and alternate in second["prompt"]
         refused, _ = results_of("draw_starting_picture")

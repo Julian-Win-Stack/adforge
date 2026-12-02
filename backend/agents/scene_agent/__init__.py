@@ -8,7 +8,7 @@ from typing import Any
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from pydantic import create_model
+from pydantic import ValidationError, create_model
 
 from agents import asked_changes, loop
 from agents.models import ToolCall
@@ -27,7 +27,13 @@ from jobs.scene_paths import can_redraw_shop_model, is_silent
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
 from .close_frame import ShowCloseFrame
-from .draw_starting_picture import SHOP_MODEL_FALLBACK, DrawStartingPicture
+from .draw_starting_picture import (
+    SHOP_MODEL_FALLBACK,
+    SHOP_MODEL_REDRAW,
+    DrawStartingPicture,
+    current_picture,
+    refused_shop_models,
+)
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
 from .give_up import GiveUp
@@ -397,18 +403,16 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             reason = "the run ended."
         loop._refuse_unrun(call, reason)
     else:
-        # A shop model redraw brings its own room. Its draw tool prepares a shared place
-        # only if the agent actually chooses the regular drawn path.
         if (
-            not can_redraw_shop_model(fixing.step.scene)
-            and call.tool
+            call.tool
             in {
-                "draw_starting_picture",
-                "edit_starting_picture",
-                "make_end_picture",
-                "film",
+                DrawStartingPicture.name,
+                EditStartingPicture.name,
+                MakeEndPicture.name,
+                Film.name,
             }
             and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene))
+            and not _uses_shop_setting(fixing, call)
         ):
             step = fixing.step
             try:
@@ -418,6 +422,42 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
                 work.say_the_place_wasnt_drawn(step, error)
                 raise
         loop.settle(AGENT_SPEC, call, counted=False)
+
+
+def _uses_shop_setting(fixing: AgentFix, call: ToolCall) -> bool:
+    """Only a shop model redraw or its faceless substitute supplies its own setting."""
+    scene = fixing.step.scene
+    if not can_redraw_shop_model(scene):
+        return False
+    if call.tool in {DrawStartingPicture.name, EditStartingPicture.name}:
+        form = DrawStartingPicture if call.tool == DrawStartingPicture.name else EditStartingPicture
+        try:
+            picks = form.model_validate(call.arguments).picks
+        except ValidationError:
+            return False
+        if any(pick.whole_shop_model for pick in picks):
+            return True
+        if call.tool == DrawStartingPicture.name:
+            return bool(refused_shop_models(current_run(fixing)))
+
+    if call.tool == Film.name:
+        reserved = fixing.tries.filter(tool_call=call).select_related("picture").first()
+        if reserved is not None:
+            picture = reserved.picture
+        else:
+            try:
+                requested = Film.model_validate(call.arguments).picture
+            except ValidationError:
+                return False
+            picture = (
+                scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE, pk=requested).first()
+                if requested is not None
+                else current_picture(call)
+            )
+    else:
+        picture = current_picture(call)
+    sent = (picture.sent or {}) if picture is not None else {}
+    return bool(sent.get(SHOP_MODEL_REDRAW) or sent.get(SHOP_MODEL_FALLBACK))
 
 
 def _has_silent_receipt(fixing: AgentFix, call: ToolCall) -> bool:
