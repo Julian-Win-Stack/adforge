@@ -72,6 +72,7 @@ CHECK_IT_YOURSELF = _owner("check_it_yourself")
 OWNER_FILE_UNUSABLE = _owner("owner_file_unusable")
 # The separate tool failure record has the developer details.
 OWNER_PICTURE_FAILED = _owner("owner_picture_failed", failure=False)
+SCENE_DRAW_INTERRUPTED = _owner("scene_draw_interrupted", failure=False, asks=True)
 OWNER_VIDEO_FAILURE = _owner("owner_video_failure")
 PRESENTER_PHOTO_REFUSED = _owner("presenter_photo_refused")
 REPLY = _owner("reply", failure=False)

@@ -466,6 +466,20 @@ def _left_for_ad(session: Session, job: Job, *, numbered_ads: bool) -> _Left | N
     ad = f"ad {job.number}" if numbered_ads else "the ad"
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
+    if session.one_agent and all(tool.name != "film" for tool in producer_for(session).tools):
+        missing = [
+            scene.number
+            for scene in scenes
+            if scene.kind != Scene.Kind.TEXT and scene.current_picture() is None
+        ]
+        prefix = f"{ad}, " if numbered_ads else ""
+        if not missing:
+            return None
+        if len(missing) == 1:
+            scene = f"{prefix}scene {missing[0]}"
+            return _Left(f"{scene}'s starting picture", f"{scene}'s picture was made", many=False)
+        named = f"{prefix}scenes {listed_numbers(missing)}"
+        return _Left(f"the starting pictures of {named}", f"{named} had pictures", many=True)
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
     if not unmade:
         if (approved := _production_since(job)) is not None and not _joined_since(job, approved):
@@ -726,6 +740,8 @@ def _awaiting_replan_go(job: Job, session: Session) -> bool:
                 "create_person",
                 "create_music",
                 "start_scene_agent",
+                "draw_scene_picture",
+                "film",
                 "pass_note",
                 "assemble_ad",
             ],
@@ -1024,7 +1040,7 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
             logger.exception("Scene step %s failed", step_id)
         tracing.flush()
         with transaction.atomic():
-            if step.kind == SceneStep.Kind.SCENE_AGENT:
+            if step.kind in (SceneStep.Kind.SCENE_AGENT, *one_agent_scenes.MAKING_STEPS):
                 Job.objects.select_for_update().get(pk=step.scene.job_id)
             if not _still_running(step):
                 return
@@ -1034,6 +1050,15 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                 str(error) if refused else why_it_failed_plainly(error),
                 owner_can_help=isinstance(error, ReferencePhotoUnusable),
             )
+            if isinstance(error, one_agent_scenes.DrawRequestInterrupted):
+                post_notice(
+                    step.scene.job,
+                    notices.SCENE_DRAW_INTERRUPTED,
+                    f"Scene {step.scene.number}'s picture request was interrupted before its "
+                    "result was saved. It may have been billed. Tell me if you want a new draw.",
+                    Message.Level.PROBLEM,
+                    scene=step.scene.number,
+                )
             _told_it_ended(step)
 
 
@@ -1144,11 +1169,12 @@ def _running(job_id: UUID) -> QuerySet[SceneStep]:
 def _still_running(step: SceneStep) -> bool:
     """Whether the step is still running, its row locked until the transaction ends, so it
     can't be failed as dead while it finishes, nor finished once it was."""
-    return (
-        SceneStep.objects.select_for_update()
-        .filter(pk=step.pk, status=SceneStep.Status.RUNNING)
-        .exists()
+    running = SceneStep.objects.select_for_update().filter(
+        pk=step.pk, status=SceneStep.Status.RUNNING
     )
+    if step.kind in one_agent_scenes.MAKING_STEPS:
+        running = running.filter(taken_at=step.taken_at)
+    return running.exists()
 
 
 def _told_it_ended(step: SceneStep) -> None:

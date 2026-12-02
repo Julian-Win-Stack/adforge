@@ -7,8 +7,10 @@ from pydantic import BaseModel, Field
 
 from chat import messages
 from chat.models import Attachment
+from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import library_items, scene_references, work
+from jobs.library import library_of
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
@@ -16,9 +18,12 @@ from . import hard_list, scene_agent
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import AdTool, _a_checked_scene
+from .producer_pictures import library_ancestry
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
 from .scene_agent.draw_starting_picture import (
+    DRAW_PURPOSE,
+    DrawRequestInterrupted,
     Pick,
     ProsePicture,
     draw_starting_picture,
@@ -82,7 +87,7 @@ class DrawScenePicture(AdTool):
         f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE}"
     )
 
-    name = "draw_scene_picture"
+    name = DRAW_PURPOSE
     scene: int
     description: str = Field(description="The picture in your own words.")
     picks: list[LibraryPick | EarlierPicturePick] = Field(default_factory=list)
@@ -137,6 +142,13 @@ class DrawScenePicture(AdTool):
                 f"No finished scene pictures {', '.join(map(str, missing))} in this chat. "
                 "Use the picture number returned for a finished draw."
             )
+        if by_number:
+            library = {item.number: item for item in library_of(scene.job)}
+            ancestry = library_ancestry(
+                scene.job, library, {item.file for item in by_number.values()}
+            )
+            hard_list.refuse_part_picture_elsewhere(scene, ancestry)
+            hard_list.refuse_how_to_photo(scene.job, ancestry)
         if any(not pick.take.strip() for pick in self.picks):
             raise Refused("Say what to take from each reference photo or picture.")
 
@@ -159,6 +171,13 @@ class DrawScenePicture(AdTool):
 
 
 def draw(step: SceneStep) -> ProducedItem:
+    if (
+        step.prompt
+        and not step.tool_call.model_calls.filter(
+            purpose=DRAW_PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
+        ).exists()
+    ):
+        raise DrawRequestInterrupted
     tool = DrawScenePicture.model_validate(step.tool_call.arguments)
     picks, earlier = tool.references(step.scene)
     return draw_starting_picture(

@@ -2,18 +2,21 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
+from agents.models import ToolCall
+from agents.scene_forms import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
-from jobs.library import PagePhoto, PictureLabel, Side, add_to_library, library_of
-from jobs.models import Job, Scene
+from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, handoffs, results_of
+from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, chat, handoffs, results_of
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
@@ -70,7 +73,9 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
+    settings: Settings,
 ) -> None:
+    settings.PRODUCER_MOST_NUDGES = 1
     fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_PASSES)
     fake_model.respond(
         "produce",
@@ -105,7 +110,7 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     originals = {item.number: item.file for item in library_of(Job.objects.get())}
     assert FIRST_DESCRIPTION in drawn["prompt"]
     assert "Use its angle." in drawn["prompt"]
-    assert "Do not alter the product design." in drawn["prompt"]
+    assert PRODUCT_DESIGN_LINE in drawn["prompt"]
     assert {originals[1], originals[2]} <= set(drawn["pictures"])
 
     cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
@@ -117,6 +122,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert "scene 2" in second.text.lower()
     assert '"status": "passed"' in second.text
     assert second.pictures
+    assert fake_model.left("produce") == 0
+    assert len(fake_model.turns_taken) == 4
 
 
 def test_a_missing_reference_is_refused_before_work_starts(
@@ -191,6 +198,135 @@ def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
     [result] = recent_results(fake_model)
     assert "starting pictures 1 of 6" in result.text
     assert result.pictures
+
+
+def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("produce", turn(calls=[draw()]))
+    fake_model.respond("draw_scene_picture", WorkerStopped())
+    say("Draw the first scene.")
+
+    with pytest.raises(WorkerStopped):
+        steps.run_next()
+    assert len(fake_model.edits_asked) == 1
+    assert not handoffs("draw_scene_picture")
+
+    tasks.carry_on_after_the_worker_starts()
+    steps.run_held()
+
+    assert len(fake_model.edits_asked) == 1
+    [result] = recent_results(fake_model)
+    assert "before its result was saved" in result.text
+    assert "may have been billed" in result.text
+    assert any(
+        "before its result was saved" in text
+        for role, text in chat(api, session_id)
+        if role == "notice"
+    )
+
+
+def test_a_queued_draw_counts_against_the_owner_messages_tool_limit(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, settings: Settings
+) -> None:
+    settings.MAX_TOOL_CALLS_PER_MESSAGE = 1
+    fake_model.respond("produce", turn(calls=[draw(), draw(2)]), turn())
+    say("Draw both scenes.")
+
+    started, refused = results_of("draw_scene_picture")
+    assert "started" in started.casefold()
+    assert "tool call 2" in refused
+    assert len(steps.held) == 1
+
+
+def test_reusing_a_picture_cannot_send_another_scenes_owner_part(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    job = Job.objects.get()
+    first = job.scenes.get(number=1)
+    assert job.session is not None
+    part_file = file_store.save("mug-interior.png", MUG_FRONT)
+    part = add_to_library(
+        job,
+        part_file,
+        PictureLabel(kind="state", side="top", alone="yes", colour="green", label="The interior."),
+        OwnerPart(part="interior", ad=job.number),
+    )
+    first.owner_part_picture = job.product.library.get(number=part.number)
+    first.save(update_fields=["owner_part_picture"])
+    past_call = ToolCall.objects.create(
+        session=job.session,
+        job=job,
+        agent="app",
+        tool="saved_picture",
+        call_id="earlier-draws",
+        arguments={},
+        finished_at=timezone.now(),
+    )
+    past_step = first.steps.create(
+        tool_call=past_call,
+        kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
+        status=SceneStep.Status.FINISHED,
+    )
+    earlier = first.produced.create(
+        job=job,
+        step=past_step,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        version=1,
+        file=file_store.save("inside-angle.png", MUG_FRONT),
+        sent={
+            "photos": [
+                {"file": part_file, "line": "Image 1: interior", "library_number": part.number}
+            ]
+        },
+    )
+    nested = first.produced.create(
+        job=job,
+        step=past_step,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        version=2,
+        file=file_store.save("second-angle.png", MUG_SIDE),
+        sent={
+            "photos": [
+                {
+                    "file": earlier.file,
+                    "line": "Image 1: earlier picture",
+                    "scene_picture": earlier.pk,
+                }
+            ]
+        },
+    )
+    fake_model.respond(
+        "produce",
+        turn(calls=[draw(2, picks=[{"picture": nested.pk, "take": "Keep its angle."}])]),
+        turn(),
+    )
+    say("Draw the second scene using the earlier picture.")
+
+    assert "owner part" in results_of("draw_scene_picture")[-1]
+    assert not steps.held
+
+
+def test_changing_the_scene_reports_that_its_draw_is_stale(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    steps.run_held()
+
+    fake_model.respond(
+        "produce", turn(calls=[("edit_scene", {"scene": 1, "shows": SECOND_DESCRIPTION})])
+    )
+    say("Change the first scene so it shows the product from the side.")
+
+    assert "starting picture is stale" in results_of("edit_scene")[-1]
 
 
 def test_pause_cancels_a_queued_draw_and_refuses_new_work(

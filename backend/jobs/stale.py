@@ -5,6 +5,8 @@ what the scene shows, or its B-roll labels, the starting picture and the clip; a
 reference list the clip. Code only says so: the producer makes again what it decides to,
 with the scene tools, and nothing is made again on its own."""
 
+from django.db.models import Q
+
 from . import scene_pictures
 from .models import ProducedItem, Scene, SceneStep
 
@@ -21,8 +23,16 @@ def _finished(scene: Scene, kind: SceneStep.Kind) -> bool:
     """Whether the scene has anything of `kind` a step finished making."""
     if kind == SceneStep.Kind.CLIP:
         return scene.produced.filter(kind=kind, step__status=SceneStep.Status.FINISHED).exists()
-    if kind == SceneStep.Kind.STARTING_PICTURE and scene.shows:
-        return scene.produced.filter(kind=kind, step__kind=SceneStep.Kind.SCENE_AGENT).exists()
+    if kind == SceneStep.Kind.STARTING_PICTURE:
+        legacy = (
+            Q(step__kind=SceneStep.Kind.SCENE_AGENT)
+            if scene.shows
+            else Q(step__kind=kind, step__status=SceneStep.Status.FINISHED)
+        )
+        direct = Q(
+            step__kind=SceneStep.Kind.DRAW_SCENE_PICTURE, step__status=SceneStep.Status.FINISHED
+        )
+        return scene.produced.filter(legacy | direct, kind=kind).exists()
     return scene.produced.filter(
         kind=kind, step__kind=kind, step__status=SceneStep.Status.FINISHED
     ).exists()
@@ -94,7 +104,7 @@ def is_stale(step: SceneStep) -> bool:
     scene = Scene.with_removed.get(pk=step.scene_id)
     made_for = (
         SceneStep.picture_made_for(scene)
-        if step.kind == SceneStep.Kind.STARTING_PICTURE
+        if step.kind in (SceneStep.Kind.STARTING_PICTURE, SceneStep.Kind.DRAW_SCENE_PICTURE)
         else {"line": scene.line}
         if step.kind in (SceneStep.Kind.LINE_AUDIO, SceneStep.Kind.TRANSCRIPT)
         else SceneStep.made_for(scene)

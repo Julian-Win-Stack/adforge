@@ -47,6 +47,7 @@ from .picture_check import check
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
+DRAW_PURPOSE = "draw_scene_picture"
 _SHOP_MODEL_REFUSAL = "Draw the same shot with a hand or a faceless person"
 
 
@@ -74,6 +75,16 @@ class DrawStartingPicture(PictureForm, Tool):
 
 class ProsePicture(BaseModel):
     description: str
+
+
+class DrawRequestInterrupted(Refused):
+    """The worker stopped with no receipt for a picture request it might have paid for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The picture request was interrupted before its result was saved. "
+            "The request may have been billed. A redraw needs a new call."
+        )
 
 
 def refused_shop_models(window: SceneAgentRun) -> set[int]:
@@ -251,7 +262,7 @@ def draw_starting_picture(
     jobs = [photo.line for photo in photos]
     if scene.piece is not None:
         jobs.append(f"Draw the product in the page video's colour: {colour}.")
-    drawing_calls = call.model_calls.filter(purpose="draw_scene_picture")
+    drawing_calls = call.model_calls.filter(purpose=DRAW_PURPOSE)
     previous = (
         drawing_calls.filter(outcome=ModelCall.Outcome.SUCCEEDED)
         .order_by("created_at", "pk")
@@ -294,12 +305,18 @@ def draw_starting_picture(
                 )
                 prompt = logo.add_to(prompt, keys)
                 logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
+                if direct and not SceneStep.objects.filter(
+                    pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at, prompt=""
+                ).update(prompt=prompt):
+                    # The provider returns the picture synchronously. With no saved receipt,
+                    # submitting the same request after a crash could bill it twice.
+                    raise DrawRequestInterrupted
                 if direct and not keys:
-                    key = draw_picture(job=scene.job, purpose="draw_scene_picture", prompt=prompt)
+                    key = draw_picture(job=scene.job, purpose=DRAW_PURPOSE, prompt=prompt)
                 else:
                     key = edit_picture(
                         job=scene.job,
-                        purpose="draw_scene_picture",
+                        purpose=DRAW_PURPOSE,
                         prompt=prompt,
                         pictures=keys,
                         details={"logo": logo_record},
