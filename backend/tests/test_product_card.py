@@ -10,7 +10,6 @@ import pytest
 from django.db.models.signals import pre_save
 from rest_framework.test import APIClient
 
-from adforge.retry import OutsideServiceDown
 from agents import pause
 from agents.models import ToolCall
 from agents.producer import PRODUCER
@@ -19,16 +18,16 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import ModelRequest, UnusableReply
+from gateway.types import AnswerTookTooLong, ModelRequest, UnusableReply
 from jobs import notices, product_card
 from jobs.models import Job, Product
 
 from .conftest import (
+    KEEP_PAGE_TEXT,
     NO_CHOICES,
     READABLE,
     ScriptedProducer,
     chat,
-    copy_every_line,
     facts_ok,
     handoffs,
     recorded,
@@ -465,7 +464,7 @@ def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
     paste: Callable[..., Any],  # noqa: F811
 ) -> None:
     fake_model.respond("check_page", READABLE, READABLE)
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("temporarily unavailable")] * 3)
+    fake_model.respond("note_face", AnswerTookTooLong("The face check took too long."))
     fake_model.respond(product_card.PURPOSE, {**MUG_CARD, "name": "Discarded Draft"}, MUG_CARD)
 
     failed = paste(
@@ -540,14 +539,14 @@ def test_a_restarted_card_write_keeps_the_owner_correction_for_both_ads(
 def test_the_accepted_page_reuses_the_answer_prepared_during_its_read(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
-    def copy_after_the_card(request: ModelRequest[Any]) -> dict[str, Any]:
+    def filter_after_the_card(request: ModelRequest[Any]) -> dict[str, Any]:
         _wait_for(lambda: ModelCall.objects.filter(purpose=product_card.PURPOSE).exists())
         assert not Job.objects.get().product.product_name
-        return copy_every_line(request)
+        return KEEP_PAGE_TEXT
 
     fake_model.respond("check_page", READABLE)
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
-    fake_model.answer_unscripted("copy_page_text", copy_after_the_card)
+    fake_model.answer_unscripted("filter_page_text", filter_after_the_card)
     reading(fake_model, product_page_url)
 
     say(product_page_url)

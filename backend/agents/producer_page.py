@@ -8,10 +8,8 @@ from django.core.validators import URLValidator
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from adforge.retry import OutsideServiceDown
 from chat import messages
 from chat.models import Message
-from gateway.types import UnusableReply
 from jobs import (
     firecrawl,
     notices,
@@ -29,7 +27,7 @@ from jobs.page_source import SavedPageMissing
 from jobs.work import (
     DECLARED_INSTEAD,
     SkippedPhoto,
-    copy_and_pick,
+    filter_and_pick,
     keep_attached_photo,
     keep_page,
     note_face,
@@ -304,16 +302,8 @@ class ReadPage(Tool):
                 f"the page was read but can't be used: {check.reason} {PASTE_IN_THE_PANEL}"
             )
         product_card.start(job, product_page.text)
-        # Before the photos: a page whose text can't be copied isn't read, and keeps nothing.
-        # The photos are picked while the text is copied.
-        try:
-            with step_lines.showing(call.session, step_lines.COPYING_AND_PICKING):
-                copied, picked = copy_and_pick(job, read, product_page)
-        except (UnusableReply, OutsideServiceDown) as error:
-            raise Failed(
-                f"picking this product's own text out of the page failed ({error}), so the "
-                "page wasn't read. Tell the shop owner they can ask to read it again."
-            ) from error
+        with step_lines.showing(call.session, step_lines.READING_AND_PICKING):
+            filtered, picked = filter_and_pick(job, read, product_page)
         for notice, level in picked.notices:
             post_notice(job, notices.PHOTO_PICKER, notice, level)
         # The product's colour list, before any photo is labelled from it (#273 point 2).
@@ -377,11 +367,11 @@ class ReadPage(Tool):
                     )
             # The job's library starts from the page's photos, labelled, before the videos' look
             # frames join it.
-            add_kept_photos(job, product_text=copied.text)
+            add_kept_photos(job, product_text=filtered.text)
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
         with transaction.atomic():
-            keep_page(job, download, product_page, copied)
+            keep_page(job, download, product_page, filtered)
             page_video_watch.prepare(job, picked.videos, page_url=download.final_url)
         if messages.page_panel_wanted(call.session):
             post_notice(

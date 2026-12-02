@@ -18,13 +18,13 @@ def _planning_cost(*, page: bool = True) -> Decimal:
         "pick_photos": (1, 15_000, 2_000),
         "pick_side_photos": (1, 15_000, 2_000),
         "label_photo": (10, 5_000, 500),
-        "copy_page_text": (1, 30_000, 10_000),
+        "filter_page_text": (1, 30_000, 10_000),
         "check_page": (1, 30_000, 1_000),
         "watch_video": (1, 36_000, 3_000),
     }
     if not page:
         for purpose in (
-            "copy_page_text",
+            "filter_page_text",
             "check_page",
             "label_photo",
             "pick_photos",

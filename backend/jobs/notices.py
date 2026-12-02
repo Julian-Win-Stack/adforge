@@ -151,7 +151,7 @@ TINY_PAGE_PHOTO = _developer("tiny_page_photo", product_wide=True)
 # How-to photos fill a scene agent's library room (#477), or more than the planner is shown.
 HOW_TO_FILL_THE_ROOM = _developer("how_to_fill_the_room")
 HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
-PAGE_TEXT_NOT_COPIED = _developer("page_text_not_copied", product_wide=True)
+PAGE_TEXT_FILTER_FAILED = _developer("page_text_filter_failed", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)

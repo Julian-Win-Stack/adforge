@@ -1,44 +1,41 @@
-"""Keeping only this product's own text from its page. A cheap model copies out, word for
-word, every passage about the product the page sells; each copied sentence is then matched
-back to the page, so nothing the model made up or reworded is kept.
+"""Classify blocks of product-page text and keep the shopper's words in page order."""
 
-Tested on 70 saved shop pages: docs/scraping-test/copy-test/results.md. The matching rules
-are those the test scored with (copy-test/scripts/copy_text.py, text-test/scripts/textnorm.py,
-scripts/missing.py)."""
-
-import difflib
 import json
 import math
 import re
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, StrictInt
 
-from gateway.types import Handoff
+from adforge.retry import OutsideServiceDown
+from gateway.gateway import call_model
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    Handoff,
+    RefusedForMoney,
+    UnusableReply,
+)
 
-from .page import DECLARED_DATA_HEADING, schema_types
+from . import selling_facts
+from .page import DECLARED_DATA_HEADING, Download, ProductPage, schema_types
 
-# How alike a copied sentence and a page sentence must be, from 0 to 1, to count as the
-# same sentence with small changes, such as a fixed typo. The page's sentence is kept.
-NEAR = 0.85
-# How many page sentences, those sharing the most words with a copied one, are compared
-# with it closely.
-CANDIDATES = 25
-# A run of text with no full stop, such as a list joined by spaces, is cut near this many
-# characters, so a sentence copied from inside it can be matched.
-LONGEST_SENTENCE = 300
-# Bits shorter than this, normalised, aren't sentences: "Size:", "$34", "Add to cart".
-SHORTEST_SENTENCE = 12
-# Bound the buyers' words sent to the Producer. Both limits are applied after matching.
+if TYPE_CHECKING:
+    from .models import Job
+
+PURPOSE = "filter_page_text"
+MAX_BLOCK_CHARS = 1200
+MARKDOWN_PARAGRAPH_BREAK = re.compile(r"(\r?\n(?:[^\S\r\n]*\r?\n)+)")
+PLAIN_LINE_BREAK = re.compile(r"(\r?\n(?:[^\S\r\n]*\r?\n)*)")
+
+# Bound the buyers' words sent to the Producer.
 MAX_REVIEWS = 20
 MAX_REVIEW_CHARS = 800
 
-# Heading of the product's prices, which follow the copied text: Firecrawl's record's, else the
-# one price the page declares. Prices in the shop's visible text are copied with their
-# context; prices in raw declared data are taken out.
+# The prices follow the page text, from Firecrawl's record or the page's declared data.
 PRICES_HEADING = "\n\nPrices in the shop's own record of the product:\n"
-OFFERS_HEADING = "Offers (the shop's own words):"
 # How many options are named on a price's line; the rest are counted.
 OPTIONS_NAMED = 10
 
@@ -46,175 +43,162 @@ OPTIONS_NAMED = 10
 IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
-COPY_INSTRUCTIONS = """\
-You clean the text of one shop's product page before it is given to an advert writer. The \
-advert is about ONE product: the one this page sells (its name, link and the shop's own \
-description are given). Product pages also carry text about OTHER products, and none of it \
-may reach the advert.
+FILTER_INSTRUCTIONS = """\
+Read the product page like a shopper who just opened it. The numbered blocks contain the \
+page's words in order. Keep everything the shop shows to sell what is on this page: its \
+name, description, story, materials, sizes, options, FAQ, offers, bundles, sale banners, \
+countdown text, shipping, returns, warranty, trust and top-bar lines, the makers' story, \
+and order summaries inside the product's buy area. If the page sells two products \
+together, keep both.
 
-Copy out, word for word as written on the page, every passage that describes this product: \
-its name, what it is, materials or ingredients, sizes, fit, dimensions, how to use, \
-benefits, claims, research and awards, specs, what's in the box, and its FAQ. If the page \
-lets the shopper choose a colour, flavour, shade or size, those choices are part of this \
-product. Text in tabs, accordions and "read more" blocks counts: it is all in the text you \
-get. Copy exactly: do not fix, shorten, join or rephrase. One passage per paragraph or \
-list item. Keep the price when it is in a sentence about this product.
+Mark as distractions only blocks that belong to rows sending shoppers to other products \
+(including headings, names, and prices), ads for something else, the site menu, the \
+footer, pop-ups and sign-up forms, and the site's cart, login and wishlist panels. Links \
+show their destination paths so you can tell when a row leads to other product pages. \
+When unsure, keep the block.
 
-Copy this product's offers in their own list: bundles and multi-buy deals of this product, \
-sales and when they end, guarantees, warranty, shipping, returns, and pay-later. Include a \
-site-wide offer only if a buyer of this product gets it. Copy each offer exactly, including \
-its price and conditions where stated.
-
-Copy buyers' review text and shoppers' own questions and answers about this product in \
-their own list, one entry per review or question and answer. Copy only their words. Copy the \
-shop's own answers about this product with the shop's text.
-
-Do not copy text about other products, even single sentences inside a passage that is \
-otherwise about this product: "you may also like", "shop the look", "pairs well with", \
-"complete your purchase", "frequently bought together", bundles and kits built from other \
-products, the rest of a collection, other flavours, scents, models or versions sold on \
-their own pages, accessories sold separately, recipes or tips built around another product, \
-and comparisons with the brand's other products. Also leave out navigation, cart, \
-unrelated promotions, newsletter, cookie and footer text.
-
-Both mistakes matter: leaving out real text about this product loses facts the advert \
-needs, and copying text about another product puts the wrong product in the advert. Copy \
-everything about this product and nothing else. Links are shown as [text](path); a passage \
-whose link goes to another product's page is about that product.
-
-Headings can mislead: a product FAQ or description can sit under a heading like "Shop the \
-Collection" or "Got questions?". Judge each passage by what it says, not by its heading. \
-The shop's or brand's own text can also sit after or between customer reviews: a brand \
-story, a "why it's better" block, the shop's answers to questions. Judge each passage by \
-who wrote it: keep the shop's words and the shoppers' words in their respective lists."""
+Mark buyers' reviews and shoppers' questions and their answers as buyers' words. Give only \
+the numbers of the distraction and buyers' words blocks, each in its own list. Leave the \
+numbers of blocks to keep out of both lists."""
 
 
-class CopyHandoff(Handoff):
-    product: str  # Product sold on this page.
-    page_url: str
-    shop_description: str  # The shop's own description, or "(none)".
-    page_text: str
-
-
-class CopiedText(BaseModel):
+class NumberedPage(Handoff):
     product: str
-    passages: list[str]
-    # Saved copy answers from before these lists were added can still be replayed.
-    offers: list[str] = Field(default_factory=list)
-    reviews: list[str] = Field(default_factory=list)
+    page_url: str
+    blocks: dict[str, str]
 
 
-def shorten_links(markdown: str) -> str:
-    """The page's markdown as the copy model is given it: images carry no text, so they go,
-    and each link is cut to its path, which still tells one product's page from another's."""
-    markdown = IMAGE.sub(" ", markdown)
-    return re.sub(
-        r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)",
-        lambda link: f"[{link[1]}]({urlparse(link[2]).path or link[2][:60]})",
-        markdown,
+class FilterAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    distractions: list[StrictInt]
+    buyers_words: list[StrictInt]
+
+
+@dataclass(frozen=True)
+class FilteredPage:
+    text: str
+    reviews: list[str]
+    selling_facts: selling_facts.SellingFacts
+    fallback: str | None
+    review_limit_notice: str | None
+
+
+def filter_page(
+    download: Download,
+    product_page: ProductPage,
+    *,
+    job: Job | None = None,
+    record: dict[str, Any] | None = None,
+) -> FilteredPage:
+    """The shopper's text in page order, plus prices and declared data.
+
+    The model classifies numbered blocks. Every word kept comes from the source.
+    """
+    markdown = download.markdown is not None
+    source = product_page.words if download.markdown is None else download.markdown
+    blocks = split_blocks(source, markdown=markdown)
+    flags = FilterAnswer(distractions=[], buyers_words=[])
+    fallback = None
+    if blocks:
+        try:
+            flags = call_model(
+                job=job,
+                purpose=PURPOSE,
+                instructions=FILTER_INSTRUCTIONS,
+                handoff=NumberedPage(
+                    product=product_page.name,
+                    page_url=download.final_url,
+                    blocks={
+                        str(number): (shorten_links(block) if markdown else block).strip()
+                        for number, block in enumerate(blocks, 1)
+                    },
+                ),
+                output=FilterAnswer,
+                pay_once=True,
+            )
+        except (
+            AnswerTookTooLong,
+            BlockedBySafetyFilter,
+            OutsideServiceDown,
+            RefusedForMoney,
+            UnusableReply,
+        ) as error:
+            fallback = (
+                f"Removing distractions from the page text failed ({error}). "
+                "Kept all the page text without separating buyers' words."
+            )
+    words, reviews = keep_blocks(blocks, flags, markdown=markdown)
+    reviews, omitted, shortened = cap_reviews(reviews)
+    review_limit_notice = (
+        f"Of the buyer review entries, the page limits omitted {omitted} and shortened "
+        f"{shortened}. The Producer sees the review text that fit."
+        if omitted or shortened
+        else None
+    )
+    declared = selling_facts.declared_for_page(product_page, download.final_url)
+    return FilteredPage(
+        text=words + prices(record, product_page.declared) + declared_claims(declared),
+        reviews=reviews,
+        selling_facts=selling_facts.read(record, declared),
+        fallback=fallback,
+        review_limit_notice=review_limit_notice,
     )
 
 
-def markdown_to_text(markdown: str) -> str:
-    """Markdown as plain text: images gone, links as their words, no headings, bullets,
-    table rules, emphasis or escapes."""
+def split_blocks(text: str, *, markdown: bool) -> list[str]:
+    """Split paragraphs of Markdown or lines of plain text, retaining their line breaks."""
+    if not (text := text.strip()):
+        return []
+    boundary = MARKDOWN_PARAGRAPH_BREAK if markdown else PLAIN_LINE_BREAK
+    parts = boundary.split(text)
+    blocks: list[str] = []
+    for part, after in zip(parts[::2], [*parts[1::2], ""], strict=True):
+        while len(part) > MAX_BLOCK_CHARS:
+            # Prefer a space when one is nearby. Retain it to rejoin consecutive blocks.
+            cut = part.rfind(" ", MAX_BLOCK_CHARS // 2, MAX_BLOCK_CHARS) + 1
+            cut = cut or MAX_BLOCK_CHARS
+            blocks.append(part[:cut])
+            part = part[cut:]
+        blocks.append(part + after)
+    return blocks
+
+
+def keep_blocks(blocks: list[str], flags: FilterAnswer, *, markdown: bool) -> tuple[str, list[str]]:
+    """Apply the numbered selections in page order. Ignore numbers outside the page."""
+    distractions, buyers_words = set(flags.distractions), set(flags.buyers_words)
+    kept, reviews = [], []
+    for number, block in enumerate(blocks, 1):
+        if number in distractions:
+            continue
+        if number in buyers_words:
+            if review := (without_markdown_links(block) if markdown else block).strip():
+                reviews.append(review)
+        else:
+            kept.append(block)
+    words = "".join(kept)
+    return (without_markdown_links(words) if markdown else words).strip(), reviews
+
+
+def without_markdown_links(markdown: str) -> str:
+    """Remove images and leave the visible text of links."""
+    return LINK.sub(r"\1", IMAGE.sub(" ", markdown))
+
+
+def shorten_links(markdown: str) -> str:
+    """The page's Markdown as the filter model is given it: images carry no text, so they go,
+    and each link is cut to its path, which still tells one product's page from another's."""
     markdown = IMAGE.sub(" ", markdown)
-    markdown = LINK.sub(r"\1", markdown)
-    markdown = re.sub(r"<[^>]+>", " ", markdown)
-    markdown = re.sub(r"^\s{0,3}#{1,6}\s*", "", markdown, flags=re.M)
-    markdown = re.sub(r"^\s*[-*+]\s+|^\s*\d+\.\s+", "", markdown, flags=re.M)
-    markdown = re.sub(r"^\s*\|?[\s:|-]+\|?\s*$", "", markdown, flags=re.M)
-    markdown = markdown.replace("|", "\n")
-    markdown = re.sub(r"[*_`~]{1,3}", "", markdown)
-    markdown = re.sub(r"\\([^\w\s])", r"\1", markdown)
-    return re.sub(r"\\\s*$", "", markdown, flags=re.M)
 
+    def by_path(link: re.Match[str]) -> str:
+        target = link[2]
+        try:
+            path = urlparse(target).path
+        except ValueError:
+            path = ""
+        return f"[{link[1]}]({path or target[:60]})"
 
-def norm(text: str) -> str:
-    """Text as it is compared: lower case, curly quotes made straight, no punctuation, one
-    space between words."""
-    text = IMAGE.sub(" ", text)
-    text = LINK.sub(r"\1", text)
-    text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", text.casefold())).strip()
-
-
-def sentences(text: str) -> list[str]:
-    """`text` split into sentences, at . ! ? and line breaks. A long run with no full stop
-    is cut at a space near LONGEST_SENTENCE characters; bits too short to be a sentence go."""
-    found = []
-    for piece in re.split(r"(?<=[.!?])\s+|\n+", text):
-        piece = piece.strip()
-        while len(piece) > LONGEST_SENTENCE:
-            cut = piece.rfind(" ", 0, LONGEST_SENTENCE)
-            cut = cut if cut > LONGEST_SENTENCE // 2 else LONGEST_SENTENCE
-            found.append(piece[:cut].strip())
-            piece = piece[cut:].strip()
-        found.append(piece)
-    return [sentence for sentence in found if len(norm(sentence)) >= SHORTEST_SENTENCE]
-
-
-def match_back(passages: list[str], page: str) -> list[str]:
-    """The sentences of the copied `passages` that are on `page`, the page's plain text, in
-    the order copied, each once. A sentence found on the page as it is is kept; one at least
-    NEAR like a page sentence is kept as the page wrote it; anything else is dropped."""
-    page_norm = norm(page)
-    pool = sentences(page)
-    pool_norm = [norm(sentence) for sentence in pool]
-    pool_words = [set(sentence.split()) for sentence in pool_norm]
-    kept: list[str] = []
-    for passage in passages:
-        for sentence in sentences(markdown_to_text(passage)):
-            copied = norm(sentence)
-            if copied in page_norm:
-                found = sentence
-            else:
-                words = set(copied.split())
-                likeliest = sorted(range(len(pool)), key=lambda i: -len(words & pool_words[i]))
-                score, best = max(
-                    (
-                        (difflib.SequenceMatcher(None, copied, pool_norm[i]).ratio(), i)
-                        for i in likeliest[:CANDIDATES]
-                    ),
-                    key=lambda compared: compared[0],
-                    default=(0.0, -1),
-                )
-                if score < NEAR:
-                    continue
-                found = pool[best]
-            if found not in kept:
-                kept.append(found)
-    return kept
-
-
-def verbatim_passages(passages: list[str], page: str) -> list[str]:
-    """Whole offers and reviews found in the page's plain text, ignoring line wrapping."""
-    unwrapped_page = " ".join(page.split())
-    kept: dict[str, None] = {}
-    for passage in passages:
-        # Raw HTML text can contain literal Markdown punctuation, as in L_Regular.
-        for candidate in (passage, markdown_to_text(passage)):
-            words = " ".join(candidate.split())
-            if words and words in unwrapped_page:
-                kept[words] = None
-                break
-    return list(kept)
-
-
-def without_buyers_words(passages: list[str], reviews: list[str]) -> list[str]:
-    """Exclude buyers' words even inside a combined, labelled or shortened passage."""
-    buyer_phrases = {
-        f" {words} "
-        for review in reviews
-        for piece in (review, *re.split(r"(?<=[.!?])\s+", review))
-        if (words := norm(piece))
-    }
-    kept: list[str] = []
-    for passage in passages:
-        words = f" {norm(passage)} "
-        if not any(phrase in words or words in phrase for phrase in buyer_phrases):
-            kept.append(passage)
-    return kept
+    return re.sub(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)", by_path, markdown)
 
 
 def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:

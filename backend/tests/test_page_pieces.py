@@ -8,9 +8,19 @@ import PIL.Image
 import PIL.ImageDraw
 import pytest
 
+from evals.regression.legacy_page_text import match_back
 from jobs import picker_grids
 from jobs.page import DECLARED_DATA_HEADING
-from jobs.page_text import PRICES_HEADING, declared_claims, match_back, prices, record_prices
+from jobs.page_text import (
+    MAX_BLOCK_CHARS,
+    PRICES_HEADING,
+    FilterAnswer,
+    declared_claims,
+    keep_blocks,
+    prices,
+    record_prices,
+    split_blocks,
+)
 from jobs.photos import (
     Copies,
     ShownLines,
@@ -83,6 +93,33 @@ def test_a_copied_sentence_is_kept_only_if_the_page_says_it(
     copied: list[str], kept: list[str]
 ) -> None:
     assert match_back(copied, PAGE) == kept
+
+
+def test_markdown_blocks_follow_paragraphs_and_split_long_paragraphs() -> None:
+    long = "A long line. " * 100 + "It still ends here."
+    text = f"First line\nSecond line\n\n{long}\n\nNext paragraph."
+
+    blocks = split_blocks(text, markdown=True)
+
+    assert blocks[0] == "First line\nSecond line\n\n"
+    assert blocks[-1] == "Next paragraph."
+    assert len(blocks) == 4
+    assert all(len(block.rstrip()) <= MAX_BLOCK_CHARS for block in blocks)
+    assert "".join(blocks) == text
+
+
+def test_plain_blocks_follow_lines_and_keep_only_the_words_at_selected_numbers() -> None:
+    before = "Length shown beside a U.S. quarter."
+    after = "Ships from our own studio."
+    text = f"{before}\nAd for another mug.\n{after}\nA review.\nAnother review."
+
+    blocks = split_blocks(text, markdown=False)
+    flags = FilterAnswer(distractions=[2, 7], buyers_words=[5, 0, 4, 5])
+
+    assert keep_blocks(blocks, flags, markdown=False) == (
+        f"{before}\n{after}",
+        ["A review.", "Another review."],
+    )
 
 
 def option(title: str, amount: object, currency: object = "USD", **more: object) -> dict[str, Any]:

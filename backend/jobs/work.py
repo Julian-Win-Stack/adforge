@@ -88,7 +88,6 @@ from . import (
     product_card,
     product_options,
     reference_photos,
-    selling_facts,
     side_photos,
     step_lines,
 )
@@ -404,86 +403,23 @@ def _as_marked(job: Job, answer: _Answer) -> firecrawl.Marked | firecrawl.Firecr
     )
 
 
-@dataclass(frozen=True)
-class PageCopy:
-    """What is kept from the product page's text and record."""
-
-    text: str
-    reviews: list[str]
-    selling_facts: selling_facts.SellingFacts
-
-
-def copy_page_text(
+def filter_page_text(
     job: Job,
     download: page.Download,
     product_page: page.ProductPage,
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
-) -> PageCopy:
-    """This product's text, offers and reviews, matched back to the page. Prices and
-    structured selling facts come from the shop record or the page's declared data.
-    However little is kept is used. A failed copy call is raised: the page isn't read."""
-    if download.markdown is not None:
-        given = page_text.shorten_links(download.markdown)
-        on_the_page = page_text.markdown_to_text(download.markdown)
-    else:
-        given = on_the_page = product_page.words
-    copied = call_model(
-        job=job,
-        purpose="copy_page_text",
-        instructions=page_text.COPY_INSTRUCTIONS,
-        handoff=page_text.CopyHandoff(
-            product=product_page.name,
-            page_url=download.final_url,
-            shop_description=product_page.description or "(none)",
-            page_text=given,
-        ),
-        output=page_text.CopiedText,
-        # A page read again, as after a worker stopped, isn't copied and paid for twice.
-        pay_once=True,
+) -> page_text.FilteredPage:
+    """Keep the page text and reviews, and record any fallback or review limit."""
+    result = page_text.filter_page(
+        download, product_page, job=job, record=record if isinstance(record, dict) else None
     )
-    shop_record = record if isinstance(record, dict) else None
-    prices = page_text.prices(shop_record, product_page.declared)
-    declared = selling_facts.declared_for_page(product_page, download.final_url)
-    declared_claims = page_text.declared_claims(declared)
-    reviews = page_text.verbatim_passages(copied.reviews, on_the_page)
-    offers = page_text.without_buyers_words(
-        page_text.verbatim_passages(copied.offers, on_the_page), reviews
-    )
-    separate_offers = {
-        page_text.norm(sentence) for passage in offers for sentence in page_text.sentences(passage)
-    }
-    kept = [
-        sentence
-        for sentence in page_text.match_back(copied.passages, on_the_page)
-        if page_text.norm(sentence) not in separate_offers
-    ]
-    # Each sentence of the page's own description is kept when it is in no other text the
-    # planner gets: not on the page, where the copy kept only what it chose, nor in the
-    # declared data.
-    elsewhere = [page_text.norm(text) for text in (on_the_page, declared_claims)]
-    kept += [
-        sentence
-        for sentence in page_text.sentences(product_page.own_description)
-        if not any(page_text.norm(sentence) in text for text in elsewhere)
-    ]
-    kept = page_text.without_buyers_words(kept, reviews)
-    kept_reviews, omitted, shortened = page_text.cap_reviews(reviews)
-    if omitted or shortened:
+    if result.fallback:
+        post_notice(job, notices.PAGE_TEXT_FILTER_FAILED, result.fallback, Message.Level.PROBLEM)
+    if result.review_limit_notice:
         post_notice(
-            job,
-            notices.PAGE_REVIEWS_CAPPED,
-            f"Of the matched review entries, the page limits omitted {omitted} and shortened "
-            f"{shortened}. The Producer sees the review text that fit.",
-            Message.Level.INFO,
+            job, notices.PAGE_REVIEWS_CAPPED, result.review_limit_notice, Message.Level.INFO
         )
-    text = "\n".join(kept) + prices
-    if offers:
-        text += "\n\n" + "\n".join([page_text.OFFERS_HEADING, *offers])
-    return PageCopy(
-        text=text + declared_claims,
-        reviews=kept_reviews,
-        selling_facts=selling_facts.read(shop_record, declared),
-    )
+    return result
 
 
 @dataclass(frozen=True)
@@ -531,25 +467,14 @@ PAGE_BLOCKED = (
 )
 
 
-def copy_and_pick(
+def filter_and_pick(
     job: Job, read: PageRead, product_page: page.ProductPage
-) -> tuple[PageCopy, Picked]:
-    """This product's own text and photos, copied and picked off the page at the same time.
-    A failed copy call posts a notice and is raised: the page isn't read."""
+) -> tuple[page_text.FilteredPage, Picked]:
+    """Filter the page's text and pick its photos at the same time."""
     context = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=1) as pool:
         picking = pool.submit(context.run, _closing_its_connection, pick_photos, job, read)
-        try:
-            text = copy_page_text(job, read.download, product_page, read.record)
-        except (UnusableReply, OutsideServiceDown, BlockedBySafetyFilter) as error:
-            post_notice(
-                job,
-                notices.PAGE_TEXT_NOT_COPIED,
-                f"Picking this product's own text out of the page failed ({error}), so the "
-                "page wasn't read and nothing was kept from it. Ask to read it again.",
-                Message.Level.PROBLEM,
-            )
-            raise
+        text = filter_page_text(job, read.download, product_page, read.record)
     return text, picking.result()
 
 
@@ -884,7 +809,7 @@ def keep_page(
     job: Job,
     download: page.Download,
     product_page: page.ProductPage,
-    copied: PageCopy,
+    filtered: page_text.FilteredPage,
     *,
     pasted: bool = False,
 ) -> None:
@@ -892,9 +817,9 @@ def keep_page(
     from .tasks import queue_page_branding
 
     product = job.product
-    product.page_text = copied.text
-    product.page_reviews = copied.reviews
-    product.selling_facts = copied.selling_facts
+    product.page_text = filtered.text
+    product.page_reviews = filtered.reviews
+    product.selling_facts = filtered.selling_facts
     product.page_text_full = product_page.text
     product.page_html_key = file_store.save(f"jobs/{job.pk}/page.html", download.content)
     # Where the page is, so another link to the same product is known as this ad's.
