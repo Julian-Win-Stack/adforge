@@ -29,7 +29,7 @@ const circles = new Set([
   ".working-ring", // activity ring
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
-  ".scene-panel-dot", // active-ad status
+  ".ads-panel-tab-noted", // an ad with notes
   ".scene-status-ring", // clip progress
   ".scene-thumb-badge", // mark over a shot thumbnail
   ".notice-list-item::before", // list bullet
@@ -39,16 +39,16 @@ const circles = new Set([
 // The only places the brand colour may show (rule 5): never a button's ground or an outline.
 const brandMarks = new Set([
   ".brand-mark", // the logo
-  ".who-mark", // the logo beside the agent's name
   ".hero-mark", // the logo on the first screen
   ".working-ring", // the progress ring
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
-  ".scene-panel-dot", // an ad being made
   ".menu-check", // a picked menu item
   ".plan-card-pick", // the words "Agent's pick"
   ".plan-card-summary-check", // the tick on a folded Ideas card
-  '.scene-ad-picker button[aria-pressed="true"]', // the open ad
+  '.ad-bar-part[aria-pressed="true"]', // the open scene
+  ".ad-bar-part.noted::after", // a scene's note mark
+  ".ads-panel-tab-noted", // an ad's note mark
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
   ".passage-mark", // the soft ground on words picked to reply to

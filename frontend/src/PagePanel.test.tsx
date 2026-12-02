@@ -96,7 +96,7 @@ async function openChat() {
       onSent={() => {}}
     />,
   );
-  await screen.findByText("https://shop.example/p/mug");
+  await screen.findByRole("link", { name: "shop.example › …mug" });
 }
 
 /** Lets the chat's next poll land. */

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import type { Attachment, Message, SceneStep } from "./api";
+import { ownerLinks } from "./ownerLinks";
 
 const NOW = "2026-10-18T10:00:00Z";
 
@@ -80,7 +81,9 @@ async function session(
     />,
   );
   // Every session here opens with the owner's words, so they on screen means the poll landed.
-  await screen.findByText(numbered[0].text);
+  // A link among them shows as a chip of its own name.
+  const { words, links } = ownerLinks(numbered[0].text);
+  await screen.findByText(words || links[0].label);
 }
 
 test("the first screen has a message box without a footnote", () => {
@@ -524,18 +527,19 @@ test("the finished ad stands out as the owner's ad, ready to download", async ()
     said("agent", "Here's your ad.", { attachments: [file("video", "/media/ad.mp4", null)] }),
   ]);
 
-  const ad = screen.getByRole("group", { name: "Your ad" });
-  expect(within(ad).getByText("Your ad")).toBeTruthy();
+  const thread = screen.getByRole("list", { name: "Conversation" });
+  expect(within(thread).getByRole("button", { name: /^Your ad/ }).textContent).toBe("Your adWatch");
+  const ad = screen.getByRole("region", { name: "Your ads" });
   const download = within(ad).getByRole("link", { name: "Download" });
   expect(download.getAttribute("href")).toBe("/media/ad.mp4");
   expect(download.hasAttribute("download")).toBe(true);
 });
 
-test("a scene's picture and clip are labelled with the scene and version, and the clip's cover is the picture", async () => {
+test("a scene's picture and clip are captioned with the scene, never the version, and the clip's cover is the picture", async () => {
   await session([
     said("user", "Make it"),
     said("agent", "", {
-      attachments: [file("picture", "/media/s3-v1.png", 3, "v1")],
+      attachments: [file("picture", "/media/s3-v1.png", 3, "v1 Draw a vertical chest-level shot")],
       step: made(3, "starting_picture"),
     }),
     said("agent", "", {
@@ -548,12 +552,31 @@ test("a scene's picture and clip are labelled with the scene and version, and th
     }),
   ]);
 
-  expect(screen.getByText("Scene 3 · v1")).toBeTruthy();
+  expect(screen.getAllByText("Scene 3 picture")).toHaveLength(2);
   const clip = screen.getByLabelText("Video the agent made");
-  expect(clip.closest("figure")?.textContent).toBe("Scene 3 · v2 black toilet");
+  expect(clip.closest("figure")?.textContent).toBe("Scene 3 clip");
   expect(clip.getAttribute("poster")).toBe("/media/s3-v2.png");
-  expect(screen.getAllByText("Scene 3 · v2 black toilet")).toHaveLength(2);
+  expect(screen.queryByText(/v1|v2|Draw a vertical/)).toBeNull();
   expect(screen.queryByRole("group", { name: "Your ad" })).toBeNull();
+});
+
+test("in a chat with several ads a scene's caption names its ad", async () => {
+  await session([
+    said("user", "Make two ads"),
+    said("agent", "", {
+      ad: 1,
+      attachments: [{ ...file("picture", "/media/a1-s1.png", 1, "v1"), ad: 1 }],
+      step: made(1, "starting_picture"),
+    }),
+    said("agent", "", {
+      ad: 2,
+      attachments: [{ ...file("video", "/media/a2-s1.mp4", 1, "v1"), ad: 2 }],
+      step: made(1, "clip"),
+    }),
+  ]);
+
+  expect(screen.getByText("Ad 1 · Scene 1 picture")).toBeTruthy();
+  expect(screen.getByText("Ad 2 · Scene 1 clip")).toBeTruthy();
 });
 
 test("the old and new clip a failed check shows are told apart", async () => {
@@ -716,10 +739,10 @@ test("clicking the down arrow glides to the newest message and follows it again"
   expect(arrow()).toBeNull();
 });
 
-test.each([1400, 390])(
-  "a watch notice opens its exact clip under the finished ad at width %s",
+test.each(["wide", "narrow"])(
+  "a watch notice opens its exact clip in the ads panel on a %s screen",
   async (width) => {
-    vi.stubGlobal("innerWidth", width);
+    if (width === "narrow") vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const text = "Please watch scene 1's clip: I couldn't check whether it's right.";
     const messages = [
       said("user", "https://shop.example/shoes"),
@@ -772,12 +795,12 @@ test.each([1400, 390])(
         onSent={() => {}}
       />,
     );
-    await screen.findByText("https://shop.example/shoes");
-    // The ad is done and nothing is being made: the scenes are under the ad, not beside it.
-    expect(screen.queryByRole("region", { name: "Scenes" })).toBeNull();
+    await screen.findByRole("link", { name: "shop.example › …shoes" });
+    // The ad is done: on a computer its panel shows at once, no scene open.
+    expect(screen.queryByRole("region", { name: "Your ads" }) === null).toBe(width === "narrow");
     expect(screen.queryByRole("article", { name: "Scene 1" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: text }));
-    const ad = screen.getByRole("group", { name: "Your ad" });
+    const ad = screen.getByRole("region", { name: "Your ads" });
     const card = await within(ad).findByRole("article", { name: "Scene 1" });
     expect(within(card).getByLabelText("Scene 1's v1").getAttribute("src")).toBe("/old.mp4#t=0.1");
     expect(
@@ -827,7 +850,7 @@ test("a watch notice waits for its clip to be published instead of playing a dif
       onSent={() => {}}
     />,
   );
-  await screen.findByText("https://shop.example/shoes");
+  await screen.findByRole("link", { name: "shop.example › …shoes" });
   await userEvent.click(screen.getByRole("button", { name: "Please watch the earlier clip." }));
   const card = screen.getByRole("article", { name: "Scene 1" });
   expect(within(card).getByText("Loading this clip…")).toBeTruthy();
@@ -907,33 +930,38 @@ test("an open chat refreshes remapped and retired clips while old ad cuts keep t
         onSent={() => {}}
       />,
     );
-    const ad = await screen.findByRole("group", { name: "Your ad" });
-    const row = (name: RegExp) =>
-      within(within(ad).getByRole("list", { name: "Scenes" })).queryByRole("button", { name });
-    expect(row(/Scene 2/)).toBeTruthy();
+    const ad = await screen.findByRole("region", { name: "Your ads" });
+    const part = (name: string) => within(ad).getByRole("button", { name });
+    const opened = () => ad.querySelector(".ad-scene") as HTMLElement | null;
+    fireEvent.click(part("Scene 2, 0:03 to 0:06"));
+    expect(within(opened()!).getByRole("article", { name: "Scene 2" })).toBeTruthy();
     replanned = true;
-    await waitFor(() => expect(row(/Scene 2/)).toBeNull(), { timeout: 3500 });
-    expect(row(/Scene 1/)?.textContent).toContain("0:03–0:06");
-    expect(screen.getAllByRole("group", { name: "Your ad" })).toHaveLength(1);
+    // Replanned: the old cut's scene 2 is scene 1 now, and its scene 1 retired.
+    await waitFor(() => expect(within(ad).queryByRole("article", { name: "Scene 2" })).toBeNull(), {
+      timeout: 3500,
+    });
     expect(
       screen
         .getAllByLabelText("Video the agent made")
         .some((video) => video.getAttribute("src") === "/retired.mp4"),
     ).toBe(true);
 
-    const video = within(ad).getByLabelText("Video the agent made") as HTMLVideoElement;
-    fireEvent.click(within(ad).getByRole("button", { name: "Scene 1, 0:00 to 0:03" }));
+    const video = within(ad).getByLabelText("Your ad's video") as HTMLVideoElement;
+    fireEvent.click(part("Scene 1, 0:00 to 0:03"));
     expect(video.currentTime).toBe(0);
-    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(within(ad).getByRole("button", { name: "Scene 2, 0:03 to 0:06" }));
+    expect(part("Scene 1, 0:00 to 0:03").getAttribute("aria-pressed")).toBe("false");
+    expect(opened()).toBeNull();
+    fireEvent.click(part("Scene 2, 0:03 to 0:06"));
     expect(video.currentTime).toBe(3);
-    expect(row(/Scene 1/)?.getAttribute("aria-expanded")).toBe("true");
+    expect(part("Scene 2, 0:03 to 0:06").getAttribute("aria-pressed")).toBe("true");
+    expect(within(opened()!).getByRole("article", { name: "Scene 1" })).toBeTruthy();
+    expect(opened()!.textContent).toContain("0:03–0:06");
   } finally {
     play.mockRestore();
   }
 });
 
-test("an older ad without cut identity leaves the replanned scene cards beside the chat", async () => {
+test("an older ad without cut identity lists the replanned scenes with no times to jump to", async () => {
   await session(
     [
       said("user", "Use a different opening."),
@@ -948,13 +976,17 @@ test("an older ad without cut identity leaves the replanned scene cards beside t
     () => null,
     "12",
   );
-  const ad = await screen.findByRole("group", { name: "Your ad" });
-  expect(within(ad).queryByRole("button", { name: /Scene 1/ })).toBeNull();
+  const ad = await screen.findByRole("region", { name: "Your ads" });
+  const bar = within(ad).getByRole("group", { name: "Your ad's scenes" });
   expect(
-    within(screen.getByRole("region", { name: "Scenes" })).getByRole("article", {
-      name: "Scene 1",
-    }),
-  ).toBeTruthy();
+    within(bar)
+      .getAllByRole("button")
+      .map((one) => one.getAttribute("aria-label")),
+  ).toEqual(["Scene 1"]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  expect(within(ad).getByRole("article", { name: "Scene 1" })).toBeTruthy();
+  expect(play).not.toHaveBeenCalled();
 });
 
 test("agent replies draw paragraphs, headings, lists, tables, bold and italics", async () => {
@@ -1018,6 +1050,103 @@ test("agent replies draw paragraphs, headings, lists, tables, bold and italics",
   expect(prose.querySelector("b, script, em, strong, a, code")).toBeNull();
   expect(thread.getByText(owner).textContent).toBe(owner);
   expect(thread.getByText(notice).textContent).toBe(notice);
+});
+
+test("messages show no You or Agent label, yet each is named by who wrote it", async () => {
+  await session([said("user", "Make an ad for my mug."), said("agent", "I'll take a look.")]);
+
+  const conversation = within(screen.getByRole("list", { name: "Conversation" }));
+  expect(conversation.queryByText("You")).toBeNull();
+  expect(conversation.queryByText("Agent")).toBeNull();
+  expect(document.querySelector(".message svg")).toBeNull();
+  expect(conversation.getByRole("listitem", { name: "Your message" }).textContent).toContain(
+    "Make an ad for my mug.",
+  );
+  expect(conversation.getByRole("listitem", { name: "The agent's message" }).textContent).toContain(
+    "I'll take a look.",
+  );
+});
+
+test("links in the owner's message show as chips under the words", async () => {
+  await session([
+    said("user", "Make an ad for my tee."),
+    said(
+      "user",
+      "Which of these should I use? https://www.trainshop.example/products/all-these-trains-tee https://trainshop.example/products/all-these-trains-hoodie www.trainshop.example.",
+    ),
+  ]);
+
+  const mine = screen.getAllByRole("listitem", { name: "Your message" })[1];
+  expect(within(mine).getByText("Which of these should I use?")).toBeTruthy();
+  const chips = within(mine).getAllByRole("link");
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    "trainshop.example › …all-these-trains-tee",
+    "trainshop.example › …all-these-trains-hoodie",
+    "trainshop.example",
+  ]);
+  expect(chips.map((chip) => chip.getAttribute("href"))).toEqual([
+    "https://www.trainshop.example/products/all-these-trains-tee",
+    "https://trainshop.example/products/all-these-trains-hoodie",
+    "https://www.trainshop.example",
+  ]);
+  expect(chips.map((chip) => chip.getAttribute("title"))).toEqual(
+    chips.map((chip) => chip.getAttribute("href")),
+  );
+  for (const chip of chips) {
+    expect(chip.getAttribute("target")).toBe("_blank");
+    expect(chip.getAttribute("rel")).toContain("noreferrer");
+  }
+  expect(mine.textContent).not.toContain("https://");
+});
+
+test("a message that is only a link shows one chip and no empty bubble", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json([{ ...said("user", "https://shop.example/products/red-mug"), seq: 1 }]),
+  );
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+
+  const chip = await screen.findByRole("link", { name: "shop.example › …red-mug" });
+  const mine = screen.getByRole("listitem", { name: "Your message" });
+  expect(within(mine).getAllByRole("link")).toEqual([chip]);
+  expect(mine.querySelector(".bubble")).toBeNull();
+});
+
+test("links in the agent's words are left as written", async () => {
+  await session([
+    said("user", "Make it"),
+    said("agent", "I read https://shop.example/products/red-mug and it's a mug."),
+  ]);
+
+  const agent = screen.getByRole("listitem", { name: "The agent's message" });
+  expect(agent.textContent).toContain(
+    "I read https://shop.example/products/red-mug and it's a mug.",
+  );
+  expect(agent.querySelector(".link-chip")).toBeNull();
+});
+
+test("a chat not yet started is titled New chat, and the list comes back with Show chats", async () => {
+  const shown = vi.fn();
+  render(
+    <Chat
+      sessionId={null}
+      title={null}
+      sidebarOpen={false}
+      onShowSidebar={shown}
+      onSent={() => {}}
+    />,
+  );
+
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New chat");
+  await userEvent.click(screen.getByRole("button", { name: "Show chats" }));
+  expect(shown).toHaveBeenCalled();
 });
 
 /** A chat whose server holds `messages` and says whether the agent works and the pause holds.

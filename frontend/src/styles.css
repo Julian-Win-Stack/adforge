@@ -793,8 +793,9 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* The thread's one centred column; the message box takes the same width. */
 .thread-inner {
-  width: min(820px, 100% - 48px);
+  width: min(680px, 100% - 40px);
   margin: 0 auto;
   padding: 12px 0 32px;
 }
@@ -805,7 +806,7 @@ button:disabled {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
 
 .message {
@@ -834,39 +835,17 @@ button:disabled {
   align-items: flex-start;
 }
 
-.who {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--font-size-12);
-  font-weight: 600;
-  color: var(--text-3);
-  letter-spacing: 0.01em;
-}
-
-.who-mark {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-6);
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.message.user .who {
-  display: none;
-}
-
 /* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
    beside it. Read, it brightens with a short fade. */
 .message-waiting > .bubble,
-.message-waiting > .pasted-page {
+.message-waiting > .pasted-page,
+.message-waiting > .link-chips {
   opacity: 0.42;
 }
 
 .message-waiting-read > .bubble,
-.message-waiting-read > .pasted-page {
+.message-waiting-read > .pasted-page,
+.message-waiting-read > .link-chips {
   animation: message-waiting-read 400ms ease-out;
 }
 
@@ -882,7 +861,8 @@ button:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .message-waiting-read > .bubble,
-  .message-waiting-read > .pasted-page {
+  .message-waiting-read > .pasted-page,
+  .message-waiting-read > .link-chips {
     animation: none;
   }
 }
@@ -946,15 +926,52 @@ button:disabled {
   margin-left: 6px;
 }
 
+/* The owner's message: a soft filled shape, no border, on the right. */
 .bubble {
-  max-width: 78%;
-  padding: 12px 16px;
+  max-width: 80%;
+  padding: 9px 14px;
   border-radius: var(--radius-18);
   background: var(--surface-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-15);
+}
+
+.bubble > p {
+  margin: 0;
+}
+
+/* A web link the owner sent, taken out of the words: the site and the end of its address. */
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.bubble > .link-chips {
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.link-chip {
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-chip:hover {
+  color: var(--text);
 }
 
 .prose {
@@ -1535,36 +1552,50 @@ button.plan-card-row:not(:disabled):hover,
 }
 
 /* The finished ad: set apart from the clips, with a way to keep it. */
-.finished-ad {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-12);
-  background: var(--surface);
-}
 
-.finished-ad-top {
+/* A finished ad in the chat: a small card that opens the ads panel on it. */
+.ad-ready {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  font-size: var(--font-size-14);
-  color: var(--text);
+  width: 300px;
+  max-width: 100%;
+  padding: 8px 14px 8px 8px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  text-align: left;
 }
 
-.finished-ad-download {
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
+.ad-ready:hover {
   background: var(--surface-2);
-  color: var(--text);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  text-decoration: none;
 }
 
-.finished-ad-download:hover {
+.ad-ready-picture {
+  flex: none;
+  width: 40px;
+  height: 70px;
+  border-radius: var(--radius-6);
+  object-fit: cover;
   background: var(--surface-3);
+}
+
+.ad-ready-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ad-ready-text strong {
+  font-weight: 500;
+  font-size: var(--font-size-14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-ready-text span {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .sound {
@@ -2585,10 +2616,10 @@ button.plan-card-row:not(:disabled):hover,
   }
 }
 
-/* ---------- Scene cards ---------- */
+/* ---------- The ads panel ---------- */
 
-/* The chat and the scene cards side by side on a wide screen; on a narrower one the cards
-   sit in a strip above the thread (see the media query below). */
+/* The chat and this chat's ads side by side on a wide screen; on a narrower one the panel
+   covers the chat (see the media query below). */
 .chat-body {
   flex: 1;
   min-height: 0;
@@ -2603,169 +2634,229 @@ button.plan-card-row:not(:disabled):hover,
   flex-direction: column;
 }
 
-.scene-panel {
-  position: relative;
+/* The right side: this chat's ads, on the side ground, with no line beside the chat. */
+.ads-panel {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: calc(340px - var(--scene-panel-drag, 0px));
+  width: 340px;
   min-height: 0;
   background: var(--bg-sidebar);
-  overflow: hidden;
 }
 
-.scene-panel.closed {
-  width: auto;
-  align-self: flex-start;
-}
-
-.scene-ad-picker {
-  display: flex;
-  padding: 2px 12px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-.scene-ad-picker button {
-  flex-shrink: 0;
-  padding: 6px 12px 8px;
-  border-bottom: 2px solid transparent;
-  color: var(--text-3);
-  font-size: var(--font-size-13);
-}
-
-.scene-ad-picker button:hover {
-  color: var(--text);
-  background: var(--surface);
-}
-
-.scene-ad-picker button:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-ad-picker button[aria-pressed="true"] {
-  border-bottom-color: var(--accent);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.scene-panel-drag-handle {
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 2;
-  width: 10px;
-  cursor: ew-resize;
-  touch-action: none;
-}
-
-.scene-panel-drag-handle::after {
-  content: "";
-  position: absolute;
-  inset: 12px auto 12px 0;
-  width: 2px;
-}
-
-.scene-panel-drag-handle:hover::after,
-.scene-panel.dragging .scene-panel-drag-handle::after {
-  background: var(--text-3);
-}
-
-.scene-panel-drag-handle:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-panel.dragging {
-  cursor: ew-resize;
-  user-select: none;
-}
-
-.scene-panel.dragging .scene-form,
-.scene-panel.dragging .scene-panel-toggle {
-  pointer-events: none;
-}
-
-.scene-panel-toggle {
+.ads-panel-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  color: var(--text);
-  text-align: left;
+  padding: 12px 10px 8px 16px;
 }
 
-.scene-panel-toggle:hover {
+.ads-panel-head h2 {
+  margin: 0;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.ads-panel-close {
+  margin-left: auto;
+}
+
+/* One tab per ad, the chosen one a lighter shade. */
+.ads-panel-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 16px 4px;
+  padding: 3px;
+  border-radius: var(--radius-12);
   background: var(--surface);
 }
 
-.scene-panel-toggle:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-panel-toggle svg {
-  margin-left: auto;
-  color: var(--text-3);
-  transition: transform 180ms;
-}
-
-.scene-panel.closed .scene-panel-toggle svg {
-  transform: rotate(-90deg);
-}
-
-/* The folded bar's small pictures, one per scene, so the scenes stay in sight. */
-.scene-thumbs {
-  display: inline-flex;
-  gap: 3px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.scene-thumbs img,
-.scene-thumbs i {
-  flex-shrink: 0;
-  width: 14px;
-  height: 24px;
-  border-radius: var(--radius-6);
-  object-fit: cover;
-  background: var(--surface-3);
-}
-
-.scene-panel-busy {
+.ads-panel-tabs button {
+  flex: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  font-weight: 500;
-  font-size: var(--font-size-12);
+  padding: 4px 0;
+  border-radius: var(--radius-8);
   color: var(--text-3);
-  white-space: nowrap;
+  font-size: var(--font-size-13);
 }
 
-.scene-panel-dot {
+.ads-panel-tabs button:hover {
+  color: var(--text);
+}
+
+.ads-panel-tabs button[aria-selected="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* An ad with notes waiting to be sent. */
+.ads-panel-tab-noted {
   width: 6px;
   height: 6px;
-  flex-shrink: 0;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.scene-cards {
-  flex: 1 1 auto;
+.ads-panel-body {
+  flex: 1;
   min-height: 0;
-  list-style: none;
-  margin: 0;
-  padding: 2px 12px 12px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 12px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--surface-3) transparent;
+}
+
+.ads-panel-ad {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 12px;
+}
+
+.ads-panel-video {
+  display: block;
+  align-self: center;
+  width: auto;
+  max-width: 100%;
+  height: min(320px, 42vh);
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-12);
+  background: #000;
+  object-fit: contain;
+}
+
+.ads-panel-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ads-panel-download,
+.ads-panel-earlier-button {
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+/* The panel's main button: white with dark ink. */
+.ads-panel-download {
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.ads-panel-download:hover {
+  background: var(--main-button-hover);
+}
+
+.ads-panel-earlier-button {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ads-panel-earlier-button:hover,
+.ads-panel-earlier-button[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+/* The ad's older videos, newest first, each to play and keep. */
+.ads-panel-earlier {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+}
+
+.ads-panel-earlier li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-8);
+  font-size: var(--font-size-13);
+  color: var(--text-2);
+}
+
+.ads-panel-earlier li[aria-current="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ads-panel-earlier li span {
+  flex: 1;
+}
+
+.ads-panel-earlier button,
+.ads-panel-earlier a,
+.ads-panel-earlier-on button {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ads-panel-earlier button:hover,
+.ads-panel-earlier a:hover,
+.ads-panel-earlier-on button:hover {
+  background: var(--surface-3);
+}
+
+.ads-panel-earlier-on {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+/* An ad the app asked about before it is finished: no video yet. */
+.ads-panel-making {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-align: center;
+}
+
+.ads-panel-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: center;
+}
+
+.ads-panel .ad-fix {
+  margin: 0;
+  padding: 12px 16px 14px;
+}
+
+/* The top bar's way back to the panel: "Your ads · 3". */
+.ads-panel-pill {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ads-panel-pill:hover,
+.ads-panel-pill[aria-expanded="true"] {
+  background: var(--surface-3);
 }
 
 .scene-card {
@@ -3433,170 +3524,39 @@ button.plan-card-row:not(:disabled):hover,
 
 /* Not enough room beside the chat: the cards become a strip above the thread that scrolls
    sideways, and folds away to one line. */
-@media (max-width: 1180px) {
-  .chat-body {
-    flex-direction: column;
-  }
-
-  .scene-panel,
-  .scene-panel.closed {
-    order: -1;
+/* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
+   from the right, and follows a swipe back to the right. */
+@media (max-width: 1099.98px) {
+  .ads-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
     width: auto;
-    align-self: stretch;
-  }
-
-  .scene-panel-toggle {
-    padding: 8px 12px;
-  }
-
-  .scene-panel-drag-handle {
-    display: none;
-  }
-
-  .scene-cards {
-    display: flex;
-    gap: 10px;
-    padding: 2px 12px 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  /* A long version name is cut short, never widening its card. */
-  .scene-cards > li {
-    flex: 0 0 104px;
-    min-width: 0;
-  }
-
-  /* The clip keeps the strip's width whatever the card's, so a card opening or closing
-     never makes the strip taller. */
-  .scene-cards .scene-media-block {
-    width: 104px;
-  }
-
-  /* Three clips fit across a narrow card before its strip scrolls. */
-  .scene-cards .scene-thumb {
-    width: 28px;
-  }
-
-  .scene-cards .scene-strip {
-    gap: 4px;
-  }
-
-  .scene-cards .scene-thumb-badge {
-    top: 1.5px;
-    right: 1.5px;
-    width: 11px;
-    height: 11px;
-  }
-
-  .scene-cards .scene-thumb-badge svg {
-    width: 8px;
-    height: 8px;
-  }
-
-  .scene-cards .scene-none-passed {
-    padding: 5px 8px;
-    font-size: var(--font-size-12);
-  }
-
-  .scene-cards .scene-preview {
-    padding: 6px;
-  }
-
-  .scene-cards .scene-use,
-  .scene-cards .scene-back {
-    flex-basis: 100%;
-    padding: 5px 8px;
-    white-space: normal;
-    line-height: 1.25;
-  }
-
-  /* The cards are too narrow to write in, so the one being written on opens wider, its
-     note beside the clip, so the strip doesn't grow taller. */
-  .scene-cards > li:has(.scene-note-box:focus-within) {
-    flex-basis: 300px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-card {
-    display: grid;
-    grid-template-columns: 104px minmax(0, 1fr);
-    /* The third row holds the room the note took under the clip, so the card keeps its
-       height and the send button below doesn't move. */
-    grid-template-rows: auto auto 40px;
-    gap: 6px 10px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-media-block,
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-foot {
-    grid-column: 1;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note-box {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note {
-    flex: 1;
-    height: auto;
-  }
-
-  /* The strip is short: a note's photos sit small under it. */
-  .scene-note-photos {
-    gap: 4px;
-  }
-
-  .scene-note-photos .photo-thumb {
-    width: 28px;
-    height: 28px;
-  }
-
-  .scene-note-photos .photo-thumb button {
-    top: 1px;
-    right: 1px;
-    width: 14px;
-    height: 14px;
-  }
-
-  /* The strip keeps its height, so the mark sits on the box's top edge instead of above
-     it, and goes while the note is being written. */
-  .scene-card {
-    position: relative;
-  }
-
-  .scene-note-suggested {
-    position: absolute;
-    left: 6px;
-    bottom: 39px;
-    z-index: 1;
-    margin: 0;
-    padding: 0 4px;
-    font-size: var(--font-size-12);
-    line-height: 14px;
     background: var(--bg-sidebar);
+    transform: translateX(var(--ads-panel-drag, 0px));
+    animation: ads-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note-suggested {
-    display: none;
+  .ads-panel.dragging {
+    user-select: none;
   }
 
-  /* The strip keeps its height, so the box doesn't grow with the note here. */
-  .scene-note {
-    height: 46px;
-    max-height: none;
-    min-height: 40px;
-    padding: 6px 8px;
-    font-size: var(--font-size-12);
+  .ads-panel-ad,
+  .ads-panel .ad-fix {
+    width: min(520px, 100%);
+    margin: 0 auto;
   }
+}
 
-  /* The strip keeps its height while a note is written, so the send button below it
-     doesn't move away from the tap that leaves the box. */
-  .scene-note:focus {
-    min-height: 40px;
+@keyframes ads-panel-in {
+  from {
+    transform: translateX(100%);
   }
+}
 
-  .scene-send {
-    padding: 8px 12px 10px;
+@media (prefers-reduced-motion: reduce) {
+  .ads-panel {
+    animation: none;
   }
 }
 
@@ -3790,12 +3750,8 @@ button.plan-card-row:not(:disabled):hover,
     background: rgba(0, 0, 0, 0.5);
   }
 
-  .bubble {
-    max-width: 92%;
-  }
-
   .thread-inner {
-    width: min(820px, 100% - 24px);
+    width: min(680px, 100% - 32px);
   }
 
   .composer-wrap {
@@ -3840,22 +3796,6 @@ button.plan-card-row:not(:disabled):hover,
   .page-panel-drop {
     min-width: 0;
     min-height: 60px;
-  }
-
-  .scene-cards > li {
-    flex-basis: 88px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) {
-    flex-basis: 270px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-card {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-
-  .scene-cards .scene-media-block {
-    width: 88px;
   }
 
   .scene-status {
@@ -3937,81 +3877,38 @@ button.plan-card-row:not(:disabled):hover,
   color: var(--text-2);
 }
 
-/* The scenes panel's line under its title: what the cards are for. */
-.scene-panel-sub {
-  margin: 0;
-  padding: 10px 14px;
-  color: var(--text-3);
-  font-size: var(--font-size-12);
-}
-
-/* The newest finished ad, with its scenes beside the player (stacked under it on a phone),
-   a time bar split into the scenes under the player, and the fix button under both. */
-.finished-ad.with-scenes {
-  width: 100%;
-  max-width: 860px;
-}
-
-.finished-ad-body {
-  display: grid;
-  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
-  gap: 20px;
-}
-
-.finished-ad-player {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
+/* The scene bar under an ad's video: one numbered button per scene, in play order. The
+   scene playing is lightly marked; the open one takes the brand colour; a dot marks a note. */
 .ad-bar {
   display: flex;
-  gap: 3px;
+  gap: 4px;
 }
 
 .ad-bar-part {
   position: relative;
-  flex-basis: 0;
-  min-width: 18px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-6);
-  background: var(--surface-3);
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.ad-bar-part:hover {
+  flex: 1 1 0;
+  min-width: 22px;
+  height: 28px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-8);
   background: var(--surface-2);
-}
-
-.ad-bar-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: rgba(255, 255, 255, 0.16);
-  pointer-events: none;
-}
-
-.ad-bar-part span {
-  position: relative;
+  color: var(--text-2);
   font-size: var(--font-size-12);
   font-weight: 600;
-  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.ad-bar-part.on {
-  border-color: var(--text-3);
-}
-
-.ad-bar-part.on span {
+.ad-bar-part:hover,
+.ad-bar-part.playing {
+  background: var(--surface-3);
   color: var(--text);
 }
 
-/* A scene with a note: a dot on its part of the bar. */
+.ad-bar-part[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
 .ad-bar-part.noted::after {
   content: "";
   position: absolute;
@@ -4020,88 +3917,38 @@ button.plan-card-row:not(:disabled):hover,
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--accent);
 }
 
-.ad-scenes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ad-scenes-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 4px;
-}
-
-.ad-scenes-head strong {
-  font-size: var(--font-size-13);
-}
-
-.ad-scenes-head span {
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-}
-
-.ad-scene-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
+/* The scene the owner opened under the bar. */
 .ad-scene {
-  border: 1px solid transparent;
-  border-radius: var(--radius-12);
-  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 0;
 }
 
-.ad-scene.open {
-  border-color: var(--border-strong);
-}
-
-/* The scene the ad is playing now, lightly marked. */
-.ad-scene.playing:not(.open) {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
-}
-
+/* The opened scene's head: its picture, name and times, words, and mark. */
 .ad-scene-row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
   grid-template-areas:
     "picture name mark"
     "picture says mark";
-  column-gap: 12px;
+  column-gap: 10px;
   row-gap: 2px;
   align-items: center;
-  width: 100%;
-  padding: 8px 12px 8px 8px;
-  border: 0;
-  border-radius: var(--radius-8);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ad-scene-row:hover {
-  background: var(--surface-3);
+  padding: 7px 10px 7px 7px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
 }
 
 .ad-scene-row img,
 .ad-scene-row > i {
   grid-area: picture;
   display: block;
-  width: 52px;
-  height: 52px;
-  border: 1px solid var(--border-strong);
+  width: 30px;
+  height: 46px;
   border-radius: var(--radius-6);
   object-fit: cover;
   object-position: 50% 20%;
@@ -4150,6 +3997,16 @@ button.plan-card-row:not(:disabled):hover,
   animation: none;
 }
 
+.ad-scene .scene-card.in-row {
+  padding: 0;
+}
+
+/* A scene of an ad still being made shows its clip, kept small in the panel. */
+.ad-scene .scene-card:not(.in-row) .scene-media-block {
+  align-self: center;
+  width: min(160px, 100%);
+}
+
 .scene-card.in-row .scene-media-block {
   width: min(200px, 100%);
 }
@@ -4194,10 +4051,4 @@ button.plan-card-row:not(:disabled):hover,
 
 .ad-fix .notice {
   flex-basis: 100%;
-}
-
-@media (max-width: 760px) {
-  .finished-ad-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { Attachment, Message } from "./api";
-import { FinishedAdTop } from "./FinishedAd";
+import { AdReady } from "./FinishedAd";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 
-/** What a picture or clip is shown as: its scene and version ("Scene 3 · v2 black toilet"),
- * or, for the old and new version a failed fix check shows side by side, which is which. The
+/** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
+ * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
  * check's notice carries them with no scene, so the scene's card keeps its newest: the scene is
  * the suggested note's, and the old one comes first. Null for any other file. */
 export function attachmentLabel(
@@ -17,7 +17,8 @@ export function attachmentLabel(
   const prefix = multiAd ? `Ad ${attachmentAd(message, attachment)} · ` : "";
   if (attachment.note_scene) return `${prefix}Scene ${attachment.note_scene}`;
   if (attachment.scene !== null) {
-    return `${prefix}Scene ${attachment.scene}${attachment.version ? ` · ${attachment.version}` : ""}`;
+    const what = { picture: " picture", video: " clip", sound: "" }[attachment.kind];
+    return `${prefix}Scene ${attachment.scene}${what}`;
   }
   const pair = message.role === "notice" && message.suggested_note !== null;
   if (!pair || message.attachments.length !== 2) return null;
@@ -26,19 +27,20 @@ export function attachmentLabel(
 
 /** What a message carries: a picture shows, a sound plays, a video can be watched. A scene's
  * picture or clip shows its `label` under it, and a clip its starting picture (`cover`) until
- * played; a finished ad gets a card of its own with a way to download it. */
+ * played; a finished ad is drawn by the chat as a small card (`finished`) that opens the ads
+ * panel. */
 export function AttachmentView({
   attachment,
   role,
   label,
   cover,
-  finishedLabel,
+  finished = null,
 }: {
   attachment: Attachment;
   role: Message["role"];
   label: string | null;
   cover: string | undefined;
-  finishedLabel: string | null;
+  finished?: Omit<ComponentProps<typeof AdReady>, "attachment"> | null;
 }) {
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
@@ -73,20 +75,7 @@ export function AttachmentView({
       </div>,
     );
   }
-  if (finishedLabel !== null) {
-    return (
-      <div className="finished-ad" role="group" aria-label={finishedLabel}>
-        <FinishedAdTop url={attachment.url} label={finishedLabel} />
-        <video
-          className="video"
-          controls
-          playsInline
-          src={attachment.url}
-          aria-label="Video the agent made"
-        />
-      </div>
-    );
-  }
+  if (finished !== null) return <AdReady attachment={attachment} {...finished} />;
   return labelled(
     <video
       className="video"
