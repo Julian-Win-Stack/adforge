@@ -4930,6 +4930,7 @@ def assemble_ad(
             on_the_card = Path(folder) / "end-card.png"
             on_the_card.write_bytes(assembly.end_card_picture(drawable, pictures))
             card_record = end_card_record(end_card, card)
+        loudness_problems: list[str] = []
         repeated_from = assembly.join(
             parts,
             ad,
@@ -4940,7 +4941,10 @@ def assemble_ad(
             card_picture=on_the_card,
             words_layer=layer,
             music_mix=music_mix,
+            loudness_problem=loudness_problems.append,
         )
+        for problem in loudness_problems:
+            post_notice(job, notices.AD_LOUDNESS_NOT_MEASURED, problem, Message.Level.PROBLEM)
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
     made = ProducedItem.objects.create(

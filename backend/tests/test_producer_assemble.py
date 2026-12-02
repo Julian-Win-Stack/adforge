@@ -368,6 +368,35 @@ def test_an_ad_that_takes_too_long_to_put_together_is_a_failure_a_later_try_may_
     assert ads() == []
 
 
+def test_a_failed_loudness_measurement_keeps_the_ad_with_a_developer_notice(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = subprocess.run
+
+    def without_mix_measurement(arguments: list[str], **kwargs: Any) -> Any:
+        if any(arg.endswith("/mix.mov") for arg in arguments) and any(
+            "loudnorm" in arg for arg in arguments
+        ):
+            return subprocess.CompletedProcess(arguments, 1, "", "The loudness filter failed.")
+        return run(arguments, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", without_mix_measurement)
+
+    assemble(fake_model, say, review=True)
+
+    assert "Assembled the ad" in results_of("assemble_ad")[-1]
+    assert len(ads_shown(api, session_id)) == 1
+    assert any(
+        "Kept the ad's mix at its original level" in text and "loudness filter failed" in text
+        for _, text in recorded(api, session_id)
+    )
+
+
 def test_a_clip_plays_at_most_half_a_second_after_its_last_word(
     fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
 ) -> None:

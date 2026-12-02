@@ -921,32 +921,29 @@ def test_the_music_rises_where_no_one_talks_and_dips_under_the_voice(tmp_path: P
     )
 
     heard = ad.read_bytes()
-    alone = loudness(tune.read_bytes(), "music", between=(1, 2))
     under = loudness(heard, "music", between=(0.5, 1.4))
-    # Under the voice, the music plays a fifth as loud as it is, as it always has: 14 dB down.
-    assert under == pytest.approx(alone - 14, abs=1)
     # Through the breath it stays down.
     assert loudness(heard, "music", between=(1.55, 1.75)) == pytest.approx(under, abs=1.5)
-    # In the pause and on the end card it rises to near full: 0.9 of itself, 1 dB down.
+    # The normalized mix preserves the 13 dB rise from 0.2 under speech to 0.9 alone.
     rise = loudness(heard, "music", between=(3.8, 4.4))
-    assert rise == pytest.approx(alone - 1, abs=1)
+    assert rise == pytest.approx(under + 13, abs=1)
     assert loudness(heard, "music", between=(8.8, 8 + END_CARD_SECONDS - 0.2)) == pytest.approx(
-        alone - 1, abs=1
+        rise, abs=1
     )
     # It swells and dips smoothly, never at once: partway between the two halfway through.
     swelling = loudness(heard, "music", between=(3.1, 3.3))
     assert under + 4 < swelling < rise - 3
     dipping = loudness(heard, "music", between=(4.88, 4.96))
     assert under + 3 < dipping < rise - 3
-    # The voice is as loud as in its clip, and the ad as long as its picture.
+    # Both scenes' voices are equally loud, and the ad lasts as long as its picture.
     assert loudness(heard, "voice", between=(5.5, 7.5)) == pytest.approx(
-        loudness(parts[0][0].read_bytes(), "voice", between=(1, 3)), abs=0.5
+        loudness(heard, "voice", between=(1, 2.5)), abs=0.5
     )
     assert stream_seconds(ad, "a") == pytest.approx(8 + END_CARD_SECONDS, abs=0.05)
     assert stream_seconds(ad, "v") == pytest.approx(8 + END_CARD_SECONDS, abs=0.05)
 
 
-def test_an_ad_no_one_talks_in_plays_its_music_near_full_throughout(tmp_path: Path) -> None:
+def test_an_ad_no_one_talks_in_plays_its_music_evenly_throughout(tmp_path: Path) -> None:
     silent = generate(tmp_path / "scene-1.mp4", "color=c=red:s=72x128:r=25", seconds=3)
     ad = tmp_path / "ad.mp4"
     # In stereo, as the ad's silence is: mono music would be spread over its two channels.
@@ -958,9 +955,10 @@ def test_an_ad_no_one_talks_in_plays_its_music_near_full_throughout(tmp_path: Pa
 
     assembly.join([(silent, one_scene(3.0))], ad, music=tune, drawn=[])
 
-    assert loudness(ad.read_bytes(), "music", between=(0.2, 2.8)) == pytest.approx(
-        loudness(tune.read_bytes(), "music", between=(0.2, 2.8)) - 1, abs=1
-    )
+    early = loudness(ad.read_bytes(), "music", between=(0.2, 1.2))
+    late = loudness(ad.read_bytes(), "music", between=(1.8, 2.8))
+    assert early > -30
+    assert early == pytest.approx(late, abs=1)
 
 
 def test_words_the_voice_says_beyond_its_script_keep_the_music_down() -> None:

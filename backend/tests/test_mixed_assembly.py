@@ -121,12 +121,11 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
     )
     rendered = file_store.read(ad.file)
     assert video(rendered)[2] == pytest.approx(10.75, abs=0.09)
-    full_music = loudness(tune, "music", between=(0.3, 0.8))
+    alone = loudness(rendered, "music", between=(4.8, 5.8))
     for span in ((0.3, 0.8), (2.7, 3.2)):
         assert loudness(rendered, "voice", between=span) > -40
-        assert loudness(rendered, "music", between=span) == pytest.approx(full_music - 14, abs=1)
+        assert loudness(rendered, "music", between=span) == pytest.approx(alone - 13, abs=1)
     assert loudness(rendered, "voice", between=(4.8, 5.8)) < -45
-    assert loudness(rendered, "music", between=(4.8, 5.8)) == pytest.approx(full_music - 1, abs=1)
     assert not any("No clear beat" in text for _, text in recorded(api, producer.session_id))
 
 

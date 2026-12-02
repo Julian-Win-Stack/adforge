@@ -238,6 +238,7 @@ PENDING_NOTE_FAILED = _developer("pending_note_failed")
 MADE_PICTURE_FAILED = _developer("made_picture_failed")
 # ffmpeg couldn't join the clips and music into the ad: the producer is told it failed.
 ASSEMBLY_FAILED = _developer("assembly_failed")
+AD_LOUDNESS_NOT_MEASURED = _developer("ad_loudness_not_measured")
 # A product-shots clip shorter than its scene's planned length, so the ad is shorter.
 CLIP_SHORTER_THAN_PLANNED = _developer("clip_shorter_than_planned")
 # No clear beat in a product-shots ad's music, so it is cut at the planned lengths (#773).
