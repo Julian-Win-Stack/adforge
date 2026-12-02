@@ -8,7 +8,13 @@ from pydantic import Field
 from adforge.retry import OutsideServiceDown
 from chat import messages
 from chat.models import Message
-from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    NotSetUp,
+    RefusedForMoney,
+    UnusableReply,
+)
 from jobs import notices, reference_ads
 from jobs.reference_shots import VideoUnreadable
 
@@ -45,6 +51,8 @@ class BreakDownReferenceAd(Tool):
             BlockedBySafetyFilter,
             AnswerTookTooLong,
             OutsideServiceDown,
+            RefusedForMoney,
+            NotSetUp,
         ) as error:
             logger.exception("Reference ad from attachment %s couldn't be watched", video.pk)
             notices.post_notice(

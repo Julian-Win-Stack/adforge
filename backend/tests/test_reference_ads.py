@@ -1,15 +1,18 @@
 """Break down an owner video through chat with the paid services faked."""
 
+import io
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import PIL.Image
 import pytest
 from django.conf import settings
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
@@ -104,6 +107,9 @@ def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
     assert labelled.session_id == job.session_id
     assert len(labelled.images) == 2
     assert all("Frames at" in image["label"] for image in labelled.images)
+    for image, brightness in zip(labelled.images, (0, 255), strict=True):
+        with PIL.Image.open(io.BytesIO(file_store.read(image["key"]))) as sheet:
+            assert sheet.convert("L").getextrema() == (brightness, brightness)
     assert labelled.handoff["shots"] == [
         {"number": 1, "start": 0.0, "end": 1.0, "words": [words[0]]},
         {"number": 2, "start": 1.0, "end": labelled.handoff["duration"], "words": [words[1]]},

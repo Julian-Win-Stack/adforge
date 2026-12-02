@@ -149,7 +149,8 @@ def _pictures(file: Path, shots: tuple[Shot, ...], key: str) -> list[Image]:
         for i in range(per_shot):
             at = shot.start + step * i
             try:
-                picture = frame_at(file, at)
+                # Use the same first non-cover video stream as the cut measurement.
+                picture = frame_at(file, at, stream="0:V:0")
             except RuntimeError as error:
                 if i == 0:
                     raise VideoUnreadable(

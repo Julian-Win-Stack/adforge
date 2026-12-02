@@ -444,11 +444,13 @@ def sound_from_file(file: Path, key: str) -> str | None:
     return file_store.save(key, audio.read_bytes())
 
 
-def frame_at(file: Path, at: float) -> bytes:
+def frame_at(file: Path, at: float, *, stream: str = "") -> bytes:
     """The frame `at` seconds into the video, as a JPEG."""
     ran = subprocess.run(
         [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{at:g}"]
-        + [*VIDEO_FILE_ONLY, "-i", str(file), "-frames:v", "1", "-f", "image2"]
+        + [*VIDEO_FILE_ONLY, "-i", str(file)]
+        + (["-map", stream] if stream else [])
+        + ["-frames:v", "1", "-f", "image2"]
         + ["-vcodec", "mjpeg", "pipe:1"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
