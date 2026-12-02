@@ -60,7 +60,46 @@ class SceneWithPurpose(ScenePlan):
     )
 
 
-class NewSceneWithPurpose(SceneWithPurpose):
+class FreeScenePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    purpose: PlanWords | None = Field(
+        default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
+    )
+    shows: str = Field(description="Who is there, what happens and where, in your own words.")
+    saved_person_in_shot: bool = Field(description="Whether the ad's saved person appears.")
+    line: str | None = Field(default=None, description="The words to say, or null for no speech.")
+    seconds: float = Field(description="The planned cut in seconds before the edit.")
+    start_photo: int | None = Field(
+        default=None, description="The library number of an original shop photo, or null to draw."
+    )
+    text_only: bool = Field(description="True for a words-page scene with no clip.")
+
+    def for_storage(self) -> SceneWithPurpose:
+        """Give the existing card, clip and caption code the choices it reads."""
+        starts: StartsFrom = "real_photo" if self.start_photo is not None else "drawn"
+        if self.text_only:
+            on_screen: OnScreen = "text"
+            sound: Sound = "music"
+        elif self.line and self.saved_person_in_shot:
+            on_screen, sound = "talking", "speaking"
+        else:
+            on_screen = "using" if self.saved_person_in_shot else "product"
+            sound = "voice_over" if self.line else "music"
+        return SceneWithPurpose(
+            purpose=self.purpose,
+            shows=self.shows,
+            saved_person_in_shot=self.saved_person_in_shot,
+            line=self.line,
+            seconds=self.seconds,
+            start_photo=self.start_photo,
+            on_screen=on_screen,
+            starts_from=starts,
+            sound=sound,
+        )
+
+
+class NewFreeScenePlan(FreeScenePlan):
     purpose: PlanWords = Field(description=PURPOSE_DESCRIPTION)
 
 
@@ -71,10 +110,9 @@ class SavedPerson(BaseModel):
     gender: Literal["man", "woman"] = Field(description="How the saved person presents.")
 
 
-class PlanForm(BaseModel):
+class AdPlanChoices(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    scenes: Sequence[ScenePlan] = Field(description="The scenes, in the order they play.")
     person: SavedPerson | None = Field(
         default=None, description="The ad's saved person. Null when no scene uses that person."
     )
@@ -89,3 +127,11 @@ class PlanForm(BaseModel):
     product_photos: list[int] = Field(
         description="Library numbers of the product photos for this ad."
     )
+
+
+class _PlannedScenes(BaseModel):
+    scenes: Sequence[ScenePlan] = Field(description="The scenes, in the order they play.")
+
+
+class PlanForm(AdPlanChoices, _PlannedScenes):
+    """The checked form used by existing plans and by the saved scene representation."""
