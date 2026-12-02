@@ -1,6 +1,7 @@
 """Read product pages for advice without starting an ad or changing the chat's Product."""
 
 import contextvars
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
@@ -10,12 +11,12 @@ from pydantic import Field
 
 from adforge import file_store, monitoring
 from adforge.retry import OutsideServiceDown, with_retries
+from chat.models import Session
 from gateway.types import Image
 from jobs import firecrawl, notices, page, page_source, page_text, picker_grids, step_lines
 
 from .loop import Refused, Tool, ToolResult
 from .models import COMPARE_PRODUCT_PAGES, ToolCall
-from .producer_page import product_link
 
 logger = logging.getLogger(__name__)
 
@@ -77,10 +78,15 @@ def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
 
 
 def _read(call: ToolCall, number: int, link: str) -> ToolResult:
-    product_link(link)
+    page.product_link(link)
     with_retries(lambda: page.check_where_it_points(link))
-    source = page_source.current_source()
-    answer = (source.read_page if source else firecrawl.read_page)(link)
+    source = page_source.current_source() or firecrawl
+    key = file_store.save_once(
+        _page_key(call, number),
+        lambda: json.dumps(source.read_page(link), ensure_ascii=False).encode(),
+        whole=_whole_answer,
+    )
+    answer = json.loads(file_store.read(key))
     download = firecrawl.as_download(answer, link)
     parsed = page.parse(download, only_page_product=True)
     if not any(text.strip() for text in (download.markdown or "", parsed.words, parsed.declared)):
@@ -110,6 +116,30 @@ def _read(call: ToolCall, number: int, link: str) -> ToolResult:
         text += ["Reviews and shopper Q&A:", *filtered.reviews]
     text += [f"Photo sheets: {len(sheets)}." if sheets else "No declared photos could be shown."]
     return ToolResult("\n".join(text), sheets)
+
+
+def _page_key(call: ToolCall, number: int) -> str:
+    return f"sessions/{call.session_id}/comparisons/{call.pk}/page-{number}.json"
+
+
+def _whole_answer(data: bytes) -> bool:
+    try:
+        return isinstance(json.loads(data), dict)
+    except ValueError:
+        return False
+
+
+def kept_page(session: Session, link: str) -> str | None:
+    """Find the raw Firecrawl answer for this exact URL from a completed comparison."""
+    comparisons = session.tool_calls.filter(
+        tool=COMPARE_PRODUCT_PAGES, answer="made", arguments__links__contains=[link]
+    ).order_by("-pk")
+    for compared in comparisons:
+        links: list[str] = compared.arguments["links"]
+        for number, chosen in enumerate(links, 1):
+            if chosen == link and file_store.exists(key := _page_key(compared, number)):
+                return key
+    return None
 
 
 def _photo_sheets(call: ToolCall, number: int, link: str, photo_urls: list[str]) -> list[Image]:

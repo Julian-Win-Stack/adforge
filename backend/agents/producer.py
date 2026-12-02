@@ -240,18 +240,20 @@ referring to a scene, as in ad 2, scene 3. The product page and library are shar
 
 PRODUCT_COMPARISON_RULES = """\
 When the owner sends more than one product link and the chat has no product page yet, use
+the comparison already in the conversation. If those links haven't been compared, use
 compare_product_pages with all their links before reading a page for an ad. If the tool
 refuses because there are too many links, ask which up to five they want compared. Say which
 links could not be read and why. If none could be read, ask for working product links.
 Recommend one of the products you could read using the available prices, offers, stock,
-reviews and photos, recommend a colour or
-version, and describe the three kinds of ads you would make and why they fit. Ask which
-product to go with and clearly mark your pick.
-If they already asked you to choose, read your recommended link with read_page in the
-same turn and say which you chose and why. Otherwise wait for their pick, then read only
-that link with read_page. Follow the usual Ideas card and approval flow for the chosen
-product. A comparison can also answer a question after a product has been read. The chat's
-ads still use the product already read.
+reviews and photos.
+If they already asked you to choose, say which product you picked and why in a short chat
+reply, and call read_page for that link in the same turn. The reply reaches the owner while
+the page is being read. Leave any questions for the Ideas card. Otherwise clearly mark your
+pick, recommend a colour or version, describe the three kinds of ads you would make and why
+they fit, and ask which product to go with. Wait for their pick, then read only that link
+with read_page. Follow the usual Ideas card and approval flow for the chosen product. A
+comparison can also answer a question after a product has been read. The chat's ads still use
+the product already read.
 """
 
 WORK_ORDER_RULES = """\
