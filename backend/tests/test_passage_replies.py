@@ -14,7 +14,7 @@ from chat.models import Message, Passage, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said
 
-from .conftest import MUG_FRONT, ScriptedProducer, given_to_the_producer
+from .conftest import MUG_FRONT, ScriptedProducer
 from .test_plan_card import _card_shown
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -55,17 +55,13 @@ def test_a_reply_carries_passages_context_and_the_owners_own_words(
     assert api.get(url, {"after": 2}).json()[0] == reply
     assert api.get(f"/api/sessions/{session_id}/").json()["messages"][2] == reply
 
-    heard = next(
-        each["text"]
-        for each in given_to_the_producer(2)
-        if each["kind"] == "said" and "Keep it short." in each["text"]
-    )
-    assert "Here's my plan." in heard
-    assert 'Your words: "Start with a question."' in heard
-    assert 'Your words: "End on the cup."' in heard
-    assert "Their comment: Make it a statement." in heard
-    assert "Their comment: Show the box too." in heard
-    assert heard.endswith("Keep it short.")
+    heard = _reply_in_last_turn(fake_model, "Keep it short.")
+    blocks = heard.split("\n\n")
+    for block, passage in zip(blocks[1:-1], passages, strict=True):
+        assert "#2" in block
+        assert "Here's my plan." in block
+        assert block.index(passage["text"]) < block.index(passage["comment"])
+    assert blocks[-1] == "Keep it short."
     session = Session.objects.get(pk=session_id)
     assert check_session_quotes(session, ["Show the box too."])[0].message.seq == reply["seq"]
     with pytest.raises(QuoteNotFound):
@@ -81,14 +77,15 @@ def test_a_reply_carries_passages_context_and_the_owners_own_words(
     session.messages.get(seq=PASSAGE["message"]).delete()
     fake_model.respond("produce", turn(), turn())
     say("Can you show me the idea again?")
-    assert 'From your message #2:\nYour words: "End on the cup."' in _reply_in_last_turn(
-        fake_model, PASSAGE_COMMENT
-    )
+    without_source = _reply_in_last_turn(fake_model, PASSAGE_COMMENT)
+    assert "#2" in without_source
+    assert PASSAGE["text"] in without_source
+    assert "Here's my plan." not in without_source
     sent_to_copy = api.post(
         f"/api/sessions/{copied_id}/messages/", {"text": "Show it again."}, format="json"
     )
     assert sent_to_copy.status_code == 201
-    assert "beginning \"Here's my plan." in _reply_in_last_turn(fake_model, PASSAGE_COMMENT)
+    assert "Here's my plan." in _reply_in_last_turn(fake_model, PASSAGE_COMMENT)
 
 
 def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
@@ -105,12 +102,13 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
         "text": "Opens on Hot   all morning.",
         "comment": "Start later in the morning.",
     }
+    kind_passage = {**passage, "text": "Product in use", "comment": "Keep this format."}
     producer.fake_model.respond("produce", turn(says="I'll move the opening."))
 
     sent = api.post(
         url,
         {
-            "passages": json.dumps([passage]),
+            "passages": json.dumps([passage, kind_passage]),
             "photos": [SimpleUploadedFile("cup.png", MUG_FRONT, content_type="image/png")],
         },
         format="multipart",
@@ -118,14 +116,16 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
 
     assert sent.status_code == 201, sent.json()
     message = sent.json()["message"]
-    assert message["text"] == passage["comment"]
+    assert message["text"] == "Start later in the morning.\n\nKeep this format."
     assert message["text_after_passages"] == ""
-    assert message["passages"] == [{**passage, "on_card": True}]
+    assert message["passages"] == [{**each, "on_card": True} for each in (passage, kind_passage)]
     assert message["attachments"][0]["kind"] == "picture"
     heard = _reply_in_last_turn(producer.fake_model, "Start later in the morning.")
-    assert "From your Ideas card" in heard
-    assert "Opens on Hot   all morning." in heard
-    assert heard.endswith("[Attached 1 picture: owner photo 1]")
+    blocks = heard.split("\n\n")
+    for block, selected in zip(blocks[1:-1], (passage, kind_passage), strict=True):
+        assert f"#{card_message['seq']}" in block
+        assert block.index(selected["text"]) < block.index(selected["comment"])
+    assert "owner photo 1" in blocks[-1]
 
     # Even adjoining lines on the card are distinct texts to select.
     joined = {**passage, "text": "What makes Hot all morning different. Opens on Hot all morning."}
@@ -217,5 +217,6 @@ def test_a_waiting_passage_reply_can_be_removed_and_cannot_be_edited(
     )
     say("Keep going.")
 
-    assert PASSAGE_COMMENT not in str(given_to_the_producer(3))
-    assert "Their comment: Use the mug." in str(given_to_the_producer(3))
+    heard = _reply_in_last_turn(fake_model, "Use the mug.")
+    assert PASSAGE_COMMENT not in heard
+    assert PASSAGE["text"] in heard

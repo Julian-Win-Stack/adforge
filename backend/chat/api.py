@@ -866,7 +866,7 @@ def _card_texts(source: Message) -> list[str]:
                 texts.append(choice)
             else:
                 texts.extend(
-                    choice.get(field, "") for field in ("title", "built_on", "opens", "why")
+                    choice.get(field, "") for field in ("kind", "title", "built_on", "opens", "why")
                 )
     return texts
 
