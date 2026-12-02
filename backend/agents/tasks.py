@@ -491,7 +491,11 @@ def _is_owner_change(step: SceneStep) -> bool:
 
 
 def _joined_since(job: Job, since: datetime) -> bool:
-    return job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, created_at__gt=since).exists()
+    # Rejoining an unchanged approved plan can reuse an older version without creating a row.
+    return (
+        job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD, created_at__gt=since).exists()
+        or job.tool_calls.filter(tool="assemble_ad", answer="made", created_at__gt=since).exists()
+    )
 
 
 def _after_go(step: SceneStep) -> bool:

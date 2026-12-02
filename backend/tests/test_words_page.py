@@ -24,7 +24,9 @@ def test_frame_count_includes_every_frame_start_before_the_end() -> None:
 
 
 @pytest.mark.real_words_page
-@pytest.mark.parametrize("problem", ["", "missing_photo", "static_words", "wrong_words"])
+@pytest.mark.parametrize(
+    "problem", ["", "missing_photo", "static_words", "wrong_words", "finished_animation"]
+)
 def test_recovered_cut_has_a_product_photo_throughout_and_animated_owner_words(
     tmp_path: Path, problem: str
 ) -> None:
@@ -34,6 +36,7 @@ def test_recovered_cut_has_a_product_photo_throughout_and_animated_owner_words(
     image_end = ' data-end="0.08"' if problem == "missing_photo" else ""
     move = "" if problem == "static_words" else ' style="animation:enter 0.08s both"'
     words = "Made-up slogan" if problem == "wrong_words" else "Bring it along"
+    start = 0.12 if problem == "finished_animation" else 0
     html = (
         "<style>@keyframes enter {from {opacity:0} to {opacity:1}}</style>"
         f'<img src="{asset}"{image_end}><p{move}>{words}</p>'
@@ -42,9 +45,9 @@ def test_recovered_cut_has_a_product_photo_throughout_and_animated_owner_words(
         html,
         seconds=0.24,
         output=tmp_path / "recovered.mov",
-        cuts=(Cut(0, 0.24),),
+        cuts=(Cut(start, 0.24),),
         files={asset: image.getvalue()},
-        recoveries=(RecoveredCut(1, 0, 0.24, (asset,), ("Bring it along",)),),
+        recoveries=(RecoveredCut(1, start, 0.24, (asset,), ("Bring it along",)),),
     )
     if problem:
         assert result.value is None
@@ -53,6 +56,7 @@ def test_recovered_cut_has_a_product_photo_throughout_and_animated_owner_words(
             "missing_photo": "product photo throughout",
             "static_words": "animated words",
             "wrong_words": "owner's exact words",
+            "finished_animation": "animated words",
         }
         assert any(expected[problem] in issue for issue in result.problems)
     else:

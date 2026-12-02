@@ -227,7 +227,9 @@ _RECOVERED_SHOT_CONTENT = r"""
     const moving = new Set(window.wordsAnimations.flatMap(animation => {
         const effect = animation.effect;
         const target = effect.target;
-        return effect.getComputedTiming().progress === null ? [] :
+        const {delay, duration, iterations} = effect.getTiming();
+        const current = animation.currentTime;
+        return current < delay || current > delay + duration * iterations ? [] :
             [target instanceof Element ? target : target?.element];
     }));
     const readable = [];
