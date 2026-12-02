@@ -608,9 +608,6 @@ export function Chat({
                   : "Write a message…"
               }
             />
-            <p className="composer-foot">
-              The agent only states what the page says, plus what you tell it.
-            </p>
           </div>
         </div>
         {panel && (
