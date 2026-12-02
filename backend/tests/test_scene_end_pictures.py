@@ -87,7 +87,7 @@ def test_end_picture_is_checked_beside_its_start_and_sent_to_h3(
         turn(calls=[("make_end_picture", END_PICTURE)]),
         *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(redos)],
         turn(calls=[("film", FILM)]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -234,7 +234,7 @@ def test_new_starting_picture_drops_its_old_end_picture(
         turn(calls=[("make_end_picture", END_PICTURE)]),
         turn(calls=[replacement]),
         turn(calls=[("film", FILM)]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
@@ -346,7 +346,7 @@ def test_missing_start_and_failed_end_picture_are_explained_without_swapping_the
         turn(calls=[("film", FILM)]),
         turn(calls=[("make_end_picture", END_PICTURE)]),
         turn(calls=[("film", FILM)]),
-        turn(says="The clip should pass."),
+        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
     )
     calling(
         fake_model,
