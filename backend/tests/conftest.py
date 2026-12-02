@@ -1476,6 +1476,7 @@ type ScriptStep = (
 
 # What the scripted producer says when its script doesn't end with words of its own.
 SCRIPTED_REPLY = "On it."
+REVIEW_FIRST_AD = ("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None})
 
 
 def scripted_turns(

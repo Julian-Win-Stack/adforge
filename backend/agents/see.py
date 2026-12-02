@@ -316,7 +316,8 @@ def _finished_ad_shown(job: Job) -> ToolResult:
                 seconds,
                 [start for _, start, _ in marks],
                 picture_budget.MOST_SEE_PICTURES,
-                text_on_timeline=any("clip" in cut and cut["clip"] is None for cut in ad.cuts),
+                text_on_timeline=bool((ad.end_card or {}).get("words_page"))
+                or any("clip" in cut and cut["clip"] is None for cut in ad.cuts),
             )
             frames = clip_judge.cut_frames(
                 video, Path(folder) / "frames", assembly.FRAME_RATE, selected=selected

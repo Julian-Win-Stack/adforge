@@ -1,10 +1,12 @@
 """The Producer addresses a scene by its ad and scene numbers through chat."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from django.db.models.signals import pre_save
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
@@ -12,6 +14,7 @@ from agents.tasks import restart_dead_producers
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from jobs import assembly
 from jobs.models import Job, ProducedItem
 
 from .conftest import (
@@ -25,6 +28,8 @@ from .conftest import (
     results_of,
 )
 from .legacy_records import historical_question
+from .test_assembly import clip, music
+from .test_mixed_assembly import _finished_clip
 from .test_producer_broll import checked  # noqa: F401 (a fixture)
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_scene_film import FILM
@@ -188,6 +193,65 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
     assert first.person_voice == "A calm, clear voice."
     assert not first_scene.fact_checked
     assert not first.produced.exists()
+
+
+def test_each_ad_waits_for_its_own_review_even_when_the_producer_restarts(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    say: Callable[..., None],
+    api: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, plan())
+    session = Session.objects.get(pk=producer.session_id)
+    first, second = session.jobs.get(), Job.start(session)
+    producer.told(
+        "Plan my second ad.", ("write_plan", {**plan(), "ad": 2}), "The second ad is planned."
+    )
+    source = clip(tmp_path, "made-scene", seconds=5)
+    track = file_store.save("music.wav", music(tmp_path, seconds=18).read_bytes())
+    for job in (first, second):
+        for scene in job.scenes.order_by("number"):
+            _finished_clip(scene, source, 5, last_word=1.8)
+        job.produced.create(kind=ProducedItem.Kind.MUSIC, file=track, seconds=18)
+
+    def join_at_its_boundary(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(source.read_bytes())
+
+    monkeypatch.setattr(assembly, "_ffmpeg", join_at_its_boundary)
+
+    def shown() -> list[int]:
+        return [
+            file["ad"]
+            for message in api.get(f"/api/sessions/{session.pk}/messages/").json()
+            for file in message["attachments"]
+            if file["finished_ad"]
+        ]
+
+    looks = {"what": "finished_ad", "scene": None, "number": None}
+    producer.told(
+        "Put both ads together.",
+        ("assemble_ad", {"ad": 1}),
+        ("assemble_ad", {"ad": 2}),
+        ("see", {**looks, "ad": 1}),
+        "The first ad is ready.",
+    )
+    assert shown() == [1]
+
+    fake_model.respond("produce", turn(calls=[("see", {**looks, "ad": 2})]), WorkerStopped())
+    with pytest.raises(WorkerStopped):
+        say("Keep going with the second ad.")
+    assert shown() == [1]
+
+    the_producer_died(producer.session_id)
+    fake_model.respond("produce", turn(says="The second ad is ready."))
+    restart_dead_producers()
+
+    assert shown() == [1, 2]
+    assert first.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
+    assert second.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
 
 
 @pytest.mark.usefixtures("checked")

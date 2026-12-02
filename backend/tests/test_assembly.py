@@ -18,7 +18,7 @@ from jobs import assembly
 from jobs.card_parts import NEAR_BLACK, CardParts, PartKind, badge_colour, card_colour, rgb_of
 from jobs.pace import END_CARD_SECONDS
 
-from .conftest import loudness, picture
+from .conftest import loudness, picture, picture_at
 
 pytestmark = [pytest.mark.real_ffmpeg]
 
@@ -84,6 +84,28 @@ def music(folder: Path, *, seconds: float) -> Path:
     )
 
 
+def video_frame_count(video: Path) -> int:
+    probed = subprocess.run(
+        [
+            settings.FFPROBE,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_frames",
+            "-of",
+            "csv=p=0",
+            str(video),
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=10,
+    )
+    return int(probed.stdout)
+
+
 def a_cut(
     scene: int,
     *,
@@ -114,6 +136,159 @@ def a_cut(
 def one_scene(seconds: float) -> assembly.Cut:
     """An ad of one scene whose clip is kept whole."""
     return a_cut(1, picture=(0.0, seconds, 0.0, seconds))
+
+
+def words_with_card(folder: Path, *, before_card: float, seconds: float) -> assembly.WordsLayer:
+    """A transparent words layer that covers the frame in yellow when the card starts."""
+    path = folder / "words.mov"
+    size = f"{assembly.FRAME_WIDTH}x{assembly.FRAME_HEIGHT}"
+    rate = assembly.FRAME_RATE
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=black@0.0:s={size}:r={rate}:d={before_card},format=argb",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=yellow:s={size}:r={rate}:d={seconds - before_card},format=argb",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0",
+            "-c:v",
+            "qtrle",
+            str(path),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    return assembly.WordsLayer(path, seconds)
+
+
+def test_three_windowed_clips_with_words_finish_at_the_planned_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assembly, "TIMEOUT_SECONDS", 60)
+    parts = [
+        (
+            clip(tmp_path, f"scene-{number}", seconds=5, colour=colour),
+            a_cut(number, picture=(0, 4, 4 * (number - 1), 4 * number)),
+        )
+        for number, colour in enumerate(("red", "lime", "blue"), 1)
+    ]
+    layer = words_with_card(tmp_path, before_card=12, seconds=13)
+    joined = tmp_path / "joined.mp4"
+
+    assembly.join(
+        parts,
+        joined,
+        music=music(tmp_path, seconds=13),
+        drawn=[],
+        words_layer=layer,
+    )
+
+    assert video_frame_count(joined) == 325
+
+
+def test_a_fractional_cut_meets_the_words_page_card_on_the_next_frame(tmp_path: Path) -> None:
+    source = clip(tmp_path, "scene", seconds=1, colour="red")
+    # A cut at .61 s lies between frame starts .60 s and .64 s.
+    layer = words_with_card(tmp_path, before_card=0.64, seconds=1.4)
+    joined = tmp_path / "joined.mp4"
+
+    assembly.join(
+        [(source, one_scene(0.61))],
+        joined,
+        music=music(tmp_path, seconds=1.4),
+        drawn=[],
+        words_layer=layer,
+    )
+
+    data = joined.read_bytes()
+    last_clip = picture_at(data, 0.60).convert("RGB")
+    first_card = picture_at(data, 0.64).convert("RGB")
+    clip_red, clip_green, _ = last_clip.getpixel((500, 500))  # type: ignore[misc]
+    card_red, card_green, _ = first_card.getpixel((500, 500))  # type: ignore[misc]
+    assert clip_red > 230 and clip_green < 20
+    assert card_red > 230 and card_green > 230
+
+
+def test_a_window_with_one_source_frame_still_fills_its_cut(tmp_path: Path) -> None:
+    slow = generate(tmp_path / "slow.mp4", "color=c=blue:s=72x128:r=1", seconds=3)
+    red = clip(tmp_path, "before", seconds=1, colour="red")
+    parts = [
+        (red, a_cut(1, picture=(0, 0.4, 0, 0.4))),
+        (slow, a_cut(2, picture=(0.95, 1.4, 0.4, 0.85), voice=(0, 0, 0.4, 0.85))),
+    ]
+    joined = tmp_path / "joined.mp4"
+
+    assembly.join(parts, joined, music=music(tmp_path, seconds=1), drawn=[])
+
+    assert assembly.seconds_of(joined) == pytest.approx(0.84, abs=0.02)
+    last = picture_at(joined.read_bytes(), 0.8).convert("RGB")
+    red_channel, _, blue_channel = last.getpixel((500, 500))  # type: ignore[misc]
+    assert red_channel < 20 and blue_channel > 230
+
+
+def test_a_sparse_starting_frame_survives_output_rate_conversion(tmp_path: Path) -> None:
+    sparse = tmp_path / "sparse.mp4"
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=72x128:r=120:d=0.1084,select='eq(n,0)+eq(n,12)'",
+            "-fps_mode",
+            "vfr",
+            str(sparse),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    # The video frames are at 0 and .1 seconds. The trim includes the second one.
+    cut = a_cut(1, picture=(0.067, 0.108, 0, 0.041), voice=(0, 0, 0, 0.041))
+    joined = tmp_path / "joined.mp4"
+
+    assembly.join([(sparse, cut)], joined, music=music(tmp_path, seconds=1), drawn=[])
+
+    rendered = picture_at(joined.read_bytes(), 0).convert("RGB")
+    red, _, blue = rendered.getpixel((500, 500))  # type: ignore[misc]
+    assert red < 20 and blue > 230
+
+
+def test_a_one_frame_middle_cut_keeps_its_place_before_the_next_clip(tmp_path: Path) -> None:
+    parts = [
+        (clip(tmp_path, "red", seconds=1), a_cut(1, picture=(0, 0.4, 0, 0.4))),
+        (
+            clip(tmp_path, "blue", seconds=1, colour="blue"),
+            a_cut(2, picture=(0, 0.04, 0.4, 0.44)),
+        ),
+        (
+            clip(tmp_path, "green", seconds=1, colour="lime"),
+            a_cut(3, picture=(0, 0.4, 0.44, 0.84)),
+        ),
+    ]
+    joined = tmp_path / "joined.mp4"
+
+    assembly.join(parts, joined, music=music(tmp_path, seconds=1), drawn=[])
+
+    assert video_frame_count(joined) == 21
+    data = joined.read_bytes()
+    before, middle, after = (
+        picture_at(data, second).convert("RGB").getpixel((500, 500)) for second in (0.36, 0.4, 0.44)
+    )
+    assert isinstance(before, tuple) and before[0] > 230
+    assert isinstance(middle, tuple) and middle[2] > 230
+    assert isinstance(after, tuple) and after[1] > 230
 
 
 def test_music_that_runs_out_before_the_ad_ends_fades_out_rather_than_stopping_dead(

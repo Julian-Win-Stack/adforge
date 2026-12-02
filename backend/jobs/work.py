@@ -2042,16 +2042,14 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
     return None
 
 
-MUSIC_PROMPT = (
-    "{mood}. Background music for a short video ad, with a clear beat. "
-    "Use an instrumental arrangement unless the request specifies otherwise."
-)
 # A music-only ad can land on a beat just after its planned end. Keep the room
 # previously used for product shots when asking for a new track.
 MUSIC_BEAT_ROOM_SECONDS = 3
 
 # Recognize already paid-for music made with earlier prompts.
 _EARLIER_MUSIC_REQUESTS = (
+    "Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise.",
     "Background music for a short video ad, played under a person speaking. "
     "Instrumental only, no vocals, no singing.",
     "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
@@ -2070,8 +2068,8 @@ def music_mood(mood: str) -> str:
 
 
 def music_prompt(mood: str) -> str:
-    """What the music model is asked for, in a mood tidied by `music_mood`."""
-    return MUSIC_PROMPT.format(mood=mood)
+    """Send the full brief, as tidied by `music_mood`, without another direction."""
+    return mood
 
 
 def music_prompts_for(mood: str) -> tuple[str, ...]:
@@ -4788,14 +4786,14 @@ def ad_timeline(
         sounded=sounded,
         clip_starts=clip_starts,
     )
-    has_text = any(no_footage)
+    align_with_words = bool(page) or any(no_footage)
     for cut, frame, part in zip(placed, source_frames, scenes, strict=True):
         if frame is None:
             continue
         clip = part.clip
         assert clip is not None and clip.seconds is not None
         length = f"Scene {cut.scene}'s clip is {clip.seconds:g} seconds long."
-        if assembly.output_frames(cut.start, cut.end, text_on_timeline=has_text) <= 0:
+        if assembly.output_frames(cut.start, cut.end, text_on_timeline=align_with_words) <= 0:
             raise assembly.InvalidCutWindow(
                 f"{length} Choose a window long enough for at least one frame of the ad."
             )
@@ -4866,7 +4864,6 @@ def assemble_ad(
             heard=timeline.heard,
             end_card=end_card,
             card_picture=on_the_card,
-            windowed=[window is not None for window in timeline.windows],
             words_layer=layer,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())

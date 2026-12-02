@@ -637,7 +637,7 @@ def test_new_music_once_the_ad_is_shown_is_put_in_when_the_ad_is_assembled_again
     )
 
     music = job.produced.filter(kind="music").latest("version")
-    assert (music.version, music.text.startswith("Calm piano.")) == (first.version + 1, True)
+    assert (music.version, music.text) == (first.version + 1, "Calm piano")
     assert answer_of("create_music").startswith(f"Made the music (version {music.version}")
     ad = job.produced.filter(kind="finished_ad").latest("version")
     assert (ad.version, ad.made_from) == (shown.version + 1, music)

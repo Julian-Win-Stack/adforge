@@ -19,6 +19,7 @@ from .conftest import (
     NO_CHOICES,
     PLAN,
     READABLE,
+    REVIEW_FIRST_AD,
     ScriptedProducer,
     facts_ok,
     paid_for,
@@ -95,7 +96,7 @@ def test_a_shorter_plan_keeps_two_scene_versions_and_films_only_the_new_scene(
         "I'll make the four scenes.",
     )
     producer.steps_run("The shots are ready.")
-    producer.told("Put it together.", ("assemble_ad", {}), "Here's your ad.")
+    producer.told("Put it together.", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
     job = Job.objects.get()
     first_ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     initial = list(job.scenes.all())

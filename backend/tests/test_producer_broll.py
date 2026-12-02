@@ -23,6 +23,7 @@ from .conftest import (
     FIRST_SEND_SENTENCE,
     NO_CHOICES,
     PLAN,
+    REVIEW_FIRST_AD,
     HeldSteps,
     WorkerStopped,
     broll,
@@ -238,7 +239,7 @@ def assemble_through_the_chat(
         ],
     )
     run(fake_model, steps)
-    calling(fake_model, say, ("assemble_ad", {}))
+    calling(fake_model, say, ("assemble_ad", {}), REVIEW_FIRST_AD)
     return Job.objects.get().produced.get(kind="finished_ad")
 
 

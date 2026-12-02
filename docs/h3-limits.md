@@ -20,7 +20,10 @@ workarounds.
 The producer reads these limits through `agents/hard_limits.py:hard_limits`. For a checked plan,
 use `write_words_page` to add readable words, tiny print or label letters during the edit. A
 words-page change needs a new join and no refilm. Saved legacy ads can still use their scene
-overlays. The edit playbook also gives tips on lettering. A scene agent can use
+overlays. At the finish, the first join gives the Producer a look at the saved ad. It can change
+cuts or words using the saved H3 clips. The shop owner gets the result when the review ends
+(`agents/producer_versions.py:publish_first_joins`). The edit playbook also gives tips on
+lettering. A scene agent can use
 `hand_back` to give the producer a reason and an alternative. Each call records a developer
 notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
 

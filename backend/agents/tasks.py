@@ -44,6 +44,7 @@ from .loop import (
 from .models import REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
+from .producer_versions import awaits_first_review, publish_first_joins
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ def run_producer(session_id: str) -> None:
         tracing.flush()
     # No producer is working any more, so the next message starts one.
     with transaction.atomic():
+        publish_first_joins(session, producer_copy=copy)
         loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
         Session.objects.filter(pk=session_id, producer_copy=copy).update(
             producer_running=False, **LET_GO
@@ -186,7 +188,7 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
             return
         taken = _turns_taken(session)
         try:
-            end = _work_on(session)
+            end = _work_on(session, copy)
         except BlockedBySafetyFilter as error:
             # Each turn the filter stops gets its own retries: one taken since the last stop
             # starts them afresh.
@@ -222,14 +224,19 @@ def _turns_taken(session: Session) -> int:
     ).count()
 
 
-def _work_on(session: Session) -> loop.WorkEnd:
+def _work_on(session: Session, copy: UUID) -> loop.WorkEnd:
     """Keep any page the shop owner pasted in the page panel and assemble the ad again with any
     version they swapped in from a scene's card, then let the producer work on what they
     sent, a scene step's result, the shop owner's pause or the swap.
     Gives the number of the last message read."""
     page_panel.take_pastes(session)
     card_picks.assemble_after_swaps(session)
-    return loop.run(PRODUCER, session, woken_by=_woken_by(session))
+    return loop.run(
+        PRODUCER,
+        session,
+        woken_by=_woken_by(session),
+        before_reply=partial(publish_first_joins, session, producer_copy=copy),
+    )
 
 
 def _woken_by(session: Session) -> list[str]:
@@ -396,7 +403,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
         and not _awaiting_replan_go(job, session)
-        and (part := _left_for_ad(job, numbered_ads=len(jobs) > 1))
+        and (part := _left_for_ad(session, job, numbered_ads=len(jobs) > 1))
     ]
     if not left:
         return None
@@ -409,13 +416,15 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
     )
 
 
-def _left_for_ad(job: Job, *, numbered_ads: bool) -> _Left | None:
+def _left_for_ad(session: Session, job: Job, *, numbered_ads: bool) -> _Left | None:
     scenes = list(job.scenes.order_by("number"))
     ad = f"ad {job.number}" if numbered_ads else "the ad"
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
     if not unmade:
+        if awaits_first_review(session, job):
+            return _Left(f"the review of {ad}", f"the review of {ad} was finished", many=False)
         return None
     prefix = f"{ad}, " if numbered_ads else ""
     if len(unmade) == 1:

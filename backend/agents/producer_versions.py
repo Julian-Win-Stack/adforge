@@ -1,5 +1,7 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
+from uuid import UUID
+
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from pydantic import AliasChoices, Field
@@ -56,16 +58,17 @@ _KEPT_CARD_CLIP = "kept-card-clip:v1 "
 
 
 class CreateMusic(AdTool):
-    """Create background music for the plan and its end card. Use the ad's planned music
-    description unless it needs to change."""
+    """Create background music for the plan and its end card. Use the ad's full planned music
+    brief unless it needs to change."""
 
     name = "create_music"
 
     mood: str | None = Field(
         default=None,
         min_length=1,
-        description="Leave empty to use the music described in the plan. Describe the music "
-        "if it should change or if none is planned.",
+        description="The full music brief: length, tempo, instruments, structure including "
+        "where the music lifts, instrumental only, and what to avoid. Leave empty to use the "
+        "brief from the plan.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -119,7 +122,8 @@ def _clip_with_the_photos_in_use(
 class AssembleAd(AdTool):
     """Assemble the ad's clips and text-only cuts in order, with music and the end card.
     The words page draws over the clips and on the plain text-only and end-card stretches.
-    Show it to the shop owner in the chat. Speaking and voice-over clips keep their sound
+    The first delivery waits for your look at the assembled ad. Later owner edits are shown
+    as soon as they are joined. Speaking and voice-over clips keep their sound
     and have captions timed from the words. Music-only
     clips play with the music alone. In an all-music ad the clips follow the closest beats
     they can reach, and text-only cuts keep their planned lengths. Call once the footage
@@ -132,7 +136,8 @@ class AssembleAd(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
-        ad, again = assemble_the_ad(call.session, job)
+        ad, again = assemble_the_ad(call.session, job, defer_first_delivery=True)
+        shown = _last_shown_file(call.session, job) == ad.file
         words = (ad.end_card or {}).get("words_page")
         if again:
             parts = (
@@ -140,10 +145,11 @@ class AssembleAd(AdTool):
                 if words
                 else "clips, overlays, this music and end card"
             )
+            delivery = "shown to the shop owner" if shown else "saved for your review"
             return (
                 f"The ad was already assembled from these {parts} "
-                f"(version {ad.version}, {ad.seconds:g} seconds) and shown to the shop "
-                "owner, so nothing was made again."
+                f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
+                "so nothing was made again."
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -170,10 +176,15 @@ class AssembleAd(AdTool):
         else:
             how = "the planned text-only cuts with music, "
         page_or_parts = "the words page" if words else "each scene's overlay and the end card"
+        delivery = (
+            "showed it to the shop owner in the chat"
+            if shown
+            else "saved it for your review before the shop owner sees it"
+        )
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
-            f"{how}{page_or_parts}, and showed "
-            f"it to the shop owner in the chat. {_listed(plays)}. Tell the shop owner."
+            f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}."
+            + (" Tell the shop owner." if shown else "")
         )
 
 
@@ -373,15 +384,19 @@ def assembled_again(session: Session, job: Job | None) -> str:
     )
 
 
-def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[ProducedItem, bool]:
-    """Assemble the finished ad from its cuts and music, and show it in the
-    chat. An earlier matching render can be kept as the ad again without rendering it again.
+def assemble_the_ad(
+    session: Session, job: Job, made_for: str = "", *, defer_first_delivery: bool = False
+) -> tuple[ProducedItem, bool]:
+    """Assemble the finished ad and show it unless the Producer is reviewing the first delivery.
+    An earlier matching render can be kept as the ad again without rendering it again.
     Gives the ad, and whether it was already assembled. Refuses, saying why, until every
     scene is finished and the music is made. A fix
     plan's ad is shown labelled with what it was `made_for`, as "scene 2 v2 black toilet"."""
     try:
         with step_lines.showing(job, step_lines.JOINING_AD):
-            return ad_words.with_current_drawing(lambda: _assemble_current(session, job, made_for))
+            return ad_words.with_current_drawing(
+                lambda: _assemble_current(session, job, made_for, defer_first_delivery)
+            )
     except ad_words.DrawingFailed as failed:
         post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
         raise Failed(
@@ -389,12 +404,15 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
         ) from failed
 
 
-def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[ProducedItem, bool]:
+def _assemble_current(
+    session: Session, job: Job, made_for: str, defer_first_delivery: bool
+) -> tuple[ProducedItem, bool]:
     try:
         with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
             # cut-window edits and card swaps.
             job = Job.objects.select_for_update().get(pk=job.pk)
+            show_now = not defer_first_delivery or _last_shown_file(session, job) is not None
             scenes, music = assembly_inputs(job)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
@@ -418,10 +436,12 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
                             captions=ad.captions,
                             end_card=ad.end_card,
                         )
-                    _show(session, ad, made_for)
+                    if show_now:
+                        _show(session, ad, made_for)
                     return ad, True
             ad = assemble_ad(job, scenes, music, timeline)
-            _show(session, ad, made_for)
+            if show_now:
+                _show(session, ad, made_for)
             return ad, False
     except AssemblyFailed as failed:
         post_notice(
@@ -530,13 +550,61 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
     return clip, transcript
 
 
-def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
-    """Show a finished ad when it differs from the last one shown for this job."""
-    files = ad.job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).values("file")
-    same_ad = Q(ad=ad.job.number)
-    if ad.job.number == 1:
+def publish_first_joins(session: Session, *, producer_copy: UUID) -> None:
+    """Deliver an ad once its own review has been attempted and the Producer is replying."""
+    joined = ProducedItem.objects.filter(
+        job__session=session, kind=ProducedItem.Kind.FINISHED_AD
+    ).values("job_id")
+    requested = session.tool_calls.filter(tool=AssembleAd.name, job_id__in=joined).values("job_id")
+    with transaction.atomic():
+        # Take the job locks before the session lock, in the same order as a join.
+        jobs = list(session.jobs.select_for_update().filter(pk__in=requested).order_by("number"))
+        unshown = [job for job in jobs if _last_shown_file(session, job) is None]
+        if (
+            not unshown
+            or not Session.objects.select_for_update()
+            .filter(pk=session.pk, producer_copy=producer_copy)
+            .exists()
+        ):
+            return
+        for job in unshown:
+            first = (
+                job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version").first()
+            )
+            if first is None:
+                continue
+            look = (
+                job.tool_calls.filter(
+                    agent="producer",
+                    tool="see",
+                    arguments__what="finished_ad",
+                    finished_at__gte=first.created_at,
+                )
+                .order_by("finished_at", "pk")
+                .first()
+            )
+            if look is not None:
+                revised = (
+                    latest(job, ProducedItem.Kind.FINISHED_AD) if look.answer == "made" else None
+                )
+                _post_ad(session, revised or first, "")
+
+
+def awaits_first_review(session: Session, job: Job) -> bool:
+    """Whether a join is saved but its first delivery is still waiting."""
+    return (
+        job.tool_calls.filter(tool=AssembleAd.name).exists()
+        and job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+        and _last_shown_file(session, job) is None
+    )
+
+
+def _last_shown_file(session: Session, job: Job) -> str | None:
+    files = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).values("file")
+    same_ad = Q(ad=job.number)
+    if job.number == 1:
         same_ad |= Q(ad__isnull=True)
-    shown = (
+    return (
         Attachment.objects.filter(
             same_ad,
             message__session=session,
@@ -548,14 +616,22 @@ def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
         .values_list("file", flat=True)
         .first()
     )
-    if shown != ad.file:
-        messages.add(
-            session,
-            role=Message.Role.AGENT,
-            ad=ad.job.number,
-            text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
-            carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
-        )
+
+
+def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
+    """Show a finished ad when it differs from the last one shown for this job."""
+    if _last_shown_file(session, ad.job) != ad.file:
+        _post_ad(session, ad, made_for)
+
+
+def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
+    messages.add(
+        session,
+        role=Message.Role.AGENT,
+        ad=ad.job.number,
+        text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
 
 
 def _current_clip_in_use(scene: Scene) -> ProducedItem | None:
