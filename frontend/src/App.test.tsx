@@ -775,6 +775,8 @@ test("says so when a message can't reach the server, keeps it, and sends it on t
 });
 
 test("the send button is off while a message is on its way, so a second tap sends nothing", async () => {
+  // The agent has yet to answer, so a message sent now waits for it.
+  const send = { name: "Send, the agent reads it next" };
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -784,9 +786,9 @@ test("the send button is off while a message is on its way, so a second tap send
   await user.type(screen.getByLabelText("Message"), "Faster");
 
   const release = backend.holdSends();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", send));
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(true);
+  await user.click(screen.getByRole("button", send));
   await user.type(screen.getByLabelText("Message"), "{Enter}");
   expect(backend.requests.filter((request) => request.startsWith("POST"))).toHaveLength(1);
 
@@ -798,7 +800,7 @@ test("the send button is off while a message is on its way, so a second tap send
   expect(backend.sent).toEqual([{ text: "Faster", photos: [] }]);
   // Sent, the box takes the next message.
   await user.type(screen.getByLabelText("Message"), "Slower");
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(false);
 });
 
 test("says when polling loses the server, and stops saying so once it answers again", async () => {

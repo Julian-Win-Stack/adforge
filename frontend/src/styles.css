@@ -997,34 +997,69 @@ button:disabled {
   display: none;
 }
 
-.message-waiting {
-  margin-right: 2px;
+/* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
+   beside it. Read, it brightens with a short fade. */
+.message-waiting > .bubble,
+.message-waiting > .pasted-page {
+  opacity: 0.42;
+}
+
+.message-waiting-read > .bubble,
+.message-waiting-read > .pasted-page {
+  animation: message-waiting-read 400ms ease-out;
+}
+
+@keyframes message-waiting-read {
+  from {
+    opacity: 0.42;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-waiting-read > .bubble,
+  .message-waiting-read > .pasted-page {
+    animation: none;
+  }
+}
+
+.waiting-message-error {
   font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
+/* Edit and Remove sit just under a waiting message, shown when it is pointed at, focused or
+   tapped. */
 .waiting-message {
   max-width: min(100%, 420px);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+  margin-top: -2px;
+  opacity: 0;
+}
+
+.message-waiting:hover .waiting-message,
+.message-waiting:focus-within .waiting-message,
+.message-waiting-open .waiting-message {
+  opacity: 1;
 }
 
 .waiting-message button {
-  padding: 4px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  background: var(--surface-2);
+  padding: 0 2px;
+  border: 0;
+  background: none;
   color: var(--text-2);
   font: inherit;
   font-size: var(--font-size-12);
 }
 
 .waiting-message button:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -1731,9 +1766,9 @@ label.plan-card-chip {
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-8);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   color: var(--text);
@@ -2272,12 +2307,15 @@ label.plan-card-chip {
   cursor: default;
 }
 
+/* The message box: one soft filled shape in the thread's column. Focused, a thin strong line
+   and nothing brighter. */
 .composer {
-  width: min(820px, 100%);
+  width: min(680px, 100%);
   margin: 0 auto;
   border-radius: var(--radius-18);
   border: 1px solid transparent;
   background: var(--surface);
+  transition: border-color 120ms;
 }
 
 .composer:focus-within {
@@ -2289,7 +2327,7 @@ label.plan-card-chip {
   width: 100%;
   min-height: 24px;
   max-height: 200px;
-  padding: 18px 20px 6px;
+  padding: 14px 18px 4px;
   border: 0;
   background: transparent;
   resize: none;
@@ -2351,17 +2389,19 @@ label.plan-card-chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 10px 12px;
+  padding: 6px 10px 10px;
 }
 
+/* The round + on the left: photos or videos. */
 .attach {
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
   color: var(--text-2);
   transition:
     background 120ms,
@@ -2369,20 +2409,20 @@ label.plan-card-chip {
 }
 
 .attach:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text);
 }
 
 .attach .count {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: -4px;
+  right: -4px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--surface-3);
-  color: var(--text-2);
+  color: var(--text);
   font-size: var(--font-size-12);
   font-weight: 700;
   line-height: 16px;
@@ -2429,46 +2469,22 @@ label.plan-card-chip {
   color: var(--text);
 }
 
-.composer-hint {
-  margin-left: auto;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
-/* The pause button: quiet beside send, offered only while there is work to pause. */
-.pause {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pause:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.pause:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
+/* The one round button on the right: white with a dark up arrow to send; a white return arrow
+   while the agent works, as the message will wait for it; a dark circle with a white square to
+   pause while the agent works and the box is empty; grey when there is nothing to send. */
 .send {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-8);
+  margin-left: auto;
+  border-radius: var(--radius-pill);
   background: var(--main-button);
   color: var(--main-button-ink);
   transition:
     background 120ms,
+    color 120ms,
     transform 120ms;
 }
 
@@ -2480,9 +2496,19 @@ label.plan-card-chip {
   transform: scale(0.96);
 }
 
+.send[data-look="pause"] {
+  background: var(--surface-3);
+  color: var(--main-button);
+}
+
+.send[data-look="pause"]:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
 .send:disabled {
   background: var(--surface-3);
   color: var(--text-3);
+  cursor: default;
 }
 
 .spinner {
@@ -3716,10 +3742,6 @@ label.plan-card-chip {
 
   .composer-wrap {
     padding: 0 12px 12px;
-  }
-
-  .composer-hint {
-    display: none;
   }
 
   .page-panel {

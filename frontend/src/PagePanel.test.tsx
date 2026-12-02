@@ -128,7 +128,8 @@ test("the page panel opens when the page can't be read, with the chat still open
   expect(within(opened).getByLabelText("Page text")).toBeTruthy();
   expect(within(opened).getByRole("button", { name: "Add product photos" })).toBeTruthy();
   expect(screen.getByLabelText("Message")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  // The link the owner sent is still the agent's to answer: the box's button pauses.
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });
 
 test("no page panel while the page reads fine", async () => {
@@ -264,7 +265,7 @@ test("a new link read fine takes the panel away; one that can't be read brings i
   await screen.findByRole("region", { name: "Paste your product page" });
 
   await user.type(screen.getByLabelText("Message"), "try https://shop.example/mug-2");
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: "Send, the agent reads it next" }));
   // Sent, not yet read: the panel stays until the app has the page.
   expect(panel()).not.toBeNull();
 

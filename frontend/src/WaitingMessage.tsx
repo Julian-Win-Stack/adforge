@@ -1,6 +1,22 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, editWaitingMessage, removeWaitingMessage, type Message } from "./api";
 
+/** How an owner's message row looks while it waits for the Producer: dimmed, with Edit and
+ * Remove under it once pointed at, focused or tapped; once read, it brightens with a short
+ * fade. Returns the row's extra class names and its tap handler. */
+export function useWaitingLook(waiting: boolean): { className: string; onClick: () => void } {
+  const [wasWaiting, setWasWaiting] = useState(waiting);
+  const [tapped, setTapped] = useState(false);
+  if (waiting && !wasWaiting) setWasWaiting(true);
+  if (!waiting && tapped) setTapped(false);
+  const className = waiting
+    ? ` message-waiting${tapped ? " message-waiting-open" : ""}`
+    : wasWaiting
+      ? " message-waiting-read"
+      : "";
+  return { className, onClick: () => setTapped(waiting) };
+}
+
 export function WaitingMessage({
   sessionId,
   seq,
@@ -50,9 +66,9 @@ export function WaitingMessage({
 
   return (
     <>
+      {waiting && <span className="visually-hidden">Waiting for the agent</span>}
       {waiting && (
         <div className="waiting-message">
-          <span className="message-waiting">waiting</span>
           {!taken &&
             (words === null ? (
               <>
@@ -95,7 +111,7 @@ export function WaitingMessage({
         </div>
       )}
       {error && (
-        <p className="message-waiting" role="alert">
+        <p className="waiting-message-error" role="alert">
           {error}
         </p>
       )}
