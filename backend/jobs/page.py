@@ -77,7 +77,7 @@ class ProductPage:
     own_description: str = ""
     # The address the page names as its own (rel=canonical, else og:url), made whole, or "".
     canonical: str = ""
-    # Kept separately so ProductGroup and variant prices do not change how a price is picked.
+    # Kept separately so a ProductGroup does not replace the page's Product declaration.
     product_groups: list[dict[str, Any]] = field(default_factory=list)
     shop_logo_urls: tuple[str, ...] = ()
 
@@ -302,9 +302,10 @@ def for_model(page_text: str) -> str:
 def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
     """Schema.org Product and ProductGroup objects from the page's JSON-LD blocks."""
     products: list[dict[str, Any]] = []
+    decoder = json.JSONDecoder()
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.get_text())
+            data, _ = decoder.raw_decode(script.get_text().lstrip())
         except json.JSONDecodeError:
             continue
         products.extend(_products(data))

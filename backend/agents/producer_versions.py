@@ -53,6 +53,7 @@ from .models import ToolCall
 from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
+_AWAITING_REVIEW = "awaiting_initial_review"
 
 
 class CreateMusic(AdTool):
@@ -119,7 +120,8 @@ def _clip_with_the_photos_in_use(
 class AssembleAd(AdTool):
     """Assemble the ad's clips and text-only cuts in order, with music and the end card.
     The words page draws over the clips and on the plain text-only and end-card stretches.
-    Show it to the shop owner in the chat. Speaking and voice-over clips keep their sound
+    Hold the initial join for the Producer's review. Later owner-requested edits are shown
+    in the chat. Speaking and voice-over clips keep their sound
     and have captions timed from the words. Music-only
     clips play with the music alone. In an all-music ad the clips follow the closest beats
     they can reach, and text-only cuts keep their planned lengths. Call once the footage
@@ -133,6 +135,7 @@ class AssembleAd(AdTool):
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
         ad, again = assemble_the_ad(call.session, job)
+        reviewing = _awaiting_review(job) is not None
         words = (ad.end_card or {}).get("words_page")
         if again:
             parts = (
@@ -140,10 +143,13 @@ class AssembleAd(AdTool):
                 if words
                 else "clips, overlays, this music and end card"
             )
+            status = (
+                "and is held for the initial review" if reviewing else "and shown to the shop owner"
+            )
             return (
                 f"The ad was already assembled from these {parts} "
-                f"(version {ad.version}, {ad.seconds:g} seconds) and shown to the shop "
-                "owner, so nothing was made again."
+                f"(version {ad.version}, {ad.seconds:g} seconds) {status}, "
+                "so nothing was made again."
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -170,6 +176,12 @@ class AssembleAd(AdTool):
         else:
             how = "the planned text-only cuts with music, "
         page_or_parts = "the words page" if words else "each scene's overlay and the end card"
+        if reviewing:
+            return (
+                f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
+                f"{how}{page_or_parts}. {_listed(plays)}. The owner will receive one video at "
+                "the end of the initial review."
+            )
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
             f"{how}{page_or_parts}, and showed "
@@ -374,11 +386,12 @@ def assembled_again(session: Session, job: Job | None) -> str:
 
 
 def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[ProducedItem, bool]:
-    """Assemble the finished ad from its cuts and music, and show it in the
-    chat. An earlier matching render can be kept as the ad again without rendering it again.
-    Gives the ad, and whether it was already assembled. Refuses, saying why, until every
-    scene is finished and the music is made. A fix
-    plan's ad is shown labelled with what it was `made_for`, as "scene 2 v2 black toilet"."""
+    """Join the ad or find a saved render that matches its current cuts, words and music.
+
+    Hold the initial ad for review. Show later edits when joined, with a label when they
+    were `made_for` a fix plan. Refuse until every scene is finished and music is ready.
+    Return the ad and whether its render was reused.
+    """
     try:
         with step_lines.showing(job, step_lines.JOINING_AD):
             return ad_words.with_current_drawing(lambda: _assemble_current(session, job, made_for))
@@ -403,11 +416,15 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
             card_key = "words_page" if layer is not None else "card"
             card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
+            awaiting_review = _awaiting_review(job) is not None
             for ad in job.produced.filter(
                 kind=ProducedItem.Kind.FINISHED_AD, made_from=music
             ).order_by("-version"):
                 if timeline.matches(ad.cuts) and (ad.end_card or {}).get(card_key) == card:
                     if current is not None and ad != current:
+                        end_card = ad.end_card.copy() if ad.end_card is not None else None
+                        if end_card is not None:
+                            end_card.pop(_AWAITING_REVIEW, None)
                         ad = job.produced.create(
                             kind=ProducedItem.Kind.FINISHED_AD,
                             version=current.version + 1,
@@ -416,12 +433,17 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
                             seconds=ad.seconds,
                             cuts=ad.cuts,
                             captions=ad.captions,
-                            end_card=ad.end_card,
+                            end_card=end_card,
                         )
-                    _show(session, ad, made_for)
+                    if not awaiting_review:
+                        _show(session, ad, made_for)
                     return ad, True
             ad = assemble_ad(job, scenes, music, timeline)
-            _show(session, ad, made_for)
+            if current is None:
+                ad.end_card = (ad.end_card or {}) | {_AWAITING_REVIEW: True}
+                ad.save(update_fields=["end_card"])
+            elif not awaiting_review:
+                _show(session, ad, made_for)
             return ad, False
     except AssemblyFailed as failed:
         post_notice(
@@ -441,6 +463,27 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
                 else " Assembling the same clips again fails the same way."
             )
         ) from failed
+
+
+def _awaiting_review(job: Job) -> ProducedItem | None:
+    return job.produced.filter(
+        kind=ProducedItem.Kind.FINISHED_AD, version=1, end_card__awaiting_initial_review=True
+    ).first()
+
+
+def show_unposted_ads(session: Session) -> None:
+    """Deliver each initial ad once, even if looking at it or joining its edits failed."""
+    waiting = session.jobs.filter(produced__end_card__awaiting_initial_review=True).order_by()
+    for job_id in waiting.values_list("pk", flat=True).distinct():
+        with transaction.atomic():
+            job = Job.objects.select_for_update().get(pk=job_id)
+            initial = _awaiting_review(job)
+            if initial is None:
+                continue
+            _show(session, latest(job, ProducedItem.Kind.FINISHED_AD) or initial)
+            assert initial.end_card is not None
+            initial.end_card.pop(_AWAITING_REVIEW)
+            initial.save(update_fields=["end_card"])
 
 
 def assembly_inputs(
