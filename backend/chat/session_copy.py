@@ -231,19 +231,22 @@ def rows_of(session: Session) -> dict[Model, set[Any]]:
     return {model: pks for model, pks in found.items() if pks}
 
 
-def still_working(session: Session) -> str | None:
-    """Why `session` can't be copied yet, in plain words, or None when nothing is running."""
+def still_working(session: Session, *, ignore_paused_watch: bool = False) -> str | None:
+    """Why the session is busy, in plain words. Deletion can leave a paused watch parked."""
     if session.producer_running:
         return "This chat is still working on the ad. Make a copy once it has finished."
     if SceneStep.objects.filter(
         scene__job__session=session, status=SceneStep.Status.RUNNING
     ).exists():
         return "A scene is still being made. Make a copy once it has finished."
+    watch_states = [PageVideoWatch.Status.RUNNING]
+    if not ignore_paused_watch or session.paused_at is None:
+        watch_states.append(PageVideoWatch.Status.QUEUED)
     if (
         PageVideoWatch.objects.filter(
             product__session=session,
             page_key=models.F("product__page_html_key"),
-            status__in=(PageVideoWatch.Status.QUEUED, PageVideoWatch.Status.RUNNING),
+            status__in=watch_states,
         )
         .exclude(page_key="")
         .exists()

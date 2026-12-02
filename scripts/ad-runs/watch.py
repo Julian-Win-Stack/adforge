@@ -1,6 +1,7 @@
 """Emit a line when an ad goes quiet with the agent speaking last (likely waiting on the owner),
 or posts a red notice: python watch.py <run-dir>. Quiet = a question unanswered for 60 s, or nothing new for 10 min (stall)."""
 import json, os, sys, time, urllib.request
+from urllib.error import HTTPError
 B = "http://127.0.0.1:8000/api"; RUN = sys.argv[1]
 seen, reported, red = {}, set(), set()
 done= set()
@@ -13,7 +14,12 @@ while True:
     try:
         ads = json.load(open(os.path.join(RUN, "ads.json")))
         for name, sid in ads.items():
-            ms = json.load(urllib.request.urlopen(f"{B}/sessions/{sid}/", timeout=20))["messages"]
+            try:
+                ms = json.load(urllib.request.urlopen(f"{B}/sessions/{sid}/", timeout=20))["messages"]
+            except HTTPError as error:
+                if error.code == 404:
+                    continue
+                raise
             for m in ms:
                 if m["role"] == "notice" and m.get("level") == "problem" and (sid, m["seq"]) not in red:
                     red.add((sid, m["seq"])); print(f"RED {name}: {m['text'][:200]}", flush=True)

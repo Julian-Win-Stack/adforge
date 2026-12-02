@@ -541,7 +541,15 @@ button:disabled {
   color: var(--text-3);
 }
 
-.folder-remove {
+.session-item.confirming {
+  flex-wrap: wrap;
+}
+
+.session-item .sidebar-confirmation {
+  flex: 1 0 calc(100% - 12px);
+}
+
+.sidebar-confirmation {
   margin: 4px 6px 8px;
   padding: 10px 12px;
   border-radius: var(--radius-s);
@@ -550,11 +558,11 @@ button:disabled {
   color: var(--text-2);
 }
 
-.folder-remove p {
+.sidebar-confirmation p {
   margin: 0 0 8px;
 }
 
-.folder-remove-actions {
+.sidebar-confirmation-actions {
   display: flex;
   justify-content: flex-end;
   gap: 6px;

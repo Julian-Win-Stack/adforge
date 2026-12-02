@@ -58,10 +58,16 @@ def _dispatch_branding(job_id: str, page_key: str, charset: str | None, queued: 
 def recover_page_branding() -> None:
     """Try once more if dispatch or the worker was lost, and settle a second stalled attempt."""
     cutoff = timezone.now() - _STALE_BRANDING
-    stale = Product.objects.filter(page_branding_queued_at__lt=cutoff)
+    stale = Product.objects.filter(
+        page_branding_queued_at__lt=cutoff, session__deleted_at__isnull=True
+    )
     for product_id in stale.values_list("pk", flat=True):
         with transaction.atomic():
-            product = stale.select_for_update(skip_locked=True).filter(pk=product_id).first()
+            product = (
+                stale.select_for_update(skip_locked=True, of=("self",))
+                .filter(pk=product_id)
+                .first()
+            )
             if product is None or product.page_branding_queued_at is None:
                 continue
             job = product.jobs.order_by("number").first()
@@ -160,7 +166,10 @@ def _job_for_page(job_id: str, page_key: str, queued_at: datetime) -> Job | None
     return (
         Job.objects.select_related("product", "session")
         .filter(
-            pk=job_id, product__page_html_key=page_key, product__page_branding_queued_at=queued_at
+            pk=job_id,
+            product__page_html_key=page_key,
+            product__page_branding_queued_at=queued_at,
+            session__deleted_at__isnull=True,
         )
         .first()
     )

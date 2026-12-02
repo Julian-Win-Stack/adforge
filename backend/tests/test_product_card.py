@@ -582,6 +582,61 @@ def test_a_card_interrupted_during_its_model_call_isnt_paid_for_again(
     assert sum(request.purpose == product_card.PURPOSE for request in fake_model.asked) == 1
 
 
+def test_a_deleted_session_does_not_resume_a_pending_product_card(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session, product_url="https://shop.example/mug", target_seconds=None)
+    product = job.product
+    product.page_html_key = "accepted.html"
+    product.page_text = "A handmade mug."
+    product.product_card_status = product_card.PENDING
+    product.save(update_fields=["page_html_key", "page_text", "product_card_status"])
+
+    assert api.delete(f"/api/sessions/{session_id}/").status_code == 204
+    carry_on_after_the_worker_starts()
+    product_card.ensure(job)
+
+    assert not fake_model.asked
+    product.refresh_from_db()
+    assert product.product_card_attempts == []
+    assert product.product_card_status == product_card.PENDING
+
+
+def test_a_session_waits_to_be_deleted_until_its_paid_product_card_finishes(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    product_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+
+    def write_card() -> dict[str, Any]:
+        started.set()
+        assert release.wait(20)
+        return MUG_CARD
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, write_card)
+    reading(fake_model, product_page_url)
+
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        monkeypatch.setattr(product_card, "_reading", workers)
+        try:
+            say(product_page_url)
+            assert started.wait(10)
+            assert api.delete(f"/api/sessions/{session_id}/").status_code == 409
+            assert api.get(f"/api/sessions/{session_id}/").status_code == 200
+        finally:
+            release.set()
+
+    assert _written().product.product_card_status == product_card.READY
+    assert api.delete(f"/api/sessions/{session_id}/").status_code == 204
+
+
 def _written() -> Job:
     _wait_for(
         lambda: Product.objects.filter(

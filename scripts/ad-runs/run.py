@@ -85,7 +85,7 @@ def per_ad(since):
 
 def finished():
     code = ("from jobs.models import ProducedItem as P\n"
-            "for s in set(P.objects.filter(kind=P.Kind.FINISHED_AD).values_list('job__session_id', flat=True)): print('DONEID', s)")
+            "for s in set(P.objects.filter(kind=P.Kind.FINISHED_AD, job__session__deleted_at__isnull=True).values_list('job__session_id', flat=True)): print('DONEID', s)")
     return {l.split()[1] for l in shell(code).splitlines() if l.startswith("DONEID")}
 
 
@@ -157,11 +157,17 @@ run = load(run_p, {"name": a.name, "started": now(), "ended": None, "paused_at":
 run["stopped"], run["watch_from"] = [], now()  # a rerun after the fix starts ads again
 json.dump(run, open(run_p, "w"), indent=1)
 paused = run["paused_at"] is not None
+hidden_seen = set()
 while True:
     try:
         done = finished()
         skip = set(open(os.path.join(R, "skip.txt")).read().split()) if os.path.exists(os.path.join(R, "skip.txt")) else set()
-        live = [k for k, s in ads.items() if s not in done and k not in skip]
+        visible = {session["id"] for session in req("GET", "/sessions/")}
+        hidden = {k for k, s in ads.items() if s not in visible}
+        for k in sorted(hidden - hidden_seen):
+            print(f"{now()} SKIP {k}: session no longer in the app", flush=True)
+        hidden_seen = hidden
+        live = [k for k, s in ads.items() if s not in done and k not in skip and k not in hidden]
         todo = [] if paused else [l for l in links if l["key"] not in ads]
         cost = spent(run["started"])
         if cost >= PAUSE_AT and not paused:
@@ -170,7 +176,7 @@ while True:
                 req("POST", f"/sessions/{ads[k]}/pause/", {})
             print(f"{now()} CEILING: ${cost:.2f} spent >= ${PAUSE_AT:.0f}; paused {len(live)} ads, starting no more. Tell Julian.", flush=True)
         stopped = set(run.get("stopped", []))
-        keys = {s: k for k, s in ads.items()}
+        keys = {s: k for k, s in ads.items() if k not in hidden}
         for sid, why in refusals(run["watch_from"]):
             k = keys.get(sid)
             if k and k not in stopped:
