@@ -923,6 +923,20 @@ test("the start screen offers one suggestion, and it fills the box", async () =>
   );
 });
 
+test("a suggestion goes after words already in the box", async () => {
+  fakeBackend();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<App />);
+
+  await user.type(screen.getByLabelText("Message"), "https://shop.example/mug");
+  await user.click(
+    screen.getByRole("button", { name: "Make a 15-second TikTok ad for a product page" }),
+  );
+  expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe(
+    "https://shop.example/mug Make a 15-second TikTok ad for a product page",
+  );
+});
+
 function chatTitle() {
   return document.querySelector(".chat-title")?.textContent;
 }
