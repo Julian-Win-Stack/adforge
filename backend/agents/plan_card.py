@@ -313,8 +313,9 @@ def answer(
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
         more_ideas = len(ideas) - 1 if ideas is not None else 0
+        first_title = chosen(card, idea_index=ideas[0])["idea"]["title"] if ideas else None
         option = (
-            _keep_choice(session, job, chosen(card), more_ideas=more_ideas)
+            _keep_choice(session, job, chosen(card), title=first_title, more_ideas=more_ideas)
             if job is not None
             else ""
         )
@@ -495,7 +496,12 @@ def _with_direction(
 
 
 def _keep_choice(
-    session: Session, job: Job, selection: dict[str, Any], *, more_ideas: int = 0
+    session: Session,
+    job: Job,
+    selection: dict[str, Any],
+    *,
+    title: str | None = None,
+    more_ideas: int = 0,
 ) -> str:
     """Keep the owner's direction and apply known product option references for photo filtering."""
     option = product_options.named(job, selection.get("product_option"))
@@ -515,7 +521,9 @@ def _keep_choice(
     job.chosen_plan = selection
     job.save(update_fields=fields)
     if not missing and idea:
-        waiting_messages.name_for_idea(session, idea["title"], more_ideas)
+        waiting_messages.name_for_idea(
+            session, idea["title"] if title is None else title, more_ideas
+        )
     return missing
 
 

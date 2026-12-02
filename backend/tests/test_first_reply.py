@@ -575,7 +575,7 @@ def test_a_first_reply_without_a_name_keeps_the_chat_name_from_the_first_words(
     ("idea_title", "picks", "suffix"),
     [
         ("Fits the cup holder", [1], "Fits the cup holder"),
-        ("Fits the cup holder", [2, 0, 1], "Hot all morning + 2 more"),
+        ("Fits the cup holder", [2, 0, 1], "Ten-year guarantee + 2 more"),
         (
             "A mug that fits in every cup holder on the drive",
             [1],

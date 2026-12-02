@@ -186,10 +186,9 @@ def name_for_idea(locked: Session, title: str, more_ideas: int) -> None:
     if len(title) > 40:
         head = title[:41]
         title = head.rpartition(" ")[0] or title[:40]
-    if not title:
-        return
-    suffix = f" + {more_ideas} more" if more_ideas else ""
-    locked.name = f"{locked.name} · {title}{suffix}" if locked.name else f"{title}{suffix}"
+    if title:
+        suffix = f" + {more_ideas} more" if more_ideas else ""
+        locked.name = f"{locked.name} · {title}{suffix}" if locked.name else f"{title}{suffix}"
     locked.name_source = Session.NameSource.IDEA
     locked.save(update_fields=["name", "name_source"])
 
