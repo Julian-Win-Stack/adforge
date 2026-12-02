@@ -32,6 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 if TYPE_CHECKING:
     from jobs.models import Job
@@ -199,13 +200,24 @@ def picture_seconds(video: Path) -> float:
 
 def report(ads: dict[str, str]) -> tuple[str, bool]:
     """The table for `ads` ({key: chat session id}) and whether every ad passed both tests."""
+    from chat.models import Session
     from jobs.models import Job
 
+    hidden = set(
+        Session.objects.filter(pk__in=ads.values(), deleted_at__isnull=False).values_list(
+            "pk", flat=True
+        )
+    )
+    ads = {key: session for key, session in ads.items() if UUID(session) not in hidden}
     rows = []
     totals = {"demo floor": 0, "end card": 0, "name said": 0, "the ending": 0}
     finished = 0
     for key, session in ads.items():
-        job = Job.objects.filter(session_id=session).order_by("-created_at").first()
+        job = (
+            Job.objects.filter(session_id=session, session__deleted_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
         ad = shipped(key, job) if job is not None else None
         if ad is None:
             rows.append(f"{key}: no finished ad")

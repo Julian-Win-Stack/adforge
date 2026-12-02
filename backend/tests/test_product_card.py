@@ -603,6 +603,40 @@ def test_a_deleted_session_does_not_resume_a_pending_product_card(
     assert product.product_card_status == product_card.PENDING
 
 
+def test_a_session_waits_to_be_deleted_until_its_paid_product_card_finishes(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    product_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+
+    def write_card() -> dict[str, Any]:
+        started.set()
+        assert release.wait(20)
+        return MUG_CARD
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(product_card.PURPOSE, write_card)
+    reading(fake_model, product_page_url)
+
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        monkeypatch.setattr(product_card, "_reading", workers)
+        try:
+            say(product_page_url)
+            assert started.wait(10)
+            assert api.delete(f"/api/sessions/{session_id}/").status_code == 409
+            assert api.get(f"/api/sessions/{session_id}/").status_code == 200
+        finally:
+            release.set()
+
+    assert _written().product.product_card_status == product_card.READY
+    assert api.delete(f"/api/sessions/{session_id}/").status_code == 204
+
+
 def _written() -> Job:
     _wait_for(
         lambda: Product.objects.filter(

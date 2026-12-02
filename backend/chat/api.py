@@ -2,6 +2,7 @@ import json
 import mimetypes
 import uuid
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import asdict
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -24,6 +25,7 @@ from agents.models import REPLAN_GO
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, step_lines, work
+from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
 from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
@@ -349,6 +351,23 @@ def _session_for_view(session_id: str, *, lock: bool = False) -> Session:
     return get_object_or_404(visible, pk=session_id)
 
 
+def _delete_is_blocked(session: Session, product_card_locks: ExitStack) -> bool:
+    # A queued watch cannot run while paused. Keep it parked if the owner hides the chat.
+    if session_copy.still_working(session, ignore_paused_watch=True):
+        return True
+    product = getattr(session, "product", None)
+    # A card writer obtains the product lock before taking the session row lock. Try the
+    # product lock without waiting, then hold it through commit to exclude new paid writes.
+    return product is not None and not product_card_locks.enter_context(
+        try_one_at_a_time(PRODUCT_CARD_LOCK, str(product.pk))
+    )
+
+
+def _delete_refused(session: Session, reason: str) -> Response:
+    notices.record(session, notices.DELETE_REFUSED, reason, Message.Level.INFO)
+    return Response({"detail": reason}, status=status.HTTP_409_CONFLICT)
+
+
 class SessionChangeSerializer(serializers.Serializer[None]):
     """A new name of the user's choosing, a folder to file the session in (null for none),
     or both."""
@@ -382,26 +401,28 @@ def session(request: Request, session_id: str) -> Response:
             found.save(update_fields=list(change.validated_data))
         return Response(SessionSerializer(found).data)
     if request.method == "DELETE":
-        with transaction.atomic():
-            hold_one_at_a_time_lock()
-            found = _session_for_view(session_id, lock=True)
-            if session_copy.still_working(found):
-                return Response(
-                    {
-                        "detail": "This session is still making an ad. Pause it first, then "
-                        "delete it once the running steps have finished."
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
-            found.deleted_at = timezone.now()
-            found.save(update_fields=["deleted_at"])
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return _delete_session(session_id)
     found = _session_for_view(session_id)
     history = found.messages.select_related(
         "owner_question__scene", "watch_clip__scene"
     ).prefetch_related("attachments__clip__job", "passages")
     return Response(
         {**SessionSerializer(found).data, "messages": MessageSerializer(history, many=True).data}
+    )
+
+
+def _delete_session(session_id: str) -> Response:
+    with ExitStack() as card_locks, transaction.atomic():
+        hold_one_at_a_time_lock()
+        found = _session_for_view(session_id, lock=True)
+        if not _delete_is_blocked(found, card_locks):
+            found.deleted_at = timezone.now()
+            found.save(update_fields=["deleted_at"])
+            return Response(status=status.HTTP_204_NO_CONTENT)
+    return _delete_refused(
+        found,
+        "This session is still making an ad. Pause it first, then delete it once the running "
+        "steps have finished.",
     )
 
 
@@ -455,36 +476,42 @@ def folders(request: Request) -> Response:
 @api_view(["PATCH", "DELETE"])
 def folder(request: Request, folder_id: str) -> Response:
     """Rename or remove a folder, optionally hiding its sessions together."""
+    if request.method == "DELETE":
+        return _delete_folder(
+            folder_id, with_sessions=request.query_params.get("sessions") == "delete"
+        )
     with transaction.atomic():
         hold_one_at_a_time_lock()
         found = get_object_or_404(Folder.objects.select_for_update(), pk=folder_id)
-        if request.method == "DELETE":
-            if request.query_params.get("sessions") == "delete":
-                members = list(
-                    found.sessions.filter(deleted_at__isnull=True)
-                    .select_for_update()
-                    .order_by("pk")
-                )
-                for member in members:
-                    if session_copy.still_working(member):
-                        return Response(
-                            {
-                                "detail": f"{member.name or 'Untitled'} is still making an ad. "
-                                "Pause it first, then delete the folder once the running steps "
-                                "have finished."
-                            },
-                            status=status.HTTP_409_CONFLICT,
-                        )
-                Session.objects.filter(pk__in=[member.pk for member in members]).update(
-                    deleted_at=timezone.now()
-                )
-            found.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
         renaming = FolderSerializer(found, data=request.data, partial=True)
         renaming.is_valid(raise_exception=True)
         if (refused := _save_folder(renaming)) is not None:
             return refused
         return Response(renaming.data)
+
+
+def _delete_folder(folder_id: str, *, with_sessions: bool) -> Response:
+    with ExitStack() as card_locks, transaction.atomic():
+        hold_one_at_a_time_lock()
+        found = get_object_or_404(Folder.objects.select_for_update(), pk=folder_id)
+        members = (
+            list(found.sessions.filter(deleted_at__isnull=True).select_for_update().order_by("pk"))
+            if with_sessions
+            else []
+        )
+        blocked = next((one for one in members if _delete_is_blocked(one, card_locks)), None)
+        if blocked is None:
+            if members:
+                Session.objects.filter(pk__in=[member.pk for member in members]).update(
+                    deleted_at=timezone.now()
+                )
+            found.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+    return _delete_refused(
+        blocked,
+        f"{blocked.name or 'Untitled'} is still making an ad. Pause it first, then delete the "
+        "folder once the running steps have finished.",
+    )
 
 
 @api_view(["GET"])

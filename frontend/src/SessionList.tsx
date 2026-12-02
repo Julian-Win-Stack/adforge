@@ -69,7 +69,7 @@ export function SessionList({
   onCopied: (original: Session, copy: Session) => void;
   /** A folder made or renamed. */
   onFolderSaved: (folder: Folder) => void;
-  onFolderRemoved: (folderId: string, withSessions: boolean) => void;
+  onFolderRemoved: (folderId: string, withSessions: boolean) => void | Promise<void>;
   onHide: () => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -225,7 +225,7 @@ export function SessionList({
           next.delete(id);
           return next;
         });
-        onFolderRemoved(id, withSessions);
+        await onFolderRemoved(id, withSessions);
       }
       setRemoving(null);
       setError(null);

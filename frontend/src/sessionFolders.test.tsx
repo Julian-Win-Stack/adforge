@@ -94,6 +94,9 @@ function fakeBackend() {
     folderOf(id: string) {
       return sessions.find((one) => one.id === id)!.folder;
     },
+    move(id: string, folder: string | null) {
+      sessions.find((one) => one.id === id)!.folder = folder;
+    },
     rename(id: string, name: string) {
       sessions.find((one) => one.id === id)!.name = name;
     },
@@ -472,6 +475,28 @@ test("the folder menu can delete all its sessions after showing how many", async
     method: "DELETE",
     url: `/api/folders/${round}/?sessions=delete`,
   });
+});
+
+test("the list and open chat follow the server's folder membership when deleting", async () => {
+  const backend = fakeBackend();
+  const round = backend.folder("Round 2");
+  const movedOut = backend.session("Mug ad", round);
+  const movedIn = backend.session("Kettle ad");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await sidebar().findByRole("button", { name: "Kettle ad" }));
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
+  backend.move(movedOut, null);
+  backend.move(movedIn, round);
+
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 1 session" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 1 session" }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
 });
 
 test("a delete refused by the server keeps the session and shows the reason", async () => {

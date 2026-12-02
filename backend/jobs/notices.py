@@ -93,6 +93,7 @@ RECOLOUR_FAILED = _developer("recolour_failed")
 # The shop owner pressed Make a copy while the session was still working (#566): the button
 # tells them why, so it is only kept with the job.
 COPY_REFUSED = _developer("copy_refused", failure=False, product_wide=True)
+DELETE_REFUSED = _developer("delete_refused", failure=False, product_wide=True)
 # A copy kept row ids inside JSON that named no row of the original, as rows deleted since.
 COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids", product_wide=True)
 NO_COLOUR_REFERENCE = _developer("no_colour_reference")

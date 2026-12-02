@@ -3,9 +3,11 @@ session into it and out again, rename the folder, and remove it without losing a
 
 import pytest
 from django.db import IntegrityError
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import page_video_watch
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -204,6 +206,42 @@ def test_a_session_cannot_be_deleted_while_it_is_working(api: APIClient, running
         "steps have finished."
     )
     assert api.get(f"/api/sessions/{session.pk}/").status_code == 200
+    assert api.get(f"/api/sessions/{session.pk}/").json()["messages"] == []
+    assert [
+        warning["kind"] for warning in api.get(f"/api/sessions/{session.pk}/warnings/").json()
+    ] == ["delete_refused"]
+
+
+@pytest.mark.parametrize("queued", [True, False])
+def test_only_a_queued_watch_can_stay_parked_when_a_paused_session_is_deleted(
+    api: APIClient, queued: bool
+) -> None:
+    session = Session.objects.get(pk=_session(api))
+    session.paused_at = timezone.now()
+    session.save(update_fields=["paused_at"])
+    job = Job.start(session, product_url="https://shop.example/mug", target_seconds=None)
+    job.product.page_html_key = "accepted.html"
+    job.product.save(update_fields=["page_html_key"])
+    watch = PageVideoWatch.objects.create(
+        job=job,
+        product=job.product,
+        page_key="accepted.html",
+        page_url=job.product.product_url,
+        status=PageVideoWatch.Status.QUEUED if queued else PageVideoWatch.Status.RUNNING,
+    )
+    url = f"/api/sessions/{session.pk}/"
+
+    deleted = api.delete(url)
+
+    if queued:
+        assert deleted.status_code == 204
+        assert api.get(url).status_code == 404
+        page_video_watch.run(watch.pk)
+        watch.refresh_from_db()
+        assert watch.status == PageVideoWatch.Status.QUEUED
+    else:
+        assert deleted.status_code == 409
+        assert api.get(url).status_code == 200
 
 
 def test_deleting_a_folder_hides_all_its_sessions(api: APIClient) -> None:
@@ -246,6 +284,10 @@ def test_deleting_a_folder_with_a_running_session_changes_nothing(api: APIClient
         idle: folder,
         busy: folder,
     }
+    assert api.get(f"/api/sessions/{idle}/warnings/").json() == []
+    assert [warning["kind"] for warning in api.get(f"/api/sessions/{busy}/warnings/").json()] == [
+        "delete_refused"
+    ]
 
 
 @pytest.mark.parametrize("delete_source", [True, False])

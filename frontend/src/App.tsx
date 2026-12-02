@@ -61,17 +61,23 @@ export function App() {
     if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
   }
 
-  function forgetFolder(folderId: string, withSessions: boolean) {
-    setFolders((all) => all.filter((one) => one.id !== folderId));
+  async function forgetFolder(folderId: string, withSessions: boolean) {
     if (withSessions) {
-      forgetSessions(
-        new Set(sessions.filter((one) => one.folder === folderId).map((one) => one.id)),
+      try {
+        const visible = await listSessions();
+        const ids = new Set(visible.map((one) => one.id));
+        setSessions(visible);
+        setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
+        if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
+      } catch {
+        setError("The folder was deleted, but your sessions couldn't be refreshed.");
+      }
+    } else {
+      setSessions((all) =>
+        all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
       );
-      return;
     }
-    setSessions((all) =>
-      all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
-    );
+    setFolders((all) => all.filter((one) => one.id !== folderId));
   }
 
   const open = sessions.find((one) => one.id === openId) ?? null;
