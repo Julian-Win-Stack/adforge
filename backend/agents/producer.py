@@ -128,7 +128,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
-from .plan_card import ShowPlanCard, TakeOwnersIdea
+from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
@@ -388,6 +388,7 @@ present facts from the page. Keep the product, offer and end card consistent acr
 three. Give each a title, reason to buy, opening, fit and length. Say which idea you recommend \
 and why. Check whether the product is in stock and say so if it is not. Use offers that \
 are live today.
+The card's opening: {OPENING_GUIDANCE}
 {QUESTION_RULES}If you sent a short first reply, put only its still-open questions and any \
 new questions raised by the photos or the full page on the card. Carry forward each \
 open question with its pick, without rephrasing it or asking it again in the chat. When \
