@@ -29,6 +29,7 @@ from .types import (
     LoadedImage,
     ModelReply,
     ModelRequest,
+    ModelRequestFailed,
     NotSetUp,
     Picture,
     RefusedForMoney,
@@ -139,8 +140,12 @@ class OpenAIProvider:
             raise OutsideServiceDown(str(error)) from error
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
-        except openai.BadRequestError as error:
-            raise _blocked_or(error) from error
+        except openai.APIError as error:
+            if isinstance(error, openai.BadRequestError):
+                refusal = _blocked_or(error)
+                if refusal is not error:
+                    raise refusal from error
+            raise ModelRequestFailed(str(error)) from error
         # Read what we were billed before reading the answer, which can fail after billing.
         answer = json.loads(raw.text)
         usage = answer.get("usage") or {}

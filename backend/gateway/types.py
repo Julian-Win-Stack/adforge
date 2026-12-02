@@ -178,6 +178,10 @@ class NotSetUp(Exception):
     Asking again sends the same thing, so it isn't retried."""
 
 
+class ModelRequestFailed(Exception):
+    """A provider API rejected a model request outside the usual retry or filter cases."""
+
+
 class ModelProvider(Protocol):
     """Talks to one model provider. Raises OutsideServiceDown for errors worth retrying,
     and UnusableReply for an answer that was billed but can't be used."""

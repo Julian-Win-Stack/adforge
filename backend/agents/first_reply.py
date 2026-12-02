@@ -1,5 +1,11 @@
 """Ask the questions that can be answered before the photos arrive."""
 
+import contextvars
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from uuid import UUID
+
 from django.db import transaction
 from django.utils import timezone
 from pydantic import BaseModel, ValidationError, field_validator
@@ -13,6 +19,7 @@ from gateway.types import (
     AnswerTookTooLong,
     BlockedBySafetyFilter,
     Handoff,
+    ModelRequestFailed,
     NotSetUp,
     RefusedForMoney,
     UnusableReply,
@@ -20,6 +27,7 @@ from gateway.types import (
 from jobs import notices, page
 from jobs.job_locks import FIRST_REPLY_LOCK, one_at_a_time
 from jobs.models import Job
+from jobs.threads import closing_its_connection
 
 from .models import ToolCall
 
@@ -72,12 +80,39 @@ class FirstReply(BaseModel):
         return text
 
 
-def write(job: Job, product_page: page.ProductPage) -> None:
+type Schedule = Callable[[Job, page.ProductPage | None], None]
+
+
+@contextmanager
+def before_ideas() -> Iterator[Schedule]:
+    """Let the rest of the page read finish while the questions are being written."""
+    with ThreadPoolExecutor(max_workers=1) as replies:
+        first: Future[None] | None = None
+
+        def start(job: Job, product_page: page.ProductPage | None) -> None:
+            nonlocal first
+            first = replies.submit(
+                contextvars.copy_context().run,
+                closing_its_connection,
+                _write,
+                job.pk,
+                product_page,
+            )
+
+        try:
+            yield start
+        finally:
+            if first is not None:
+                first.result()
+
+
+def _write(job_id: UUID, product_page: page.ProductPage | None) -> None:
     """Write at most one first reply per chat, or finish its saved attempt after a restart.
 
     The separate checkpoint reserves the only charge before the model request, even if the
     worker stops before collecting a receipt. A receipt already kept can still be posted.
     """
+    job = Job.objects.select_related("session", "product").get(pk=job_id)
     session = job.session
     assert session is not None
     with one_at_a_time(FIRST_REPLY_LOCK, str(session.pk)):
@@ -89,10 +124,11 @@ def write(job: Job, product_page: page.ProductPage) -> None:
         if call.finished:
             return
         try:
-            reply = _ask(call, job, product_page) if new else _recover(call)
+            reply = _ask(call, job, product_page) if new and product_page else _recover(call)
         except (
             AnswerTookTooLong,
             BlockedBySafetyFilter,
+            ModelRequestFailed,
             NotSetUp,
             OutsideServiceDown,
             RefusedForMoney,

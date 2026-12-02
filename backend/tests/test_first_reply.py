@@ -13,6 +13,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection
 from django.db.models import Q
 from django.db.models.signals import post_save
+from pytest_django import Settings
+from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
@@ -26,6 +28,7 @@ from evals.regression.scenarios import Scenario
 from evals.regression.store import Store
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.openai_adapter import OpenAIProvider
 from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn, TurnRequest
 from jobs.models import Job
 
@@ -61,13 +64,17 @@ USUAL_QUESTION = {
 }
 
 
+@pytest.mark.parametrize("empty_draft", [False, True])
 def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_message(
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
     session_id: str,
     api: APIClient,
+    empty_draft: bool,
 ) -> None:
+    if empty_draft:
+        Job.start(Session.objects.get(pk=session_id))
     owner_words = f"Make me a 15-second ad for {product_page_url}. Could it open over breakfast?"
 
     def check(_: ModelRequest[Any]) -> dict[str, str]:
@@ -250,7 +257,63 @@ def test_an_unusable_page_has_no_first_reply(
     assert not any(request.purpose == PURPOSE for request in fake_model.asked)
 
 
-@pytest.mark.parametrize("owner_text", ["Hello", "Compare {} and https://example.com/other"])
+def test_a_provider_status_error_does_not_stop_the_ideas_card(
+    fake_model: FakeModel,
+    settings: Settings,
+    httpserver: HTTPServer,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
+    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
+        {"error": {"message": "The selected model rejected the request", "code": "bad_request"}},
+        status=400,
+    )
+    provider = OpenAIProvider()
+    fake_model.answer_unscripted(
+        PURPOSE, lambda request: provider.complete(request).output.model_dump()
+    )
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(product_page_url)
+
+    assert _the_card(api, session_id)["opening"] == CARD["opening"]
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    assert [warning["kind"] for warning in warnings].count("first_reply_failed") == 1
+
+
+def test_an_internal_first_reply_error_is_not_reported_as_a_provider_fallback(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, RuntimeError("reply code stopped unexpectedly"))
+    fake_model.respond("produce", turn(says="The read hit an error. Ask me to try again."))
+
+    say(product_page_url)
+
+    assert producer_turns() == 1
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    [failure] = [warning for warning in warnings if warning["kind"] == "tool_failed"]
+    assert "RuntimeError" in failure["text"]
+    assert not any(warning["kind"] == "first_reply_failed" for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    "owner_text",
+    [
+        "Hello",
+        "Compare {} and https://example.com/other",
+        "{},https://example.com/other",
+        "[one]({})[two](https://example.com/other)",
+    ],
+)
 def test_no_link_or_several_links_go_to_the_producer_first(
     owner_text: str, fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
@@ -274,6 +337,88 @@ def test_an_existing_product_leaves_the_next_link_to_the_producer(
     assert fake_model.turns_taken[0].purpose == "produce"
     assert not fake_model.asked
     assert Job.objects.get().product.product_url == "https://example.com/first"
+
+
+def test_page_photo_work_finishes_while_the_first_reply_is_held(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    started, release = Event(), Event()
+    url = f"/api/sessions/{session_id}/messages/"
+
+    def held_reply() -> dict[str, str]:
+        started.set()
+        assert release.wait(25), "The page work stalled behind the first reply."
+        return {"text": FIRST_REPLY}
+
+    def send_link() -> None:
+        try:
+            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            assert sent.status_code == 201
+        finally:
+            connection.close()
+
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, held_reply)
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        sent = worker.submit(send_link)
+        try:
+            assert started.wait(15)
+            until = monotonic() + 15
+            while monotonic() < until:
+                product = Job.objects.get(session_id=session_id).product
+                if product.page_html_key:
+                    break
+                sleep(0.02)
+            else:
+                pytest.fail("The page and photos waited for the first reply.")
+            assert {"marked", "product"} <= product.firecrawl["files"].keys()
+            assert product.photos.exists()
+            assert len(firecrawl.asked("marked")) == len(firecrawl.asked("product")) == 1
+            assert producer_turns() == 0
+            assert not any(message.get("first_reply") for message in api.get(url).json())
+        finally:
+            release.set()
+        sent.result(timeout=15)
+
+    assert _the_card(api, session_id)["opening"] == CARD["opening"]
+
+
+def test_a_bad_big_read_keeps_finished_firecrawl_siblings_for_the_next_read(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    metadata = firecrawl.page_read["data"]["metadata"]
+    original_status = metadata.get("statusCode", 200)
+    metadata["statusCode"] = 404
+    firecrawl.before_answer["marked"] = lambda: sleep(0.35)
+    fake_model.respond("produce", turn(says="Send another link or paste the page."))
+
+    say(shampoo_page_url)
+
+    product = Job.objects.get(session_id=session_id).product
+    assert not product.page_html_key
+    assert {"marked", "product"} <= product.firecrawl["files"].keys()
+    assert not any(request.purpose == PURPOSE for request in fake_model.asked)
+
+    metadata["statusCode"] = original_status
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": None})]),
+        turn(calls=[("show_plan_card", CARD)]),
+    )
+    say(shampoo_page_url)
+
+    assert len(firecrawl.asked("page")) == 2
+    assert len(firecrawl.asked("marked")) == len(firecrawl.asked("product")) == 1
 
 
 def test_a_pasted_page_never_starts_a_link_read(
@@ -316,7 +461,16 @@ def test_a_restarted_read_keeps_one_first_reply_and_one_paid_call(
     api: APIClient,
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond(PURPOSE, {"text": FIRST_REPLY})
+
+    def reply_after_the_page_is_kept() -> dict[str, str]:
+        until = monotonic() + 15
+        while monotonic() < until:
+            if Job.objects.get(session_id=session_id).product.page_html_key:
+                return {"text": FIRST_REPLY}
+            sleep(0.02)
+        pytest.fail("The page must be kept before the simulated worker restart.")
+
+    fake_model.respond(PURPOSE, reply_after_the_page_is_kept)
     fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
 
     def is_first_reply(instance: ModelCall | Message) -> bool:
