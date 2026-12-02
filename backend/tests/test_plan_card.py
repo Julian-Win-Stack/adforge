@@ -360,6 +360,7 @@ def test_a_later_own_idea_is_numbered_without_replacing_the_first_choice(
     reply = _answer(api, session_id, newer["id"], choices={}, idea="Open on a train platform.")
 
     assert reply.status_code == 201, reply.json()
+    assert reply.json()["session"]["name"] == f"Make an ad for {product_page_url} · Hot all morning"
     assert reply.json()["message"]["plan_card_answer"]["ads"] == [2]
     one, two = Job.objects.filter(session_id=session_id).order_by("number")
     assert one.chosen_plan and one.chosen_plan["idea"]["title"] == IDEAS[0]["title"]
@@ -515,6 +516,9 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
     assert card["answer"] == {"plan": 0, "question_1": picked}
     answer_text = ("Yes", "No")[picked]
     assert _chosen()["question_1"] == answer_text
+    assert api.get(f"/api/sessions/{session_id}/").json()["name"] == (
+        f"Make an ad for {product_page_url} · Hot all morning"
+    )
     chat_rows = _messages(api, session_id)
     [ack] = [row for row in chat_rows if row["answers_plan_card"] == card["id"]]
     assert ack["role"] == "agent"
@@ -684,6 +688,9 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
     )
     assert _chosen()["owner_idea"] == "Someone drinking it on the morning train"
     assert _chosen()["idea"] == OWNER_IDEA
+    assert api.get(f"/api/sessions/{session_id}/").json()["name"] == (
+        f"Make an ad for {product_page_url} · Morning commute"
+    )
     assert Job.objects.get().target_seconds == 25
     assert Job.objects.get().scenes.count() == 3
     assert "Someone drinking it on the morning train" in str(given_to_the_producer(3))

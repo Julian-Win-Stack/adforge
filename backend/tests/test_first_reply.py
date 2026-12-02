@@ -571,22 +571,75 @@ def test_a_first_reply_without_a_name_keeps_the_chat_name_from_the_first_words(
     assert [message["text"] for message in shown if message.get("first_reply")] == [FIRST_REPLY]
 
 
-def test_a_name_the_owner_typed_is_kept_over_the_first_reply_name(
+@pytest.mark.parametrize(
+    ("idea_title", "picks", "suffix"),
+    [
+        ("Fits the cup holder", [1], "Fits the cup holder"),
+        ("Fits the cup holder", [2, 0, 1], "Ten-year guarantee + 2 more"),
+        (
+            "A mug that fits in every cup holder on the drive",
+            [1],
+            "A mug that fits in every cup holder on",
+        ),
+    ],
+)
+def test_the_first_idea_adds_its_title_to_the_product_name(
+    idea_title: str,
+    picks: list[int],
+    suffix: str,
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
     session_id: str,
     api: APIClient,
 ) -> None:
-    renamed = api.patch(f"/api/sessions/{session_id}/", {"name": "Mug ad"}, format="json")
-    assert renamed.status_code == 200
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY, "name": "Insulated travel mug"})
+    first, second, third = CARD["ideas"]
+    card = {**CARD, "ideas": [first, {**second, "title": idea_title}, third]}
+    fake_model.respond("produce", turn(calls=[("show_plan_card", card)]))
+    say(product_page_url)
+    assert _chat_name(api, session_id) == "Insulated travel mug"
+
+    fake_model.respond("produce", turn(says="I’ll plan the ad."))
+    picked = _answer(api, session_id, _the_card(api, session_id)["id"], ideas=picks)
+
+    assert picked.status_code == 201, picked.json()
+    assert picked.json()["session"]["name"] == f"Insulated travel mug · {suffix}"
+    assert _chat_name(api, session_id) == f"Insulated travel mug · {suffix}"
+
+
+@pytest.mark.parametrize("rename_before_first_reply", [True, False])
+def test_a_name_the_owner_typed_is_kept_over_automatic_names(
+    rename_before_first_reply: bool,
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    # Even an explicit rename to the exact automatic name is the owner's choice.
+    name = (
+        messages.name_from(product_page_url)
+        if rename_before_first_reply
+        else "Insulated travel mug"
+    )
+    if rename_before_first_reply:
+        renamed = api.patch(f"/api/sessions/{session_id}/", {"name": name}, format="json")
+        assert renamed.status_code == 200
     fake_model.respond("check_page", READABLE)
     fake_model.respond(PURPOSE, {"text": FIRST_REPLY, "name": "Insulated travel mug"})
     fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
 
     say(product_page_url)
+    if not rename_before_first_reply:
+        renamed = api.patch(f"/api/sessions/{session_id}/", {"name": name}, format="json")
+        assert renamed.status_code == 200
 
-    assert _chat_name(api, session_id) == "Mug ad"
+    assert _chat_name(api, session_id) == name
+    fake_model.respond("produce", turn(says="I’ll plan the ad."))
+    assert _answer(api, session_id, _the_card(api, session_id)["id"], ideas=[1]).status_code == 201
+    assert _chat_name(api, session_id) == name
 
 
 def test_a_copied_chat_keeps_its_copy_name_over_the_first_reply_name(
@@ -609,6 +662,9 @@ def test_a_copied_chat_keeps_its_copy_name_over_the_first_reply_name(
 
     assert sent.status_code == 201, sent.json()
     assert Message.objects.filter(session_id=copy_id, first_reply=True).exists()
+    assert _chat_name(api, copy_id) == "Copy of Hello"
+    fake_model.respond("produce", turn(says="I’ll plan the ad."))
+    assert _answer(api, copy_id, _the_card(api, copy_id)["id"], ideas=[1]).status_code == 201
     assert _chat_name(api, copy_id) == "Copy of Hello"
 
 

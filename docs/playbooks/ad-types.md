@@ -35,10 +35,12 @@ customer or gives a review.
 - Use 6 to 10 seconds for a short ad with one message, such as a live offer.
 - Tell the owner the length before making anything.
 
-## Recipes
+## Examples
 
-Start from the recipe for the chosen idea. Imagine each beat for this product. Every ad
-finishes on its end card.
+Write the shots from the idea, using the [planning playbook](planning.md). The table shows
+examples of how each ad type has been made. Borrow what fits this idea and leave the rest.
+The words in parentheses are examples too. Put a product fact on screen only when it is
+the reason to buy in this idea. Every ad finishes on its end card.
 
 | Ad type | Length | Shots in order, with the words over each | Heard | Common mistake |
 |---|---|---|---|---|

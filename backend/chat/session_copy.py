@@ -306,6 +306,7 @@ def _named_and_idle(copied: Session, name: str) -> None:
     """The copy is named after the original and starts idle: no producer, not paused."""
     longest = Session._meta.get_field("name").max_length or len(name)
     copied.name = f"Copy of {name}"[:longest]
+    copied.name_source = Session.NameSource.FIXED
     copied.producer_running = False
     copied.producer_seen_at = None
     copied.producer_copy = None

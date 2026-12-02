@@ -29,12 +29,23 @@ class Session(models.Model):
     """One conversation thread, named and returned to. It holds every message and every
     job made in it."""
 
+    class NameSource(models.TextChoices):
+        FIRST_WORDS = "words"
+        PRODUCT = "product"
+        IDEA = "idea"
+        FIXED = "fixed"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(
         max_length=200,
         blank=True,
-        help_text="Taken from the user's first message, until they rename it. Blank until "
-        "they have said something.",
+        help_text="The name shown in the chat list.",
+    )
+    name_source = models.CharField(
+        max_length=7,
+        choices=NameSource.choices,
+        default=NameSource.FIRST_WORDS,
+        db_default=NameSource.FIRST_WORDS,
     )
     created_at = models.DateTimeField(auto_now_add=True)
     folder = models.ForeignKey(

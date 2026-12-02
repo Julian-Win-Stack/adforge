@@ -402,7 +402,11 @@ def session(request: Request, session_id: str) -> Response:
             change.is_valid(raise_exception=True)
             for field, value in change.validated_data.items():
                 setattr(found, field, value)
-            found.save(update_fields=list(change.validated_data))
+            fields = list(change.validated_data)
+            if "name" in change.validated_data:
+                found.name_source = Session.NameSource.FIXED
+                fields.append("name_source")
+            found.save(update_fields=fields)
         return Response(SessionSerializer(found).data)
     if request.method == "DELETE":
         return _delete_session(session_id)
