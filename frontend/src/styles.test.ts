@@ -58,9 +58,7 @@ const brandColour = /var\(--accent(?:-soft)?\)/;
 const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|--on-accent\b/i;
 
 const raisedOverlays = new Set([
-  ".menu", // session and folder menus sit over the sidebar
-  ".copy-ask", // the copy dialog opens over the chat
-  ".copy-ask-row", // the session copy dialog is portalled above the sidebar
+  ".menu", // chat and folder menus sit over the sidebar
 ]);
 
 function violations(css: string): string[] {
