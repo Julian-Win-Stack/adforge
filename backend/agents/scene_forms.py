@@ -272,7 +272,7 @@ def video_prompt(
     return " ".join(filter(None, parts))
 
 
-# Which end to pin for a silent scene. An action only uses its drawn starting frame.
+# A crop is used only for an explicitly pinned zoom.
 SilentMove = Literal["push in", "pull back", "action"]
 
 
@@ -299,63 +299,96 @@ def silent_picture_prompt(form: SilentPictureForm, picture_jobs: Sequence[str]) 
 
 
 class SilentVideoForm(BaseModel):
-    """A product shot's clip prompt, box by box. Code adds speed, first-frame motion and
-    the planned sound. For a drawn action it also adds the scene's planned action."""
+    """Describe the product shot's framing, visible movement and quiet on-set sounds.
+    Code sends those separately and adds the planned off-camera voice when there is one."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    frame_shows: str = Field(description="What the starting picture shows, in plain words.")
+    frame_shows: str = Field(description="The kind of shot, where it is and what it shows.")
     product: str = Field(description="The product in one phrase: colour, material and shape.")
     camera_move: str = Field(
         default="",
-        description="The camera's movement across the whole shot, including the detail and "
-        "how the background shifts. Follow the chosen direction between pinned frames.",
+        description="Name the camera move in film words (Push In, Pull Out, Arc Shot, Pan, "
+        "Tilt, Slider). Say where it starts, how it travels across the whole shot, where it "
+        "ends and how the background shifts with it.",
     )
     light: str = Field(
-        description="How the light travels across the product, named from this scene. "
+        description="Name what light moves, its direction and the part of the product it crosses. "
         'Write "not needed here" if there is no light movement.'
     )
     background: str = Field(
         default="",
-        description="Natural movement of the background itself, based on what the frame "
-        'shows, or "not needed here". This is separate from the camera move.',
+        description="Name a visible movement of the background itself based on the picture, "
+        'separate from camera travel, or write "not needed here". At least one of light and '
+        "background must name a visible event.",
+    )
+    action: str = Field(
+        default="",
+        description="Describe the planned action as ordered, visible events at real speed that "
+        'fill the whole clip, or write "not needed here" if there is no action.',
+    )
+    soundscape: str = Field(
+        default="",
+        description="The place's own quiet sounds. Code handles speech and the ad's music.",
     )
     lock_line: str = Field(
-        description="Lock the product's shape, colour and details. In a pinned shot it also "
-        "holds its position. For a drawn action let the planned movement happen."
+        description="One closing line: the product keeps its exact shape, colour and details. "
+        "In a pinned shot, the product lies still. Otherwise the planned action can "
+        "move it."
     )
 
+    def motion_problem(self) -> str:
+        if not _box(self.camera_move):
+            return "Name the camera move and where it starts and ends."
+        if not (_box(self.light) or _box(self.background)):
+            return "Name at least one visible movement of the light or the background."
+        return ""
 
-SILENT_SOUND = "Sound: none. No speech, no voices, no music."
-SPEED_LINE = "Film this in real-time speed."
-FIRST_FRAME_LINE = "Movement starts from the very first frame, never a still opening."
-_CAMERA_FOR_SAVED_CALL = {
-    "push in": "Track smoothly from the whole product to the detail in the last frame.",
-    "pull back": "Track smoothly from the detail to the whole product in the last frame.",
-}
+
+NO_SILENT_VOCALS = "no speech, murmurs, or vocal sounds."
+SILENT_SHOT_HEADING = "integrated_multimodal_description: [Shot {shot}]"
+SILENT_SOUNDSCAPE_HEADING = "overall_soundscape:"
+SILENT_MUSIC_LINE = "non_diegetic_music: N/A"
 
 
 def silent_video_prompt(
     form: SilentVideoForm,
-    move: SilentMove,
     *,
+    shot: int,
+    pinned: bool,
     action: str = "",
     line: str = "",
     voice_words: str = "",
 ) -> str:
-    return " ".join(
+    planned = _box(action)
+    beats = _box(form.action)
+    description = " ".join(
         filter(
             None,
             [
-                SPEED_LINE,
-                FIRST_FRAME_LINE,
                 _box(form.frame_shows),
                 _box(form.product),
-                _box(form.camera_move) or _CAMERA_FOR_SAVED_CALL.get(move, ""),
-                _box(action) if move == "action" else "",
+                _box(form.camera_move),
                 _box(form.light),
                 _box(form.background),
-                _box(form.lock_line),
-                _off_camera_voice(line, voice_words) if line else SILENT_SOUND,
+                planned,
+                beats if beats != planned else "",
+                _box(form.lock_line)
+                or (
+                    "The product keeps its exact shape and lies still."
+                    if pinned
+                    else "The product keeps its exact shape."
+                ),
             ],
         )
+    )
+    quiet = _box(form.soundscape).rstrip(".?!") or "Quiet sound from the setting"
+    sound = (
+        f"{quiet}. {_off_camera_voice(line, voice_words)}"
+        if line
+        else f"{quiet}, {NO_SILENT_VOCALS}"
+    )
+    return (
+        f"{SILENT_SHOT_HEADING.format(shot=shot)} {description}\n"
+        f"{SILENT_SOUNDSCAPE_HEADING} {sound}\n"
+        f"{SILENT_MUSIC_LINE}"
     )

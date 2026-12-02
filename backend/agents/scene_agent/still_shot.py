@@ -10,9 +10,6 @@ from jobs import real_photo
 
 __all__ = ["NOT_STILL", "PULL_BACK", "PUSH_IN", "StillShot", "crop", "frames"]
 
-# The crop keeps this share of each side, so the close frame is about 2.5 times closer.
-CROP_SHARE = 0.4
-
 _SAVED_DIRECTIONS = {"where it fits: pull back": PULL_BACK, "how it looks: push in": PUSH_IN}
 
 
@@ -28,11 +25,23 @@ def _start(size: int, kept: int, centre: int) -> int:
     return min(max(start, 0), size - kept)
 
 
+def crop_box(
+    size: tuple[int, int], centre_x: int, centre_y: int, closeness: float
+) -> tuple[int, int, int, int]:
+    width, height = size
+    kept_width = max(1, round(width / closeness))
+    kept_height = max(1, round(height / closeness))
+    left = _start(width, kept_width, centre_x)
+    top = _start(height, kept_height, centre_y)
+    return left, top, left + kept_width, top + kept_height
+
+
 def crop(
     key: str,
     centre_x: int,
     centre_y: int,
     *,
+    closeness: float = 2.5,
     source: real_photo.DetailSource | None = None,
 ) -> str:
     """A crop of the picture `key` around `centre_x`, `centre_y` (percent of its width from
@@ -40,12 +49,7 @@ def crop(
     size. Returns the crop's key."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         picture = opened.convert("RGB")
-    width, height = picture.size
-    kept_width = max(1, round(width * CROP_SHARE))
-    kept_height = max(1, round(height * CROP_SHARE))
-    left = _start(width, kept_width, centre_x)
-    top = _start(height, kept_height, centre_y)
-    box = (left, top, left + kept_width, top + kept_height)
+    box = crop_box(picture.size, centre_x, centre_y, closeness)
     cut = picture.crop(box).resize(picture.size, PIL.Image.Resampling.LANCZOS)
     if source is not None:
         cut = real_photo.sharpen_detail(cut, box, source)

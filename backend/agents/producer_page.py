@@ -166,6 +166,17 @@ class CorrectProductCard(Tool):
             )
 
 
+def product_link(link: str) -> str:
+    """Validate a product-page URL with the same limits before either kind of read."""
+    if len(link) > 2000:
+        raise ValueError("it is over 2,000 characters, too long to be stored")
+    try:
+        URLValidator(schemes=["http", "https"])(link)
+    except ValidationError:
+        raise ValueError(f'"{link}" isn\'t a link to a web page') from None
+    return link
+
+
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
     its text and its product photos: everything the ad says and shows comes from them. Says
@@ -184,13 +195,7 @@ class ReadPage(Tool):
     @field_validator("link")
     @classmethod
     def _a_link_to_a_page(cls, link: str) -> str:
-        if len(link) > 2000:
-            raise ValueError("it is over 2,000 characters, too long to be stored")
-        try:
-            URLValidator(schemes=["http", "https"])(link)
-        except ValidationError:
-            raise ValueError(f'"{link}" isn\'t a link to a web page') from None
-        return link
+        return product_link(link)
 
     @field_validator("target_seconds")
     @classmethod

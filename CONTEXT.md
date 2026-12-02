@@ -349,6 +349,12 @@ _Avoid_: Clip (a clip is a made ad clip), segment
 One action in a page video, with its start and end seconds, numbered per video from 1. A piece is named by its moment's number.
 _Avoid_: Scene, shot, video picture
 
+**Reference ad**:
+A video the shop owner attaches and asks the Producer to make an ad like. Its structure guides the new ad, which uses this product's own facts, words, presenter and brand.
+
+**Breakdown** (of a reference ad):
+The measured length, cuts and timed speech, plus the hook, pace and labels for each shot. Kept in the session and shown as a short written account to the Producer.
+
 **Shot**:
 A stretch of a reference ad between two cuts, measured in seconds from the start of the video.
 _Avoid_: Scene, moment, clip

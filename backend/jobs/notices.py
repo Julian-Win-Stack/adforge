@@ -158,6 +158,8 @@ TINY_PAGE_PHOTO = _developer("tiny_page_photo", product_wide=True)
 # How-to photos fill a scene agent's library room (#477), or more than the planner is shown.
 HOW_TO_FILL_THE_ROOM = _developer("how_to_fill_the_room")
 HOW_TO_NOT_ALL_SHOWN = _developer("how_to_not_all_shown")
+COMPARISON_PAGE_UNREADABLE = _developer("comparison_page_unreadable")
+COMPARISON_PHOTOS_SKIPPED = _developer("comparison_photos_skipped")
 PAGE_TEXT_FILTER_FAILED = _developer("page_text_filter_failed", product_wide=True)
 SAVED_DECLARED_DATA_UNREADABLE = _developer("saved_declared_data_unreadable", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
@@ -168,6 +170,8 @@ PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, p
 PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)
+REFERENCE_AD_TRANSCRIPT_FAILED = _developer("reference_ad_transcript_failed", product_wide=True)
+REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)
 # A page's YouTube player, never downloaded on purpose (YouTube refuses cloud machines,
 # docs/limitations.md): recorded, never a failure.
 YOUTUBE_NOT_DOWNLOADED = Kind(

@@ -16,6 +16,7 @@ from agents.owner_quotes import check_session_quotes
 from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
+from gateway.models import ModelCall
 from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
 from jobs import cut_and_send, notices, owner_checks, owner_parts, page, product_card, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -25,6 +26,7 @@ from jobs.scene_paths import is_silent
 
 from . import history, lifecycle, media
 from .change_scene import SNAPSHOT, ChangeScene
+from .close_frame import ShowCloseFrame
 from .draw_starting_picture import DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
@@ -67,15 +69,28 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     LookAtTry,
     UseRealPhoto,
     DrawSilentPicture,
+    ShowCloseFrame,
+    MakeEndPicture,
     FilmSilent,
     KeepClip,
     GiveUp,
 ]
+_SILENT_RUN_TOOLS = {
+    UseRealPhoto.name,
+    DrawSilentPicture.name,
+    ShowCloseFrame.name,
+    FilmSilent.name,
+}
+_SILENT_RECEIPTS = {
+    UseRealPhoto.name: ("extend_real_photo",),
+    DrawSilentPicture.name: ("draw_scene_picture",),
+    FilmSilent.name: ("make_broll_clip", "collect_broll_clip"),
+}
 AGENT_SPEC = loop.Agent(
     name=AGENT,
     purpose=PURPOSE,
     instructions=INSTRUCTIONS,
-    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, FilmSilent],
+    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, ShowCloseFrame, FilmSilent],
 )
 
 
@@ -85,7 +100,16 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
     if not scene.on_screen:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
-    return [LookAtLibrary, LookAtTry, picture, FilmSilent, KeepClip, GiveUp]
+    return [
+        LookAtLibrary,
+        LookAtTry,
+        picture,
+        ShowCloseFrame,
+        MakeEndPicture,
+        FilmSilent,
+        KeepClip,
+        GiveUp,
+    ]
 
 
 @cache
@@ -348,6 +372,9 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
         loop.settle(AGENT_SPEC, call, counted=False, restarted=True)
         return
     recovering_paid = recovering and call.model_calls.exists()
+    if recovering_paid and _has_silent_receipt(fixing, call):
+        loop.settle(AGENT_SPEC, call, counted=False, restarted=True)
+        return
     if (
         recovering
         and call.scene_run_id is not None
@@ -375,7 +402,7 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             "edit_starting_picture",
             "make_end_picture",
             "film",
-        }:
+        } and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene)):
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
@@ -384,6 +411,16 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
                 work.say_the_place_wasnt_drawn(step, error)
                 raise
         loop.settle(AGENT_SPEC, call, counted=False)
+
+
+def _has_silent_receipt(fixing: AgentFix, call: ToolCall) -> bool:
+    paid = call.model_calls.filter(outcome=ModelCall.Outcome.SUCCEEDED)
+    if call.tool == MakeEndPicture.name:
+        edits = paid.filter(purpose=MakeEndPicture.name)
+        if not is_silent(fixing.step.scene):
+            edits = edits.filter(handoff__details__silent_starting_picture__isnull=False)
+        return edits.exists()
+    return paid.filter(purpose__in=_SILENT_RECEIPTS.get(call.tool, ())).exists()
 
 
 def run(step: SceneStep) -> ProducedItem | None:
@@ -478,7 +515,11 @@ def run(step: SceneStep) -> ProducedItem | None:
                     job=step.scene.job,
                     agent=AGENT,
                     agent_fix=fixing,
-                    scene_run=window if window.asked_filing_id is not None else None,
+                    scene_run=window
+                    if window.asked_filing_id is not None
+                    or asked.tool in _SILENT_RUN_TOOLS
+                    or (asked.tool == MakeEndPicture.name and is_silent(step.scene))
+                    else None,
                     tool=asked.tool,
                     call_id=asked.call_id,
                     **_call_fields(asked.arguments),

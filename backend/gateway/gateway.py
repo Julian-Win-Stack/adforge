@@ -404,6 +404,7 @@ def call_model[Out: BaseModel](
     pay_once: bool | Literal["tool"] = False,
     images_may_move: bool = False,
     single_attempt: bool = False,
+    retry_on_safety_filter: bool = True,
 ) -> Out:
     """Ask a model for `output`. `images` are pictures shown alongside the handoff, read
     here from the file store so the record of which were shown can't disagree with what
@@ -412,7 +413,9 @@ def call_model[Out: BaseModel](
     handoff is enough: for pictures stored again under new keys, as a page's photos are when
     it is read again, and named in the handoff by where they came from. Use `"tool"` to
     reuse only within the current tool call. A `single_attempt` skips provider fallback
-    and retries for an optional call whose absence the caller handles."""
+    and retries for an optional call whose absence the caller handles. Set
+    `retry_on_safety_filter=False` to keep a first safety refusal even when other retries
+    and corrections to the answer's shape remain available."""
     # Validate again here rather than trusting the caller built the handoff properly.
     handoff = type(handoff).model_validate(handoff.model_dump())
     request = ModelRequest(
@@ -441,7 +444,7 @@ def call_model[Out: BaseModel](
         def complete(on_openai: bool) -> _Made[Out]:
             admission = (
                 service_limits.slot("video_watcher", job=job)
-                if purpose in {"watch_video", "probe_video"}
+                if purpose in {"watch_video", "probe_video", "label_reference_ad"}
                 else nullcontext()
             )
             with admission:
@@ -475,6 +478,7 @@ def call_model[Out: BaseModel](
             _shown(request.images),
             told=_Told(request.instructions),
             single_attempt=single_attempt,
+            retry_on_safety_filter=retry_on_safety_filter,
         )
 
     try:
@@ -1130,6 +1134,7 @@ def _text_recorded[Result](
     session: Session | None = None,
     told: _Told,
     single_attempt: bool = False,
+    retry_on_safety_filter: bool = True,
 ) -> Result:
     """Record a text attempt, sending an Azure safety refusal once to OpenAI unchanged.
 
@@ -1143,6 +1148,7 @@ def _text_recorded[Result](
     on_azure = settings.OPENAI_TEXT_ON_AZURE
     on_openai = (
         not single_attempt
+        and retry_on_safety_filter
         and on_azure
         and (purpose in routes or _text_already_fell_back(purpose, session))
     )
@@ -1158,7 +1164,7 @@ def _text_recorded[Result](
             images,
             session=session,
             told=told,
-            remake=not single_attempt and (direct or not on_azure),
+            remake=not single_attempt and retry_on_safety_filter and (direct or not on_azure),
             retry=not single_attempt,
         )
 
@@ -1167,7 +1173,7 @@ def _text_recorded[Result](
     try:
         return ask(on_openai)
     except BlockedBySafetyFilter as error:
-        if single_attempt or not on_azure or on_openai:
+        if single_attempt or not retry_on_safety_filter or not on_azure or on_openai:
             raise
         routes.add(purpose)
         _say_text_on_openai(job, session, purpose, handoff, error)

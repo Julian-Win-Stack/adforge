@@ -44,6 +44,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
     # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,
+    "label_reference_ad": CLIP_JUDGE_MODEL,
     "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
@@ -123,6 +124,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_clip_references": CLIP_JUDGE_MODEL,
     "transcribe_line": "scribe_v2",
     "transcribe_product_video": "scribe_v2",
+    "transcribe_reference_ad": "scribe_v2",
     # H3 renders are submitted, then collected; only submission is paid.
     "make_broll_clip": "creatify/boreal-h3",
     "make_end_picture": "gpt-image-2.5-sunburst",
@@ -154,6 +156,7 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "check_clip_references": 600,
     # Each watcher part can contain as many sheets as a clip check.
     "watch_video": 600,
+    "label_reference_ad": 600,
     "probe_video": 600,
 }
 

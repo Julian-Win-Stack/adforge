@@ -22,6 +22,12 @@ STEP_LINE = (
     "In step_line, you can give the shop owner one short sentence saying what you saw and what "
     "you are doing next."
 )
+END_PICTURE_GUIDANCE = (
+    "Film from one starting picture by default. Use an end picture only for a zoom on the "
+    "product alone that must land on a real detail cropped from the real photo, an exact last "
+    "frame required by the shot, or a retry after the product changed shape or drifted near "
+    "the end."
+)
 
 
 def _opening(filming: str) -> str:
@@ -50,7 +56,9 @@ _FORM_INSTRUCTIONS = (
     "Always draw a starting picture with draw_starting_picture, filling the picture form. "
     "The clip must follow the starting picture and its end picture when one exists. "
     "Never show a side or part no photo shows.\n"
-    "If a missing part needs the owner's approval, other scenes continue while this scene waits.\n"
+    + END_PICTURE_GUIDANCE
+    + "\nIf a missing part needs the owner's approval, other scenes continue while this "
+    "scene waits.\n"
     "After each redraw or edit, compare the new starting picture with the previous one shown "
     "beside it. Say whether the change you wanted actually shows. Then choose: film the new "
     "picture, film an earlier current picture from this scene by its ID, or draw "
