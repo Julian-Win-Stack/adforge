@@ -12,7 +12,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Give every filmed shot at least one text. When a person speaks, the captions are its words. Give each text one idea in 3 to 8 words and hold it for 2.5 to 4 seconds, long enough to read aloud once. Show one thing to read at a time.
 - Follow the ad's reason to buy with one fact from the page per shot. A social proof ad quotes real reviews word for word with each reviewer's name and rating as given. A proof of quality ad uses facts about materials or warranties. An offer ad shows the confirmed price and deadline.
 - Place the words high in the frame, inside the safe area. Keep faces and the product clear. Look at the returned frames, including the finished ad's review frames, and move text that overlaps either. Over busy footage, use a soft dark gradient or a pill for legibility.
-- Give each text a short CSS entry animation, rising or fading in over 0.3 to 0.5 seconds. Bring the lines in one after another.
+- Animate every text as it enters. Use a short CSS animation of around 0.3 to 0.5 seconds. Stagger its lines or words one after another with a fade, a rise, a slide, or a word-by-word reveal. Keep it easy to read throughout.
+- Use one type style per ad from the shipped fonts and the shop's brand colours. Make it large enough to read on a phone and place it consistently from shot to shot.
+- If a shot was turned into a text-only cut, cover the full frame for the entire planned cut with the library product photo named in the plan. Animate the words over it. Give each cut its own background and text when the whole ad uses text-only cuts.
 - Use wording from the page or the owner word for word. Leave out any unconfirmed fact.
 
 The end card shows the shop logo when available, a library photo showing the product alone when possible, the product name, its price, one or two confirmed trust points, a call to action, and the shop's website. Trust points can include a rating with its count, a guarantee, returns, or shipping. Show the planned option's price. When options have different prices and the ad shows no single option, write “From” with the lowest price.

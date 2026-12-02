@@ -36,7 +36,10 @@ internet or script. Set data-start and data-end in seconds or tie them to a cut 
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page,
 {END_CARD_SECONDS} seconds by default. Its times can be named end-card:start and end-card:end.
 {_END_CARD_LENGTH}
-Use the page for the words and background of a text-only cut. It plays at its planned length.
+The page draws the words and background for each text-only cut at its planned length.
+For a shot turned into a text-only cut after filming failed, use the library product photo
+named in the plan as its full-frame background for the whole cut, with animated words over it.
+The page can do this for every cut when the ad has no filmed shots.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
 """
