@@ -2475,6 +2475,52 @@ button.plan-card-row:not(:disabled):hover,
   color: var(--text);
 }
 
+/* The replies chip and the scene notes chip side by side. */
+.composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A scene note in the message box's list: where it is, its words in full (a press changes
+   them), what files go with it, and ✕. */
+.scene-note-row-where {
+  white-space: nowrap;
+}
+
+.scene-note-row-words {
+  min-width: 0;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border-radius: var(--radius-6);
+  color: var(--text);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.scene-note-row-words:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.scene-note-row-field {
+  min-width: 0;
+  width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-6);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+.scene-note-row-files {
+  grid-column: 2;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
 .composer-row {
   display: flex;
   align-items: center;
@@ -2834,11 +2880,6 @@ button.plan-card-row:not(:disabled):hover,
   color: var(--text-3);
   font-size: var(--font-size-13);
   text-align: center;
-}
-
-.ads-panel .ad-fix {
-  margin: 0;
-  padding: 12px 16px 14px;
 }
 
 /* The top bar's way back to the panel: "Your ads · 3". */
@@ -3451,6 +3492,32 @@ button.plan-card-row:not(:disabled):hover,
   height: 10px;
 }
 
+/* Add moves the note to the message box: the opened scene's main button. */
+.scene-note-add {
+  align-self: flex-end;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.scene-note-add:hover:not(:disabled) {
+  background: var(--main-button-hover);
+}
+
+.scene-note-add:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.scene-note-photo:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* The producer's suggestion fills the box until the owner writes in it, so it says whose it is. */
 .scene-note-suggested {
   margin-bottom: -2px;
@@ -3474,54 +3541,6 @@ button.plan-card-row:not(:disabled):hover,
   border-color: var(--border-strong);
 }
 
-.scene-send {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px 10px;
-  flex-shrink: 0;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--border);
-}
-
-.scene-send .notice {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.scene-send-hint {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
-.scene-send-button {
-  padding: 7px 14px;
-  border-radius: var(--radius-pill);
-  background: var(--main-button);
-  color: var(--main-button-ink);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    opacity 150ms,
-    transform 150ms;
-}
-
-.scene-send-button:hover:not(:disabled) {
-  background: var(--main-button-hover);
-  transform: translateY(-1px);
-}
-
-.scene-send-button:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-  cursor: default;
-}
-
 /* Not enough room beside the chat: the cards become a strip above the thread that scrolls
    sideways, and folds away to one line. */
 /* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
@@ -3541,8 +3560,7 @@ button.plan-card-row:not(:disabled):hover,
     user-select: none;
   }
 
-  .ads-panel-ad,
-  .ads-panel .ad-fix {
+  .ads-panel-ad {
     width: min(520px, 100%);
     margin: 0 auto;
   }
@@ -3878,7 +3896,7 @@ button.plan-card-row:not(:disabled):hover,
 }
 
 /* The scene bar under an ad's video: one numbered button per scene, in play order. The
-   scene playing is lightly marked; the open one takes the brand colour; a dot marks a note. */
+   scene playing is lightly marked; the open one takes the brand colour; a line marks a note. */
 .ad-bar {
   display: flex;
   gap: 4px;
@@ -3909,14 +3927,15 @@ button.plan-card-row:not(:disabled):hover,
   color: var(--accent);
 }
 
+/* A scene with a note in the message box: a brand-colour line along its bottom. */
 .ad-bar-part.noted::after {
   content: "";
   position: absolute;
-  top: 4px;
   right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  bottom: 2px;
+  left: 4px;
+  height: 3px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 
@@ -4028,27 +4047,4 @@ button.plan-card-row:not(:disabled):hover,
   object-fit: cover;
   border-radius: var(--radius-6);
   border: 1px solid var(--border-strong);
-}
-
-.ad-fix {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 4px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.ad-fix-hint {
-  flex: 1;
-  min-width: min(200px, 100%);
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-}
-
-.ad-fix .notice {
-  flex-basis: 100%;
 }

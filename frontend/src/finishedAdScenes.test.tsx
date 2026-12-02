@@ -6,7 +6,8 @@ import type { Attachment, CardVersion, Message, SceneStep } from "./api";
 
 // Spec #1006: the chat is for talking, the right side is for this chat's ads. A finished ad
 // plays in the ads panel with a bar of its scenes; a press on a scene plays the ad from it and
-// opens it, to write a note; the notes are fixed together from the bottom of the panel.
+// opens it, to write a note; Add moves each note to the message box, and its one send sends
+// them all.
 
 const NOW = "2026-11-19T10:00:00Z";
 
@@ -190,8 +191,28 @@ function player() {
   return within(panel()).getByLabelText("Your ad's video") as HTMLVideoElement;
 }
 
-function fixButton() {
-  return within(panel()).getByRole("button", { name: /^Fix( \d+)? scenes?$/ });
+/** The opened scene's note box. */
+function noteBox(scene: number) {
+  return within(opened()).getByRole("textbox", { name: `Note for scene ${scene}` });
+}
+
+function addButton() {
+  return within(opened()).getByRole("button", { name: "Add" });
+}
+
+/** The message box's chip for the scene notes, when there are any. */
+function notesChip() {
+  return screen.queryByRole("button", { name: /^\d+ scene notes?$/ });
+}
+
+/** The rows of the message box's list of scene notes. */
+function noteRows() {
+  const list = screen.queryByRole("list", { name: /scene notes?$/ });
+  return list ? within(list).getAllByRole("listitem") : [];
+}
+
+function sendButton() {
+  return screen.getByRole("button", { name: /^Send/ });
 }
 
 function pill() {
@@ -220,6 +241,8 @@ test("opening a chat with a finished ad shows the panel: the video, Download and
   expect(
     within(panel()).getByText("Tap a scene to jump to it and write what to change."),
   ).toBeTruthy();
+  // No note box until a scene is opened.
+  expect(within(panel()).queryByRole("textbox")).toBeNull();
   // One ad: no tabs. The top bar's pill counts the finished ads.
   expect(within(panel()).queryByRole("tab")).toBeNull();
   expect(pill().textContent).toBe("Your ads · 1");
@@ -281,55 +304,150 @@ test("the scene playing is lightly marked on the bar while the ad plays", async 
   await waitFor(() => expect(sceneButton(2).classList.contains("playing")).toBe(false));
 });
 
-test("notes on two scenes go as one message in scene order, each photo tagged with its scene", async () => {
+test("Add moves a scene's note to the message box, and one send sends every note in order", async () => {
   const { sent, user } = await session(madeAd());
-  expect(fixButton().hasAttribute("disabled")).toBe(true);
-  expect(fixButton().textContent).toBe("Fix scenes");
 
   await user.click(sceneButton(3));
-  await user.type(
-    within(opened()).getByRole("textbox", { name: "Note for scene 3" }),
-    "Bigger logo",
-  );
+  expect(addButton().hasAttribute("disabled")).toBe(true);
+  await user.type(noteBox(3), "Bigger logo");
+  await user.click(addButton());
+
+  // The note box is empty again and the scene stays open for the next note.
+  expect((noteBox(3) as HTMLTextAreaElement).value).toBe("");
+  expect(sceneButton(3).getAttribute("aria-pressed")).toBe("true");
+  expect(notesChip()?.textContent).toBe("1 scene note");
+  expect(notesChip()?.getAttribute("aria-expanded")).toBe("true");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 3Bigger logo"]);
+
+  // A second note on the same scene, with a photo; then one on scene 1, added with Enter.
   const shelf = new File(["x"], "shelf.png", { type: "image/png" });
   await user.upload(within(opened()).getByLabelText("Photos or videos for scene 3"), shelf);
+  expect(addButton().hasAttribute("disabled")).toBe(true);
+  await user.type(noteBox(3), "Like this shelf");
+  await user.click(addButton());
+  expect(within(opened()).queryByRole("img", { name: /^Photo for scene 3/ })).toBeNull();
   await user.click(sceneButton(1));
-  await user.type(
-    within(opened()).getByRole("textbox", { name: "Note for scene 1" }),
-    "Warmer light",
-  );
+  await user.type(noteBox(1), "Warmer light{Enter}");
+  expect((noteBox(1) as HTMLTextAreaElement).value).toBe("");
 
-  // Each noted scene is marked on the bar.
-  expect(sceneButton(3).classList.contains("noted")).toBe(true);
+  expect(notesChip()?.textContent).toBe("3 scene notes");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 1Warmer light",
+    "Scene 3Bigger logo",
+    "Scene 3Like this shelf1 photo",
+  ]);
+  expect(sceneButton(1).classList.contains("noted")).toBe(true);
   expect(sceneButton(2).classList.contains("noted")).toBe(false);
-  expect(within(panel()).getByText(/Write notes on as many scenes as you like/).textContent).toBe(
-    "Write notes on as many scenes as you like, then fix them together. The other scenes stay as they are.",
-  );
-  expect(fixButton().textContent).toBe("Fix 2 scenes");
+  expect(sceneButton(3).classList.contains("noted")).toBe(true);
+  expect(within(panel()).queryByRole("button", { name: /^Fix/ })).toBeNull();
 
-  await user.click(fixButton());
+  // The chip closes and opens the list.
+  await user.click(notesChip()!);
+  expect(noteRows()).toEqual([]);
+  await user.click(notesChip()!);
+  expect(noteRows()).toHaveLength(3);
+
+  // Nothing typed: the notes alone are something to send.
+  expect(sendButton().hasAttribute("disabled")).toBe(false);
+  await user.click(sendButton());
 
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
-    text: "Scene 1: Warmer light\nScene 3: Bigger logo",
+    text: "Scene 1: Warmer light\nScene 3: Bigger logo\nScene 3: Like this shelf",
     photos: ["shelf.png"],
     photoScenes: [3],
   });
-  await waitFor(() => expect(fixButton().textContent).toBe("Fix scenes"));
+  await waitFor(() => expect(notesChip()).toBeNull());
+  expect(sceneButton(1).classList.contains("noted")).toBe(false);
+  expect(sceneButton(3).classList.contains("noted")).toBe(false);
 });
 
-test("a photo with no words in its note can't be fixed, and the panel says what to write", async () => {
+test("a press on a note's words changes them: Enter saves, empty removes, Escape leaves it", async () => {
   const { user } = await session(madeAd());
   await user.click(sceneButton(2));
-  await user.upload(
-    within(opened()).getByLabelText("Photos or videos for scene 2"),
-    new File(["x"], "cup.png", { type: "image/png" }),
+  await user.type(noteBox(2), "Slower{Enter}");
+  await user.type(noteBox(2), "Brighter{Enter}");
+
+  await user.click(screen.getByRole("button", { name: "Slower" }));
+  const field = screen.getByRole("textbox", { name: "Change this note" });
+  expect((field as HTMLInputElement).value).toBe("Slower");
+  expect(document.activeElement).toBe(field);
+  await user.clear(field);
+  await user.type(field, "Much slower{Enter}");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter",
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "Brighter" }));
+  await user.type(screen.getByRole("textbox", { name: "Change this note" }), " still{Escape}");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter",
+  ]);
+
+  // Leaving the field saves too.
+  await user.click(screen.getByRole("button", { name: "Brighter" }));
+  await user.type(screen.getByRole("textbox", { name: "Change this note" }), " again");
+  await user.click(noteBox(2));
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter again",
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "Much slower" }));
+  await user.clear(screen.getByRole("textbox", { name: "Change this note" }));
+  await user.keyboard("{Enter}");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 2Brighter again"]);
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Remove the note on scene 2" }));
+  expect(notesChip()).toBeNull();
+  expect(sceneButton(2).classList.contains("noted")).toBe(false);
+});
+
+test("notes go with the typed words after a blank line; a refused send keeps them all", async () => {
+  const { sent, user } = await session(madeAd());
+  let refuse = true;
+  const fetching = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" && refuse) {
+      refuse = false;
+      return Response.json({ text: ["Something went wrong here."] }, { status: 400 });
+    }
+    return fetching(url, init);
+  });
+  await user.click(sceneButton(2));
+  await user.type(noteBox(2), "Slower{Enter}");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "And keep the music.");
+
+  await user.click(sendButton());
+
+  expect(await screen.findByText("Something went wrong here.")).toBeTruthy();
+  expect(sent).toEqual([]);
+  expect(notesChip()?.textContent).toBe("1 scene note");
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
+  expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+    "And keep the music.",
   );
 
-  expect(
-    within(panel()).getByText("Say in scene 2's note what to take from its photo."),
-  ).toBeTruthy();
-  expect(fixButton().hasAttribute("disabled")).toBe(true);
+  await user.click(sendButton());
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0].text).toBe("Scene 2: Slower\n\nAnd keep the music.");
+  await waitFor(() => expect(notesChip()).toBeNull());
+});
+
+test("while the agent works, a note in the list turns the button into the return arrow", async () => {
+  const { user } = await session([
+    ...madeAd(),
+    said("user", "Make it brighter"),
+    said("notice", "Remaking scene 1's clip.", { step: step(1, "started") }),
+  ]);
+  await screen.findByRole("button", { name: "Pause" });
+  await user.click(sceneButton(2));
+  await user.type(noteBox(2), "Slower{Enter}");
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(sendButton().getAttribute("aria-label")).toBe("Send, the agent reads it next");
 });
 
 test("no panel while the ad is made; it opens by itself on the ad once finished, ✕ keeps it closed, the pill brings it back", async () => {
@@ -492,9 +610,10 @@ test("a version that needs refilming can be asked for from the opened scene", as
   expect(within(opened()).getByText("The voice changed.")).toBeTruthy();
   await user.click(within(opened()).getByRole("button", { name: "Ask to refilm this version" }));
 
-  const box = within(opened()).getByRole("textbox", { name: "Note for scene 2" });
-  expect((box as HTMLTextAreaElement).value).toBe("Please refilm v2 of scene 2.");
-  expect(fixButton().textContent).toBe("Fix 1 scene");
+  // Straight to the message box's list; the note box stays empty.
+  expect((noteBox(2) as HTMLTextAreaElement).value).toBe("");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 2Please refilm v2 of scene 2."]);
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
 });
 
 test("a note the app suggests opens the panel on its scene, filled in", async () => {
@@ -512,6 +631,13 @@ test("a note the app suggests opens the panel on its scene, filled in", async ()
   const box = within(opened()).getByRole("textbox", { name: "Note for scene 3" });
   expect((box as HTMLTextAreaElement).value).toBe("Show the logo bigger");
   expect(within(opened()).getByText("Suggested")).toBeTruthy();
+  expect(noteRows()).toEqual([]);
+
+  // Add moves it to the list like any note, and the box is the owner's again.
+  await user.click(addButton());
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 3Show the logo bigger"]);
+  expect((noteBox(3) as HTMLTextAreaElement).value).toBe("");
+  expect(within(opened()).queryByText("Suggested")).toBeNull();
 });
 
 test("on a narrow screen the panel waits for the pill, covers the chat, and closes with ✕ or a swipe right", async () => {

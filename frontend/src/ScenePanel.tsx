@@ -37,8 +37,7 @@ export function SceneCardView({
     (firstPicture?.ends.length ?? 0) > 0 ||
     (hasClip && firstPicture?.clips.length === 0);
   const onUse = (version: number) => work.putInAd(card.scene, version);
-  const note = work.notes.get(card.scene) ?? "";
-  const onNote = (text: string) => work.setNote(card.scene, text);
+  const note = work.drafts.get(card.scene) ?? "";
   const [picked, setPicked] = useState<{ number: number | null; request?: number } | null>(null);
   const requested = watch !== null && picked?.request !== watch.request;
   const watchedVersion = watch ? versions.find((one) => one.clip === watch.clip) : undefined;
@@ -276,7 +275,10 @@ export function SceneCardView({
                 className="scene-use"
                 disabled={card.busy}
                 onClick={() => {
-                  onNote(`Please refilm v${preview.number} of scene ${card.scene}.`);
+                  work.addNote(
+                    card.scene,
+                    `Please refilm v${preview.number} of scene ${card.scene}.`,
+                  );
                   pick(null);
                 }}
               >
@@ -323,7 +325,7 @@ export function SceneCardView({
       {work.suggested.has(card.scene) && (
         <span
           className="scene-note-suggested"
-          title="The agent suggested this note. Change it or clear it before sending."
+          title="The agent suggested this note. Change it or clear it, or add it as it is."
         >
           Suggested
         </span>
@@ -331,7 +333,9 @@ export function SceneCardView({
       <NoteBox
         name={name}
         note={note}
-        onNote={onNote}
+        onNote={(text) => work.setDraft(card.scene, text)}
+        onAdd={() => work.add(card.scene)}
+        photosFull={work.photosOn(card.scene) >= MOST_NOTE_PHOTOS}
         attachments={work.attachments.get(card.scene) ?? []}
         onAddAttachments={(files) => work.addAttachments(card.scene, files)}
         onRemoveAttachment={(index) => work.removeAttachment(card.scene, index)}
@@ -505,11 +509,14 @@ type NoteFiles = {
 };
 
 /** A scene's note box, as tall as what is written in it, so a long note shows whole. A
- * file comes in by picker or drop; photos may also be pasted. Each stays below until sent. */
+ * file comes in by picker or drop; photos may also be pasted. Add, or Enter, moves the note
+ * and its files to the message box and empties the box for the next one. */
 function NoteBox({
   name,
   note,
   onNote,
+  onAdd,
+  photosFull,
   attachments,
   onAddAttachments,
   onRemoveAttachment,
@@ -517,6 +524,9 @@ function NoteBox({
   name: string;
   note: string;
   onNote: (note: string) => void;
+  onAdd: () => void;
+  /** The scene's notes hold as many photos as one scene may have. */
+  photosFull: boolean;
 } & NoteFiles) {
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -529,8 +539,8 @@ function NoteBox({
     element.style.setProperty("--note-height", `${element.scrollHeight + borders}px`);
   }, [note]);
   const scene = name.toLowerCase();
-  const full =
-    attachments.filter((file) => !file.type.startsWith("video/")).length >= MOST_NOTE_PHOTOS;
+  // A file goes only with words saying what to take from it.
+  const canAdd = note.trim().length > 0;
   return (
     <div
       className="scene-note-box"
@@ -547,6 +557,12 @@ function NoteBox({
         placeholder="What should change in this scene?"
         value={note}
         onChange={(event) => onNote(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            if (canAdd) onAdd();
+          }
+        }}
         onPaste={(event) => {
           const pictures = pastedPhotos(event);
           if (pictures.length > 0) onAddAttachments(pictures);
@@ -570,11 +586,8 @@ function NoteBox({
         type="button"
         className="scene-note-photo"
         aria-label={`Add a photo or video to ${scene}`}
-        title={
-          full
-            ? `Up to ${MOST_NOTE_PHOTOS} photos per scene; you can still add videos`
-            : "Add a photo or video"
-        }
+        title={photosFull ? `Up to ${MOST_NOTE_PHOTOS} photos per scene` : "Add a photo or video"}
+        disabled={photosFull}
         // The note keeps its focus, so a card opened wide to write in stays open.
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => picker.current?.click()}
@@ -608,6 +621,19 @@ function NoteBox({
           )}
         </div>
       )}
+      <button
+        type="button"
+        className="scene-note-add"
+        disabled={!canAdd}
+        title={
+          canAdd || attachments.length === 0
+            ? undefined
+            : "Say in the note what to take from its files."
+        }
+        onClick={onAdd}
+      >
+        Add
+      </button>
     </div>
   );
 }

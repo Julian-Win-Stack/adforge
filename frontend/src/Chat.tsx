@@ -344,20 +344,6 @@ export function Chat({
     messages,
     watch: watchedClip,
     scenePlan,
-    onSend: (text, attachments, ad) =>
-      send(
-        text,
-        attachments.map(({ file }) => file),
-        {
-          ad,
-          photoScenes: attachments
-            .filter(({ file }) => !file.type.startsWith("video/"))
-            .map(({ scene }) => scene),
-          videoScenes: attachments
-            .filter(({ file }) => file.type.startsWith("video/"))
-            .map(({ scene }) => scene),
-        },
-      ),
   });
   const { cards } = work;
   const { multiAd } = work;
@@ -636,6 +622,7 @@ export function Chat({
               text={draft}
               onChange={setDraft}
               onSend={send}
+              notes={work.noteList}
               onPause={
                 pausable
                   ? async () => {

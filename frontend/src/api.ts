@@ -404,13 +404,16 @@ function scenePlanOf(response: Response): ScenePlanRevision {
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos
- * as a `pastedPage`, never typed. The scene cards name the scene of each file's note,
- * with `photoScenes` and `videoScenes` each in its kind's file order. */
+ * as a `pastedPage`, never typed. Scene notes name the scene of each file's note, with
+ * `photoScenes` and `videoScenes` each in its kind's file order, and in a chat with several
+ * ads its ad beside it, with `photoAds` and `videoAds`. */
 export type SendAs = {
   ad?: number;
   pastedPage?: boolean;
   photoScenes?: number[];
   videoScenes?: number[];
+  photoAds?: number[];
+  videoAds?: number[];
   passages?: PassageReply[];
 };
 
@@ -420,7 +423,7 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { ad, pastedPage, photoScenes, videoScenes, passages }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes, photoAds, videoAds, passages }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
   let request: RequestInit;
@@ -434,6 +437,8 @@ export async function sendMessage(
       form.append(photo.type.startsWith("video/") ? "videos" : "photos", photo);
     for (const scene of photoScenes ?? []) form.append("photo_scenes", String(scene));
     for (const scene of videoScenes ?? []) form.append("video_scenes", String(scene));
+    for (const ad of photoAds ?? []) form.append("photo_ads", String(ad));
+    for (const ad of videoAds ?? []) form.append("video_ads", String(ad));
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {
