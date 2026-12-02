@@ -601,23 +601,29 @@ function readOpenFolders(): Set<string> {
  * typed, which is usually the product's link, and links all look alike, so a name that
  * starts with one shows the product the link names and the shop. Any other name, as one
  * the owner gave it, shows as it is. */
-export function sessionTitle(session: Session): string {
-  if (session.name === "") return "Untitled";
+export function sessionTitleParts(session: Session): { main: string; site?: string } {
+  if (session.name === "") return { main: "Untitled" };
   const [first] = session.name.split(" ");
-  if (!/^(https?:\/\/|www\.)/i.test(first)) return session.name;
+  if (!/^(https?:\/\/|www\.)/i.test(first)) return { main: session.name };
   let link: URL;
   try {
     link = new URL(/^www\./i.test(first) ? `https://${first}` : first);
   } catch {
-    return session.name;
+    return { main: session.name };
   }
-  // The shop as typed, since the parsed one spells a name like müller.de in punycode.
-  const shop = first
-    .replace(/^https?:\/\//i, "")
-    .split(/[/?#:]/)[0]
-    .replace(/^www\./i, "");
+  // Keep the shop as typed, including Unicode, with any credentials and port left out.
+  const authority = first.replace(/^https?:\/\//i, "").split(/[/?#\\]/)[0];
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  const site = host.startsWith("[")
+    ? host.slice(0, host.indexOf("]") + 1)
+    : host.split(":")[0].replace(/^www\./i, "");
   const product = productIn(link.pathname);
-  return product ? `${product} · ${shop}` : shop;
+  return product ? { main: product, site } : { main: site };
+}
+
+export function sessionTitle(session: Session): string {
+  const { main, site } = sessionTitleParts(session);
+  return site ? `${main} · ${site}` : main;
 }
 
 /** Path parts that say where a product is, not which. */

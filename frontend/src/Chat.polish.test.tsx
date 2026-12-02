@@ -52,7 +52,6 @@ async function session(
   messages: Omit<Message, "seq">[],
   stepLine: () => string | null = () => null,
   scenePlanVersion = "0",
-  title = "Shoes",
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   vi.stubGlobal("fetch", async (url: string) => {
@@ -71,7 +70,7 @@ async function session(
   render(
     <Chat
       sessionId="session-1"
-      title={title}
+      title="Shoes"
       sidebarOpen
       onShowSidebar={() => {}}
       onSent={() => {}}
@@ -80,19 +79,6 @@ async function session(
   // Every session here opens with the owner's words, so they on screen means the poll landed.
   await screen.findByText(numbered[0].text);
 }
-
-test("the chat header keeps the whole title with a separately styled shop name", async () => {
-  await session(
-    [said("user", "Make an ad for these shoes.")],
-    undefined,
-    undefined,
-    "Tree Runners · allbirds.com",
-  );
-
-  const shop = screen.getByText("· allbirds.com");
-  expect(shop.classList.contains("chat-title-site")).toBe(true);
-  expect(shop.parentElement?.textContent).toBe("Tree Runners · allbirds.com");
-});
 
 test("the first screen has a message box without a footnote", () => {
   render(

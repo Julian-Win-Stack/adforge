@@ -740,6 +740,10 @@ button:disabled {
   font-weight: 400;
 }
 
+:is(.chat-top, .copy-note, .page-panel-head, .passage-draft) > .icon-button {
+  border-radius: var(--radius-s);
+}
+
 /* Make a copy (#566): a quiet button at the top right of the chat, and its question. */
 .copy {
   position: relative;

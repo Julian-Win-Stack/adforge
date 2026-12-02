@@ -66,6 +66,7 @@ const SUGGESTIONS = [
 export function Chat({
   sessionId,
   title,
+  titleSite,
   sidebarOpen,
   onShowSidebar,
   onSent,
@@ -75,6 +76,7 @@ export function Chat({
 }: {
   sessionId: string | null;
   title: string | null;
+  titleSite?: string;
   sidebarOpen: boolean;
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
@@ -402,7 +404,6 @@ export function Chat({
   const covers = new Map(
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
-  const titleWithSite = title?.match(/^(.+)( · \S+\.\S+)$/);
 
   return (
     <section className="chat">
@@ -413,14 +414,8 @@ export function Chat({
           </button>
         )}
         <span className="chat-title">
-          {titleWithSite ? (
-            <>
-              {titleWithSite[1]}
-              <span className="chat-title-site">{titleWithSite[2]}</span>
-            </>
-          ) : (
-            (title ?? (sessionId ? "Untitled" : "New session"))
-          )}
+          {title ?? (sessionId ? "Untitled" : "New session")}
+          {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
       </header>
       {copyNote !== null && (
