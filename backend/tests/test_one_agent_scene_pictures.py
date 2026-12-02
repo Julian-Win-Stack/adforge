@@ -52,7 +52,9 @@ def saved_plan(session_id: str) -> None:
     job.product_photos = [1]
     job.save(update_fields=["status", "product_photos"])
     for number, shows in enumerate((FIRST_DESCRIPTION, SECOND_DESCRIPTION), 1):
-        job.scenes.create(number=number, kind=Scene.Kind.BROLL, shows=shows)
+        job.scenes.create(
+            number=number, kind=Scene.Kind.BROLL, shows=shows, line="Look at the details."
+        )
 
 
 def draw(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
