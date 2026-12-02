@@ -314,13 +314,12 @@ def _read(job: Job, product: Product, source: _Source) -> ProductCard | None:
     # Keep the attempt before sending it. A provider may charge even if the worker dies
     # before it can keep the receipt, so an interrupted attempt must not be sent again.
     with transaction.atomic():
-        # Claim the attempt against the same session lock used to hide a chat. Once it
-        # is recorded, the attempt has started and is allowed to keep its result.
+        # Hiding a chat takes the same advisory lock as _write through commit. A row
+        # lock on the session here would deadlock with notices that update the Product
+        # before posting to chat.
         if (
             job.session_id is not None
-            and not Session.objects.select_for_update()
-            .filter(pk=job.session_id, deleted_at__isnull=True)
-            .exists()
+            and not Session.objects.filter(pk=job.session_id, deleted_at__isnull=True).exists()
         ):
             return None
         product.product_card_attempts.append(attempted)
