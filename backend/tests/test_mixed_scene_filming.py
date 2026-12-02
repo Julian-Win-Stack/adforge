@@ -274,7 +274,7 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
         turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-        turn(calls=[("use_real_photo", {})]),
+        turn(calls=[("use_real_photo", {"method": "crop"})]),
         turn(calls=[("film_silent", SILENT_FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
@@ -456,7 +456,7 @@ def test_filming_a_real_photo_with_the_saved_person_requires_a_successful_swap(
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene], voice=None))
     fake_model.respond("fact_check", facts_ok(1))
-    photo = turn(calls=[("use_real_photo", {})])
+    photo = turn(calls=[("use_real_photo", {"method": "crop"})])
 
     def lose_the_portrait() -> None:
         Job.objects.get().produced.filter(kind=ProducedItem.Kind.PORTRAIT).delete()

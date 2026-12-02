@@ -26,12 +26,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The model tends to drift if it has to land a gradual change, so with an end picture, describe a page-backed finished state, an early counted beat that reaches it, and what comes afterwards. A short negative can clarify what stays the same.
 - The model tends to distort a moving product, so finish with “The [product] keeps its exact shape, colour and printed words.” Name any part that drifted on the previous try. Lock the look while the wanted movement continues.
 
-## How product shots are made
-
-9. A before and after is two shots, not one.
-10. Don't turn the product to a side no photo shows.
-11. Creams, gels and powders: show them coming out or already on, never being rubbed in.
-
 ## Camera movement and action
 
 - For shots in a row in the same place, use the last frame of one as the first frame of the next.
