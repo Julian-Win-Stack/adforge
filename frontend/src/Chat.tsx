@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
   answerPlanCard,
@@ -21,7 +21,7 @@ import { ideaTitles } from "./FinishedAd";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { Working } from "./Working";
-import { useSceneWork, type SceneAsk } from "./sceneWork";
+import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
 import { AttachmentView, attachmentLabel } from "./ChatAttachment";
@@ -335,12 +335,9 @@ export function Chat({
     sessionId !== null &&
     !waitingOnAPaste &&
     (lastSaid?.role === "user" || (lastSaid?.first_reply === true && stepLine !== null));
-  // The clip a notice's link asks for, kept the same object between renders: the scene poll
-  // looks for it until it lands.
-  const watchedClip = useMemo(
-    () => (sceneAsk?.clip != null ? { ...sceneAsk, clip: sceneAsk.clip } : null),
-    [sceneAsk],
-  );
+  // The clip a notice's link asks for, the same object between renders: the scene poll looks
+  // for it until it lands.
+  const watchedClip = sceneAsk?.clip != null ? (sceneAsk as WatchClip) : null;
   const work = useSceneWork({
     sessionId,
     messages,

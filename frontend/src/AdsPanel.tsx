@@ -185,40 +185,37 @@ function AdView({
   // Which video plays: the newest, or an earlier one the owner chose (its index in `videos`).
   const [chosenVideo, setChosenVideo] = useState<number | null>(null);
   const [list, setList] = useState<{ open: boolean; request?: number } | null>(null);
-  const listOpen =
-    earlier && list?.request !== earlier.request ? true : (list?.open ?? false);
+  const listOpen = earlier && list?.request !== earlier.request ? true : (list?.open ?? false);
   const showList = (open: boolean) => setList({ open, request: earlier?.request });
 
   const newest = videos.at(-1) ?? null;
   const older = videos.slice(0, -1);
-  const showing =
-    chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
+  const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const isNewest = showing === newest;
   // The scene times of the video playing; the newest one's only while they match the scenes.
   const times = showing && (!isNewest || entry.cut) ? (showing.scene_times ?? []) : [];
-  const parts =
+  // One part per scene of the video, numbered as the video's cut numbers it; `scene` is the
+  // scene it is now, or null for one a replan retired, which still plays in this video.
+  const parts: { number: number; scene: number | null; time: SceneTime | null }[] =
     times.length > 0
-      ? times.flatMap((time) => {
-          const scene = currentScene(time);
-          return scene === null ? [] : [{ scene, time }];
-        })
-      : work.cards.map((card) => ({ scene: card.scene, time: null as SceneTime | null }));
+      ? times.map((time) => ({ number: time.scene, scene: currentScene(time), time }))
+      : work.cards.map((card) => ({ number: card.scene, scene: card.scene, time: null }));
 
   // The scene the owner opened, unless the app asked about another since.
   const chosen = work.opened;
   const opened = ask && chosen?.request !== ask.request ? ask.scene : (chosen?.scene ?? null);
-  const watch: WatchClip | null =
-    ask && ask.clip !== null && opened === ask.scene ? { ...ask, clip: ask.clip } : null;
+  // The ask itself, not a copy: the scene scrolls to it and takes focus once per ask.
+  const watch = ask && ask.clip !== null && opened === ask.scene ? (ask as WatchClip) : null;
   const noted = new Set(work.noted);
   const card = opened === null ? null : work.cards.find((one) => one.scene === opened);
   const openedTime = parts.find((part) => part.scene === opened)?.time ?? null;
 
-  function press(scene: number, time: SceneTime | null) {
-    if (opened === scene) {
+  function press(scene: number | null, time: SceneTime | null) {
+    if (scene !== null && opened === scene) {
       work.open(null, ask?.request);
       return;
     }
-    work.open(scene, ask?.request);
+    if (scene !== null) work.open(scene, ask?.request);
     const player = video.current;
     if (!time || !player) return;
     player.currentTime = time.start;
@@ -300,24 +297,25 @@ function AdView({
       )}
       {parts.length > 0 && (
         <div className="ad-bar" role="group" aria-label={`${label}'s scenes`}>
-          {parts.map(({ scene, time }) => {
-            const playsNow =
-              playing && time !== null && now >= time.start && now < time.end;
+          {parts.map(({ number, scene, time }) => {
+            const playsNow = playing && time !== null && now >= time.start && now < time.end;
+            const isNoted = scene !== null && noted.has(scene);
             return (
               <button
-                key={scene}
+                key={number}
                 type="button"
-                className={`ad-bar-part${playsNow ? " playing" : ""}${noted.has(scene) ? " noted" : ""}`}
-                aria-pressed={opened === scene}
+                className={`ad-bar-part${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
+                style={time ? { flexGrow: time.end - time.start } : undefined}
+                aria-pressed={scene !== null && opened === scene}
                 aria-label={
                   time
-                    ? `Scene ${scene}, ${clock(time.start)} to ${clock(time.end)}`
-                    : `Scene ${scene}`
+                    ? `Scene ${number}, ${clock(time.start)} to ${clock(time.end)}`
+                    : `Scene ${number}`
                 }
-                title={`Scene ${scene}`}
+                title={`Scene ${number}`}
                 onClick={() => press(scene, time)}
               >
-                {scene}
+                {number}
               </button>
             );
           })}
@@ -325,9 +323,7 @@ function AdView({
       )}
       {card ? (
         <div className="ad-scene" key={`${work.ad}:${work.revision}:${card.scene}`}>
-          {showing && (
-            <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />
-          )}
+          {showing && <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />}
           <SceneCardView
             card={card}
             watch={watch?.scene === card.scene ? watch : null}

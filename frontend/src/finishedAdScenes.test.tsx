@@ -215,6 +215,8 @@ test("opening a chat with a finished ad shows the panel: the video, Download and
     "Scene 3, 0:08 to 0:15",
   ]);
   expect(parts.map((part) => part.textContent)).toEqual(["1", "2", "3"]);
+  // Each as wide as its scene is long.
+  expect(parts.map((part) => part.style.flexGrow)).toEqual(["4.5", "3.5", "7.25"]);
   expect(
     within(panel()).getByText("Tap a scene to jump to it and write what to change."),
   ).toBeTruthy();
