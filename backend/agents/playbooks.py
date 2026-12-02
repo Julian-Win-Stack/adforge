@@ -2,7 +2,7 @@
 
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 Playbook = Literal[
     "product-shot",
@@ -13,6 +13,9 @@ Playbook = Literal[
     "edit",
     "starting-guide",
     "ad-types",
+    "choosing-the-person",
+    "setting-the-scene",
+    "sound",
 ]
 
 _HERE = Path(__file__).resolve()
@@ -30,17 +33,17 @@ def read(name: Playbook) -> str:
     return words
 
 
+@cache
+def reminders(name: Playbook) -> tuple[str, ...]:
+    sections = read(name).split("\n\n", 4)
+    if len(sections) >= 4 and sections[2] == "## Five reminders":
+        lines = sections[3].splitlines()
+        if len(lines) == 5 and all(line.startswith("- ") and line[2:].strip() for line in lines):
+            return tuple(line[2:].strip() for line in lines)
+    raise ValueError(f"Playbook {name} needs five one-line reminders after its opening advice")
+
+
 def load() -> None:
-    """Fail startup if a playbook is missing, including in the backend image."""
-    names: tuple[Playbook, ...] = (
-        "product-shot",
-        "people",
-        "talking-scene",
-        "checking",
-        "planning",
-        "edit",
-        "starting-guide",
-        "ad-types",
-    )
-    for name in names:
-        read(name)
+    """Check that every playbook and its reminders are available at startup."""
+    for name in get_args(Playbook):
+        reminders(name)

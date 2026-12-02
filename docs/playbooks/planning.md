@@ -2,6 +2,14 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- Build the shots from the idea and what sells the product.
+- Use claims and prices from the page or the owner.
+- Use a shop photo when it already gives you the shot.
+- Have something visibly move in the first second.
+- Confirm the plan with the owner before paid work.
+
 - Do not suggest an AI person posing as a real customer giving a review. A talking creator can be one of the three ads when the page gives her facts to present.
 - If the shop owner asks for a talking reviewer, make it.
 - The voice reads ordinary numbers more naturally as words, so write them out and keep the product's exact name, including its digits.
@@ -53,3 +61,11 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - **Voice-over.** Use it over a product shot or a drawn shot of someone using the product. A shot starting from a shop photo of someone using the product supports music only.
 - **Clip length.** A source clip is five to fifteen seconds. Cut any shorter shot from a five-second clip. Give the action the seconds it takes at real speed so the model does not stretch it out.
 - **Text only.** The words page draws it and the scene has no clip.
+
+## From the idea to the script
+
+- Write the idea and the one feeling or reason to buy it should leave. Pick the ending first, where the product makes the payoff happen. Then pick the hook for the first one to three seconds. Use one or two scenes in the middle to lead from the hook to the payoff.
+- Take the words from the page and give each scene one line to carry. Fit the scene lengths to the action, the real photos you have and the time each text card needs to be read. When the music gives you a useful beat, put the cut on it. Keep the cut where the idea and action need it when they matter more than the beat.
+- Add the end card. Lay out the script with columns for time, what is shown, what is said and what appears on screen. Check every word against the page.
+- Let a creator show the product and speak to what the page says. A claim to be a customer misrepresents the creator's role.
+- Set up a joke or small story fast. Put the question or problem in the first two to three seconds, ideally in the opening line or text. Let the product cause the ending and make it large and readable at that moment. Leave about half a second for anticipation, then cut quickly to the end card once the joke lands. Explaining the joke twice takes the surprise out of it.
