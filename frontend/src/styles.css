@@ -255,30 +255,26 @@ button:disabled {
   color: var(--text);
 }
 
+/* New chat: a plain row with a + icon, like the chats under it. */
 .new-session {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 6px 9px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  font-size: var(--font-size-13);
-  font-weight: 550;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  outline-offset: -2px;
   transition:
     background 120ms,
-    border-color 120ms,
-    transform 120ms;
+    color 120ms;
 }
 
 .new-session:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-}
-
-.new-session:active {
-  transform: scale(0.99);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .session-groups {
@@ -290,13 +286,11 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* Folders, Today, Yesterday, Older: small grey words, not capitals. */
 .session-group-title {
-  padding: 6px 8px 4px;
+  padding: 14px 10px 4px;
   font-size: var(--font-size-12);
-  font-weight: 600;
   color: var(--text-3);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
 .session-list {
@@ -317,9 +311,9 @@ button:disabled {
   background: var(--surface);
 }
 
+/* The open chat: a lighter shade and bright words, no brand colour. */
 .session-item.active {
   background: var(--surface-2);
-  font-weight: 600;
 }
 
 .session-item.active:hover {
@@ -330,11 +324,12 @@ button:disabled {
   flex: 1;
   min-width: 0;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -355,9 +350,21 @@ button:disabled {
   transition: opacity 120ms;
 }
 
+/* The ⋯ shows on the row under the pointer, the row with keyboard focus, the open chat
+   and while its menu is open. */
 .session-item.active .icon-button,
-.session-item:hover .icon-button {
+.session-item:hover .icon-button,
+.session-item:focus-within .icon-button,
+.session-item .icon-button[aria-expanded="true"] {
   opacity: 1;
+}
+
+/* A copy being made from this chat. */
+.session-spinner {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0 4px;
 }
 
 .rename-form {
@@ -473,11 +480,12 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 4px 8px;
+  padding: 6px 6px 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   outline-offset: -2px;
   transition: color 120ms;
 }
@@ -522,7 +530,7 @@ button:disabled {
 }
 
 .folder-row:hover .icon-button,
-.folder-row .icon-button:focus-visible,
+.folder-row:focus-within .icon-button,
 .folder-row .icon-button.pressed {
   opacity: 1;
 }
@@ -534,19 +542,10 @@ button:disabled {
 }
 
 .folder-empty {
-  margin: 2px 0 8px 28px;
-  padding: 6px 8px;
+  margin: 0 0 6px 28px;
+  padding: 4px 10px;
   font-size: var(--font-size-13);
   color: var(--text-3);
-}
-
-.folder-empty svg {
-  vertical-align: -2px;
-}
-
-.folder-empty.top {
-  margin: 0 0 6px;
-  padding: 2px 12px 8px;
 }
 
 .folder-name-form {
@@ -631,11 +630,11 @@ button:disabled {
 .menu {
   position: fixed;
   z-index: 60;
-  min-width: 200px;
+  min-width: 180px;
   max-width: 260px;
   max-height: min(360px, calc(100vh - 16px));
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-12);
   background: var(--surface-2);
@@ -661,13 +660,33 @@ button:disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius-8);
   text-align: left;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   color: var(--text);
   outline-offset: -2px;
+}
+
+/* An entry that opens a list in the same menu, and the way back out of it. */
+.menu-item[aria-haspopup="menu"]::after {
+  content: "›";
+  color: var(--text-3);
+}
+
+.menu-back {
+  color: var(--text-2);
+}
+
+.menu-back::before {
+  content: "‹";
+  color: var(--text-3);
+}
+
+.menu-item[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
 }
 
 .menu-item:hover,
@@ -701,29 +720,6 @@ button:disabled {
 .menu-check {
   color: var(--accent);
   font-weight: 700;
-}
-
-.copy-ask-row .copy-ask-title {
-  font-size: var(--font-size-14);
-}
-
-.copy-ask-row :is(.copy-ask-text, .copy-ask-error, .copy-cancel, .copy-confirm) {
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-row :is(.copy-cancel, .copy-confirm) {
-  border-radius: var(--radius-pill);
-}
-
-.copy-ask-row .copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.sidebar-foot {
-  padding: 10px 8px 2px;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
 }
 
 /* ---------- Chat ---------- */
@@ -763,141 +759,6 @@ button:disabled {
 
 :is(.chat-top, .copy-note, .page-panel-head, .passage-draft) > .icon-button {
   border-radius: var(--radius-8);
-}
-
-/* Make a copy (#566): a quiet button at the top right of the chat, and its question. */
-.copy {
-  position: relative;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.copy-row {
-  margin-left: 0;
-}
-
-.session-item .icon-button[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.copy-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  transition:
-    background 120ms,
-    color 120ms,
-    border-color 120ms;
-}
-
-.copy-button:hover,
-.copy-button[aria-expanded="true"] {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-ask {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  width: min(320px, calc(100vw - 32px));
-  padding: 16px;
-  border-radius: var(--radius-12);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  animation: rise 160ms ease-out;
-}
-
-.copy-ask-row {
-  position: fixed;
-  right: auto;
-  z-index: 60;
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-}
-
-.copy-ask-title {
-  margin: 0 0 6px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.copy-ask-text {
-  margin: 0;
-  font-size: var(--font-size-13);
-  color: var(--text-2);
-}
-
-.copy-ask-error {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-8);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.copy-cancel,
-.copy-confirm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-}
-
-.copy-cancel {
-  color: var(--text-2);
-}
-
-.copy-cancel:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-confirm {
-  background: var(--main-button);
-  color: var(--main-button-ink);
-}
-
-.copy-confirm:hover:not(:disabled) {
-  background: var(--main-button-hover);
-}
-
-.copy-cancel:disabled,
-.copy-confirm:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
-.copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.copy-confirm .spinner {
-  width: 14px;
-  height: 14px;
 }
 
 .copy-note {
@@ -3682,7 +3543,6 @@ label.plan-card-chip {
     z-index: 30;
     width: 272px;
     transform: translateX(-100%);
-    border-right: 1px solid var(--border-strong);
     transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 

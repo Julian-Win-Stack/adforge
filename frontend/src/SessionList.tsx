@@ -374,7 +374,11 @@ export function SessionList({
           </>
         )}
         {confirming &&
-          confirmation(removing, "Delete chat", "Delete this chat? It will be gone from your list.")}
+          confirmation(
+            removing,
+            "Delete chat",
+            "Delete this chat? It will be gone from your list.",
+          )}
       </li>
     );
   }
@@ -453,14 +457,12 @@ export function SessionList({
               kind: "submenu" as const,
               label: "Move to folder",
               choices: [
-                ...ordered.map(
-                  (folder): MenuChoice => ({
-                    kind: "radio",
-                    label: folder.name,
-                    checked: folder.id === current,
-                    onPick: () => void file(session.id, folder.id),
-                  }),
-                ),
+                ...ordered.map((folder): MenuChoice => ({
+                  kind: "radio",
+                  label: folder.name,
+                  checked: folder.id === current,
+                  onPick: () => void file(session.id, folder.id),
+                })),
                 ...(current !== null && known.has(current)
                   ? [
                       {
@@ -508,7 +510,12 @@ export function SessionList({
           </span>
           <span className="brand-name">AdForge</span>
           <span className="brand-spacer" />
-          <button className="icon-button" onClick={onHide} aria-label="Hide chats" title="Hide chats">
+          <button
+            className="icon-button"
+            onClick={onHide}
+            aria-label="Hide chats"
+            title="Hide chats"
+          >
             <SidebarIcon />
           </button>
         </div>

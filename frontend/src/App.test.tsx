@@ -2386,10 +2386,11 @@ test("a chat's row has one ⋯ button and no copy icon or pencil; its menu offer
   await findSaid("Make me an ad for my mug");
 
   const row = await openRowMenu(user, "Mug ad");
-  expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-    null,
-    "Chat options",
-  ]);
+  expect(
+    within(row)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual([null, "Chat options"]);
   expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   await waitFor(() =>
@@ -2462,7 +2463,9 @@ test("the menu only offers Duplicate for chats with messages, even when their na
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await openRowMenu(user, "Named but empty");
-  await waitFor(() => expect(backend.requests).toContain("GET /api/sessions/session-1/messages/?after=0"));
+  await waitFor(() =>
+    expect(backend.requests).toContain("GET /api/sessions/session-1/messages/?after=0"),
+  );
   expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
   await user.keyboard("{Escape}");
 

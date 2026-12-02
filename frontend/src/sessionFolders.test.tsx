@@ -279,10 +279,11 @@ test("a chat's menu offers Rename, Move to folder and Delete, in words, and no l
 
   const row = await openMenu(user, "Mug ad");
   expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
-  expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-    null,
-    "Chat options",
-  ]);
+  expect(
+    within(row)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual([null, "Chat options"]);
 });
 
 test("Move to folder is offered only when a folder exists", async () => {
@@ -518,9 +519,7 @@ test("deleting the open session asks first and leaves a new empty chat", async (
   const menu = within(row).getByRole("button", { name: "Chat options" });
   await user.click(menu);
   await user.click(screen.getByRole("menuitem", { name: "Delete" }));
-  expect(
-    within(row).getByText("Delete this chat? It will be gone from your list."),
-  ).toBeTruthy();
+  expect(within(row).getByText("Delete this chat? It will be gone from your list.")).toBeTruthy();
   await user.click(within(row).getByRole("button", { name: "Cancel" }));
   expect(backend.requests.some((r) => r.method === "DELETE")).toBe(false);
 
@@ -542,16 +541,12 @@ test("the folder menu can delete all its sessions after showing how many", async
   const user = setup();
   render(<App />);
 
-  const row = (await sidebar().findByRole("button", { name: "Round 2, 2 chats" })).closest(
-    "li",
-  )!;
+  const row = (await sidebar().findByRole("button", { name: "Round 2, 2 chats" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
   expect(screen.getByRole("menuitem", { name: "Remove folder" })).toBeTruthy();
   await user.click(screen.getByRole("menuitem", { name: "Delete folder and its 2 chats" }));
   expect(
-    within(row).getByText(
-      "Delete this folder and its 2 chats? They will be gone from your list.",
-    ),
+    within(row).getByText("Delete this folder and its 2 chats? They will be gone from your list."),
   ).toBeTruthy();
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
