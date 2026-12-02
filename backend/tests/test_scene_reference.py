@@ -113,7 +113,7 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM if remove_piece else reference_film)]),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
+        turn(says="Should have passed."),
     )
     calling(
         fake_model,
@@ -157,7 +157,7 @@ def test_page_video_scene_sends_its_starting_picture_and_the_piece_only(
         turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         filming,
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
+        turn(says="Should have passed."),
     )
     calling(
         fake_model,
@@ -203,7 +203,7 @@ def test_page_video_scene_sends_its_end_picture_as_image_two(
         turn(calls=[("film", reference_film)]),
         turn(calls=[("make_end_picture", END_PICTURE)]),
         turn(calls=[("film", reference_film)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+        turn(says="The clip should pass."),
     )
     calling(
         fake_model,
@@ -260,7 +260,7 @@ def test_a_piece_too_short_to_send_falls_back_to_start_frame_with_a_notice(
                 ("film", {"form": {**FILM["form"], "video_for": "Copy the pump pressing movement"}})
             ]
         ),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
+        turn(says="Should have passed."),
     )
     calling(
         fake_model,
@@ -292,7 +292,7 @@ def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+        turn(says="The clip should pass."),
     )
     calling(
         fake_model,
@@ -369,7 +369,7 @@ def test_changing_the_planned_video_colour_requires_a_new_current_colour_picture
             ]
         ),
         turn(calls=[("film", FILM if remove_piece else reference_film)]),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
+        turn(says="Should have passed."),
     )
     calling(
         fake_model,

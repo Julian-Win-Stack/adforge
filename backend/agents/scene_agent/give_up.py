@@ -26,5 +26,5 @@ class GiveUp(Tool):
         window = current_run(call.agent_fix)
         if call.created_at < window.created_at:
             raise Refused("a new note arrived. Read it before choosing how to finish.")
-        finish(call.agent_fix, self.reason.strip(), expected=window)
+        finish(call.agent_fix, self.reason.strip(), expected=window, keep_unselected=False)
         return f"The scene's run gave up: {self.reason.strip()}"

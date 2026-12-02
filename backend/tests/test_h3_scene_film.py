@@ -189,7 +189,7 @@ def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
         ),
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+        turn(says="The clip should pass."),
     )
     calling(
         fake_model,
@@ -290,7 +290,7 @@ def test_h3_voice_words_always_say_the_plans_gender_once(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+        turn(says="The clip should pass."),
     )
     calling(
         fake_model,
