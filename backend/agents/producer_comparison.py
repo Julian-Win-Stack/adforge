@@ -14,7 +14,7 @@ from gateway.types import Image
 from jobs import firecrawl, notices, page, page_source, page_text, picker_grids, step_lines
 
 from .loop import Refused, Tool, ToolResult
-from .models import ToolCall
+from .models import COMPARE_PRODUCT_PAGES, ToolCall
 from .producer_page import product_link
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ class CompareProductPages(Tool):
     use read_page to start its normal page read.
     """
 
-    name = "compare_product_pages"
+    name = COMPARE_PRODUCT_PAGES
     links: list[str] = Field(description="All the product-page links the owner sent to compare.")
 
     def run(self, call: ToolCall) -> ToolResult:

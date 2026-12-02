@@ -44,7 +44,7 @@ from . import (
     page_video_watch,
 )
 from .loop import Failed, Refused, Tool, ToolResult
-from .models import AUTOMATIC_PAGE_CALL, ToolCall
+from .models import AUTOMATIC_PAGE_CALL, COMPARE_PRODUCT_PAGES, ToolCall
 from .producer_common import (
     _owner_photos,
     _page_read,
@@ -215,6 +215,9 @@ def start_owner_link(session: Session) -> ToolCall | None:
             continue
         # Leave a message with multiple links to the Producer's comparison flow.
         if len(links) != 1:
+            return None
+        if session.tool_calls.filter(tool=COMPARE_PRODUCT_PAGES, answer="made").exists():
+            # The Producer decides whether a follow-up link is a choice or another comparison.
             return None
         try:
             link = product_link(links[0])
