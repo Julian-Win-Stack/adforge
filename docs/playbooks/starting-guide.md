@@ -29,4 +29,3 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - A before and after is two shots, not one.
 - Don't turn the product to a side no photo shows.
 - Creams, gels and powders: show them coming out or already on, never being rubbed in.
-- When the shop has photos of its own model with the product, prefer them.

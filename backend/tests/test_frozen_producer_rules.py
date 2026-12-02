@@ -25,7 +25,10 @@ RULES = {rule["id"]: rule for rule in json.loads(RULE_TABLE.read_text())["rules"
 # Rules type-checked and enforced in the tools keep their existing behavior tests. These
 # entries are the kept rules the table assigns to model instructions.
 KEPT_INSTRUCTIONS = {
-    "a2-042": "agent draws the picture, films and checks the clip. Code makes shared room",
+    "a2-042": (
+        "agent draws the starting picture when needed, films and checks the clip. "
+        "Code makes shared room"
+    ),
     "a2-051": "Wait until every scene agent has reported how its latest run ended before joining.",
     "a2-055": "ask whether to split it into two scenes, with splitting as your pick, or shorten it",
     "a2-056": "Keep that scene waiting and let the other scenes continue.",
