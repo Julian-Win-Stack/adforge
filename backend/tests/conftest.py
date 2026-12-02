@@ -159,7 +159,6 @@ def shampoo_picked(
         "product": "Detox Clarifying Hair Shampoo",
         "gallery_images": [8, 16],
         "more_images": [],
-        "product_sections": [15, 30],
         "notes": "",
         "face_images": [],
         "page_blocked": False,

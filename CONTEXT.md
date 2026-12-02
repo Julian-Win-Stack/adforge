@@ -39,6 +39,12 @@ _Avoid_: Request, prompt, order
 An exact chunk of the shop owner's own message that the producer passes with its instruction to a scene agent. Code checks it against an owner message and keeps which message it came from.
 _Avoid_: Summary, instruction, paraphrase
 
+**Passage**
+
+Part of the Producer's earlier message or Ideas card that the shop owner selected to reply to. The owner writes a comment on each passage.
+
+_Avoid_ Quote
+
 **Asked change**:
 One result the shop owner asked for on their ad. The producer files it when it passes the owner's note. It can cover one scene or several.
 
@@ -60,7 +66,7 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
-The owner can edit its text or remove it and its files until the Producer or another reader has taken it.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply can only be removed.
 
 **Pause**:
 The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; a running scene agent parks and later resumes from its checkpoints. The owner's next message ends the pause.
@@ -270,13 +276,13 @@ _Avoid_: Page content, scraped text, HTML
 Buyers' reviews and shoppers' questions and answers about the product. Their words are kept where found on the page, with limits on how many and how long. The Producer gets them as buyers' words.
 
 **Selling facts**:
-The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock, rating, review count and the sale price's end date come from the shop record or the page's declared data where available. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
+The shop's offers in its own words, including bundles of the product, guarantees, shipping, returns and pay-later. Stock comes from the shop record or the page's declared data. Rating and review count come from the page's declared data. A sale deadline comes from the page's visible words or the shop owner's confirmation. Selling facts also include the shop's logo and brand colours, kept with the Product when found on the page. The logo is a separate picture from the product photos.
 
 **Product card**:
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
 **Product photo**:
-A photo of the product this page sells, kept with the job and picked off a numbered screenshot of the page; scenes are made from them. Photos of other products on the page are left out.
+A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels tell the scene agents which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
 **Hidden picture**:
@@ -336,6 +342,10 @@ _Avoid_: Clip (a clip is a made ad clip), segment
 **Moment**:
 One action in a page video, with its start and end seconds, numbered per video from 1. A piece is named by its moment's number.
 _Avoid_: Scene, shot, video picture
+
+**Shot**:
+A stretch of a reference ad between two cuts, measured in seconds from the start of the video.
+_Avoid_: Scene, moment, clip
 
 **Watcher**:
 The model that watches a page or owner video. It says whether the video shows this product and writes its moments, look frames and the product's colour. ElevenLabs transcribes its audio before the watch and gives the Watcher the words. The video keeps the transcript with the time of each word.

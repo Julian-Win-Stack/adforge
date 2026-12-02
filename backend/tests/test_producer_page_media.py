@@ -190,6 +190,93 @@ def record_with_photos(firecrawl: FakeFirecrawl, httpserver: HTTPServer, count: 
         )
 
 
+def test_the_page_picker_keeps_selling_photos_and_names_the_choices_it_sees(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+) -> None:
+    record_with_photos(firecrawl, httpserver, 2)
+    record = firecrawl.product["data"]["product"]
+    record["description"] = "A description from the shop record only."
+    marks = marks_of(firecrawl)
+    marks["boxes"] = [GALLERY_BOX]
+    gallery = next(picture for picture in marks["imgs"] if picture["n"] == 8)
+    gallery.update(shown=True, box=2)
+    marks["imgs"] = [
+        hidden_picture(firecrawl, 40, shown=True, box=0, y=15, alt="Hero photo"),
+        gallery,
+        hidden_picture(firecrawl, 41, shown=True, box=0, y=1400, alt="Travel Tin"),
+        hidden_picture(
+            firecrawl,
+            42,
+            shown=True,
+            box=0,
+            y=2600,
+            alt="Soap",
+            href=f"{firecrawl.shop}/products/soap",
+        ),
+        hidden_picture(firecrawl, 43, shown=True, box=0, y=0, alt="Shop logo"),
+    ]
+    marks["secs"] += [
+        {"i": 100, "heading": "Choose a container", "text": "Pump Bottle / Travel Tin"},
+        {"i": 101, "heading": "Choose a scent", "text": "Coast / Grove"},
+        {"i": 102, "heading": "Customers also bought", "text": "Soap"},
+    ]
+    mark(firecrawl, marks)
+    serve_hidden(httpserver, 40, 41, 42, 43)
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    options = ["Pump Bottle", "Travel Tin", "Coast", "Grove"]
+    picked = shampoo_picked(
+        {
+            "gallery_images": [8],
+            "more_images": [40, 41],
+            "record_images": [2],
+            "options": options,
+            "colours": ["Amber", "Silver"],
+        }
+    )
+    for picture in picked["pictures"]:
+        if picture["picture"] == "I40":
+            picture.update(option="Pump Bottle", label="The big photo at the top of the page.")
+        if picture["picture"] == "I41":
+            picture.update(option="Travel Tin", colour="silver", label="The silver travel tin.")
+    fake_model.respond("pick_photos", picked)
+
+    say(f"Make an ad for {shampoo_page_url}")
+
+    request = next(request for request in fake_model.asked if request.purpose == "pick_photos")
+    assert "product_sections" not in request.output.model_fields
+    picker = picker_call()
+    assert "official_record" not in picker.handoff
+    assert "A description from the shop record only." not in str(picker.handoff)
+    assert "Travel Tin" in picker.handoff["numbered_text_pieces"]
+    assert "Grove" in picker.handoff["numbered_text_pieces"]
+    assert 'I42: alt="Soap" links to /products/soap' in picker.handoff["numbered_pictures"]
+    assert any("Official photos: R1, R2" in image["label"] for image in picker.images)
+    result = read_page_result()
+    assert "Kept 4 product photos." in result
+    assert "The page sells these product options: Pump Bottle; Travel Tin; Coast; Grove." in result
+    job = Job.objects.get()
+    assert job.product.product_options == options
+    assert job.product.colours == ["amber", "silver"]
+    shop = firecrawl.shop
+    assert [photo.source_url for photo in job.product.photos.all()] == [
+        f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
+        f"{shop}/cdn/hidden/40.png",
+        f"{shop}/cdn/hidden/41.png",
+        f"{shop}/cdn/record/2.png",
+    ]
+    assert [(item.label, item.option, item.colour) for item in library_of(job)] == [
+        ("The product, in picture I8.", "", "amber"),
+        ("The big photo at the top of the page.", "Pump Bottle", "amber"),
+        ("The silver travel tin.", "Travel Tin", "silver"),
+        ("The product, in picture R2.", "", "amber"),
+    ]
+
+
 def test_every_record_photo_is_offered_and_a_picked_one_is_kept_once(
     fake_model: FakeModel,
     httpserver: HTTPServer,

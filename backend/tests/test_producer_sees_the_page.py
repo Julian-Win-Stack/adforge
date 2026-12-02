@@ -90,6 +90,48 @@ def test_after_the_link_is_read_the_producer_holds_the_page_text_and_its_photos(
     assert developer_told(api, session_id, "producer") == []
 
 
+@pytest.mark.parametrize("branded", [True, False])
+def test_old_hidden_sale_dates_are_left_out_when_the_producer_sees_the_page_again(
+    read: None, producer: ScriptedProducer, branded: bool
+) -> None:
+    product = Job.objects.get().product
+    product.page_text = "Sale ends this Friday.\n" + product.page_text
+    product.selling_facts["sale_ends"] = ["2027-01-03"]
+    product.save(update_fields=["page_text", "selling_facts"])
+    producer.told(
+        "Show the library",
+        ("see", {"what": "library", "scene": None, "number": None, "ad": None}),
+        "Here are the pictures.",
+    )
+    for earlier in ToolCall.objects.filter(tool__in=["read_page", "see"]):
+        before_branding, _, after_branding = earlier.result.partition("\nShop logo:\n")
+        suffix = (
+            "\nShop logo:\n" + after_branding
+            if branded
+            else "\nReviews (buyers' words, separate from the shop's claims):\nFits my shelf."
+        )
+        earlier.result = before_branding + "\nSale price ends:\n2027-01-03" + suffix
+        earlier.save(update_fields=["result"])
+    earlier_library = ToolCall.objects.get(tool="see")
+
+    producer.told(
+        "When does the sale end?",
+        ("see_page", {}),
+        ("read_earlier_call", {"call_id": earlier_library.call_id}),
+        "The shop page says it ends this Friday.",
+    )
+
+    for tool in ("read_page", "see", "see_page", "read_earlier_call"):
+        (answer,) = given_tool(tool)
+        assert "Sale price ends" not in answer["result"]
+        assert "2027-01-03" not in answer["result"]
+    (current_page,) = given_tool("see_page")
+    assert "Sale ends this Friday." in current_page["result"]
+    if not branded:
+        (previous_library,) = given_tool("read_earlier_call")
+        assert "Fits my shelf." in previous_library["result"]
+
+
 def test_what_the_shop_says_in_its_videos_is_part_of_the_page(
     read: None, producer: ScriptedProducer
 ) -> None:

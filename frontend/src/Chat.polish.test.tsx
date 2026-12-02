@@ -80,6 +80,26 @@ async function session(
   await screen.findByText(numbered[0].text);
 }
 
+test("the first screen has a message box without a footnote", () => {
+  render(
+    <Chat sessionId={null} title={null} sidebarOpen onShowSidebar={() => {}} onSent={() => {}} />,
+  );
+
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  expect(
+    screen.queryByText("The agent only states what the page says, plus what you tell it."),
+  ).toBeNull();
+});
+
+test("an open session has a message box without a footnote", async () => {
+  await session([said("user", "Make an ad for my mug."), said("agent", "I'll take a look.")]);
+
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  expect(
+    screen.queryByText("The agent only states what the page says, plus what you tell it."),
+  ).toBeNull();
+});
+
 test("only an unread owner message waits, until a poll says the Producer read it", async () => {
   const messages = [
     said("user", "Make an ad for my mug."),

@@ -45,7 +45,7 @@ class Product(models.Model):
     selling_facts = models.JSONField(
         default=dict,
         blank=True,
-        help_text="Stock, rating and sale dates from the shop record or the page's declared data.",
+        help_text="Stock and rating from the shop record or the page's declared data.",
     )
     shop_logo = models.CharField(
         max_length=500,

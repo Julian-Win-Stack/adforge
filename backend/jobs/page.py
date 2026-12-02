@@ -16,6 +16,7 @@ import httpx
 from bs4 import BeautifulSoup
 from django.conf import settings
 
+from adforge import monitoring
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from . import page_branding
@@ -279,12 +280,38 @@ def _title(soup: BeautifulSoup) -> str:
 
 def for_model(page_text: str) -> str:
     """Enough of the page text to judge from, without paying to send a whole bloated page.
-    A long page loses the end of its words, never its declared product data."""
-    if len(page_text) <= PAGE_TEXT_FOR_MODEL:
+    A long page loses the end of its words first. A sale deadline comes from visible copy."""
+    if len(page_text) <= PAGE_TEXT_FOR_MODEL and '"priceValidUntil":' not in page_text:
         return page_text
     words, heading, declared = page_text.partition(DECLARED_DATA_HEADING)
+    # A Product saved before the parser dropped the field can still have it in its text.
+    if '"priceValidUntil":' in declared:
+        declared = "\n".join(_without_declared_deadline(line) for line in declared.split("\n"))
     declared_part = (heading + declared)[:PAGE_TEXT_FOR_MODEL]
     return words[: PAGE_TEXT_FOR_MODEL - len(declared_part)] + declared_part
+
+
+def _without_declared_deadline(line: str) -> str:
+    """Drop hidden sale deadlines from any nested offer in the page's declared data."""
+    if '"priceValidUntil":' not in line:
+        return line
+
+    try:
+        data = json.loads(line, object_hook=_without_deadline)
+    except json.JSONDecodeError:
+        from .notices import SAVED_DECLARED_DATA_UNREADABLE
+
+        monitoring.failed(
+            SAVED_DECLARED_DATA_UNREADABLE.name,
+            "A saved product declaration could not be read and was left out of the page view.",
+        )
+        return ""
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _without_deadline(obj: dict[str, Any]) -> dict[str, Any]:
+    obj.pop("priceValidUntil", None)
+    return obj
 
 
 def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
@@ -292,7 +319,7 @@ def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
     products: list[dict[str, Any]] = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.get_text())
+            data = json.loads(script.get_text(), object_hook=_without_deadline)
         except json.JSONDecodeError:
             continue
         products.extend(_products(data))
