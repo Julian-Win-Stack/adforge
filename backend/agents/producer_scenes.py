@@ -442,7 +442,9 @@ class EditScene(_SceneFields):
             ):
                 seconds = (first_failure.plan_choices or {}).get("seconds", scene.seconds)
                 if seconds is not None and self.scene_plan.seconds != seconds:
-                    raise Refused(f"keep this photo-backed shot at its original {seconds:g} seconds.")
+                    raise Refused(
+                        f"keep this photo-backed shot at its original {seconds:g} seconds."
+                    )
             return _run_form_edit(
                 call,
                 scene.job,
