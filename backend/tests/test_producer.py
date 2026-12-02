@@ -366,7 +366,13 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert today in dated
     planning, _, words = guidance.rpartition("\n\n")
     assert planning.endswith(
-        "\n\n".join((playbooks.read("planning"), playbooks.read("starting-guide")))
+        "\n\n".join(
+            (
+                playbooks.read("planning"),
+                playbooks.read("starting-guide"),
+                playbooks.read("ad-types"),
+            )
+        )
     )
     assert words.startswith("Ad 1's words page: none.")
     assert "Named pictures: picture-1.png, picture-2.png." in words

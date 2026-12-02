@@ -27,6 +27,10 @@ notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make 
 Planning checks tell the Producer when an app-written line leaves a long pause. A short
 line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.
 
+The Producer can plan a 20- to 30-second creator ad by spreading the hook, product
+demonstration and call to action across several shots. Each clip still follows H3's length
+limits. [Creator recipe](playbooks/ad-types.md#recipes)
+
 ## 1. It copies whatever is in the pictures
 
 - **What H3 does:** It copies more than the product's look: a leg, the background, props, another product, a stranger's face. Prompt words didn't stop it.

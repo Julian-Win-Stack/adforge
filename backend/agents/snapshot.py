@@ -35,18 +35,15 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     jobs = list(session.jobs.select_related("product").order_by("number"))
     pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    # The first tool answer that shows the page starts planning. Its full result stays
-    # on the row after folding, so advice travels with later planning turns too.
-    planning = (
-        (playbooks.read("planning"), playbooks.read("starting-guide"))
-        if (
-            not plans
-            or any(
-                not scenes or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
-                for job, scenes in plans
-            )
+    # The full page answer stays on its row after folding. Keep the guides together
+    # from that first view because later turns can plan another ad or replace its music.
+    guidance = (
+        (
+            playbooks.read("planning"),
+            playbooks.read("starting-guide"),
+            playbooks.read("ad-types"),
         )
-        and session.tool_calls.filter(
+        if session.tool_calls.filter(
             Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
             tool__in=("read_page", "see_page", "use_photos"),
             result__contains=f"\n\n{PAGE_HEADING}",
@@ -63,7 +60,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.append(card)
     if not multi and not any(scenes for _, scenes in plans):
         words = _words_page_status(jobs[0]) if jobs else ""
-        sections = (today, "\n".join(shared), *planning, words, pictures)
+        sections = (today, "\n".join(shared), *guidance, words, pictures)
         return "\n\n".join(section for section in sections if section)
     lines = [AD_AS_IT_STANDS, today, *shared]
     edit_pending = False
@@ -87,7 +84,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)
     edit = (playbooks.read("edit"),) if edit_pending else ()
-    sections = ("\n".join(lines), *planning, *edit, pictures)
+    sections = ("\n".join(lines), *guidance, *edit, pictures)
     return "\n\n".join(section for section in sections if section)
 
 
