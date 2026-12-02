@@ -149,16 +149,6 @@ export function FolderPlusIcon({ size = 16 }: IconProps) {
   );
 }
 
-/** A folder with an arrow going in: file this somewhere. */
-export function FolderMoveIcon({ size = 14 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      {FOLDER}
-      <path d="M9 14h6M13 11.5l2.5 2.5-2.5 2.5" />
-    </svg>
-  );
-}
-
 export function MoreIcon({ size = 14 }: IconProps) {
   return (
     <svg {...base(size)} fill="currentColor" stroke="none">

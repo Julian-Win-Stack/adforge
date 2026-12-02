@@ -125,11 +125,8 @@ PRODUCT_PAGE = """<!doctype html>
 READABLE = {"decision": "readable", "reason": "The page names the mug, its price and its size."}
 MISSING_SHOP_LOGO = ("info", "The accepted page shows no shop logo.")
 
-# What the copy model copies out of the mug's page: all of it but the price.
-COPIED = {
-    "product": "Stoneware Mug",
-    "passages": ["Stoneware Mug", "Hand-thrown, holds 350 ml, dishwasher safe."],
-}
+# What the filter answers when nothing on the product page needs removing.
+KEEP_PAGE_TEXT: dict[str, list[int]] = {"distractions": [], "buyers_words": []}
 
 
 # What the photo picker answers when a test doesn't say: on the shampoo's marked
@@ -162,7 +159,6 @@ def shampoo_picked(
         "product": "Detox Clarifying Hair Shampoo",
         "gallery_images": [8, 16],
         "more_images": [],
-        "product_sections": [15, 30],
         "notes": "",
         "face_images": [],
         "page_blocked": False,
@@ -590,7 +586,7 @@ def fake_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeModel]:
     fake = FakeModel()
     monkeypatch.setattr(tasks.run_page_video_watch, "delay", tasks.run_page_video_watch)
     fake.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
-    fake.answer_unscripted("copy_page_text", copy_every_line)
+    fake.answer_unscripted("filter_page_text", lambda _: KEEP_PAGE_TEXT)
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
@@ -635,13 +631,6 @@ def keep_film_if_ready(request: TurnRequest, *, retry_failure: bool = False) -> 
     if found is None or (retry_failure and "\nIt fails." in last.result):
         return None
     return turn(calls=[("keep_clip", {"try": int(found.group(1)), "still_wrong": ""})])
-
-
-def copy_every_line(request: ModelRequest[Any]) -> dict[str, Any]:
-    """What the copy model answers when a test doesn't say: every line of the page it was
-    given, so the product's own text is the whole page, as before it was copied out."""
-    given = request.handoff.model_dump()
-    return {"product": given["product"], "passages": given["page_text"].splitlines()}
 
 
 def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:

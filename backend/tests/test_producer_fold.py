@@ -31,7 +31,7 @@ from jobs.library import keep_sent_list
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
-    COPIED,
+    KEEP_PAGE_TEXT,
     LABELLED,
     NO_FACE,
     READABLE,
@@ -339,7 +339,7 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     openai_server(
         openai_turn("", ("call_1", "read_page", page)),
         openai_answer(READABLE),
-        openai_answer(COPIED),
+        openai_answer(KEEP_PAGE_TEXT),
         openai_answer(NO_FACE),
         openai_answer(NO_FACE),
         openai_answer(LABELLED),

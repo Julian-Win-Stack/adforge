@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from rest_framework.test import APIClient
 
 from evals import code_tests
 from evals.code_tests import Scene, Shipped, demo_floor, end_card, name_said
@@ -44,6 +45,18 @@ def test_a_finished_ad_passes_both_tests_and_the_command_says_why(
     ) in out
     assert "demo floor: 1/1 pass" in out
     assert "the ending: 1/1 pass" in out
+
+
+@chat_test
+def test_the_ads_manifest_skips_a_hidden_session(
+    api: APIClient, session_id: str, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert api.delete(f"/api/sessions/{session_id}/").status_code == 204
+    ads = tmp_path / "ads.json"
+    ads.write_text(json.dumps({"hidden": session_id}))
+
+    assert code_tests.main(["--ads", str(ads)]) == 0
+    assert "0 of 0 ads finished" in capsys.readouterr().out
 
 
 @chat_test

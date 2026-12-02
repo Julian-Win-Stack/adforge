@@ -27,8 +27,8 @@ from jobs.models import Job
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
-    COPIED,
     FACTS_OK,
+    KEEP_PAGE_TEXT,
     LABELLED,
     MISSING_SHOP_LOGO,
     MUG_FRONT,
@@ -92,7 +92,7 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
     assert checkpoint.job == job
     assert checkpoint.finished
     assert "Kept 2 product photos" in checkpoint.result
-    # Checking the page cost 1,000 tokens in and 100 out on gpt-5-mini, $0.00045, copying
+    # Checking the page cost 1,000 tokens in and 100 out on gpt-5-mini, $0.00045, filtering
     # its text the same on gpt-6-luna, $0.00015, and noting each of its 2 photos' faces and
     # labelling each for the library the same on gpt-6.2-sol, $0.003 a call.
     assert checkpoint.cost_usd() == Decimal("0.0126")
@@ -266,7 +266,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     openai_server(
         openai_turn("I'll read your product page first.", ("call_a1", "read_page", sent)),
         openai_answer(READABLE),
-        openai_answer(COPIED),
+        openai_answer(KEEP_PAGE_TEXT),
         openai_answer(NO_FACE),
         openai_answer(NO_FACE),
         # Each declared photo is labelled for the library.
@@ -482,7 +482,7 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
             job.pk,
             [
                 "check_page",
-                "copy_page_text",
+                "filter_page_text",
                 "note_face",
                 "note_face",
                 "label_photo",

@@ -83,6 +83,26 @@ async function session(
   await screen.findByText(numbered[0].text);
 }
 
+test("the first screen has a message box without a footnote", () => {
+  render(
+    <Chat sessionId={null} title={null} sidebarOpen onShowSidebar={() => {}} onSent={() => {}} />,
+  );
+
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  expect(
+    screen.queryByText("The agent only states what the page says, plus what you tell it."),
+  ).toBeNull();
+});
+
+test("an open session has a message box without a footnote", async () => {
+  await session([said("user", "Make an ad for my mug."), said("agent", "I'll take a look.")]);
+
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  expect(
+    screen.queryByText("The agent only states what the page says, plus what you tell it."),
+  ).toBeNull();
+});
+
 test("only an unread owner message waits, until a poll says the Producer read it", async () => {
   const messages = [
     said("user", "Make an ad for my mug."),
@@ -329,7 +349,7 @@ test("the first page read shows each phase in the waiting bubble before there ar
   const working = screen.getByRole("group", { name: "The agent's turn" });
   expect(within(working).getByText(line)).toBeTruthy();
   for (const phase of [
-    "Copying text and picking photos",
+    "Reading text and picking photos",
     "Noting the photos",
     "Watching the page's videos",
   ]) {
@@ -904,4 +924,28 @@ test("an older ad without cut identity leaves the replanned scene cards beside t
       name: "Scene 1",
     }),
   ).toBeTruthy();
+});
+
+test("agent replies render bold words and keep newlines and other syntax as text", async () => {
+  const owner = "Use **sage** for the mug.";
+  const notice = "Working on **the mug**.";
+  const literal =
+    "# Heading\n- *one* _two_ [link](https://example.test) `code`\n<b>word</b> <script>word</script>";
+  const reply = `Plan **Coffee on the go** and **A morning pour**.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`;
+  await session([said("user", owner), said("notice", notice), said("agent", reply)]);
+
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const agent = within(thread.getAllByRole("listitem").at(-1)!);
+  const words = agent.getByRole("paragraph");
+  expect(
+    within(words)
+      .getAllByRole("strong")
+      .map((part) => part.textContent),
+  ).toEqual(["Coffee on the go", "A morning pour"]);
+  expect(words.textContent).toBe(
+    `Plan Coffee on the go and A morning pour.\nLiteral ** and ****.\n**First line\nsecond line**.\n${literal}`,
+  );
+  expect(words.querySelector("b, script, em, a, code")).toBeNull();
+  expect(thread.getByText(owner).textContent).toBe(owner);
+  expect(thread.getByText(notice).textContent).toBe(notice);
 });

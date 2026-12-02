@@ -28,9 +28,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",
     "write_product_card": "gpt-5-mini",
-    # The copy test (docs/scraping-test/copy-test/results.md) kept 87% of the product's facts
-    # and let no other product's sentence through at 0.2 cents a page.
-    "copy_page_text": "gpt-6-luna",
+    # Keep the same model as the earlier page copy step (#954).
+    "filter_page_text": "gpt-6-luna",
     # The picker reads a marked screenshot of the page: 92% of its photos were the right
     # product's (docs/scraping-test/ref-photo-test/results.md).
     "pick_photos": "gpt-6.2-sol",

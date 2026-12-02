@@ -592,6 +592,7 @@ test("the sidebar lists sessions named after a link by their product", () => {
       onOpen={() => {}}
       onNew={() => {}}
       onSessionSaved={() => {}}
+      onSessionDeleted={() => {}}
       onCopied={() => {}}
       onFolderSaved={() => {}}
       onFolderRemoved={() => {}}

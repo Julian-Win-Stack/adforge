@@ -21,11 +21,11 @@ from jobs.watcher import watch_videos
 
 from .conftest import (
     A_PRODUCER_COPY,
+    KEEP_PAGE_TEXT,
     LABELLED,
     READABLE,
     FakeFirecrawl,
     a_producer_last_beat,
-    copy_every_line,
     recorded,
     shampoo_picked,
 )
@@ -59,7 +59,7 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
 
     def copy(request: ModelRequest[Any]) -> dict[str, Any]:
         seen.append(_line(APIClient(), session_id))
-        return copy_every_line(request)
+        return KEEP_PAGE_TEXT
 
     def observe_video_step() -> None:
         seen.append(_line(APIClient(), session_id))
@@ -83,7 +83,7 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
     # Falling back to the page's declared photos runs a separate photo-noting call.
     fake_model.respond("pick_photos", shampoo_picked({"page_blocked": True}))
     fake_model.respond("check_page", during(READABLE))
-    fake_model.answer_unscripted("copy_page_text", copy)
+    fake_model.answer_unscripted("filter_page_text", copy)
     fake_model.respond("label_photo", during(LABELLED))
     fake_model.respond("watch_video", watch)
     reading(fake_model, shampoo_page_url)
@@ -92,7 +92,7 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
 
     assert seen == [
         _step("Fetching the page"),
-        _step("Copying text and picking photos"),
+        _step("Reading text and picking photos"),
         _step("Noting the photos"),
         _step("Watching the page's videos"),
         _step("Watching the page's videos"),

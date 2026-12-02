@@ -17,7 +17,7 @@ from chat import messages
 from chat.models import Message
 from gateway.gateway import charged_to
 from gateway.types import Happened, Said, Shown, ToolSpec, ToolUse, step_line_text
-from jobs import cut_and_send, notices, owner_checks, owner_parts, product_card, work
+from jobs import cut_and_send, notices, owner_checks, owner_parts, page, product_card, work
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.presenter_words import presenter_words
@@ -216,7 +216,7 @@ def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happene
             f"Clip length: {clip_length:g} s. Describe the action without clock times."
             if clip_length is not None
             else f"Clip length unavailable. {clip_length_problem}",
-            f"The page's words:\n{job.product.page_text}",
+            f"The page's words:\n{page.for_model(job.product.page_text)}",
             *(
                 [
                     "Draw the product in the page video's colour: "
@@ -333,7 +333,7 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
             *([product] if (product := media.the_product(job)) else []),
             media._library_words(job),
             "The whole plan:\n" + "\n".join(scene_facts(each) for each in scenes),
-            f"The page's words:\n{job.product.page_text}",
+            f"The page's words:\n{page.for_model(job.product.page_text)}",
         ]
     )
     return [

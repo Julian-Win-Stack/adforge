@@ -37,7 +37,9 @@ class JobSerializer(serializers.ModelSerializer[Job]):
 @api_view(["GET"])
 def get_job(request: Request, job_id: str) -> Response:
     """The job, with its photos and its scenes. Progress and questions are told in the chat."""
-    job = get_object_or_404(Job.objects.select_related("product"), pk=job_id)
+    job = get_object_or_404(
+        Job.objects.select_related("product"), pk=job_id, session__deleted_at__isnull=True
+    )
     return Response(
         {
             **JobSerializer(job).data,

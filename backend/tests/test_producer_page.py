@@ -33,7 +33,7 @@ from jobs.page_text import MAX_REVIEW_CHARS, MAX_REVIEWS, PRICES_HEADING
 from jobs.work import NO_FIRECRAWL, keep_photo
 
 from .conftest import (
-    COPIED,
+    KEEP_PAGE_TEXT,
     LABELLED,
     MISSING_SHOP_LOGO,
     MUG_FRONT,
@@ -50,7 +50,6 @@ from .conftest import (
     FakeFirecrawl,
     checked_plan,
     facts_ok,
-    given_to_the_producer,
     handoffs,
     labelled_by_the_call,
     openai_answer,
@@ -83,6 +82,21 @@ def read_page_result() -> str:
     return result
 
 
+@pytest.fixture
+def interrupt_first_page_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    save = file_store.save
+    interrupted = False
+
+    def save_after_interruption(name: str, data: bytes) -> str:
+        nonlocal interrupted
+        if name.endswith("/page.html") and not interrupted:
+            interrupted = True
+            raise OutsideServiceDown("The page file could not be stored.")
+        return save(name, data)
+
+    monkeypatch.setattr(file_store, "save", save_after_interruption)
+
+
 # --- What is kept from the page ---------------------------------------------------------------
 
 
@@ -99,6 +113,39 @@ def _serve_mug(httpserver: HTTPServer, html: str) -> str:
     return httpserver.url_for("/products/selling-facts")
 
 
+def test_the_producer_gets_whole_page_blocks_in_order_with_buyers_words_separate(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+) -> None:
+    top_bar = "Handmade. Never plated."
+    description = "Size comparison beside a U.S. quarter on the [size chart](/size)."
+    offer = "Buy two and save. Offer ends Tuesday."
+    buyer = "I wear it every day."
+    other_product = "Customers also bought: another pendant for $25."
+    firecrawl.page_read["data"]["markdown"] = "\n\n".join(
+        [top_bar, description, other_product, offer, buyer]
+    )
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("filter_page_text", {"distractions": [3, 700], "buyers_words": [5, -2]})
+
+    say(shampoo_page_url)
+
+    given = ToolCall.objects.get(tool="read_page").result
+    words, reviews = given.split("Reviews (buyers' words, separate from the shop's claims):\n")
+    assert (
+        words.index(top_bar)
+        < words.index("Size comparison beside a U.S. quarter")
+        < words.index(offer)
+    )
+    assert "Size comparison beside a U.S. quarter on the size chart." in words
+    assert buyer in reviews
+    assert buyer not in words and other_product not in given
+    assert "Offers (the shop's own words)" not in given
+
+
 def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach_the_check(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
@@ -107,26 +154,11 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     review = "I use the L_Regular mug every morning."
     question = "Can you stack two mugs on a shelf?"
     answer = "I stack mine in pairs."
-    review_with_prefix = f"Verified buyer: {review}"
-    buyer_offer = f"Buyer’s offer: {answer}"
-    invention = "Mine never breaks no matter how far it falls."
     other_product = "Frequently bought together: Mug and Saucer Kit, $45."
-    copy = {
-        "product": "Stoneware Mug",
-        "passages": [
-            "Hand-thrown, holds 350 ml, dishwasher safe.",
-            "A mug costs $24 today.",
-            review_with_prefix,
-            f"Question and answer: {question} {answer}",
-        ],
-        "offers": [bundle, guarantee, buyer_offer, "Free delivery in two hours."],
-        "reviews": [review, f"{question} {answer}", invention],
-    }
     html = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace(
         "</body>",
         f"<p>A mug costs $24 today.</p><p>{bundle}</p><p>{guarantee}</p>"
-        f"<p>{other_product}</p><p>{review_with_prefix}</p>"
-        f"<p>Question and answer: {question} {answer}</p><p>{buyer_offer}</p></body>",
+        f"<p>{other_product}</p><p>{review}</p><p>{question} {answer}</p></body>",
     )
     html = html.replace(
         '"offers": {"@type": "Offer", "price": "24.00", "priceCurrency": "USD",\n'
@@ -151,13 +183,13 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
         ("run_planning_checks", NO_CHOICES),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", copy)
+    fake_model.respond("filter_page_text", {"distractions": [8], "buyers_words": [9, 10]})
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(f"Make an ad for {link}")
 
     given = ToolCall.objects.get(tool="read_page").result
-    assert f"Offers (the shop's own words):\n{bundle}\n{guarantee}" in given
+    assert f"{bundle}\n{guarantee}" in given
     assert "A mug costs $24 today." in given
     assert "Stock:\nSage: out of stock\nCream: in stock" in given
     assert "Rating:\n4.8; 239 reviews" in given
@@ -167,8 +199,7 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     assert "sale_ends" not in Job.objects.get().product.selling_facts
     assert f"Reviews (buyers' words, separate from the shop's claims):\n{review}" in given
     assert f"{question} {answer}" in given
-    for discarded in (other_product, invention, "Free delivery in two hours.", buyer_offer):
-        assert discarded not in given
+    assert other_product not in given
 
     (facts,) = handoffs("fact_check")
     for offer in (bundle, guarantee):
@@ -178,14 +209,13 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
         "L Regular",
         question,
         answer,
-        invention,
         "The handle feels lovely.",
         "Testimonial.",
         "Shopper Q and A.",
     ):
         assert buyers_words not in facts["page_text"]
     assert "Care guide." in facts["page_text"]
-    assert paid_for().count("copy_page_text") == 1
+    assert paid_for().count("filter_page_text") == 1
 
 
 def test_a_page_with_no_selling_facts_shows_they_are_missing(
@@ -198,7 +228,7 @@ def test_a_page_with_no_selling_facts_shows_they_are_missing(
     link = _serve_mug(httpserver, html)
     reading(fake_model, link)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", COPIED)
+    fake_model.respond("filter_page_text", KEEP_PAGE_TEXT)
 
     say(f"Make an ad for {link}")
 
@@ -263,7 +293,7 @@ def test_product_group_offers_name_a_single_sold_out_sku_without_changing_price_
     assert "45.00" not in given
 
 
-def test_the_reviews_the_producer_gets_are_capped_after_matching_with_a_developer_notice(
+def test_the_reviews_the_producer_gets_are_capped_with_a_developer_notice(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
@@ -277,7 +307,9 @@ def test_the_reviews_the_producer_gets_are_capped_after_matching_with_a_develope
     link = _serve_mug(httpserver, html)
     reading(fake_model, link)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", {**COPIED, "reviews": ["An invented review.", *reviews]})
+    fake_model.respond(
+        "filter_page_text", {"distractions": [], "buyers_words": list(range(5, 5 + len(reviews)))}
+    )
 
     say(f"Make an ad for {link}")
 
@@ -288,7 +320,7 @@ def test_the_reviews_the_producer_gets_are_capped_after_matching_with_a_develope
     assert long_review.startswith(kept[0] + " ")
     assert kept[1:] == reviews[1:-1]
     assert long_review not in given and reviews[-1] not in given
-    warning = "Of the matched review entries, the page limits omitted 1 and shortened 1."
+    warning = "Of the buyer review entries, the page limits omitted 1 and shortened 1."
     assert any(warning in text for _, text in recorded(api, session_id))
     assert all(warning not in text for _, text in notices(api, session_id))
 
@@ -313,11 +345,11 @@ def test_the_page_text_and_the_html_exactly_as_served_are_kept(
     assert "InStock" in job.product.page_text_full
     check = ModelCall.objects.get(purpose="check_page")
     assert check.handoff["page_text"] == job.product.page_text_full
-    # The copy model copied every line here; "$24.00" is too short to be a sentence. With no
-    # record of the product the price is the one the page declares, under the prices heading:
-    # the declared data keeps its stock, not its price.
+    # The full set of visible words stays in page order. The structured price is also
+    # shown under the prices heading, separate from declared data such as stock.
     assert job.product.page_text.startswith(
-        "Stoneware Mug\nHand-thrown, holds 350 ml, dishwasher safe."
+        "Stoneware Mug | Kiln & Co\nStoneware Mug\n$24.00\n"
+        "Hand-thrown, holds 350 ml, dishwasher safe."
     )
     words, _, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
     assert words.endswith(f"{PRICES_HEADING}24.00 USD")
@@ -369,13 +401,12 @@ DESCRIBED = "Keeps your coffee hot for a whole hour."
         (f'<meta name="description" content="{DESCRIBED}">', "", ""),
         # Declared data describing the mug otherwise doesn't stand in for the shop's words.
         (f'<meta property="og:description" content="{DESCRIBED}">', "", "Hand-thrown."),
-        # Already in the declared data, or on the page, where the copy kept what it chose.
         (f'<meta property="og:description" content="{DESCRIBED}">', "", DESCRIBED),
         (f'<meta property="og:description" content="{DESCRIBED}">', DESCRIBED, ""),
     ],
     ids=["og", "meta", "declared differs", "declared same", "on the page"],
 )
-def test_the_shops_own_description_reaches_the_producer_though_the_page_never_shows_it(
+def test_only_visible_and_declared_descriptions_reach_the_producer(
     fake_model: FakeModel,
     httpserver: HTTPServer,
     say: Callable[..., None],
@@ -402,13 +433,11 @@ def test_the_shops_own_description_reaches_the_producer_though_the_page_never_sh
     link = httpserver.url_for("/products/described-mug")
     reading(fake_model, link, ("write_plan", checked_plan()))
     fake_model.respond("check_page", READABLE)
-    # The copy leaves the description out: on the page, that was its choice to make.
-    fake_model.respond("copy_page_text", COPIED)
 
     say(f"Make an ad for {link}")
 
     planned_from = ToolCall.objects.get(tool="read_page").result
-    assert planned_from.count(DESCRIBED) == (0 if body else 1)
+    assert planned_from.count(DESCRIBED) == (body == DESCRIBED or declared == DESCRIBED)
 
 
 def test_the_page_check_is_recorded_with_its_cost_time_outcome_and_judgement(
@@ -687,7 +716,8 @@ def test_a_model_provider_that_stays_down_leaves_the_page_to_be_read_again_later
 
 # --- Through Firecrawl: only this product's text ---------------------------------------------
 
-# What the shampoo's page says about the shampoo, and what the copy model answers.
+# Passages as the saved Firecrawl Markdown gives them. The row promoting another product
+# runs from its heading through its buy button, numbered 13 to 17 in the fixture.
 ON_THE_PAGE = (
     "This clarifying shampoo deeply cleanses away dirt, oil and product buildup with apple "
     "cider vinegar while keratin helps strengthen hair."
@@ -696,15 +726,7 @@ PAGE_WROTE = (
     "This concentrated shampoo with apple cider vinegar will deeply cleanse away dirt, oil, "
     "and impurities."
 )
-REWORDED = (
-    "This concentrated shampoo with apple cider vinegar deeply cleanses away dirt, oil and "
-    "impurities."
-)
-MADE_UP = "Dermatologists rank it the number one shampoo for hair growth."
-SHAMPOO_COPIED = {
-    "product": "Detox Clarifying Hair Shampoo",
-    "passages": [ON_THE_PAGE, REWORDED, MADE_UP],
-}
+SHAMPOO_FILTERED = {"distractions": [13, 14, 15, 16, 17], "buyers_words": []}
 
 
 def notices(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -739,7 +761,7 @@ def serve_the_other_photos(httpserver: HTTPServer) -> None:
     )
 
 
-def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
+def test_a_product_page_leaves_out_its_cross_sells(
     api: APIClient,
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -751,7 +773,7 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
     serve_the_other_photos(httpserver)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED)
     # I16 is a thumbnail of I8's photo.
     fake_model.respond(
         "pick_photos", shampoo_picked({"gallery_images": [8, 10, 16], "more_images": [15]})
@@ -784,16 +806,14 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
         picker.handoff["official_photos"]
         == (f"R1: {firecrawl.shop}{SHAMPOO_RECORD_PHOTO_PATH}?v=1783623478"[:124])
     )
-    assert "Title: Detox Clarifying Hair Shampoo" in picker.handoff["official_record"]
+    assert "Detox Clarifying Hair Shampoo" in picker.handoff["page_title"]
     assert 'I23: alt="An ivory OUAI Fine Hair Conditioner' in picker.handoff["numbered_pictures"]
     assert "links to /products/fine-hair-conditioner" in picker.handoff["numbered_pictures"]
-    # The sentence on the page is kept, the reworded one is kept as the page wrote it, and
-    # the made-up one is dropped. The prices follow, each option's from the shop's record,
-    # then the declared data.
+    # The intact description stays in order. The prices from the shop's record follow it.
     words, heading, declared = job.product.page_text.partition(DECLARED_DATA_HEADING)
-    assert words == (
-        f"{ON_THE_PAGE}\n{PAGE_WROTE}{PRICES_HEADING}"
-        "34.00 USD: Full Size (10 fl oz)\n16.00 USD: Travel Size (3 fl oz)"
+    assert words.index(ON_THE_PAGE) < words.index(PAGE_WROTE) < words.index(PRICES_HEADING)
+    assert words.endswith(
+        PRICES_HEADING + "34.00 USD: Full Size (10 fl oz)\n16.00 USD: Travel Size (3 fl oz)"
     )
     # The declared data keeps all but its price: only the record's prices count.
     assert heading and '"brand"' in declared and "price" not in declared.casefold()
@@ -812,14 +832,19 @@ def test_a_page_selling_two_products_keeps_only_this_ones_text_and_photos(
         file_store.read(job.product.page_html_key)
         == firecrawl.page_read["data"]["rawHtml"].encode()
     )
-    # The copy model is given the page with no image links, and each link cut to its path.
-    (given,) = handoffs("copy_page_text")
+    # Each numbered block has image links removed and text links shortened to their paths.
+    (given,) = handoffs("filter_page_text")
     assert given["product"] == "Detox Clarifying Hair Shampoo"
     assert given["page_url"] == shampoo_page_url
-    assert "![" not in given["page_text"] and ".jpg" not in given["page_text"]
-    assert "[TRAVEL (3 OZ)](/products/detox-shampoo-travel)" in given["page_text"]
-    assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in given["page_text"]
-    assert sorted(paid_for(including_card=False)) == ["check_page", "copy_page_text", "pick_photos"]
+    blocks = "\n".join(given["blocks"].values())
+    assert "![" not in blocks and ".jpg" not in blocks
+    assert "[TRAVEL (3 OZ)](/products/detox-shampoo-travel)" in blocks
+    assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in blocks
+    assert sorted(paid_for(including_card=False)) == [
+        "check_page",
+        "filter_page_text",
+        "pick_photos",
+    ]
     assert notices(api, session_id) == []
     assert [warning["kind"] for warning in warnings_for_ad(job)] == ["shop_logo_missing"]
 
@@ -979,56 +1004,43 @@ def test_a_page_the_shop_answers_firecrawl_404_for_cant_be_read_and_isnt_downloa
     assert [text for _, text in notices(api, session_id)] == [PAGE_NOT_OPENED]
 
 
-def test_a_failed_copy_call_leaves_the_page_unread_and_says_so(
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(OutsideServiceDown("503 from the provider"), id="outage"),
+        pytest.param(BlockedBySafetyFilter("content filter"), id="safety refusal"),
+        pytest.param({"distractions": ["not a number"], "buyers_words": []}, id="invalid reply"),
+    ],
+)
+def test_a_failed_text_filter_keeps_the_whole_page_and_records_why(
     api: APIClient,
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     session_id: str,
     say: Callable[..., None],
+    failure: Outcome,
 ) -> None:
+    words = "Shampoo, 10 fl oz.\n\nThe buyer wrote: I use it every day.\n\nShop the range."
+    firecrawl.page_read["data"]["markdown"] = words
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("503 from the provider")] * 3)
+    fake_model.respond("filter_page_text", failure, failure, failure)
 
     say(f"Make an ad for {shampoo_page_url}")
 
-    why = "The model provider was still down after 3 tries: 503 from the provider"
-    assert read_page_result() == (
-        f"Failed: picking this product's own text out of the page failed ({why}), so the "
-        "page wasn't read. Tell the shop owner they can ask to read it again."
-    )
-    # a2-216 reaches the Producer with the failed copy, independently of paste-panel advice.
-    copy_failed = given_to_the_producer(2)[-1]
-    assert copy_failed["tool"] == "read_page"
-    assert copy_failed["result"] == read_page_result()
+    assert "Kept 1 product photo." in read_page_result()
+    given = ToolCall.objects.get(tool="read_page").result
+    assert words in given and "Reviews (buyers' words" not in given
     job = Job.objects.get()
-    assert (job.product.page_text, job.product.page_text_full, job.product.page_html_key) == (
-        "",
-        "",
-        "",
-    )
-    assert not job.product.photos.exists()
-    # Only recorded for the developer: the shop owner's chat doesn't show it.
-    assert notices(api, session_id) == []
-    assert recorded(api, session_id) == [
-        (
-            "problem",
-            f"Picking this product's own text out of the page failed ({why}), so the page "
-            "wasn't read and nothing was kept from it. Ask to read it again.",
-        )
-    ]
-
-    # Reading it again works, from the answer Firecrawl gave the first time.
-    reading(fake_model, shampoo_page_url)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
-    say("Try again")
-
-    assert "Kept 1 product photo." in results_of("read_page")[1]
-    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
-    # Each of Firecrawl's three calls was made once.
-    assert len(firecrawl.requests) == 3
-    assert paid_for().count("check_page") == paid_for().count("pick_photos") == 1
+    assert job.product.page_html_key and job.product.page_reviews == []
+    warnings = warnings_for_ad(job)
+    assert len([w for w in warnings if w["kind"] == "page_text_filter_failed"]) == 1
+    assert (
+        "problem",
+        next(w["text"] for w in warnings if w["kind"] == "page_text_filter_failed"),
+    ) in recorded(api, session_id)
+    assert not any("Removing distractions" in text for _, text in notices(api, session_id))
 
 
 def test_a_private_address_is_refused_before_firecrawl_is_asked(
@@ -1053,7 +1065,7 @@ def test_a_private_address_is_refused_before_firecrawl_is_asked(
     assert len(httpserver.log) == 0
 
 
-def test_a_page_read_again_doesnt_pay_for_the_copy_or_the_picker_twice(
+def test_a_page_read_again_doesnt_pay_for_the_text_filter_or_picker_twice(
     api: APIClient,
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -1073,17 +1085,19 @@ def test_a_page_read_again_doesnt_pay_for_the_copy_or_the_picker_twice(
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
         turn(says="It still has no photo I can use."),
     )
-    # A second check and a second copy, were the page wrongly paid for again.
+    # Script replies only needed if the page is wrongly paid for again.
     fake_model.respond("check_page", READABLE, READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED, SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED, SHAMPOO_FILTERED)
     say(f"Make an ad for {link}")
 
-    # A saved answer from before the output schema gained offers and reviews.
-    ModelCall.objects.filter(purpose="copy_page_text").update(output=SHAMPOO_COPIED)
     say("Try it again")
 
     assert len(results_of("read_page")) == 2
-    assert sorted(paid_for(including_card=False)) == ["check_page", "copy_page_text", "pick_photos"]
+    assert sorted(paid_for(including_card=False)) == [
+        "check_page",
+        "filter_page_text",
+        "pick_photos",
+    ]
     # Each of Firecrawl's three calls was made once.
     assert len(firecrawl.requests) == 3
     no_photo = (
@@ -1112,13 +1126,13 @@ def test_a_failed_screenshot_falls_back_to_the_declared_photos(
     firecrawl.answers_first(400, "Actions failed", call="marked")
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED)
 
     say(f"Make an ad for {shampoo_page_url}")
 
     # The page declares the shampoo's photo twice: at full size, and 1,920 px wide.
     assert "Kept 2 product photos." in read_page_result()
-    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
+    assert ON_THE_PAGE in Job.objects.get().product.page_text
     assert "pick_photos" not in paid_for()
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
@@ -1150,8 +1164,8 @@ def _record_call_fails(firecrawl: FakeFirecrawl) -> None:
             _no_record,
             (
                 "info",
-                "Firecrawl found no record of the product on the page, as on many pages, so its "
-                "photos were picked without the shop's official photos to compare them with.",
+                "Firecrawl found no record of the product on the page, as on many pages, so "
+                "the picker had no official gallery photos to add.",
             ),
             id="no record",
         ),
@@ -1160,9 +1174,8 @@ def _record_call_fails(firecrawl: FakeFirecrawl) -> None:
             (
                 "problem",
                 "Firecrawl couldn't get the shop's record of the product (Firecrawl answered "
-                "400: Product extraction failed), so its photos were picked without the "
-                "official photos to compare them with: a look-alike product's photo is a "
-                "little more likely to get through.",
+                "400: Product extraction failed), so the picker had no official gallery photos "
+                "to add.",
             ),
             id="the record call fails",
         ),
@@ -1186,9 +1199,7 @@ def test_a_page_with_no_product_record_is_picked_without_one(
 
     assert "Kept 1 product photo." in read_page_result()
     (picker,) = ModelCall.objects.filter(purpose="pick_photos")
-    assert picker.handoff["official_record"] == (
-        "Official record of the product: none was found for this page."
-    )
+    assert picker.handoff["official_photos"] == "(none)"
     assert [image["label"] for image in picker.images] == [
         "Part 1 of 3 (from 0 px down the page):",
         "Part 2 of 3 (from 1200 px down the page):",
@@ -1332,20 +1343,20 @@ def test_a_record_that_arrives_when_the_page_is_read_again_is_shown_to_the_picke
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     say: Callable[..., None],
+    interrupt_first_page_save: None,
 ) -> None:
-    # The first read gets no record, and stops when the copy call fails.
+    # The first read gets no record, then storage fails before the page is kept.
     firecrawl.answers_first(400, "Product extraction failed", call="product")
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("503 from the provider")] * 3)
     say(f"Make an ad for {shampoo_page_url}")
 
     reading(fake_model, shampoo_page_url)
     say("Try again")
 
     first, again = ModelCall.objects.filter(purpose="pick_photos").order_by("created_at")
-    assert first.handoff["official_record"].startswith("Official record of the product: none")
-    assert "Title: Detox Clarifying Hair Shampoo" in again.handoff["official_record"]
+    assert first.handoff["official_photos"] == "(none)"
+    assert again.handoff["official_photos"].startswith("R1: ")
     assert [image["label"] for image in again.images][-1] == (
         "Official photos: R1 (each labelled in its black bar)"
     )
@@ -1538,14 +1549,14 @@ def test_firecrawl_saying_too_many_requests_is_tried_again_after_the_wait_it_say
     firecrawl.answers_first(429, error, times=times, headers=headers)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED)
 
     say(f"Make an ad for {shampoo_page_url}")
 
     assert "Kept 1 product photo." in read_page_result()
     assert len(firecrawl.asked("page")) == times + 1
     assert waits == waited
-    assert Job.objects.get().product.page_text.startswith(f"{ON_THE_PAGE}\n{PAGE_WROTE}")
+    assert ON_THE_PAGE in Job.objects.get().product.page_text
     assert notices(api, session_id) == []
 
 
@@ -1565,7 +1576,7 @@ def test_firecrawl_down_for_a_while_is_asked_again_after_as_long_as_it_says(
     firecrawl.answers_first(503, "Service unavailable", headers={"Retry-After": "30"})
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED)
 
     say(f"Make an ad for {shampoo_page_url}")
 
@@ -1589,7 +1600,7 @@ def test_the_screenshot_and_the_record_wait_out_a_rate_limit_too(
     firecrawl.answers_first(429, RATE_LIMITED.format(40), times=4, call="product")
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", SHAMPOO_COPIED)
+    fake_model.respond("filter_page_text", SHAMPOO_FILTERED)
 
     say(f"Make an ad for {shampoo_page_url}")
 
@@ -1597,7 +1608,7 @@ def test_the_screenshot_and_the_record_wait_out_a_rate_limit_too(
     assert len(firecrawl.asked("marked")) == len(firecrawl.asked("product")) == 5
     assert waits == [40] * 8
     (picking,) = ModelCall.objects.filter(purpose="pick_photos")
-    assert "Title: Detox Clarifying Hair Shampoo" in picking.handoff["official_record"]
+    assert picking.handoff["official_photos"].startswith("R1: ")
     assert notices(api, session_id) == []
 
 
@@ -1982,7 +1993,7 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
     openai_server(
         openai_turn("", ("call_1", "read_page", read_page)),
         openai_answer(READABLE),
-        openai_answer(COPIED),
+        openai_answer(KEEP_PAGE_TEXT),
         openai_answer(NO_FACE),
         openai_answer(NO_FACE),
         # Each declared photo is labelled for the library.
