@@ -17,12 +17,16 @@ HANDED_BACK = "Handed back:"
 
 class HandBack(Tool):
     """End before drawing or filming for a documented video-model hard limit.
-    Tell the Producer why and what can be done instead. It handles on-screen text in the edit.
+    Tell the Producer why and suggest another way to make the same shot. Try a drawn version
+    of the same photo, another photo or another action that serves the ad's idea. The
+    Producer handles on-screen text in the edit.
     """
 
     name: ClassVar[str] = "hand_back"
     reason: str = Field(min_length=1, description="Plain can't, because reason.")
-    alternative: str = Field(min_length=1, description="What can be done instead.")
+    alternative: str = Field(
+        min_length=1, description="Another way to make this shot while keeping its place in the ad."
+    )
 
     def run(self, call: ToolCall) -> str:
         from . import current_run, lifecycle
