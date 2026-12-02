@@ -1116,14 +1116,10 @@ button:disabled {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-12);
   background: var(--bg);
   color: var(--text);
   font-size: var(--font-size-14);
-}
-
-.passage-pop input:focus-visible {
-  outline: 1px solid var(--border-strong);
 }
 
 .passage-pop-buttons {
@@ -1188,11 +1184,6 @@ button:disabled {
 
 .passage-badge::after {
   content: attr(data-number);
-}
-
-.passage-badge:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: 1px;
 }
 
 .passage-quote {
@@ -2509,7 +2500,7 @@ button.plan-card-row:not(:disabled):hover,
   width: 100%;
   padding: 1px 6px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-6);
+  border-radius: var(--radius-12);
   background: var(--bg);
   color: var(--text);
   font-size: var(--font-size-13);
