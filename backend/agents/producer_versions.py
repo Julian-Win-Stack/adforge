@@ -50,6 +50,7 @@ from jobs.work import (
 from .ad_approvals import VERSION_RESTORED
 from .loop import Failed, Refused
 from .models import ToolCall
+from .plan_tools import first_build
 from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
@@ -507,10 +508,13 @@ def assembly_inputs(
     blockers = []
     if unfinished:
         isnt, them = ("isn't", "it") if len(unfinished) == 1 else ("aren't", "them")
-        blockers.append(
-            f"{_scenes(unfinished)} {isnt} finished. Film {them} again or remove {them} "
+        next_step = (
+            "Follow the first-build shot recovery in the ad snapshot and keep each slot."
+            if first_build(job)
+            else f"Film {them} again or remove {them} "
             f"with remove_scene{'.' if being_made else ', then assemble the ad.'}"
         )
+        blockers.append(f"{_scenes(unfinished)} {isnt} finished. {next_step}")
     if being_made:
         is_, it = ("clip is", "it's") if len(being_made) == 1 else ("clips are", "they're")
         blockers.append(
@@ -560,6 +564,8 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
     if clip is None or stale.current_clip(scene) != clip:
         reason = stale_clip_reason(scene, clip) if clip is not None else ""
         reason = reason or f"Scene {scene.number} has no up-to-date clip."
+        if first_build(scene.job):
+            raise Refused(f"{reason} Follow the first-build shot recovery and keep this slot.")
         raise Refused(f"{reason} Film it again or remove it with remove_scene.")
     transcript = work.clip_transcript(clip)
     if clip.made_from_id is None:
