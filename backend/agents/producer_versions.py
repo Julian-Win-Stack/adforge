@@ -203,10 +203,14 @@ class AssembleAd(AdTool):
 
 def _music_levels(ad: ProducedItem) -> str:
     mix = MusicMix.saved(ad.music_mix)
-    levels = f"Music at {mix.under_voice:g} while someone talks and {mix.alone:g} alone"
+
+    def exact(value: float) -> str:
+        return str(value).removesuffix(".0")
+
+    levels = f"Music at {exact(mix.under_voice)} while someone talks and {exact(mix.alone)} alone"
     if mix.moments:
         moments = [
-            f"{moment.level:g} from second {moment.start:g} to {moment.end:g}"
+            f"{exact(moment.level)} from second {exact(moment.start)} to {exact(moment.end)}"
             for moment in mix.moments
         ]
         levels += f", and {_listed(moments)}"

@@ -501,7 +501,7 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
 ) -> None:
     assemble(fake_model, say, review=True)
     choice = {
-        "under_voice": 0.15,
+        "under_voice": 0.123456789,
         "alone": 0.8,
         "moments": [
             {"start": 8, "end": 9.5, "level": 0.6},
@@ -515,7 +515,7 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
     )
     say("Put the ad together with the music lower under the voice.")
 
-    levels = "Music at 0.15 while someone talks and 0.8 alone, and 0.6 from second 8 to 9.5"
+    levels = "Music at 0.123456789 while someone talks and 0.8 alone, and 0.6 from second 8 to 9.5"
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2,")
     assert levels in results_of("assemble_ad")[-1]
     assert "1 from second 14 to 17." in results_of("assemble_ad")[-1]
