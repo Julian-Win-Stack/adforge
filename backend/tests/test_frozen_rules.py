@@ -46,8 +46,8 @@ END_PICTURE_BOXES = {
     "keep": "Everything else stays exactly as in the starting picture; name what stays. "
     "For a result, the product or hand stays on the spot that changes.",
     "change": "Change only what the clip's last frame must show: the result at the spot "
-    "the product touched, the crop of the real label, where the clip ends, or where the "
-    "action stops; say what it becomes.",
+    "the product touched, the exact ending, or the product shape that drifted. Say what "
+    "it becomes. Use a real photo crop for a zoom that needs a real detail.",
 }
 
 

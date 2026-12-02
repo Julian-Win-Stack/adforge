@@ -65,7 +65,7 @@ def shown_close_frame(
 ) -> str | None:
     """The frame handed back before this turn, matching the picture and exact framing."""
     label = _label(picture, x, y, closeness)
-    preview = (
+    previews = (
         ToolCall.objects.filter(
             scene_run=run,
             tool=ShowCloseFrame.name,
@@ -74,20 +74,28 @@ def shown_close_frame(
             pictures__contains=[{"label": label}],
         )
         .order_by("-finished_at", "-pk")
-        .first()
+        .values_list("pictures", flat=True)
     )
-    if preview is None:
-        return None
-    frame = next(image for image in preview.pictures if image["label"] == label)
     # A finished preview can be left out of the next model turn by the safety filter.
-    shown = ModelCall.objects.filter(
+    turns = ModelCall.objects.filter(
         tool_call__scene_run=run,
         tool_call__tool=lifecycle.TURNS,
         outcome=ModelCall.Outcome.SUCCEEDED,
-        images__contains=[frame],
+        images__contains=[{"label": label}],
         created_at__lte=call.created_at,
-    ).exists()
-    return str(frame["key"]) if shown else None
+    ).values_list("images", flat=True)
+    seen = {frame["key"] for images in turns for frame in images if frame["label"] == label}
+    if not seen:
+        return None
+    return next(
+        (
+            str(frame["key"])
+            for images in previews
+            for frame in images
+            if frame["label"] == label and frame["key"] in seen
+        ),
+        None,
+    )
 
 
 def _detail_source(

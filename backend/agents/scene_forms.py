@@ -345,11 +345,13 @@ class SilentVideoForm(BaseModel):
 
 
 NO_SILENT_VOCALS = "no speech, murmurs, or vocal sounds."
+SILENT_SHOT_HEADING = "integrated_multimodal_description: [Shot {shot}]"
+SILENT_SOUNDSCAPE_HEADING = "overall_soundscape:"
+SILENT_MUSIC_LINE = "non_diegetic_music: N/A"
 
 
 def silent_video_prompt(
     form: SilentVideoForm,
-    move: SilentMove,
     *,
     shot: int,
     pinned: bool,
@@ -357,6 +359,8 @@ def silent_video_prompt(
     line: str = "",
     voice_words: str = "",
 ) -> str:
+    planned = _box(action)
+    beats = _box(form.action)
     description = " ".join(
         filter(
             None,
@@ -366,7 +370,8 @@ def silent_video_prompt(
                 _box(form.camera_move),
                 _box(form.light),
                 _box(form.background),
-                _box(form.action) or (_box(action) if move == "action" else ""),
+                planned,
+                beats if beats != planned else "",
                 _box(form.lock_line)
                 or (
                     "The product keeps its exact shape and lies still."
@@ -383,7 +388,7 @@ def silent_video_prompt(
         else f"{quiet}, {NO_SILENT_VOCALS}"
     )
     return (
-        f"integrated_multimodal_description: [Shot {shot}] {description}\n"
-        f"overall_soundscape: {sound}\n"
-        "non_diegetic_music: N/A"
+        f"{SILENT_SHOT_HEADING.format(shot=shot)} {description}\n"
+        f"{SILENT_SOUNDSCAPE_HEADING} {sound}\n"
+        f"{SILENT_MUSIC_LINE}"
     )

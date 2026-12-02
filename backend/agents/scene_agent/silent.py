@@ -184,7 +184,7 @@ class UseRealPhoto(Tool):
 
         assert call.agent_fix is not None
         scene = call.agent_fix.step.scene
-        window = current_run(call.agent_fix)
+        window = call.scene_run or current_run(call.agent_fix)
         old = scene.produced.filter(
             kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
         ).first()
@@ -306,6 +306,7 @@ class UseRealPhoto(Tool):
                 **({"saved_person_portrait": portrait_key} if scene.saved_person_in_shot else {}),
             },
             previous_picture=current_picture(call),
+            window=window,
         )
         return result(made)
 
@@ -362,7 +363,7 @@ class FilmSilent(Tool):
         scene = fixing.step.scene
         row = fixing.tries.filter(tool_call=call).first()
         if row is None:
-            window = current_run(fixing)
+            window = call.scene_run or current_run(fixing)
             if lifecycle.clips_used_up(window):
                 raise Refused(lifecycle.CLIP_LIMIT_REACHED)
             if problem := self.form.motion_problem():
@@ -385,7 +386,6 @@ class FilmSilent(Tool):
             first, last, end = self._frames(call, window, picture)
             prompt = silent_video_prompt(
                 self.form,
-                self.move,
                 shot=scene.number,
                 pinned=last is not None,
                 action=scene.shows,
@@ -408,6 +408,7 @@ class FilmSilent(Tool):
                 mode="start_frame",
                 starting_picture=library.StartingPicture(file=first),
                 end_picture=library.StartingPicture(file=last) if last else None,
+                keep_final_frame=last is not None,
                 failed_end_picture_id=(
                     end.pk
                     if end is not None and (end.ruling or {}).get("status") == "failed"
