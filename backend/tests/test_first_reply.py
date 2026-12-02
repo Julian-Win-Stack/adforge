@@ -42,7 +42,7 @@ from .conftest import (
     photo,
     producer_turns,
 )
-from .test_plan_card import CARD, _the_card
+from .test_plan_card import CARD, _answer, _the_card
 from .test_producer_restarts import (
     WorkerStopped,
     the_producer_died,
@@ -83,7 +83,8 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
 
     fake_model.answer_unscripted("check_page", check)
     fake_model.respond(PURPOSE, {"text": FIRST_REPLY})
-    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+    timed_card = {**CARD, "ideas": [{**idea, "seconds": 15} for idea in CARD["ideas"]]}
+    fake_model.respond("produce", turn(calls=[("show_plan_card", timed_card)]))
 
     say(owner_words)
 
@@ -94,7 +95,8 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     assert first[1]["arguments"]["link"] == product_page_url
     assert "Kept 2 product photos" in first[1]["result"]
     assert first[2]["by"] == "agent" and first[2]["text"] == FIRST_REPLY
-    assert _the_card(api, session_id)["opening"] == CARD["opening"]
+    card = _the_card(api, session_id)
+    assert card["opening"] == CARD["opening"]
     [handoff] = handoffs(PURPOSE)
     assert handoff["product_url"] == product_page_url
     assert handoff["owner_messages"] == [owner_words]
@@ -103,6 +105,11 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     [request] = [request for request in fake_model.asked if request.purpose == PURPOSE]
     assert request.model == "gpt-6-luna"
     assert not request.images
+
+    fake_model.respond("produce", turn(says="I’ll plan your 15-second ad."))
+    chosen = _answer(api, session_id, card["id"], ideas=[0])
+    assert chosen.status_code == 201, chosen.json()
+    assert Job.objects.get().target_seconds == 15
 
 
 def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_in_time(

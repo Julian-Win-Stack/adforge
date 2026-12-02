@@ -387,6 +387,7 @@ def test_a_legacy_reorder_can_move_a_talking_scene_to_the_middle(
     ]
 
 
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     fake_model: FakeModel,
     product_page_url: str,
