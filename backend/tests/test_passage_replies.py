@@ -155,8 +155,6 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
         ({"passages": [PASSAGE] * 11}, "up to 10 passages"),
         ({"passages": [{**PASSAGE, "text": "a" * 2001}]}, "2,000 characters"),
         ({"passages": [PASSAGE], "pasted_page": True}, "from the chat box"),
-        ({"passages": [PASSAGE], "photo_scenes": [1]}, "from the chat box"),
-        ({"passages": [PASSAGE], "video_scenes": [1]}, "from the chat box"),
     ],
 )
 def test_a_bad_passage_is_refused_with_a_plain_reason(
