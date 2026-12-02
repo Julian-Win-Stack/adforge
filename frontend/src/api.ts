@@ -130,6 +130,8 @@ export type Message = {
   role: "user" | "agent" | "notice";
   level: "problem" | "info" | "";
   text: string;
+  passages?: SavedPassage[];
+  text_after_passages?: string;
   created_at: string;
   attachments: Attachment[];
   step: SceneStep | null;
@@ -167,6 +169,9 @@ export type Message = {
   /** The saved answer on a message that closes a card, even when the card was polled earlier. */
   plan_card_answer?: PlanCard["answer"];
 };
+
+export type PassageReply = { message: number; text: string; comment: string };
+type SavedPassage = PassageReply & { on_card: boolean };
 
 /** An Idea, or a Plan on a historical card. */
 export type CardPlan = ({ kind: string; why: string } | { style: string }) & {
@@ -392,6 +397,7 @@ export type SendAs = {
   pastedPage?: boolean;
   photoScenes?: number[];
   videoScenes?: number[];
+  passages?: PassageReply[];
 };
 
 /** Say something in a session, with photos or videos when there are any. The server takes it
@@ -400,12 +406,14 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { ad, pastedPage, photoScenes, videoScenes }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes, passages }: SendAs = {},
 ): Promise<Sent> {
+  const replies = passages?.length ? passages : undefined;
   let request: RequestInit;
   if (photos.length > 0 || pastedPage) {
     const form = new FormData();
     form.append("text", text);
+    if (replies) form.append("passages", JSON.stringify(replies));
     if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
     for (const photo of photos)
@@ -415,7 +423,7 @@ export async function sendMessage(
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {
-    request = jsonRequest("POST", { text, ad });
+    request = jsonRequest("POST", { text, ad, passages: replies });
   }
   return readJson<Sent>(await fetch(`/api/sessions/${sessionId}/messages/`, request));
 }

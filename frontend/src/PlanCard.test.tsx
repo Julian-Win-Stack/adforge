@@ -139,7 +139,9 @@ test("the Ideas card shows free-form ideas, how long they run and every question
   const card = screen.getByRole("form", { name: "Ideas card" });
   expect(within(card).getByText(ideas.buy!)).toBeTruthy();
   expect(within(card).getByText(ideas.pick_why!)).toBeTruthy();
-  expect(within(card).getByText("Product demo · 42 s")).toBeTruthy();
+  expect(within(card).getByText("Product demo").parentElement?.textContent).toBe(
+    "Product demo · 42 s",
+  );
   expect(within(card).getByText("Shows it working at once.")).toBeTruthy();
   expect(within(card).getAllByRole("radiogroup")).toHaveLength(4);
   expect(within(card).getAllByRole("checkbox")).toHaveLength(3);

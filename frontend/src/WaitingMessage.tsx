@@ -5,6 +5,7 @@ export function WaitingMessage({
   sessionId,
   seq,
   text,
+  editable,
   waiting,
   taken,
   onChange,
@@ -13,6 +14,7 @@ export function WaitingMessage({
   sessionId: string;
   seq: number;
   text: string;
+  editable: boolean;
   waiting: boolean;
   taken: boolean;
   onChange: (message: Message | null) => void;
@@ -54,13 +56,15 @@ export function WaitingMessage({
           {!taken &&
             (words === null ? (
               <>
-                <button
-                  disabled={saving}
-                  aria-label="Edit waiting message"
-                  onClick={() => setWords(text)}
-                >
-                  Edit
-                </button>
+                {editable && (
+                  <button
+                    disabled={saving}
+                    aria-label="Edit waiting message"
+                    onClick={() => setWords(text)}
+                  >
+                    Edit
+                  </button>
+                )}
                 <button
                   disabled={saving}
                   aria-label="Remove waiting message"
