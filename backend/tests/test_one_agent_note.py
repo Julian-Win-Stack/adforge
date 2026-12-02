@@ -241,7 +241,8 @@ def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) ->
 
 @pytest.mark.django_db
 def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
-    run = _run(_plan(ad), 4)
+    scene = _plan(ad)
+    run = _run(scene, 4)
     run.finished_at = timezone.now()
     run.save(update_fields=["finished_at"])
     _call(
@@ -256,6 +257,10 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
 
     assert "Given up: Show the detail in the opening." in note
     assert "keep the best take or give up" not in note
+
+    scene.kind = Scene.Kind.TEXT
+    scene.save(update_fields=["kind"])
+    assert "Words only. Given up: Show the detail in the opening." in _note(ad)
 
 
 @pytest.mark.django_db

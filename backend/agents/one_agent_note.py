@@ -64,8 +64,6 @@ def _scene_line(scene: Scene) -> str:
 
 
 def _scene_state(scene: Scene) -> list[str]:
-    if scene.kind == Scene.Kind.TEXT:
-        return ["Words only."]
     run = (
         SceneAgentRun.objects.filter(
             agent_fix__step__scene=scene, agent_fix__step__kind__in=_MAKING
@@ -74,6 +72,8 @@ def _scene_state(scene: Scene) -> list[str]:
         .first()
     )
     given_up = _give_up(run) if run is not None and run.finished_at is not None else ""
+    if scene.kind == Scene.Kind.TEXT:
+        return ["Words only.", *([given_up] if given_up else [])]
     if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
         selected = f"Kept try {clip.remake}." if clip.remake is not None else "Clip kept."
         return [selected, f"Check: {_clip_finding(clip)}.", *([given_up] if given_up else [])]
