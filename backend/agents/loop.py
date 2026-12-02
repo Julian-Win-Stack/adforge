@@ -312,9 +312,17 @@ class WorkEnd:
     withdrawn_wake: bool = False
 
 
-def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> WorkEnd:
+def run(
+    agent: Agent,
+    session: Session,
+    *,
+    woken_by: Sequence[str] = (),
+    before_reply: Callable[[Session], None] | None = None,
+) -> WorkEnd:
     """Let `agent` work until it replies, or report that its only wake was withdrawn.
-    `woken_by` names the scene steps whose finishing started it, for its trace."""
+    `woken_by` names the scene steps whose finishing started it, for its trace.
+    `before_reply`, if given, runs before the agent posts a reply without tool calls.
+    """
     message = session.messages.filter(role=Message.Role.USER).last()
     with tracing.message_work(
         agent.name,
@@ -330,7 +338,7 @@ def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> Work
             message.trace_id = traced.ids()[0]
             message.save(update_fields=["trace_id"])
         before = session.messages.order_by("seq").values_list("seq", flat=True).last() or 0
-        end = _work(agent, session)
+        end = _work(agent, session, before_reply=before_reply)
         if traced.recording():
             # The work may have read the page or planned the ad: its names are known now.
             session.refresh_from_db(fields=["name"])
@@ -340,7 +348,9 @@ def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> Work
         return end
 
 
-def _work(agent: Agent, session: Session) -> WorkEnd:
+def _work(
+    agent: Agent, session: Session, *, before_reply: Callable[[Session], None] | None = None
+) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
@@ -397,6 +407,8 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
+            if before_reply is not None and turn.says and not turn.calls:
+                before_reply(session)
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
