@@ -35,6 +35,7 @@ function preview(file: File) {
 /** The picture from a pending attachment, named by its file. A video stays on its first frame. */
 export function AttachmentPreview({ file }: { file: File }) {
   const [failed, setFailed] = useState<File | null>(null);
+  const [decoded, setDecoded] = useState<File | null>(null);
   const media = useCallback(
     (node: HTMLImageElement | HTMLVideoElement | null) => {
       if (!node) return;
@@ -66,15 +67,20 @@ export function AttachmentPreview({ file }: { file: File }) {
       <span className="attachment-preview" role="img" aria-label={name} title={name}>
         <video
           ref={media}
-          preload="metadata"
+          preload="auto"
           muted
           playsInline
           aria-hidden="true"
+          onLoadedData={() => setDecoded(file)}
           onError={() => setFailed(file)}
         />
-        <span className="attachment-preview-play">
-          <PlayIcon />
-        </span>
+        {decoded === file ? (
+          <span className="attachment-preview-play">
+            <PlayIcon />
+          </span>
+        ) : (
+          <span className="attachment-preview-name">{name}</span>
+        )}
       </span>
     );
   }

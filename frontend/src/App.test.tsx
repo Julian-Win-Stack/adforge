@@ -538,6 +538,7 @@ test("sends an attached video as a video", async () => {
   ]);
   const video = screen.getByRole("img", { name: "lid.mp4" });
   expect(video.getAttribute("title")).toBe("lid.mp4");
+  fireEvent.loadedData(video.querySelector("video")!);
   expect(video.querySelector("svg")).not.toBeNull();
   expect(video.querySelector("video")?.autoplay).toBe(false);
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -919,13 +920,45 @@ test("a photo taken off its chip isn't sent", async () => {
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Remove front.png" }).disabled).toBe(
     true,
   );
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Attach photos" }).disabled).toBe(
+    true,
+  );
+  await user.upload(screen.getByLabelText("Photos"), photoFile("another.png"));
+  pastePhotos(screen.getByLabelText("Message"), photoFile("pasted.png"));
+  expect(screen.queryByRole("img", { name: "another.png" })).toBeNull();
+  expect(screen.queryByRole("img", { name: "pasted.png" })).toBeNull();
   release();
 
   await screen.findByAltText("Photo you attached (1)");
   expect(backend.sent).toEqual([{ text: "This is my mug", photos: ["front.png", "top.png"] }]);
   expect(screen.queryByRole("img", { name: "front.png" })).toBeNull();
   expect(screen.queryByRole("img", { name: "top.png" })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Attach photos" }).disabled).toBe(
+    false,
+  );
   expect(revoke.mock.calls).toEqual([["blob:2"], ["blob:1"], ["blob:3"]]);
+});
+
+test("a video keeps its name visible until its first frame has loaded", async () => {
+  fakeBackend();
+  previewUrls();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<App />);
+
+  await user.upload(
+    screen.getByLabelText("Photos"),
+    new File(["clip"], "lid.mp4", { type: "video/mp4" }),
+  );
+  const preview = screen.getByRole("img", { name: "lid.mp4" });
+  const video = preview.querySelector("video")!;
+  expect(video.preload).toBe("auto");
+  fireEvent.loadedMetadata(video);
+  expect(within(preview).getByText("lid.mp4")).toBeDefined();
+  expect(preview.querySelector("svg")).toBeNull();
+
+  fireEvent.loadedData(video);
+  expect(within(preview).queryByText("lid.mp4")).toBeNull();
+  expect(preview.querySelector("svg")).not.toBeNull();
 });
 
 test("a video the browser cannot picture shows its file name", async () => {

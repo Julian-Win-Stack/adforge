@@ -2535,9 +2535,13 @@ button.plan-card-row:not(:disabled):hover,
     color 120ms;
 }
 
-.attach:hover {
+.attach:hover:not(:disabled) {
   background: var(--surface-3);
   color: var(--text);
+}
+
+.attach:disabled {
+  color: var(--text-3);
 }
 
 /* Five pictures fit across on a wide screen. Keep two rows in view as more files are added. */
@@ -2586,11 +2590,17 @@ button.plan-card-row:not(:disabled):hover,
   display: grid;
   place-items: center;
   padding: 5px;
+  background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--font-size-12);
   line-height: 1.2;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+.attachment-preview .attachment-preview-name {
+  position: absolute;
+  inset: 0;
 }
 
 .attachment-preview-play {

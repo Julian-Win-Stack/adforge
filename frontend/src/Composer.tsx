@@ -140,6 +140,7 @@ export function Composer({
   }
 
   function addPhotos(picked: Iterable<File> | null) {
+    if (sending) return;
     const files = Array.from(picked ?? [], (file) => ({ id: ++lastPhoto.current, file }));
     if (files.length === 0) return;
     setPhotos((have) => [...have, ...files]);
@@ -240,6 +241,7 @@ export function Composer({
           type="file"
           multiple
           accept={ATTACHMENT_TYPES.join(",")}
+          disabled={sending}
           onChange={(event) => addPhotos(event.target.files)}
           tabIndex={-1}
         />
@@ -248,6 +250,7 @@ export function Composer({
           className="attach"
           aria-label="Attach photos"
           title="Attach photos or videos"
+          disabled={sending}
           onClick={() => photoInput.current?.click()}
         >
           <PlusIcon />
