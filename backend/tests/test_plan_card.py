@@ -6,6 +6,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents import plan_card
 from agents.models import SystemNote
 from chat import messages
 from chat.models import Message, Session
@@ -178,6 +179,33 @@ def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(
     assert [choice["different_from_video"] for choice in shown["choices"]] == ["", difference, ""]
     saved = PlanCard.objects.get(session_id=session_id).card["questions"][0]
     assert saved["choices"][1]["different_from_video"] == difference
+
+
+POINTS_OPENING = (
+    "Good questions.\n"
+    "- **Which mug:** The tall one. Its lid is the clearest difference.\n"
+    "- **Which colour:** Green, the colour the page shows most.\n"
+    "- **Several colours:** Yes, a last shot can line them up."
+)
+
+
+def test_the_producer_is_told_to_answer_each_owner_question_in_one_short_point(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, "opening": POINTS_OPENING})
+
+    offering = next(
+        request
+        for request in producer.fake_model.turns_taken
+        if any(tool.name == "show_plan_card" for tool in request.tools)
+    )
+    card_tool = next(tool for tool in offering.tools if tool.name == "show_plan_card")
+    opening = card_tool.arguments.model_json_schema()["properties"]["opening"]
+    assert opening["description"] == plan_card.OPENING_GUIDANCE
+    assert plan_card.OPENING_GUIDANCE in offering.instructions
+    shown = _the_card(api, session_id)
+    assert shown["opening"] == POINTS_OPENING
+    assert PlanCard.objects.get(session_id=session_id).card["opening"] == POINTS_OPENING
 
 
 def _kinds(*names: str) -> list[str]:
