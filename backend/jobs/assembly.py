@@ -30,14 +30,7 @@ from jobs.card_parts import (
     rgb_of,
     sale_end_words,
 )
-
-# How loud the music plays under the voice: a fifth of its own volume, about 14 dB down, so
-# the voice is clearly heard over it. Fixed, the same for every ad.
-MUSIC_VOLUME = 0.2
-
-# How loud the music plays where no one talks, as edited ads raise it between lines and on
-# the end card (#795): near full, about 1 dB down, the level of music playing alone.
-MUSIC_ALONE_VOLUME = 0.9
+from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 
 # The music rises only in a pause of at least this long: not between words, at a breath, or
 # in a quick gap between two lines, where it would pump up and down.
@@ -1107,35 +1100,40 @@ def speech_times(
     return joined
 
 
-def music_level(speech: Sequence[tuple[float, float]]) -> str:
+def music_level(speech: Sequence[tuple[float, float]], mix: MusicMix = DEFAULT_MUSIC_MIX) -> str:
     """How loud the music plays at each moment `t` of the ad, as an ffmpeg expression:
-    MUSIC_VOLUME while someone talks (`speech`), MUSIC_ALONE_VOLUME where no one does, dipping
-    over MUSIC_DIP_SECONDS before the voice starts and swelling over MUSIC_SWELL_SECONDS after
-    it stops."""
-    if not speech:
-        return str(MUSIC_ALONE_VOLUME)
-    # How far down the music is at `t` for each time someone talks: 1 while they do, 0 well
-    # before and after, in between on the way down and up.
-    down = [
-        f"clip(min((t-{start:.3f})/{MUSIC_DIP_SECONDS}+1,"
-        f"({end:.3f}-t)/{MUSIC_SWELL_SECONDS}+1),0,1)"
-        for start, end in speech
-    ]
-    deepest = down[0]
-    for more in down[1:]:
-        deepest = f"max({deepest},{more})"
-    return f"{MUSIC_ALONE_VOLUME}-{round(MUSIC_ALONE_VOLUME - MUSIC_VOLUME, 3)}*{deepest}"
+    the chosen levels during and between speech, with the same ramps at the edges. A
+    moment overrides the speech mix from its start until its end."""
+    level = str(mix.alone)
+    if speech and mix.under_voice != mix.alone:
+        # The amount of speech at `t`: 1 during speech, 0 well outside it, with ramps.
+        down = [
+            f"clip(min((t-{start:.3f})/{MUSIC_DIP_SECONDS}+1,"
+            f"({end:.3f}-t)/{MUSIC_SWELL_SECONDS}+1),0,1)"
+            for start, end in speech
+        ]
+        deepest = down[0]
+        for more in down[1:]:
+            deepest = f"max({deepest},{more})"
+        change = Decimal(str(mix.under_voice)) - Decimal(str(mix.alone))
+        level = f"{mix.alone}{change:+}*{deepest}"
+    for moment in mix.moments:
+        level = f"if(gte(t,{moment.start})*lt(t,{moment.end}),{moment.level},{level})"
+    return level
 
 
 def music_filters(
-    music_seconds: float, ad_seconds: float, speech: Sequence[tuple[float, float]]
+    music_seconds: float,
+    ad_seconds: float,
+    speech: Sequence[tuple[float, float]],
+    mix: MusicMix = DEFAULT_MUSIC_MIX,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
     talks, as music_level says, and cut to the ad's length when it is longer, or faded out
     over its last MUSIC_FADE_SECONDS when it runs out before the ad ends."""
     # The level is worked out for each 256 samples, a few milliseconds, so it changes
     # smoothly rather than in steps as long as ffmpeg's usual blocks of sound.
-    fitted = ["asetnsamples=n=256", f"volume='{music_level(speech)}':eval=frame"]
+    fitted = ["asetnsamples=n=256", f"volume='{music_level(speech, mix)}':eval=frame"]
     if music_seconds > ad_seconds:
         fitted.append(f"atrim=end={ad_seconds}")
     elif music_seconds < ad_seconds:
@@ -1160,6 +1158,7 @@ def join(
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
     words_layer: WordsLayer | None = None,
+    music_mix: MusicMix = DEFAULT_MUSIC_MIX,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -1272,7 +1271,7 @@ def join(
         inputs += ["-stream_loop", str(repeats)]
     inputs += ["-i", str(music)]
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech)
+    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech, music_mix)
     filters.append(f"[{music_input}:a]{music_for_ad}[music]")
     # A picture that plays on past the last line plays over the music only. The voice is
     # padded without end and the mix cut at the ad's end: amix drops the voice it still holds

@@ -64,6 +64,7 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs.ad_photos import photos_for_ad
+from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
 from jobs.presenter_words import presenter_words
 
@@ -4869,6 +4870,8 @@ def assemble_ad(
     scenes: list[SceneCut],
     music: ProducedItem,
     timeline: AdTimeline,
+    *,
+    music_mix: MusicMix = DEFAULT_MUSIC_MIX,
 ) -> ProducedItem:
     """Render the ad's cuts, captions, overlays, music and end card as its next version."""
     page = job.words_page
@@ -4916,6 +4919,7 @@ def assemble_ad(
             end_card=end_card,
             card_picture=on_the_card,
             words_layer=layer,
+            music_mix=music_mix,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
     last = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).aggregate(last=Max("version"))
@@ -4929,6 +4933,7 @@ def assemble_ad(
         cuts=timeline.records(),
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=card_record,
+        music_mix=music_mix.record(),
     )
     if page is None and job.scenes.exclude(on_screen="").exists():
         post_notice(
