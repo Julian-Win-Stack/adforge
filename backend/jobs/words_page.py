@@ -1372,5 +1372,5 @@ def _check_movie(candidate: Path, frames: int, deadline: float) -> None:
         capture_output=True,
         timeout=_remaining(deadline),
     )
-    if probed.stdout.strip() != str(frames).encode():
+    if probed.stderr or probed.stdout.strip() != str(frames).encode():
         raise ValueError(_DRAW_OUTPUT_PROBLEM)
