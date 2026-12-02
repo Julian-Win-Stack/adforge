@@ -1144,133 +1144,161 @@ button:disabled {
 .plan-card-form:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding: 16px;
   border-radius: var(--radius-18);
   background: var(--surface);
 }
 
-.plan-card-opening,
-.plan-card-context,
-.plan-card-longer,
-.plan-card-problem {
-  margin: 0;
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.plan-card-context,
-.plan-card-longer,
-.plan-card-question legend {
-  font-size: var(--font-size-13);
+.plan-card-count {
   color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-steps {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.plan-card-step {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.plan-card-step:not(:disabled):hover {
+  background: var(--surface-3);
+}
+
+.plan-card-step:disabled {
+  color: var(--text-3);
+  opacity: 0.5;
+}
+
+.plan-card-step-back svg {
+  transform: rotate(90deg);
+}
+
+.plan-card-step-next svg {
+  transform: rotate(-90deg);
+}
+
+.plan-card-question {
+  margin: 0;
+  font-size: var(--font-size-17);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.plan-card-plans {
-  border-top: 1px solid var(--border);
+.plan-card-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.plan-card-plan {
+.plan-card-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 14px;
+  gap: 2px 12px;
   width: 100%;
-  padding: 16px 6px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  color: var(--text);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
-button.plan-card-plan:not(:disabled):hover {
+button.plan-card-row:not(:disabled):hover,
+.plan-card-row[data-picked="true"] {
   background: var(--surface-2);
 }
 
 .plan-card-tick {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1.5px solid var(--border-strong);
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--text-3);
   border-radius: 50%;
-  font-size: var(--font-size-13);
-  font-weight: 700;
-  line-height: 1;
+  color: var(--main-button-ink);
 }
 
-.plan-card-plan[data-picked="true"] .plan-card-tick {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
+.plan-card-tick[data-shape="square"] {
+  border-radius: var(--radius-6);
 }
 
-.plan-card-plan-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-wrap: anywhere;
+.plan-card-row[data-picked="true"] .plan-card-tick {
+  background: var(--main-button);
+  border-color: var(--main-button);
 }
 
-.plan-card-plan-head {
+.plan-card-row-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 2px 8px;
+  min-width: 0;
 }
 
 .plan-card-title {
   font-size: var(--font-size-15);
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.plan-card-plan[data-picked="true"] .plan-card-title {
-  color: var(--text);
-}
-
-.plan-card-pick,
-.plan-card-style {
-  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
 .plan-card-pick {
-  font-weight: 600;
   color: var(--accent);
+  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
-.plan-card-style {
-  margin-inline-start: auto;
+.plan-card-kind {
+  padding-top: 2px;
   color: var(--text-3);
+  font-size: var(--font-size-13);
+  white-space: nowrap;
+}
+
+.plan-card-opens,
+.plan-card-why,
+.plan-card-difference {
+  grid-column: 2 / -1;
 }
 
 .plan-card-opens {
-  font-size: var(--font-size-14);
   color: var(--text-2);
+  font-size: var(--font-size-14);
 }
 
-.plan-card-detail {
-  font-size: var(--font-size-13);
-  color: var(--text-3);
-}
-
+.plan-card-why,
 .plan-card-difference {
-  display: grid;
-  gap: 2px;
-  margin-top: 4px;
-  padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--border-strong);
-  color: var(--text-2);
-  font-size: var(--font-size-14);
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-difference strong {
-  font-size: var(--font-size-13);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .plan-card-idea {
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--bg);
   color: var(--text);
@@ -1283,103 +1311,52 @@ button.plan-card-plan:not(:disabled):hover {
   color: var(--text-3);
 }
 
+.plan-card-idea:focus-visible {
+  border-color: var(--border-strong);
+}
+
 .plan-card-saved-idea {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.plan-card-question {
-  min-width: 0;
+.plan-card-longer,
+.plan-card-problem {
   margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.plan-card-question legend {
-  margin-bottom: 8px;
-  padding: 0;
-}
-
-.plan-card-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.plan-card-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  color: var(--text-2);
   font-size: var(--font-size-13);
-  overflow-wrap: anywhere;
 }
 
-label.plan-card-chip {
-  cursor: pointer;
-}
-
-.plan-card-chip[data-picked="true"] {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.plan-card-chip input {
-  position: absolute;
-  opacity: 0;
-}
-
-.plan-card-chip:has(input:focus-visible) {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 2px;
+.plan-card-longer {
+  color: var(--text-3);
 }
 
 .plan-card-problem {
-  font-size: var(--font-size-13);
   color: var(--danger);
 }
 
-.plan-card-buttons {
+.plan-card-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px 14px;
+  gap: 10px;
 }
 
-.plan-card-go,
-.plan-card-all {
-  min-height: 42px;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-14);
-  font-weight: 600;
+.plan-card-hint {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-go {
+  margin-inline-start: auto;
   padding: 8px 18px;
+  border-radius: var(--radius-pill);
   background: var(--main-button);
   color: var(--main-button-ink);
+  font-size: var(--font-size-14);
+  font-weight: 500;
 }
 
 .plan-card-go:not(:disabled):hover {
   background: var(--main-button-hover);
-}
-
-.plan-card-all {
-  padding: 8px;
-  color: var(--text-2);
-}
-
-.plan-card-all:not(:disabled):hover {
-  color: var(--text);
-}
-
-.plan-card-buttons button:disabled {
-  opacity: 0.45;
 }
 
 .plan-card-go:disabled {
@@ -1389,35 +1366,44 @@ label.plan-card-chip {
 
 .plan-card-summary,
 .plan-card-replaced {
+  align-self: flex-start;
+  max-width: 100%;
   min-width: 0;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   text-align: left;
 }
 
 .plan-card-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: var(--radius-18);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
-  white-space: nowrap;
 }
 
 .plan-card-summary-check {
+  display: grid;
+  flex: none;
   color: var(--accent);
-  font-weight: 700;
+}
+
+.plan-card-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plan-card-summary strong {
-  overflow: hidden;
   color: var(--text);
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 .plan-card-replaced {
   color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .attachments {
