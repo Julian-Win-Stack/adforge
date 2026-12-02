@@ -105,6 +105,20 @@ def make_picture(
         raise Refused("An owner-excluded photo cannot be picked; choose another photo.")
     if any(pick.item not in originals or not pick.take.strip() for pick in picks):
         raise Refused("Pick a library photo and say what to take from it.")
+    declined_model_photos = {
+        pick["item"]
+        for arguments in call.agent_fix.tool_calls.filter(
+            created_at__gte=window.created_at,
+            result__contains=SHOP_MODEL_FILTER_FALLBACK,
+        ).values_list("arguments", flat=True)
+        for pick in arguments["picks"]
+        if pick.get("redraw_shop_model")
+    }
+    if declined_model_photos.intersection(pick.item for pick in picks):
+        raise Refused(SHOP_MODEL_FILTER_FALLBACK)
+    shop_model_pick = any(pick.redraw_shop_model for pick in picks)
+    if shop_model_pick and scene.saved_person_in_shot:
+        raise Refused("This scene calls for the ad's saved person. Use their saved reference.")
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
     if editing is None:
         _note_missing_product_photos(scene, originals)
@@ -165,7 +179,7 @@ def make_picture(
     first = len(photos) + (2 if editing else 1)
     views = page_views.added(
         scene,
-        (photo.library_number for photo in evidence),
+        [*declined_model_photos, *(photo.library_number for photo in evidence)],
         room=page_views.MOST_PICTURES - (first - 1) - len(place),
         first=first,
         making="edited picture" if editing else "starting picture",
@@ -185,14 +199,6 @@ def make_picture(
         )
         .order_by("created_at", "pk")
         .first()
-    )
-    shop_model_pick = any(pick.redraw_shop_model for pick in picks)
-    shop_model_fallback = (
-        not shop_model_pick
-        and call.agent_fix.tool_calls.filter(
-            created_at__gte=window.created_at,
-            result__contains=SHOP_MODEL_FILTER_FALLBACK,
-        ).exists()
     )
     try:
         if previous and previous.output:
@@ -259,7 +265,7 @@ def make_picture(
         colour=colour,
         form={
             **form.model_dump(),
-            **({"shop_model_fallback": True} if shop_model_fallback else {}),
+            **({"shop_model_fallback": True} if declined_model_photos else {}),
         },
         previous_picture=previous_picture,
         editing=editing,

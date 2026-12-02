@@ -170,17 +170,22 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
             )
             reported = f"Scene {number} couldn't be filmed as planned. {kept_words}"
         tell_owner = kept or run.asked_filing_id is not None or lifecycle.owner_asked(run)
+        job = fixing.step.scene.job
+        signal = messages.StepSignal(
+            number,
+            Message.StepKind.CLIP,
+            Message.StepState.MADE if kept else Message.StepState.NOT_MADE,
+            ad=job.number,
+        )
         notices.post_notice(
-            fixing.step.scene.job,
+            job,
             notices.SCENE_AGENT_GAVE_UP if tell_owner else notices.SCENE_AGENT_GAVE_UP_DURING_BUILD,
             reported if tell_owner else f"{reported} {reason}",
             Message.Level.INFO,
-            step=messages.StepSignal(
-                number,
-                Message.StepKind.CLIP,
-                Message.StepState.MADE if kept else Message.StepState.NOT_MADE,
-            ),
+            step=signal,
         )
+        if not tell_owner:
+            messages.add(fixing.step.tool_call.session, role=Message.Role.NOTICE, step=signal)
 
 
 def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happened]:
