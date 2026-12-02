@@ -259,6 +259,14 @@ function IdeaRow({
             </>
           )}
         </span>
+        {"kind" in choice && choice.different_from_video?.trim() && (
+          <span className="plan-card-difference">
+            <strong>Different from your video</strong>
+            <span data-passage-text={choice.different_from_video}>
+              {choice.different_from_video}
+            </span>
+          </span>
+        )}
       </span>
     </>
   );

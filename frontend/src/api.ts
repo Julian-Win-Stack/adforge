@@ -174,7 +174,9 @@ export type PassageReply = { message: number; text: string; comment: string };
 type SavedPassage = PassageReply & { on_card: boolean };
 
 /** An Idea, or a Plan on a historical card. */
-export type CardPlan = ({ kind: string; why: string } | { style: string }) & {
+export type CardPlan = (
+  { kind: string; why: string; different_from_video?: string } | { style: string }
+) & {
   seconds: number;
   title: string;
   built_on: string;

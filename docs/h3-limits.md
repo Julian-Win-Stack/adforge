@@ -26,6 +26,11 @@ cuts or words using the saved H3 clips. The shop owner gets the result when the 
 lettering. A scene agent can use
 `hand_back` to give the producer a reason and an alternative. Each call records a developer
 notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
+After go, the Producer uses the reason for two different replacement approaches. If both
+fail, it keeps the planned shot length and uses a shop photo with moving words on the words
+page. The renderer checks that cut before the ad can join. The scene agent's give-up is
+recorded for developers. The app tells the owner what changed once the videos are delivered
+(`agents/tasks.py:_report_recoveries`, `agents/producer.py:ASSEMBLY_RULES`).
 
 Planning checks tell the Producer when an app-written line leaves a long pause. A short
 line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.

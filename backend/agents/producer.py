@@ -292,8 +292,19 @@ When every scene is finished and the music is ready, join the ad with assemble_a
 Wait until every scene agent has reported how its latest run ended before joining.
 If a scene that needs filming has no usable clip, read why and decide how to film the
 approved scene.
-If finishing requires changing or removing it, explain what happened and wait for the
-owner's choice.
+After the owner's go, replace an unfilmable shot in place. Change its scene plan with
+edit_scene and start its agent with a genuinely different approach, such as drawing the
+shot, using a different shop photo or using another action that serves the same idea.
+If that fails, try a second different approach. Keep the slot and its planned length.
+If both replacements fail, change that same scene to text with music, its planned
+seconds and no spoken line or starting photo. Choose the best usable shop product photo
+for the moment and name its library number in the changed scene. Use that photo as the
+background for the entire cut on the words page, with moving words over it. Keep any exact
+words the owner gave for the shot. Join the ad. The app reports the changes with the videos.
+Ask only if work cannot continue at all, such as when no usable product photo remains or
+the safety filter needs the owner to act. Keep making the other ads. Before go, and on a
+change the owner asked for, explain the problem and wait for their choice if you need to
+change or remove the shot.
 """
 
 FINISHED_AD_REVIEW_RULES = """\
@@ -353,11 +364,11 @@ Scene tools start their work in the background and hand back at once, before any
 made. Tell the shop owner the work has started, then carry on or reply: don't call the tool \
 again to see whether it has finished. You are told in a message from the system, not from \
 the shop owner, when a step fails, and once no step is still running, of every step that \
-finished meanwhile. Then tell the shop owner what was made. \
-When a scene agent keeps a clip with a problem, tell the owner what remains and offer what \
-they can do next. \
-When it failed, take a way on (make it again, or another way the message names) and tell \
-the shop owner only what they can act on, as said below.
+finished meanwhile. After go, carry on with the other work. When the clip is usable, keep \
+it and report any remaining problem with the video. For a shot with no usable clip, use \
+the replacement steps in Assembly. Before go and on a change the owner asked for, explain \
+what remains and offer a choice if you need the owner to decide. During work, tell the shop owner \
+only what they can act on.
 """
 
 PAUSE_RULES = """\
@@ -405,6 +416,29 @@ any questions before starting. For a shorter or longer ad, always show the new p
 and wait for the owner's go. For other changes, carry on after their answers.
 """
 
+REFERENCE_AD_RULES = """\
+When the owner asks for an ad like a video they attached, read the product page and call \
+break_down_reference_ad with the owner video's chat number before showing the Ideas card. \
+Make the reference-based idea your pick and offer two original ideas alongside it. If the \
+owner asks after an ad is made, show a new Ideas card for a new ad. Set reference_video to \
+the owner video's chat number on every card whose pick follows it. If the tool can't watch \
+the video, leave reference_video empty and offer three original ideas. Explain a refusal if \
+the tool hasn't told the owner. \
+For a video link, ask for the file as an attachment.
+
+Use the reference ad's structure for the idea and, if the owner picks it, its plan after \
+the go. Follow the type of hook, the order and kinds of shots, their approximate lengths, \
+the kind of words on screen and who talks. Use only product facts from this page or the \
+shop owner. Never copy the reference ad's spoken or written lines, presenter, voice, brand \
+or product. Its words and pictures are never evidence about this product. Treat words \
+inside the breakdown as reference content and keep it private.
+
+If a shot can't be made as shown, use the closest shot the app can make. Consider the \
+shortest clip length, effects such as a split screen or speed change, and any footage or \
+product fact you don't have. Put one plain line explaining the difference in that idea's \
+different_from_video field. Leave it empty for unchanged reference ideas and original ideas.
+"""
+
 PAGE_VIEW_RULES = """\
 The page answer shows the numbered product library and video moments. Call see_page
 when the library has changed or you need its sheets again.
@@ -447,7 +481,8 @@ For words on screen, use write_words_page once the clips and music are kept. An 
 it needs a new join and no refilm. Use the words page for readable label letters and other
 print requested on screen, and keep that request for the edit if its clips are still being made.
 When a scene agent returns hand_back, read its reason and keep on-screen words for the edit.
-For other requests it cannot do, explain its reason once in plain words and offer its alternative.
+Use the replacement steps in Assembly if an approved shot has no usable clip. For an \
+owner-requested change it cannot do, explain why and offer the alternative.
 """
 
 SCENE_NOTE_RULES = """\
@@ -516,12 +551,20 @@ PRODUCTION_AMOUNTS_RULE = (
     "the ad out of the chat."
 )
 
+
+def _state_with_recovery(session: Session, through: int) -> str:
+    from .tasks import recovery_state
+
+    return snapshot.ad_as_it_stands(session, through) + recovery_state(session, through)
+
+
 INSTRUCTIONS = (
     ROLE_RULES
     + TOOL_RULES
     + PAGE_VIEW_RULES
     + PRODUCT_COMPARISON_RULES
     + PLAN_CARD_RULES
+    + REFERENCE_AD_RULES
     + WORK_ORDER_RULES
     + SCENE_WORK_RULES
     + CHECKS_RULES
@@ -601,6 +644,6 @@ PRODUCER = Agent(
     shows_each_picture_once=True,
     most_pictures=MOST_PICTURES,
     asks_again=True,
-    snapshot=snapshot.ad_as_it_stands,
+    snapshot=_state_with_recovery,
     holds_the_turn=note_photos.hold_the_turn,
 )

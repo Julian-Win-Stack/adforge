@@ -176,6 +176,40 @@ test("the Ideas card shows free-form ideas, how long they run and every question
   );
 });
 
+test("only the reference idea with a difference shows it before the owner goes ahead", async () => {
+  const difference = "A cut from the presenter to the mug replaces the split screen.";
+  const idea = (title: string) => ({
+    ...plan(title),
+    kind: "Product demo",
+    why: "It shows how the mug fits their routine.",
+  });
+  const card: PlanCard = {
+    ...CARD,
+    buy: "An everyday purchase.",
+    longer: undefined,
+    questions: [
+      {
+        key: "plan",
+        asks: "Which idea?",
+        choices: [
+          { ...idea("Follow your video"), different_from_video: difference },
+          { ...idea("On the way to work"), different_from_video: "" },
+          idea("A quiet morning"),
+        ],
+        pick: 0,
+      },
+    ],
+  };
+  await session([LINK, said("agent", "", { plan_card: card })]);
+
+  const form = screen.getByRole("form", { name: "Ideas card" });
+  const [label] = within(form).getAllByText("Different from your video");
+  expect(label.getAttribute("data-passage-text")).toBeNull();
+  expect(within(form).getByText(difference).getAttribute("data-passage-text")).toBe(difference);
+  const recommended = within(form).getByRole("button", { name: "Follow your video" });
+  expect(recommended.getAttribute("aria-pressed")).toBe("true");
+});
+
 test.each([
   { all: false, ideas: [0, 2] },
   { all: true, ideas: [0, 1, 2] },

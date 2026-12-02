@@ -366,8 +366,8 @@ def test_a_give_up_keeps_the_existing_clip_without_an_owner_request(
     )
     producer.steps_run()
     shown = str(api.get(f"/api/sessions/{session_id}/messages/").json())
-    assert "couldn't be filmed as planned" in shown
-    assert "last clip stays in the ad" in shown
+    assert "couldn't be filmed as planned" not in shown
+    assert "last clip stays in the ad" not in shown
     assert "send a photo" not in shown
     assert "give us a different line" not in shown
 

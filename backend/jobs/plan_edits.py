@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message
 
-from . import stale
+from . import notices, stale
 from .library import library_of
 from .models import (
     BROLL_FIELDS,
@@ -111,6 +111,7 @@ def edit_form_scene(
     person: SavedPerson | None,
     voice: str | None,
     through: int | None = None,
+    recovery_fallback: bool = False,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -141,6 +142,7 @@ def edit_form_scene(
             and scene.owner_words
             and not new_owner_line
             and not line_change_reason.strip()
+            and not recovery_fallback
         ):
             raise CantEdit(
                 "keep the owner's exact script, or give line_change_reason naming the "
@@ -173,7 +175,15 @@ def edit_form_scene(
             saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
         _save_form_choices(job, person, voice)
-        if "line" in changed and not new_owner_line and line_change_reason.strip():
+        if recovery_fallback and not was_text:
+            notices.post_notice(
+                job,
+                notices.SCENE_RECOVERED_WITH_WORDS,
+                f"Scene {number} became a shop-photo cut with moving words after filming failed.",
+                Message.Level.INFO,
+                scene=number,
+            )
+        elif "line" in changed and not new_owner_line and line_change_reason.strip():
             tell_line_change(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )

@@ -217,7 +217,7 @@ def _fact_checked(scene: Scene) -> None:
         checked = work._ask_fact_check(
             scene.job,
             [sent],
-            work._conversation(scene.job),
+            work._conversation(scene.job, for_fact_check=True),
             pay_once=True,
         )
         verdict = checked.lines[0]

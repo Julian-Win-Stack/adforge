@@ -15,7 +15,7 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said
 
 from .conftest import MUG_FRONT, ScriptedProducer
-from .test_plan_card import _card_shown
+from .test_plan_card import CARD, IDEAS, _card_shown
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -94,7 +94,12 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
     session_id: str,
     product_page_url: str,
 ) -> None:
-    _card_shown(producer, product_page_url)
+    difference = "A straight cut replaces the split screen."
+    _card_shown(
+        producer,
+        product_page_url,
+        card={**CARD, "ideas": [{**IDEAS[0], "different_from_video": difference}, *IDEAS[1:]]},
+    )
     url = f"/api/sessions/{session_id}/messages/"
     card_message = next(message for message in api.get(url).json() if message["plan_card"])
     passage = {
@@ -103,12 +108,14 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
         "comment": "Start later in the morning.",
     }
     kind_passage = {**passage, "text": "Product in use", "comment": "Keep this format."}
+    difference_passage = {**passage, "text": difference, "comment": "Use that straight cut."}
+    selections = [passage, kind_passage, difference_passage]
     producer.fake_model.respond("produce", turn(says="I'll move the opening."))
 
     sent = api.post(
         url,
         {
-            "passages": json.dumps([passage, kind_passage]),
+            "passages": json.dumps(selections),
             "photos": [SimpleUploadedFile("cup.png", MUG_FRONT, content_type="image/png")],
         },
         format="multipart",
@@ -116,13 +123,13 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
 
     assert sent.status_code == 201, sent.json()
     message = sent.json()["message"]
-    assert message["text"] == "Start later in the morning.\n\nKeep this format."
+    assert message["text"] == "\n\n".join(each["comment"] for each in selections)
     assert message["text_after_passages"] == ""
-    assert message["passages"] == [{**each, "on_card": True} for each in (passage, kind_passage)]
+    assert message["passages"] == [{**each, "on_card": True} for each in selections]
     assert message["attachments"][0]["kind"] == "picture"
     heard = _reply_in_last_turn(producer.fake_model, "Start later in the morning.")
     blocks = heard.split("\n\n")
-    for block, selected in zip(blocks[1:-1], (passage, kind_passage), strict=True):
+    for block, selected in zip(blocks[1:-1], selections, strict=True):
         assert f"#{card_message['seq']}" in block
         assert block.index(selected["text"]) < block.index(selected["comment"])
     assert "owner photo 1" in blocks[-1]
@@ -132,6 +139,9 @@ def test_a_passage_from_an_ideas_card_can_be_sent_with_a_photo_and_no_text(
     refused = api.post(url, {"passages": [joined]}, format="json")
     assert refused.status_code == 400
     assert "isn't in message" in refused.json()["passages"][0]
+    label = {**passage, "text": "Different from your video"}
+    refused = api.post(url, {"passages": [label]}, format="json")
+    assert refused.status_code == 400
 
 
 @pytest.mark.parametrize(
