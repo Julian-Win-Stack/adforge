@@ -5,16 +5,18 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from agents import tasks
+from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
-from jobs.library import library_of
-from jobs.models import Job
+from jobs.library import PagePhoto, PictureLabel, Side, add_to_library, library_of
+from jobs.models import Job, Scene
 
-from .conftest import HeldSteps, WorkerStopped, checked_plan, handoffs, results_of
+from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, handoffs, results_of
 from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
 
 FIRST_DESCRIPTION = "The product stands on a wooden table in soft morning light."
 SECOND_DESCRIPTION = "Frame the product from the side on a dark shelf."
@@ -29,6 +31,27 @@ def one_agent(settings: Settings) -> None:
     settings.ONE_AGENT = True
 
 
+@pytest.fixture
+def saved_plan(session_id: str) -> None:
+    """Start with an ad planned, so each owner message drives the drawing stage."""
+    job = Job.start(Session.objects.get(pk=session_id))
+    job.product.product_name = "Stoneware mug"
+    job.product.save(update_fields=["product_name"])
+    photos: tuple[tuple[Side, bytes], ...] = (("front", MUG_FRONT), ("side", MUG_SIDE))
+    for number, (side, data) in enumerate(photos, 1):
+        file = file_store.save(f"mug-{side}.png", data)
+        job.product.photos.create(position=number, file=file)
+        label = PictureLabel(
+            kind="side", side=side, alone="yes", colour="green", label=f"The mug from the {side}."
+        )
+        add_to_library(job, file, label, PagePhoto(photo=number))
+    job.status = Job.Status.PLANNED
+    job.product_photos = [1]
+    job.save(update_fields=["status", "product_photos"])
+    for number, shows in enumerate((FIRST_DESCRIPTION, SECOND_DESCRIPTION), 1):
+        job.scenes.create(number=number, kind=Scene.Kind.BROLL, shows=shows)
+
+
 def draw(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
     return "draw_scene_picture", {"scene": scene, "description": FIRST_DESCRIPTION, **details}
 
@@ -41,11 +64,9 @@ def recent_results(fake: FakeModel) -> list[StepFinished]:
     ]
 
 
-@pytest.mark.parametrize("the_plan", [checked_plan(product_photos=[1])], indirect=True)
 def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     api: APIClient,
     session_id: str,
-    planned: None,
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
@@ -99,7 +120,7 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
 
 
 def test_a_missing_reference_is_refused_before_work_starts(
-    planned: None, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     fake_model.respond(
         "produce",
@@ -120,7 +141,7 @@ def test_a_missing_reference_is_refused_before_work_starts(
 
 
 def test_the_run_can_reuse_a_picture_and_refuses_a_seventh_draw(
-    planned: None, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -151,7 +172,7 @@ def test_the_run_can_reuse_a_picture_and_refuses_a_seventh_draw(
 
 
 def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
-    planned: None, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("produce", turn(calls=[draw()]))
@@ -175,7 +196,6 @@ def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
 def test_pause_cancels_a_queued_draw_and_refuses_new_work(
     api: APIClient,
     session_id: str,
-    planned: None,
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
