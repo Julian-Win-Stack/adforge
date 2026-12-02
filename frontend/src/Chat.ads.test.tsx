@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import { checkClip } from "./api";
-import type { CardVersion, Message, ScenePlanRevision } from "./api";
+import type { CardVersion, Message, PlanCard, ScenePlanRevision } from "./api";
 import { useSceneWork } from "./sceneWork";
 
 afterEach(() => {
@@ -34,6 +34,33 @@ function message(seq: number, parts: Partial<Message>): Message {
   };
 }
 
+/** The answered Ideas card's three ideas. */
+function ideasCard(): PlanCard {
+  const idea = (title: string) => ({
+    kind: "story",
+    why: "",
+    seconds: 15,
+    title,
+    built_on: "",
+    opens: "",
+  });
+  return {
+    id: 5,
+    opening: "",
+    buy: "",
+    questions: [
+      {
+        key: "plan",
+        asks: "Which ideas?",
+        choices: [idea("The Empty Tomb"), idea("Solid Silver"), idea("A Gift")],
+        pick: 0,
+      },
+    ],
+    state: "answered",
+    answer: null,
+  };
+}
+
 function clip(ad: number, number: number): CardVersion {
   return {
     number,
@@ -49,21 +76,46 @@ function clip(ad: number, number: number): CardVersion {
   };
 }
 
-test("each ad keeps its own finished player and versions of scene 1", async () => {
+/** The ads panel on the right. */
+function panel() {
+  return within(screen.getByRole("region", { name: "Your ads" }));
+}
+
+/** Chooses ad `ad`'s tab and opens its scene `scene`, unless it is open, and gives it. */
+function openScene(ad: number, scene: number) {
+  const tab = panel().getByRole("tab", { name: new RegExp(`^Ad ${ad}\\b`) });
+  if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
+  const bar = panel().getByRole("group", { name: `Ad ${ad}'s scenes` });
+  const button = within(bar).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
+  if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
+  return within(panel().getByRole("article", { name: `Scene ${scene}` }).parentElement!);
+}
+
+function finished(seq: number, ad: number) {
+  return message(seq, {
+    ad,
+    attachments: [{ ad, kind: "video", position: 1, scene: null, url: `/media/ad${ad}.mp4` }],
+  });
+}
+
+test("three finished ads make three tabs, each with its own video and versions of scene 1", async () => {
   const conversation = [
-    message(1, { role: "user", text: "Make two ads for my mug." }),
-    ...[1, 2].flatMap((ad) => [
+    message(1, { role: "user", text: "Make three ads for my mug." }),
+    ...[1, 2, 3].flatMap((ad) => [
       message(2 * ad, {
         ad,
         attachments: [{ ad, kind: "video", position: 1, scene: 1, url: clip(ad, 1).url }],
       }),
-      message(2 * ad + 1, {
-        ad,
-        attachments: [{ ad, kind: "video", position: 1, scene: null, url: `/media/ad${ad}.mp4` }],
-      }),
+      finished(2 * ad + 1, ad),
     ]),
+    message(8, { plan_card: ideasCard() }),
+    message(9, {
+      role: "user",
+      answers_plan_card: 5,
+      plan_card_answer: { plan: [0, 1, 2], ads: [1, 2, 3] } as PlanCard["answer"],
+    }),
   ];
-  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
+  const scenes = [1, 2, 3].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
   const swaps: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://test");
@@ -80,42 +132,69 @@ test("each ad keeps its own finished player and versions of scene 1", async () =
     return Response.json(conversation.filter((one) => one.seq > after));
   });
   await renderChat();
-  const first = within(screen.getByLabelText("Ad 1"));
-  const second = within(screen.getByLabelText("Ad 2"));
-  expect(first.getByLabelText("Video the agent made").getAttribute("src")).toBe("/media/ad1.mp4");
-  expect(second.getByLabelText("Video the agent made").getAttribute("src")).toBe("/media/ad2.mp4");
 
-  fireEvent.click(second.getByRole("button", { name: /^Scene 1.*Ad 2's version 1/ }));
+  expect(screen.getByRole("button", { name: "Your ads · 3" })).toBeTruthy();
+  const tabs = panel().getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["Ad 1", "Ad 2", "Ad 3"]);
+  // It opens on the ad finished last.
+  expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+  expect(panel().getByLabelText("Ad 3's video").getAttribute("src")).toBe("/media/ad3.mp4");
+  fireEvent.click(tabs[0]);
+  expect(panel().getByLabelText("Ad 1's video").getAttribute("src")).toBe("/media/ad1.mp4");
+  expect(panel().queryByLabelText("Ad 3's video")).toBeNull();
+  // The arrow keys move between the tabs.
+  fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+  expect(panel().getByRole("tab", { name: "Ad 2" }).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(panel().getByRole("tab", { name: "Ad 2" }));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+  expect(panel().getByRole("tab", { name: "Ad 1" }).getAttribute("aria-selected")).toBe("true");
+
+  // In the chat each ad is a small card named with its idea's title; a press opens its tab.
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const cards = thread.getAllByRole("button", { name: /^Ad \d/ });
+  expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual([
+    "Ad 1 · The Empty Tomb",
+    "Ad 2 · Solid Silver",
+    "Ad 3 · A Gift",
+  ]);
+  fireEvent.click(cards[2]);
+  expect(panel().getByRole("tab", { name: "Ad 3" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tabs[0]);
+
+  const second = openScene(2, 1);
+  expect(panel().getByLabelText("Ad 2's video").getAttribute("src")).toBe("/media/ad2.mp4");
+  await screen.findByText("“Ad 2's version 1.”");
   fireEvent.click(second.getByRole("button", { name: /v2/ }));
   await act(async () => {
     fireEvent.click(second.getByRole("button", { name: "Use this in the ad" }));
   });
 
-  expect(second.getByRole("button", { name: /^Scene 1.*Ad 2's version 2/ })).toBeTruthy();
+  expect(openScene(2, 1).getByText("“Ad 2's version 2.”")).toBeTruthy();
   expect(swaps).toEqual([{ ad: 2, version: 2 }]);
-  expect(first.getByRole("button", { name: /^Scene 1.*Ad 1's version 1/ })).toBeTruthy();
+  expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
 });
 
-test("the notice, scene versions and attached note reach the same ad", async () => {
+test("a notice's link to a clip of an ad still being made opens the panel there; notes on both ads and a reply go in one message", async () => {
   const conversation = [
     message(1, { role: "user", text: "Make two ads for my mug." }),
     message(2, {
       ad: 1,
-      role: "notice",
-      step: { scene: 1, ad: 1, kind: "clip", state: "started" },
+      attachments: [{ ad: 1, kind: "video", position: 1, scene: 1, url: clip(1, 1).url }],
     }),
-    message(3, {
+    finished(3, 1),
+    message(4, {
       ad: 2,
       role: "notice",
       step: { scene: 1, ad: 2, kind: "clip", state: "started" },
     }),
-    message(4, {
+    message(5, {
       ad: 2,
       role: "notice",
       level: "info",
       text: "Watch the close-up in ad 2.",
       watch: { scene: 1, clip: 22 },
     }),
+    message(6, { text: "Ad 2 opens on the close-up of the mug." }),
   ];
   const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1), clip(ad, 2)] }));
   const sent: unknown[] = [];
@@ -128,10 +207,11 @@ test("the notice, scene versions and attached note reach the same ad", async () 
         ad: form.get("ad"),
         text: form.get("text"),
         photoScenes: form.getAll("photo_scenes"),
+        photoAds: form.getAll("photo_ads"),
         photos: form.getAll("photos").map((file) => (file as File).name),
+        passages: JSON.parse(String(form.get("passages"))),
       });
       const added = message(conversation.length + 1, {
-        ad: 2,
         role: "user",
         text: String(form.get("text")),
       });
@@ -143,37 +223,112 @@ test("the notice, scene versions and attached note reach the same ad", async () 
   });
 
   await renderChat();
-  const panel = within(screen.getByRole("region", { name: "Scenes" }));
-  const first = within(panel.getByRole("list", { name: "Ad 1 scenes" }));
-  fireEvent.change(first.getByRole("textbox", { name: "Note for scene 1" }), {
+  // Only the finished ad has a tab until the app asks about the other.
+  expect(panel().queryByRole("tab")).toBeNull();
+  const bar = panel().getByRole("group", { name: "Ad 1's scenes" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Keep the wide angle." },
   });
+  fireEvent.click(panel().getByRole("button", { name: "Add" }));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Watch the close-up in ad 2." }));
   });
-  const second = within(panel.getByRole("list", { name: "Ad 2 scenes" }));
-  expect(second.getByRole("group", { name: "Previewing v2" })).toBeTruthy();
+
+  const tab = panel().getByRole("tab", { name: /^Ad 2/ });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(panel().getByText("This ad is still being made.")).toBeTruthy();
+  expect(panel().queryByLabelText(/video$/)).toBeNull();
+  expect(panel().queryByRole("link", { name: "Download" })).toBeNull();
+  const second = within(panel().getByRole("article", { name: "Scene 1" }));
+  expect(panel().getByRole("button", { name: "Scene 1" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  expect(await second.findByRole("group", { name: "Previewing v2" })).toBeTruthy();
   expect(
     (second.getByRole("textbox", { name: "Note for scene 1" }) as HTMLTextAreaElement).value,
   ).toBe("");
+  // Ad 1's tab carries the dot of its note; Ad 2's has none yet.
+  expect(panel().getByRole("tab", { name: "Ad 1, has notes" })).toBeTruthy();
+  expect(tab.querySelector(".ads-panel-tab-noted")).toBeNull();
   fireEvent.change(second.getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Use this mug." },
   });
   fireEvent.change(second.getByLabelText("Photos or videos for scene 1"), {
     target: { files: [new File(["photo"], "mug.png", { type: "image/png" })] },
   });
-  await act(async () => {
-    fireEvent.click(panel.getByRole("button", { name: "Fix 1 scene" }));
-  });
-  expect(sent).toEqual([
-    { ad: "2", text: "Scene 1: Use this mug.", photoScenes: ["1"], photos: ["mug.png"] },
+  fireEvent.click(panel().getByRole("button", { name: "Add" }));
+  expect(tab.querySelector(".ads-panel-tab-noted")).toBeTruthy();
+  const rows = within(screen.getByRole("list", { name: "2 scene notes" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Ad 1 · Scene 1Keep the wide angle.",
+    "Ad 2 · Scene 1Use this mug.1 photo",
   ]);
 
-  fireEvent.click(panel.getByRole("button", { name: "Ad 1" }));
-  const retained = within(panel.getByRole("list", { name: "Ad 1 scenes" })).getByRole("textbox", {
-    name: "Note for scene 1",
-  }) as HTMLTextAreaElement;
-  expect(retained.value).toBe("Keep the wide angle.");
+  // A reply to the agent's words goes with them.
+  vi.spyOn(HTMLDivElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 900, 700),
+  );
+  const words = screen.getByText("Ad 2 opens on the close-up of the mug.").firstChild!;
+  const range = document.createRange();
+  range.setStart(words, "Ad 2 opens on ".length);
+  range.setEnd(words, "Ad 2 opens on the close-up".length);
+  range.getBoundingClientRect = () => new DOMRect(100, 120, 140, 20);
+  range.getClientRects = () => [new DOMRect(100, 120, 140, 20)] as unknown as DOMRectList;
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Note" }), { key: "Enter" });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  expect(sent).toEqual([
+    {
+      ad: null,
+      text: "Ad 1, scene 1: Keep the wide angle.\nAd 2, scene 1: Use this mug.",
+      photoScenes: ["1"],
+      photoAds: ["2"],
+      photos: ["mug.png"],
+      passages: [{ message: 6, text: "the close-up", comment: "" }],
+    },
+  ]);
+  expect(screen.queryByRole("button", { name: /scene notes?$/ })).toBeNull();
+  expect(panel().queryByRole("tab", { name: /has notes/ })).toBeNull();
+});
+
+test("notes on one ad of several carry that ad's number", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    finished(2, 1),
+    finished(3, 2),
+  ];
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/"))
+      return Response.json([1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] })));
+    if (request?.method === "POST") {
+      sent.push(JSON.parse(String(request.body)));
+      const added = message(conversation.length + 1, { role: "user", text: "sent" });
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const box = openScene(2, 1).getByRole("textbox", { name: "Note for scene 1" });
+  fireEvent.change(box, { target: { value: "Slower." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.change(box, { target: { value: "Brighter." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+
+  expect(sent).toEqual([{ text: "Ad 2, scene 1: Slower.\nAd 2, scene 1: Brighter.", ad: 2 }]);
 });
 
 test.each(["before", "after"])(
@@ -198,8 +353,7 @@ test.each(["before", "after"])(
 
     const messages = [message(1, { ad: 1 }), message(2, { ad: 2 })];
     const { result, rerender } = renderHook(
-      (history) =>
-        useSceneWork({ sessionId: "session-1", messages: history, watch: null, onSend: vi.fn() }),
+      (history) => useSceneWork({ sessionId: "session-1", messages: history, watch: null }),
       { initialProps: messages },
     );
     await act(async () => {});
@@ -231,7 +385,7 @@ test.each(["before", "after"])(
   },
 );
 
-test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async () => {
+test("replanning ad 2 keeps ad 1's open scene, focus and unsent note", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   const started = (seq: number, ad: number, scene: number) =>
     message(seq, { ad, role: "notice", step: { ad, scene, kind: "clip", state: "started" } });
@@ -251,21 +405,26 @@ test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async 
       );
     const after = Number(path.searchParams.get("after") ?? 0);
     if (replanned && after === 0) refreshedMessages++;
-    const history = [started(1, 1, 1), started(2, 2, adTwo)];
+    const history = [started(1, 1, 1), started(2, 2, adTwo), finished(3, 1), finished(4, 2)];
     return planReply(
       history.filter(({ seq }) => seq > after),
       revisions,
     );
   });
   await renderChat();
-  const panel = within(screen.getByRole("region", { name: "Scenes" }));
   const note = (ad: number, scene: number) =>
-    within(panel.getByRole("list", { name: `Ad ${ad} scenes` })).getByRole("textbox", {
+    openScene(ad, scene).getByRole("textbox", {
       name: `Note for scene ${scene}`,
     }) as HTMLTextAreaElement;
-  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
+  // A note in the message box on each ad: the replanned ad's goes, the other's stays.
+  for (const [ad, scene, words] of [
+    [2, 2, "Retire this."],
+    [1, 1, "Wider."],
+  ] as const) {
+    fireEvent.change(note(ad, scene), { target: { value: words } });
+    fireEvent.keyDown(note(ad, scene), { key: "Enter" });
+  }
   fireEvent.change(note(2, 2), { target: { value: "This scene will be retired." } });
-  fireEvent.click(panel.getByRole("button", { name: "Ad 1" }));
   const first = note(1, 1);
   fireEvent.change(first, { target: { value: "Keep the wide shot." } });
   act(() => first.focus());
@@ -277,9 +436,11 @@ test("replanning ad 2 keeps ad 1's selected card, focus and unsent note", async 
   expect(note(1, 1)).toBe(first);
   expect(document.activeElement).toBe(first);
   expect(first.value).toBe("Keep the wide shot.");
-  fireEvent.click(panel.getByRole("button", { name: "Ad 2" }));
   expect(note(2, 1).value).toBe("");
-  expect(panel.queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
+  expect(panel().queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
+  expect(panel().queryByRole("button", { name: "Scene 2" })).toBeNull();
+  const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["Ad 1 · Scene 1Wider."]);
 });
 
 test("late scene polls and swaps cannot restore clips from ad 2's earlier plan", async () => {
@@ -307,7 +468,7 @@ test("late scene polls and swaps cannot restore clips from ad 2's earlier plan",
   const revised: ScenePlanRevision = { version: 24, byAd: { 2: 24 } };
   const { result, rerender } = renderHook(
     ({ messages, scenePlan }) =>
-      useSceneWork({ sessionId: "session-1", messages, scenePlan, watch: null, onSend: vi.fn() }),
+      useSceneWork({ sessionId: "session-1", messages, scenePlan, watch: null }),
     { initialProps: { messages: history, scenePlan: unchanged } },
   );
   await act(async () => {});
@@ -372,3 +533,139 @@ async function renderChat() {
     );
   });
 }
+
+test("reopening a chat where the app waits on a scene of an unfinished ad opens the panel there", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, { ad: 1, text: "Ad 1 is on its way." }),
+    message(3, {
+      ad: 2,
+      role: "notice",
+      step: { scene: 1, ad: 2, kind: "clip", state: "started" },
+    }),
+    message(4, {
+      ad: 2,
+      text: "The check found the logo missing. Try this note?",
+      suggested_note: { scene: 1, text: "Show the logo bigger" },
+    }),
+  ];
+  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  // No ad is finished yet, so the panel shows only the ad the app asks about.
+  const scene = () =>
+    within(panel().getByRole("group", { name: "Ad 2's scenes" })).getByRole("button", {
+      name: "Scene 1",
+    });
+  expect(scene().getAttribute("aria-pressed")).toBe("true");
+  expect(panel().getByText("This ad is still being made.")).toBeTruthy();
+  // Closed, the panel comes back from the top bar's button.
+  const pill = screen.getByRole("button", { name: /^Your ads/ });
+  fireEvent.click(pill);
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  fireEvent.click(pill);
+  expect(scene()).toBeTruthy();
+});
+
+test("reopening a chat where the owner answered the app's suggested note opens the newest finished ad", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, {
+      ad: 2,
+      text: "Try this note?",
+      suggested_note: { scene: 1, text: "Show the logo bigger" },
+    }),
+    message(3, { role: "user", text: "Scene 1: fine as it is." }),
+    finished(4, 1),
+  ];
+  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  expect(panel().queryByRole("tab", { name: /^Ad 2/ })).toBeNull();
+  expect(panel().getByLabelText("Ad 1's video")).toBeTruthy();
+});
+
+test("a scene note added while a send is on its way stays for the next message", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make an ad for my mug." }),
+    message(2, {
+      ad: 1,
+      attachments: [{ ad: 1, kind: "video", position: 1, scene: 1, url: clip(1, 1).url }],
+    }),
+    finished(3, 1),
+  ];
+  const scenes = [{ ad: 1, scene: 1, versions: [clip(1, 1)] }];
+  let land: () => void = () => {};
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    if (request?.method === "POST") {
+      const { text } = JSON.parse(String(request.body));
+      sent.push(text);
+      await new Promise<void>((resolve) => (land = resolve));
+      const added = message(conversation.length + 1, { role: "user", text });
+      conversation.push(added);
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const bar = panel().getByRole("group", { name: "Your ad's scenes" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  const addNote = (words: string) => {
+    fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
+      target: { value: words },
+    });
+    fireEvent.click(panel().getByRole("button", { name: "Add" }));
+  };
+  addNote("Keep the wide angle.");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  addNote("Warmer light.");
+  await act(async () => land());
+
+  expect(sent).toEqual(["Scene 1: Keep the wide angle."]);
+  const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["Scene 1Warmer light."]);
+});
+
+test("in a chat with several ads, an Ideas card answered without ad numbers names no ad's card", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    message(2, { plan_card: ideasCard() }),
+    message(3, {
+      role: "user",
+      answers_plan_card: 5,
+      plan_card_answer: { plan: 1 } as PlanCard["answer"],
+    }),
+    finished(4, 1),
+    finished(5, 2),
+  ];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json([]);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const thread = within(screen.getByRole("list", { name: "Conversation" }));
+  const cards = thread.getAllByRole("button", { name: /^Ad \d/ });
+  expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual(["Ad 1", "Ad 2"]);
+});

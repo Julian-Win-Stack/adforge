@@ -47,6 +47,7 @@ MAX_PHOTOS_PER_NOTE = 3
 # As much as the page panel's message may say: a whole product page pasted in one go.
 MAX_PASTED_PAGE_CHARACTERS = 200_000
 MAX_PASSAGES = 10
+ADD_A_NOTE = "Add a note to a reply, or type a message."
 _COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator())
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
@@ -562,6 +563,20 @@ class SendSerializer(serializers.Serializer[None]):
         help_text="Sent by the scene cards: for each video in order, the number of the scene "
         "whose note it goes with. Empty for videos sent in the chat box.",
     )
+    photo_ads = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+        help_text="Beside `photo_scenes`: for each photo in order, the number of the ad whose "
+        "scene's note it goes with. Left out, each goes with the message's `ad`, or ad 1.",
+    )
+    video_ads = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+        help_text="Beside `video_scenes`: for each video in order, the number of the ad whose "
+        "scene's note it goes with. Left out, each goes with the message's `ad`, or ad 1.",
+    )
     pasted_page = serializers.BooleanField(
         required=False,
         default=False,
@@ -606,9 +621,10 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     f"Keep each passage to {Passage.MAX_TEXT_CHARACTERS:,} characters."
                 )
-            comment = selected.get("comment")
-            if not isinstance(comment, str) or not comment.strip():
-                raise serializers.ValidationError("Write a comment for each passage.")
+            # A note may be blank: the message then needs other words, checked in `validate`.
+            comment = selected.get("comment", "")
+            if not isinstance(comment, str):
+                raise serializers.ValidationError("Send each reply's note as text.")
             for validate in _COMMENT_VALIDATORS:
                 validate(comment)
             passages.append(
@@ -618,9 +634,7 @@ class SendSerializer(serializers.Serializer[None]):
 
     def validate(self, data: dict[str, object]) -> dict[str, object]:
         text = str(data["text"])
-        if data.get("passages") and (
-            data["pasted_page"] or data["photo_scenes"] or data["video_scenes"]
-        ):
+        if data.get("passages") and data["pasted_page"]:
             raise serializers.ValidationError(
                 {"passages": ["Send replies to selected text from the chat box."]}
             )
@@ -643,6 +657,8 @@ class SendSerializer(serializers.Serializer[None]):
                 {"text": f"Ensure this field has no more than {MAX_TEXT_CHARACTERS} characters."}
             )
         scenes: list[int] = data["photo_scenes"]  # type: ignore[assignment]
+        ads: list[int] = data["photo_ads"]  # type: ignore[assignment]
+        _check_file_ads(ads, scenes, "photo")
         if scenes:
             if not text.strip():
                 raise serializers.ValidationError(
@@ -652,15 +668,19 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     {"photo_scenes": "Say which scene's note each photo goes with."}
                 )
-            for scene in sorted(set(scenes)):
-                if scenes.count(scene) > MAX_PHOTOS_PER_NOTE:
+            notes = list(zip(ads, scenes, strict=True)) if ads else [(0, s) for s in scenes]
+            for note in sorted(set(notes)):
+                if notes.count(note) > MAX_PHOTOS_PER_NOTE:
+                    ad, scene = note
+                    where = f"ad {ad}, scene {scene}" if ad else f"scene {scene}"
                     raise serializers.ValidationError(
                         {
                             "photo_scenes": f"Up to {MAX_PHOTOS_PER_NOTE} photos can go with "
-                            f"one scene's note: scene {scene} has {scenes.count(scene)}."
+                            f"one scene's note: {where} has {notes.count(note)}."
                         }
                     )
         video_scenes: list[int] = data["video_scenes"]  # type: ignore[assignment]
+        _check_file_ads(data["video_ads"], video_scenes, "video")  # type: ignore[arg-type]
         if video_scenes:
             if not text.strip():
                 raise serializers.ValidationError(
@@ -670,9 +690,27 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     {"video_scenes": "Say which scene's note each video goes with."}
                 )
-        if not text and not data["photos"] and not data["videos"] and not data.get("passages"):
+        passages: list[PassageInput] = data.get("passages") or []  # type: ignore[assignment]
+        if (
+            passages
+            and not text.strip()
+            and not data["photos"]
+            and not data["videos"]
+            and not any(passage.comment for passage in passages)
+        ):
+            raise serializers.ValidationError({"passages": [ADD_A_NOTE]})
+        if not text and not data["photos"] and not data["videos"] and not passages:
             raise serializers.ValidationError({"text": "Type something, or attach a photo."})
         return {**data, "text": text}
+
+
+def _check_file_ads(ads: list[int], scenes: list[int], name: str) -> None:
+    """Refuse a list of each file's ad that doesn't pair with its list of scenes, as when
+    ads come with no scenes."""
+    if ads and len(ads) != len(scenes):
+        raise serializers.ValidationError(
+            {f"{name}_ads": f"Say which ad's scene each {name} goes with."}
+        )
 
 
 class PollSerializer(serializers.Serializer[None]):
@@ -849,6 +887,7 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             scenes = _scenes_noted(
                 session,
                 sending.validated_data["photo_scenes"],
+                sending.validated_data["photo_ads"],
                 len(photos),
                 "photo_scenes",
                 ad=ad or 1,
@@ -856,6 +895,7 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             video_scenes = _scenes_noted(
                 session,
                 sending.validated_data["video_scenes"],
+                sending.validated_data["video_ads"],
                 len(videos),
                 "video_scenes",
                 ad=ad or 1,
@@ -963,25 +1003,38 @@ def _card_texts(source: Message) -> list[str]:
 
 
 def _scenes_noted(
-    session: Session, numbers: list[int], files: int, field: str, *, ad: int
+    session: Session, numbers: list[int], ads: list[int], files: int, field: str, *, ad: int
 ) -> list[Scene | None]:
     """The scene of the note each file was sent with, from the scene numbers the scene cards
-    sent: none for each file sent in the chat box. Raises ValidationError for a scene the
-    plan doesn't have."""
+    sent and, beside them, each file's ad: none for each file sent in the chat box. Without
+    `ads` every file's scene is in `ad`. Raises ValidationError for an ad the chat doesn't
+    have, or a scene its plan doesn't have."""
     if not numbers:
         return [None] * files
+    notes = list(zip(ads, numbers, strict=True)) if ads else [(ad, number) for number in numbers]
     planned = {
-        scene.number: scene
+        (scene.job.number, scene.number): scene
         for scene in Scene.objects.filter(
-            job__session=session, job__number=ad, number__in=numbers
+            job__session=session,
+            job__number__in={each for each, _ in notes},
+            number__in=numbers,
         ).select_related("job")
     }
-    missing = sorted(set(numbers) - set(planned))
-    if missing:
+    for each, number in notes:
+        if (each, number) in planned:
+            continue
+        if not ads:
+            raise serializers.ValidationError(
+                {field: f"The ad has no scene {number}: send the note again."}
+            )
+        if not session.jobs.filter(number=each).exists():
+            raise serializers.ValidationError(
+                {field: f"This chat has no ad {each}: send the note again."}
+            )
         raise serializers.ValidationError(
-            {field: f"The ad has no scene {missing[0]}: send the note again."}
+            {field: f"Ad {each} has no scene {number}: send the note again."}
         )
-    return [planned[number] for number in numbers]
+    return [planned[note] for note in notes]
 
 
 @api_view(["POST"])

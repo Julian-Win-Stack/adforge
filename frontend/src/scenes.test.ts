@@ -180,18 +180,34 @@ test("a starting picture newer than the scene's clip leaves the clip out of date
   expect(noClip.clipOutOfDate).toBe(false);
 });
 
-test("the notes message: one entry per scene with a note, in scene order, trimmed", () => {
-  expect(notesMessage(new Map())).toBe("");
-  expect(notesMessage(new Map([[2, "  "]]))).toBe("");
+const note = (id: number, ad: number, scene: number, text: string) => ({ id, ad, scene, text });
+
+test("the notes message in a chat with one ad: a line per note, by scene then when added", () => {
+  expect(notesMessage([], "Make it brighter", false)).toBe("Make it brighter");
   expect(
     notesMessage(
-      new Map([
-        [10, "Last"],
-        [2, " Scrub\nthe tile \n"],
-        [3, ""],
-      ]),
+      [note(1, 1, 10, "Last"), note(2, 1, 2, " Scrub\nthe tile \n"), note(3, 1, 2, "Then shine")],
+      "",
+      false,
     ),
-  ).toBe("Scene 2: Scrub\nthe tile\nScene 10: Last");
+  ).toBe("Scene 2: Scrub\nthe tile\nScene 2: Then shine\nScene 10: Last");
+});
+
+test("the notes message in a chat with several ads names each note's ad, ads in order", () => {
+  expect(
+    notesMessage(
+      [note(1, 2, 3, "Gift line"), note(2, 1, 4, "Bigger logo"), note(3, 1, 1, "Warmer")],
+      "",
+      true,
+    ),
+  ).toBe("Ad 1, scene 1: Warmer\nAd 1, scene 4: Bigger logo\nAd 2, scene 3: Gift line");
+});
+
+test("the notes message puts the typed words after a blank line", () => {
+  expect(notesMessage([note(1, 1, 2, "Slower")], "  And keep the music.  ", false)).toBe(
+    "Scene 2: Slower\n\nAnd keep the music.",
+  );
+  expect(notesMessage([note(1, 1, 2, "Slower")], "   ", false)).toBe("Scene 2: Slower");
 });
 
 function suggesting(scene: number, text: string): Message {

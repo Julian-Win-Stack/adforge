@@ -1,0 +1,457 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { ApiError, isVideoFile, type SendAs } from "./api";
+import { noteWhere, notesMessage } from "./scenes";
+import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
+import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
+import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
+import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
+
+/** The one box the whole app is driven from: free text, photos when there are any, replies to
+ * the agent's words and the scene notes added in the ads panel, all sent together.
+ * It stays open while the agent works, so the user is never locked out of answering. Its one
+ * round button sends, or, while the agent works and the box is empty, pauses; a message sent
+ * while the agent works waits for it, so the button shows a return arrow then. */
+export function Composer({
+  thread,
+  text,
+  onChange,
+  onSend,
+  onPause,
+  working,
+  placeholder,
+  notes,
+}: {
+  thread: RefObject<HTMLDivElement | null>;
+  text: string;
+  onChange: (text: string) => void;
+  onSend: (text: string, photos: File[], as?: SendAs) => Promise<void>;
+  /** Offered while there is work to pause; the button stays until the pause notice lands. */
+  onPause?: () => Promise<void>;
+  /** Whether the agent is working, as the chat's status line says. */
+  working: boolean;
+  placeholder: string;
+  /** The chat's scene notes, which go with whatever is sent next. */
+  notes?: NoteList;
+}) {
+  const [photos, setPhotos] = useState<File[]>([]);
+  const replies = useReplies();
+  const [repliesOpen, setRepliesOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  // The box grows with what's typed, up to a few lines, then scrolls.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
+
+  const sceneNotes = notes?.notes ?? [];
+  const hasSomething =
+    text.trim().length > 0 ||
+    photos.length > 0 ||
+    replies.replies.length > 0 ||
+    sceneNotes.length > 0;
+  // A reply without a note needs other words or a file beside it.
+  const canSend =
+    !sending &&
+    (text.trim().length > 0 ||
+      photos.length > 0 ||
+      sceneNotes.length > 0 ||
+      replies.replies.some(({ note }) => note.trim().length > 0));
+  const look: "send" | "pause" | "queue" = hasSomething
+    ? working
+      ? "queue"
+      : "send"
+    : onPause
+      ? "pause"
+      : "send";
+  const busy = sending || pausing;
+
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canSend) return;
+    const passages = replies.replies.map(asPassage);
+    let message: Parameters<typeof onSend> = [text, photos, { passages }];
+    const withNotes = notes !== undefined && sceneNotes.length > 0;
+    if (notes && withNotes) {
+      const { files, ...as } = noteFiles(sceneNotes, notes.multiAd);
+      // The server ties either every file of a message to a scene or none.
+      if (files.length > 0 && photos.length > 0) {
+        setError("Send your own photos in a message of their own, or add them to a scene's note.");
+        return;
+      }
+      message = [
+        notesMessage(sceneNotes, text, notes.multiAd),
+        files.length > 0 ? files : photos,
+        { passages, ...as },
+      ];
+    }
+    setSending(true);
+    setError(null);
+    try {
+      await onSend(...message);
+      if (withNotes) notes?.clear(sceneNotes.map((note) => note.id));
+      onChange("");
+      replies.clear();
+      setRepliesOpen(false);
+      setPhotos([]);
+      if (photoInput.current) photoInput.current.value = "";
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function pause() {
+    if (!onPause || pausing) return;
+    setPausing(true);
+    setError(null);
+    try {
+      await onPause();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
+    } finally {
+      setPausing(false);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  }
+
+  function addPhotos(picked: Iterable<File> | null) {
+    const files = Array.from(picked ?? []);
+    if (files.length === 0) return;
+    setPhotos((have) => [...have, ...files]);
+  }
+
+  function dropPhoto(index: number) {
+    setPhotos((have) => have.filter((_, i) => i !== index));
+    if (photoInput.current) photoInput.current.value = "";
+  }
+
+  return (
+    <form className="composer" onSubmit={submit}>
+      <ReplyToSelection
+        thread={thread}
+        canPick={!sending && replies.replies.length < MAX_PASSAGES}
+      />
+      <ComposerChips
+        chips={[
+          {
+            key: "replies",
+            icon: <ChatIcon />,
+            label: `${replies.replies.length} ${replies.replies.length === 1 ? "reply" : "replies"}`,
+            open: repliesOpen,
+            onToggle: () => setRepliesOpen((was) => !was),
+            rows: replies.replies.map((reply, index) => (
+              <ChipRow
+                key={reply.id}
+                mark={String(index + 1)}
+                quote={replyWords(reply)}
+                note={reply.note}
+                removeLabel={`Remove reply ${index + 1}`}
+                disabled={sending}
+                onRemove={() => replies.remove(reply.id)}
+              />
+            )),
+          },
+          ...(notes
+            ? [
+                {
+                  key: "scene notes",
+                  icon: <ChatIcon />,
+                  label: `${sceneNotes.length} scene ${sceneNotes.length === 1 ? "note" : "notes"}`,
+                  open: notes.open,
+                  onToggle: () => notes.setOpen(!notes.open),
+                  rows: sceneNotes.map((note) => (
+                    <SceneNoteRow
+                      key={note.id}
+                      note={note}
+                      where={noteWhere(note, notes.multiAd)}
+                      disabled={sending}
+                      onChange={(words) => notes.change(note.id, words)}
+                      onRemove={() => notes.remove(note.id)}
+                    />
+                  )),
+                },
+              ]
+            : []),
+        ]}
+      />
+      <textarea
+        ref={box}
+        aria-label="Message"
+        placeholder={placeholder}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={(event) => addPhotos(pastedPhotos(event))}
+        rows={1}
+      />
+      {error && (
+        <p role="alert" className="notice info inline">
+          {error}
+        </p>
+      )}
+      <div className="composer-row">
+        <input
+          ref={photoInput}
+          className="visually-hidden"
+          aria-label="Photos"
+          type="file"
+          multiple
+          accept={ATTACHMENT_TYPES.join(",")}
+          onChange={(event) => addPhotos(event.target.files)}
+          tabIndex={-1}
+        />
+        <button
+          type="button"
+          className="attach"
+          aria-label="Attach photos"
+          title="Attach photos or videos"
+          onClick={() => photoInput.current?.click()}
+        >
+          <PlusIcon />
+          {photos.length > 0 && <span className="count">{photos.length}</span>}
+        </button>
+        <div className="chips">
+          {photos.map((photo, index) => (
+            <span key={`${photo.name}-${index}`} className="chip">
+              <span>{photo.name}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${photo.name}`}
+                onClick={() => dropPhoto(index)}
+              >
+                <CloseIcon />
+              </button>
+            </span>
+          ))}
+        </div>
+        {look === "pause" ? (
+          <button
+            type="button"
+            className="send"
+            data-look="pause"
+            aria-label="Pause"
+            title="Stop starting new work until you write"
+            onClick={pause}
+            disabled={busy}
+          >
+            {pausing ? <span className="spinner" /> : <SquareIcon />}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="send"
+            data-look={look}
+            aria-label={look === "queue" ? "Send, the agent reads it next" : "Send"}
+            disabled={busy || !canSend}
+          >
+            {sending ? (
+              <span className="spinner" />
+            ) : look === "queue" ? (
+              <ReturnIcon />
+            ) : (
+              <ArrowUpIcon />
+            )}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** One chip over the message box naming what goes with the message, and the rows of the list
+ * a press on it opens and closes. A chip with no rows isn't shown. */
+export type ComposerChipProps = {
+  key: string;
+  icon: ReactNode;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  rows: ReactNode[];
+};
+
+/** The chips over the message box side by side, and under them each open chip's list. */
+export function ComposerChips({ chips }: { chips: ComposerChipProps[] }) {
+  const id = useId();
+  const shown = chips.filter((chip) => chip.rows.length > 0);
+  if (shown.length === 0) return null;
+  const listId = (key: string) => `${id}-${key.replace(/\W/g, "-")}`;
+  return (
+    <div className="passage-chip-wrap">
+      <div className="composer-chips">
+        {shown.map((chip) => (
+          <button
+            key={chip.key}
+            type="button"
+            className="passage-chip"
+            aria-expanded={chip.open}
+            aria-controls={chip.open ? listId(chip.key) : undefined}
+            onClick={chip.onToggle}
+          >
+            {chip.icon}
+            {chip.label}
+          </button>
+        ))}
+      </div>
+      {shown
+        .filter((chip) => chip.open)
+        .map((chip) => (
+          <div
+            key={chip.key}
+            id={listId(chip.key)}
+            className="passage-list"
+            role="list"
+            aria-label={chip.label}
+          >
+            {chip.rows}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** One row of a chip's list: its number, its words on one line, a note under them, and ✕. */
+export function ChipRow({
+  mark,
+  quote,
+  note,
+  removeLabel,
+  disabled,
+  onRemove,
+}: {
+  mark: string;
+  quote: string;
+  note?: string;
+  removeLabel: string;
+  disabled?: boolean;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="passage-row" role="listitem">
+      <span className="passage-row-mark">{mark}</span>
+      <q className="passage-row-quote" title={quote}>
+        {quote}
+      </q>
+      <button
+        type="button"
+        className="passage-row-remove"
+        aria-label={removeLabel}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <CloseIcon size={12} />
+      </button>
+      {note && <span className="passage-row-note">{note}</span>}
+    </div>
+  );
+}
+
+/** A scene note's row: where it is, its words, a mark when it carries files, and ✕. A press on
+ * the words turns them into a field: Enter or leaving it saves, empty removes the note, and
+ * Escape leaves it as it was. */
+function SceneNoteRow({
+  note,
+  where,
+  disabled,
+  onChange,
+  onRemove,
+}: {
+  note: SceneNote;
+  where: string;
+  disabled: boolean;
+  onChange: (text: string) => void;
+  onRemove: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const done = useRef(false);
+  const photos = note.files.filter((file) => !isVideoFile(file)).length;
+  const videos = note.files.length - photos;
+  const files = [
+    photos > 0 && `${photos} ${photos === 1 ? "photo" : "photos"}`,
+    videos > 0 && `${videos} ${videos === 1 ? "video" : "videos"}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  function finish(save: string | null) {
+    if (done.current) return;
+    done.current = true;
+    setEditing(false);
+    if (save !== null && save.trim() !== note.text) onChange(save);
+  }
+
+  return (
+    <div className="passage-row scene-note-row" role="listitem">
+      <span className="passage-row-mark scene-note-row-where">{where}</span>
+      {editing ? (
+        <input
+          className="scene-note-row-field"
+          aria-label="Change this note"
+          defaultValue={note.text}
+          autoFocus
+          onFocus={(event) => {
+            const end = event.currentTarget.value.length;
+            event.currentTarget.setSelectionRange(end, end);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              // Not the message box's form: Enter here saves the note only.
+              event.preventDefault();
+              finish(event.currentTarget.value);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              finish(null);
+            }
+          }}
+          onBlur={(event) => finish(event.currentTarget.value)}
+        />
+      ) : (
+        <button
+          type="button"
+          className="scene-note-row-words"
+          title="Tap to change"
+          disabled={disabled}
+          onClick={() => {
+            done.current = false;
+            setEditing(true);
+          }}
+        >
+          {note.text}
+        </button>
+      )}
+      <button
+        type="button"
+        className="passage-row-remove"
+        aria-label={`Remove the note on ${where.toLowerCase().replace(" · ", ", ")}`}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <CloseIcon size={12} />
+      </button>
+      {files && <span className="scene-note-row-files">{files}</span>}
+    </div>
+  );
+}

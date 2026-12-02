@@ -370,8 +370,11 @@ function conversation() {
   return within(screen.getByRole("list", { name: "Conversation" }))
     .queryAllByRole("listitem")
     .filter((item) => within(item).queryByRole("list", { name: "Routine notices" }) === null)
-    .map((item) => item.textContent);
+    .map((item) => `${WHO[item.getAttribute("aria-label") ?? ""] ?? ""}${item.textContent}`);
 }
+
+/** Who wrote a row, by its accessible name, as `conversation` prefixes it. */
+const WHO: Record<string, string> = { "Your message": "You: ", "The agent's message": "Agent: " };
 
 /** Waits until the conversation shows `text`. The list is looked up afresh each try,
  * since a new session's first message swaps the chat for the saved session's. */
@@ -380,7 +383,7 @@ function findSaid(text: string) {
 }
 
 function sessionNames() {
-  return within(screen.getByRole("navigation", { name: "Sessions" }))
+  return within(screen.getByRole("navigation", { name: "Chats" }))
     .getAllByRole("listitem")
     .map((item) => item.querySelector("button")?.textContent);
 }
@@ -393,7 +396,7 @@ test("the first message starts a session, names it, and the agent's replies arri
   await user.type(screen.getByLabelText("Message"), "Make me an ad for https://shop.example/p/mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
 
-  await findSaid("Make me an ad for https://shop.example/p/mug");
+  await findSaid("Make me an ad for");
   expect(sessionNames()).toEqual(["Make me an ad for https://shop.example/p/mug"]);
   expect(screen.getByLabelText("Message")).toHaveProperty("value", "");
 
@@ -403,9 +406,9 @@ test("the first message starts a session, names it, and the agent's replies arri
   await findSaid("How long should the ad be?");
 
   expect(conversation()).toEqual([
-    "YouMake me an ad for https://shop.example/p/mug",
-    "AgentReading the product page",
-    "AgentHow long should the ad be?",
+    "You: Make me an ad forshop.example › …mug",
+    "Agent: Reading the product page",
+    "Agent: How long should the ad be?",
   ]);
   const polls = backend.requests.filter((request) => request.includes("?after="));
   expect(polls.slice(0, 2)).toEqual([
@@ -444,10 +447,18 @@ test("shows a picture, plays a sound and plays a video the agent made", async ()
   expect(sound.tagName).toBe("AUDIO");
   expect(sound.hasAttribute("controls")).toBe(true);
   expect(sound.getAttribute("src")).toBe("/media/jobs/1/voice.mp3");
-  const video = screen.getByLabelText("Video the agent made");
+  // The finished ad plays in the ads panel; the chat holds a small card for it.
+  const video = within(screen.getByRole("region", { name: "Your ads" })).getByLabelText(
+    "Your ad's video",
+  );
   expect(video.tagName).toBe("VIDEO");
   expect(video.hasAttribute("controls")).toBe(true);
   expect(video.getAttribute("src")).toBe("/media/jobs/1/ad.mp4");
+  expect(
+    within(screen.getByRole("list", { name: "Conversation" })).getByRole("button", {
+      name: /^Your ad/,
+    }),
+  ).toBeTruthy();
 });
 
 test("shows a scene's clip as it is made, after the notice that it started", async () => {
@@ -533,16 +544,18 @@ test("sends an attached video as a video", async () => {
   );
 });
 
-test("renames a session", async () => {
+test("renames a chat from its menu", async () => {
   const backend = fakeBackend();
   backend.existing("Make me an ad for my mug", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
 
   await user.click(await screen.findByRole("button", { name: "Make me an ad for my mug" }));
-  await user.click(screen.getByRole("button", { name: "Rename" }));
-  await user.clear(screen.getByLabelText("Session name"));
-  await user.type(screen.getByLabelText("Session name"), "Kiln & Co mug");
+  const row = screen.getByRole("button", { name: "Make me an ad for my mug" }).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  await user.clear(screen.getByLabelText("Chat name"));
+  await user.type(screen.getByLabelText("Chat name"), "Kiln & Co mug");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   await screen.findByRole("button", { name: "Kiln & Co mug" });
@@ -568,17 +581,17 @@ test("lists sessions newest first and reopens one with its whole history", async
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("15 seconds");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentHow long should it be?",
-    "You15 seconds",
+    "You: Make me an ad for my mug",
+    "Agent: How long should it be?",
+    "You: 15 seconds",
   ]);
 
   await user.click(screen.getByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my kettle"]);
 
   // A session started now is the newest of all, so it goes to the top of the list.
-  await user.click(screen.getByRole("button", { name: "New session" }));
+  await user.click(screen.getByRole("button", { name: "New chat" }));
   await user.type(screen.getByLabelText("Message"), "Make me an ad for my teapot");
   await user.click(screen.getByRole("button", { name: "Send" }));
 
@@ -610,10 +623,10 @@ test("takes a message while the agent is still working", async () => {
   release();
   await findSaid("Changing it to 10 seconds");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
-    "YouMake it 10 seconds instead",
-    "AgentChanging it to 10 seconds",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
+    "You: Make it 10 seconds instead",
+    "Agent: Changing it to 10 seconds",
   ]);
 });
 
@@ -635,10 +648,10 @@ test("a message posted just before the owner sends still shows, in its place", a
 
   await findSaid("Making scene 2's clip.");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
     "Making scene 2's clip.",
-    "YouMake it 10 seconds instead",
+    "You: Make it 10 seconds instead",
   ]);
 });
 
@@ -663,10 +676,10 @@ test("a message posted while a poll is on its way, before the owner sends, still
 
   await findSaid("Which colour should the mug be?");
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
-    "AgentPlanning the ad",
-    "AgentWhich colour should the mug be?",
-    "YouMake it 10 seconds instead",
+    "You: Make me an ad for my mug",
+    "Agent: Planning the ad",
+    "Agent: Which colour should the mug be?",
+    "You: Make it 10 seconds instead",
   ]);
 });
 
@@ -685,7 +698,7 @@ test("shows a notice as its own line, marked or plain grey, never red, and keeps
 
   // Neither notice is labelled as the user's or the agent's words.
   expect(conversation()).toEqual([
-    "YouMake me an ad for my mug",
+    "You: Make me an ad for my mug",
     "Firecrawl couldn't open the page. Read it with the plain download.",
     "No official record of the product was found, which is normal.",
   ]);
@@ -775,6 +788,8 @@ test("says so when a message can't reach the server, keeps it, and sends it on t
 });
 
 test("the send button is off while a message is on its way, so a second tap sends nothing", async () => {
+  // The agent has yet to answer, so a message sent now waits for it.
+  const send = { name: "Send, the agent reads it next" };
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -784,9 +799,9 @@ test("the send button is off while a message is on its way, so a second tap send
   await user.type(screen.getByLabelText("Message"), "Faster");
 
   const release = backend.holdSends();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", send));
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(true);
+  await user.click(screen.getByRole("button", send));
   await user.type(screen.getByLabelText("Message"), "{Enter}");
   expect(backend.requests.filter((request) => request.startsWith("POST"))).toHaveLength(1);
 
@@ -798,7 +813,7 @@ test("the send button is off while a message is on its way, so a second tap send
   expect(backend.sent).toEqual([{ text: "Faster", photos: [] }]);
   // Sent, the box takes the next message.
   await user.type(screen.getByLabelText("Message"), "Slower");
-  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", send).hasAttribute("disabled")).toBe(false);
 });
 
 test("says when polling loses the server, and stops saying so once it answers again", async () => {
@@ -814,7 +829,7 @@ test("says when polling loses the server, and stops saying so once it answers ag
   const told = await screen.findByText("Lost contact with the server. Still trying...");
   expect(told.getAttribute("role")).toBe("status");
   expect(told.className).toBe("notice info thread-notice");
-  expect(conversation()).toEqual(["YouMake me an ad for my mug"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my mug"]);
 
   // Still trying: the next poll gets through, with what was said meanwhile.
   backend.agentSays("I read your mug's page.");
@@ -841,11 +856,14 @@ test("a poll still on its way when another session is opened doesn't land in it"
   release();
 
   await findSaid("Make me an ad for my kettle");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle"]);
+  expect(conversation()).toEqual(["You: Make me an ad for my kettle"]);
   backend.say(backend.sessionNamed("Kettle ad"), "agent", "Planning the kettle ad");
   await act(() => vi.advanceTimersByTimeAsync(2000));
   await findSaid("Planning the kettle ad");
-  expect(conversation()).toEqual(["YouMake me an ad for my kettle", "AgentPlanning the kettle ad"]);
+  expect(conversation()).toEqual([
+    "You: Make me an ad for my kettle",
+    "Agent: Planning the kettle ad",
+  ]);
   expect(screen.queryByText("Planning the mug ad")).toBeNull();
 });
 
@@ -909,20 +927,20 @@ function chatTitle() {
   return document.querySelector(".chat-title")?.textContent;
 }
 
-test("the chat is titled with the open session's name, Untitled without one, or New session before there is one", async () => {
+test("the chat is titled with the open session's name, Untitled without one, or New chat before there is one", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.existing("", []);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  expect(chatTitle()).toBe("New session");
+  expect(chatTitle()).toBe("New chat");
 
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   expect(chatTitle()).toBe("Mug ad");
   await user.click(screen.getByRole("button", { name: "Untitled" }));
   expect(chatTitle()).toBe("Untitled");
-  await user.click(screen.getByRole("button", { name: "New session" }));
-  expect(chatTitle()).toBe("New session");
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  expect(chatTitle()).toBe("New chat");
 });
 
 test.each([
@@ -955,45 +973,37 @@ test("says so when the sessions can't be listed", async () => {
   render(<App />);
 
   const told = await screen.findByRole("alert");
-  expect(told.textContent).toBe("Couldn't load your sessions.");
+  expect(told.textContent).toBe("Couldn't load your chats.");
   expect(told.className).toBe("notice info app-error");
   expect(
-    within(screen.getByRole("navigation", { name: "Sessions" })).queryAllByRole("listitem"),
+    within(screen.getByRole("navigation", { name: "Chats" })).queryAllByRole("listitem"),
   ).toEqual([]);
 });
 
-/** The scene cards, as the owner sees them: each card's name and the clip or picture it
- * shows, or "nothing" while neither has been made. */
-function sceneCardsShown() {
-  const panel = screen.queryByRole("region", { name: "Scenes" });
-  if (panel === null) return null;
-  return within(panel)
-    .queryAllByRole("article")
-    .map((card) => {
-      const media = card.querySelector("video, img");
-      // The clip itself, without the moment a clip with no first frame is shown from.
-      const src = media?.getAttribute("src")?.replace(/#t=[\d.]+$/, "");
-      return [card.getAttribute("aria-label"), src ?? "nothing"];
-    });
-}
-
-/** Where the owner works on the scenes: the panel beside the chat while something is being
- * made, else the scene list under the newest finished ad (spec #729). */
+/** The ads panel on the right, where the owner works on an ad's scenes. */
 function scenesArea() {
-  const panel = screen.queryByRole("region", { name: "Scenes" });
-  if (panel) return panel;
-  const ads = screen.getAllByRole("group", { name: "Your ad" });
-  return ads[ads.length - 1];
+  return screen.getByRole("region", { name: "Your ads" });
 }
 
-/** A scene's card in the panel, or its row under the finished ad, tapped open when it isn't. */
+/** The scene bar under the ad in the panel. */
+function sceneBar() {
+  return within(scenesArea()).getByRole("group", { name: /scenes$/ });
+}
+
+/** The scenes on the bar, in play order. */
+function scenesOnBar() {
+  return within(sceneBar())
+    .getAllByRole("button")
+    .map((one) => one.getAttribute("aria-label"));
+}
+
+/** A scene opened in the panel by its button on the bar, pressed when it isn't open. */
 function sceneCard(scene: number) {
-  const area = scenesArea();
-  if (area.getAttribute("role") === "group") {
-    const row = within(area).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
-    if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
-  }
-  return within(area).getByRole("article", { name: `Scene ${scene}` });
+  const button = within(sceneBar()).getByRole("button", {
+    name: new RegExp(`^Scene ${scene}\\b`),
+  });
+  if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
+  return within(scenesArea()).getByRole("article", { name: `Scene ${scene}` });
 }
 
 function scene(n: number, kind: Attachment["kind"], url: string): Attachment[] {
@@ -1012,241 +1022,62 @@ async function nextPoll() {
   await act(() => vi.advanceTimersByTimeAsync(2000));
 }
 
-test("clips for scenes 1 to 3 make three cards in scene order with those clips", async () => {
+function adsShown() {
+  return screen.queryByRole("region", { name: "Your ads" });
+}
+
+test("while the ad is made its clips land in the chat with no panel; finished, its scenes are on the bar in order", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   await openSession("Mug ad");
   await findSaid("Make me an ad for my mug");
 
-  backend.agentSays("", scene(3, "video", "/media/c3.mp4"), {
-    scene: 3,
-    kind: "clip",
-    state: "made",
-  });
-  backend.agentSays("", scene(1, "video", "/media/c1.mp4"), {
-    scene: 1,
-    kind: "clip",
-    state: "made",
-  });
-  backend.agentSays("", scene(2, "video", "/media/c2.mp4"), {
-    scene: 2,
-    kind: "clip",
-    state: "made",
-  });
+  for (const n of [3, 1, 2]) {
+    backend.agentSays("", scene(n, "video", `/media/c${n}.mp4`), {
+      scene: n,
+      kind: "clip",
+      state: "made",
+    });
+  }
   await nextPoll();
 
-  await waitFor(() =>
-    expect(sceneCardsShown()).toEqual([
-      ["Scene 1", "/media/c1.mp4"],
-      ["Scene 2", "/media/c2.mp4"],
-      ["Scene 3", "/media/c3.mp4"],
-    ]),
-  );
-  const played = within(sceneCard(2)).getByLabelText("Scene 2's clip");
-  expect(played.tagName).toBe("VIDEO");
-  expect(played.hasAttribute("controls")).toBe(true);
-});
-
-test("a later clip for a scene replaces the card's clip, the old one staying while it is made", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  await openSession("Mug ad");
-  backend.agentSays("", scene(2, "video", "/media/c2-a.mp4"), {
-    scene: 2,
-    kind: "clip",
-    state: "made",
-  });
-  await nextPoll();
-  await waitFor(() => expect(sceneCardsShown()).toEqual([["Scene 2", "/media/c2-a.mp4"]]));
-
-  // While it is remade, the old clip stays on the card, marked.
-  backend.notice("Remaking scene 2's clip.", "info", { scene: 2, kind: "clip", state: "started" });
-  await nextPoll();
-  await within(sceneCard(2)).findByText("Being remade");
-  expect(sceneCardsShown()).toEqual([["Scene 2", "/media/c2-a.mp4"]]);
-
-  backend.agentSays("", scene(2, "video", "/media/c2-b.mp4"), {
-    scene: 2,
-    kind: "clip",
-    state: "made",
-  });
-  await nextPoll();
-  await waitFor(() => expect(sceneCardsShown()).toEqual([["Scene 2", "/media/c2-b.mp4"]]));
-  expect(within(sceneCard(2)).queryByText("Being remade")).toBeNull();
-});
-
-test("a scene's card names the version it shows, the one gone back to too", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  await openSession("Mug ad");
-  const versioned = (url: string, version: string): Attachment[] => [
-    { position: 1, kind: "video", url, scene: 2, version },
-  ];
-  backend.agentSays("", versioned("/media/c2-a.mp4", "v1 first version"), {
-    scene: 2,
-    kind: "clip",
-    state: "made",
-  });
-  backend.agentSays("", versioned("/media/c2-b.mp4", "v2 black toilet"), {
-    scene: 2,
-    kind: "clip",
-    state: "made",
-  });
-  await nextPoll();
-  await within(sceneCard(2)).findByText("v2 black toilet");
-
-  // Going back shows the earlier clip again, as a version of its own.
-  backend.agentSays("", versioned("/media/c2-a.mp4", "v3 back to v1"), null);
-  await nextPoll();
-  await within(sceneCard(2)).findByText("v3 back to v1");
-  expect(sceneCardsShown()).toEqual([["Scene 2", "/media/c2-a.mp4"]]);
-
-  // Going back after the line changed brings back only the picture: it is the newest
-  // version, shown beside the clip it replaces until its own clip is made.
-  backend.agentSays(
-    "",
-    [{ position: 1, kind: "picture", url: "/media/p2-b.png", scene: 2, version: "v4 back to v2" }],
-    null,
-  );
-  await nextPoll();
-  await within(sceneCard(2)).findByText("v4 back to v2");
-  expect(sceneCardsShown()).toEqual([["Scene 2", "/media/c2-a.mp4"]]);
-  expect(within(sceneCard(2)).getByAltText("Scene 2's new starting picture")).toBeDefined();
-});
-
-test("a scene's card with only a picture names no version until the scene has a second one", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  await openSession("Mug ad");
-  backend.agentSays(
-    "",
-    [{ position: 1, kind: "picture", url: "/media/p1.png", scene: 1, version: "v1 first version" }],
-    { scene: 1, kind: "starting_picture", state: "made" },
-  );
-  await nextPoll();
-  await within(sceneCard(1)).findByAltText("Scene 1's starting picture");
-  expect(within(sceneCard(1)).queryByText("v1 first version")).toBeNull();
-});
-
-test("a scene with a picture and no clip yet shows the picture, and its clip once made", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  await openSession("Mug ad");
-  backend.agentSays("", scene(1, "picture", "/media/p1.png"), {
-    scene: 1,
-    kind: "starting_picture",
-    state: "made",
-  });
-  await nextPoll();
-  await waitFor(() => expect(sceneCardsShown()).toEqual([["Scene 1", "/media/p1.png"]]));
-  expect(within(sceneCard(1)).getByAltText("Scene 1's starting picture")).toBeDefined();
-
-  backend.agentSays("", scene(1, "video", "/media/c1.mp4"), {
-    scene: 1,
-    kind: "clip",
-    state: "made",
-  });
-  await nextPoll();
-  await waitFor(() => expect(sceneCardsShown()).toEqual([["Scene 1", "/media/c1.mp4"]]));
-  // Until the clip loads, its first frame is the picture it was made from.
-  expect(within(sceneCard(1)).getByLabelText("Scene 1's clip").getAttribute("poster")).toBe(
-    "/media/p1.png",
-  );
-  // A newer picture doesn't take the clip's place, nor become its first frame.
-  backend.agentSays("", scene(1, "picture", "/media/p1-b.png"), {
-    scene: 1,
-    kind: "starting_picture",
-    state: "made",
-  });
-  await nextPoll();
+  const thread = screen.getByRole("list", { name: "Conversation" });
   await waitFor(() =>
     expect(
-      screen.getAllByAltText("Picture the agent made (1)").map((img) => img.getAttribute("src")),
-    ).toContain("/media/p1-b.png"),
+      within(thread)
+        .getAllByLabelText("Video the agent made")
+        .map((clip) => clip.getAttribute("src")),
+    ).toEqual(["/media/c3.mp4", "/media/c1.mp4", "/media/c2.mp4"]),
   );
-  expect(sceneCardsShown()).toEqual([["Scene 1", "/media/c1.mp4"]]);
-  expect(within(sceneCard(1)).getByLabelText("Scene 1's clip").getAttribute("poster")).toBe(
-    "/media/p1.png",
-  ); // The clip is now out of date: the card says so and shows the new picture beside it.
-  expect(within(sceneCard(1)).getByText("Waiting to finish")).toBeDefined();
-  expect(
-    within(sceneCard(1)).getByAltText("Scene 1's new starting picture").getAttribute("src"),
-  ).toBe("/media/p1-b.png");
+  expect(adsShown()).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Your ads/ })).toBeNull();
 
-  backend.agentSays("", scene(1, "video", "/media/c1-b.mp4"), {
-    scene: 1,
-    kind: "clip",
-    state: "made",
-  });
+  backend.agentSays("Here's the ad.", [
+    { position: 1, kind: "video", url: "/media/ad.mp4", scene: null },
+  ]);
   await nextPoll();
-  await waitFor(() => expect(sceneCardsShown()).toEqual([["Scene 1", "/media/c1-b.mp4"]]));
-  expect(within(sceneCard(1)).queryByText("Waiting to finish")).toBeNull();
-  expect(within(sceneCard(1)).queryByAltText("Scene 1's new starting picture")).toBeNull();
+  await findSaid("Here's the ad.");
+  await waitFor(() => expect(adsShown()).not.toBeNull());
+  expect(scenesOnBar()).toEqual(["Scene 1", "Scene 2", "Scene 3"]);
 });
 
-test("a step not made tells only its card: the wordless notice isn't shown in the chat", async () => {
+test("a step not made tells only its scene: the wordless notice isn't shown in the chat", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   await openSession("Mug ad");
   backend.notice("Making scene 2's clip.", "info", { scene: 2, kind: "clip", state: "started" });
   await nextPoll();
-  await within(await findCard(2)).findByText("Making the clip");
+  await findSaid("Making scene 2's clip.");
   const before = conversation().length;
 
   backend.notice("", "info", { scene: 2, kind: "clip", state: "not_made" });
   await nextPoll();
+  await nextPoll();
 
-  await waitFor(() => expect(within(sceneCard(2)).queryByText("Making the clip")).toBeNull());
   expect(conversation()).toHaveLength(before);
 });
 
-test("a card says while its picture or clip is being made, until it is made or fails", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  await openSession("Mug ad");
-
-  backend.notice("Making scene 1's starting picture.", "info", {
-    scene: 1,
-    kind: "starting_picture",
-    state: "started",
-  });
-  backend.notice("Making scene 2's clip.", "info", { scene: 2, kind: "clip", state: "started" });
-  await nextPoll();
-  await within(await findCard(1)).findByText("Making the picture");
-  expect(within(sceneCard(2)).getByText("Making the clip")).toBeDefined();
-  expect(sceneCardsShown()).toEqual([
-    ["Scene 1", "nothing"],
-    ["Scene 2", "nothing"],
-  ]);
-  expect(screen.getByRole("button", { name: /scene by scene/ }).textContent).toContain(
-    "2 being made",
-  );
-
-  backend.agentSays("", scene(1, "picture", "/media/p1.png"), {
-    scene: 1,
-    kind: "starting_picture",
-    state: "made",
-  });
-  backend.notice("Scene 2's clip couldn't be made.", "problem", {
-    scene: 2,
-    kind: "clip",
-    state: "not_made",
-  });
-  await nextPoll();
-  await waitFor(() => expect(within(sceneCard(2)).queryByText("Making the clip")).toBeNull());
-  expect(within(sceneCard(2)).queryByText("Couldn't make the clip")).toBeNull();
-  expect(within(sceneCard(1)).queryByText("Making the picture")).toBeNull();
-  expect(within(sceneCard(2)).queryByText("Making the clip")).toBeNull();
-  expect(screen.getByRole("button", { name: /scene by scene/ }).textContent).not.toContain(
-    "being made",
-  );
-});
-
-function findCard(scene: number) {
-  return waitFor(() => sceneCard(scene));
-}
-
-test("the finished ad, the portrait and the voice make no card, and no scenes means no panel", async () => {
+test("the finished ad, the portrait and the voice make no scene: an ad without scenes has no bar", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   await openSession("Mug ad");
@@ -1259,10 +1090,12 @@ test("the finished ad, the portrait and the voice make no card, and no scenes me
   ]);
   await nextPoll();
   await findSaid("Here's the ad.");
-  expect(sceneCardsShown()).toBeNull();
+  await waitFor(() => expect(adsShown()).not.toBeNull());
+  expect(within(scenesArea()).queryByRole("group", { name: /scenes$/ })).toBeNull();
+  expect(within(scenesArea()).queryByText(/^Tap a scene/)).toBeNull();
 });
 
-test("reopening a session rebuilds its cards from the whole history", async () => {
+test("reopening a session shows its ads at once, built from the whole history", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.agentSays("", scene(1, "video", "/media/c1-a.mp4"), {
@@ -1280,47 +1113,22 @@ test("reopening a session rebuilds its cards from the whole history", async () =
     kind: "clip",
     state: "made",
   });
+  backend.agentSays("Here's the ad.", [
+    { position: 1, kind: "video", url: "/media/ad.mp4", scene: null },
+  ]);
   backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
 
   const user = await openSession("Mug ad");
-  await waitFor(() =>
-    expect(sceneCardsShown()).toEqual([
-      ["Scene 1", "/media/c1-b.mp4"],
-      ["Scene 2", "/media/p2.png"],
-    ]),
-  );
+  await waitFor(() => expect(adsShown()).not.toBeNull());
+  expect(scenesOnBar()).toEqual(["Scene 1", "Scene 2"]);
 
   await user.click(screen.getByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
-  expect(sceneCardsShown()).toBeNull();
+  expect(adsShown()).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
-  await waitFor(() =>
-    expect(sceneCardsShown()).toEqual([
-      ["Scene 1", "/media/c1-b.mp4"],
-      ["Scene 2", "/media/p2.png"],
-    ]),
-  );
-});
-
-test("the scene cards fold away and open again", async () => {
-  const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
-  const user = await openSession("Mug ad");
-  backend.agentSays("", scene(1, "video", "/media/c1.mp4"), {
-    scene: 1,
-    kind: "clip",
-    state: "made",
-  });
-  await nextPoll();
-  const toggle = await screen.findByRole("button", { name: /scene by scene/ });
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
-  await user.click(toggle);
-  expect(sceneCardsShown()).toEqual([]);
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  await user.click(toggle);
-  expect(sceneCardsShown()).toEqual([["Scene 1", "/media/c1.mp4"]]);
+  await waitFor(() => expect(adsShown()).not.toBeNull());
+  expect(scenesOnBar()).toEqual(["Scene 1", "Scene 2"]);
 });
 
 /** An ad whose scenes 1 to 4 each have a clip, opened as the owner would. */
@@ -1346,18 +1154,38 @@ function noteBox(n: number) {
   return within(sceneCard(n)).getByRole("textbox", { name: `Note for scene ${n}` });
 }
 
-function sendNotesButton() {
-  return within(scenesArea()).getByRole("button", {
-    name: /^Fix( \d+)? scenes?$/,
-  });
+/** Scene `n`'s Add, which moves its note box to the message box. */
+function addButton(n: number) {
+  return within(sceneCard(n)).getByRole("button", { name: "Add" });
 }
 
-test("notes on two scenes go as one message, one line per scene in scene order", async () => {
+/** Writes a note on scene `n` and adds it to the message box. */
+async function addNote(user: ReturnType<typeof userEvent.setup>, n: number, text: string) {
+  await user.type(noteBox(n), text);
+  await user.click(addButton(n));
+}
+
+/** The message box's one send button. */
+function sendButton() {
+  return screen.getByRole("button", { name: /^Send/ });
+}
+
+/** The rows of the message box's list of scene notes. */
+function noteRows() {
+  const list = screen.queryByRole("list", { name: /scene notes?$/ });
+  return list
+    ? within(list)
+        .getAllByRole("listitem")
+        .map((row) => row.textContent)
+    : [];
+}
+
+test("notes on two scenes go as one message, one line per note in scene order", async () => {
   const { backend, user } = await openFinishedAd();
 
-  await user.type(noteBox(4), "Show the handle");
-  await user.type(noteBox(2), "The hand just hovers, it should scrub the tile");
-  await user.click(sendNotesButton());
+  await addNote(user, 4, "Show the handle");
+  await addNote(user, 2, "The hand just hovers, it should scrub the tile");
+  await user.click(sendButton());
 
   // The thread shows it like any message the owner typed.
   await findSaid(
@@ -1366,6 +1194,7 @@ test("notes on two scenes go as one message, one line per scene in scene order",
   expect(backend.sent.map((one) => one.text)).toEqual([
     "Scene 2: The hand just hovers, it should scrub the tile\nScene 4: Show the handle",
   ]);
+  await waitFor(() => expect(noteRows()).toEqual([]));
   expect((noteBox(2) as HTMLTextAreaElement).value).toBe("");
   expect((noteBox(4) as HTMLTextAreaElement).value).toBe("");
 });
@@ -1393,10 +1222,15 @@ test("a photo added to a scene's note goes with that scene, and the chat labels 
   ]);
   expect(notePhotos(2)).toEqual(["Photo for scene 2: lid.png"]);
   await user.type(noteBox(2), "Lid on, like this");
+  await user.click(addButton(2));
+  // Added, the note's photos leave the note box with it.
+  expect(notePhotos(2)).toEqual([]);
   await user.type(noteBox(4), "Show the handle");
   pastePhotos(noteBox(4), photoFile("handle.png"), photoFile("grip.png"));
   expect(notePhotos(4)).toEqual(["Photo for scene 4: handle.png", "Photo for scene 4: grip.png"]);
-  await user.click(sendNotesButton());
+  await user.click(addButton(4));
+  expect(noteRows()).toEqual(["Scene 2Lid on, like this1 photo", "Scene 4Show the handle2 photos"]);
+  await user.click(sendButton());
 
   await findSaid("Scene 2: Lid on, like this Scene 4: Show the handle");
   expect(backend.sent).toEqual([
@@ -1412,9 +1246,8 @@ test("a photo added to a scene's note goes with that scene, and the chat labels 
       .getAllByAltText(/^Photo you attached/)
       .map((photo) => photo.closest("figure")?.querySelector("figcaption")?.textContent),
   ).toEqual(["Scene 2", "Scene 4", "Scene 4"]);
-  // The cards are empty again, photos included.
-  expect(notePhotos(2)).toEqual([]);
-  expect(notePhotos(4)).toEqual([]);
+  // The list is empty again, photos included.
+  await waitFor(() => expect(noteRows()).toEqual([]));
 });
 
 test.each(["picker", "drop"])(
@@ -1427,10 +1260,14 @@ test.each(["picker", "drop"])(
     } else {
       fireEvent.drop(noteBox(2), { dataTransfer: { files: [video] } });
     }
-    await user.type(noteBox(2), "Open it with this movement");
+    await user.type(noteBox(2), "Open it with this movement{Enter}");
     pastePhotos(noteBox(4), photoFile("handle.png"));
-    await user.type(noteBox(4), "Show this handle");
-    await user.click(sendNotesButton());
+    await addNote(user, 4, "Show this handle");
+    expect(noteRows()).toEqual([
+      "Scene 2Open it with this movement1 video",
+      "Scene 4Show this handle1 photo",
+    ]);
+    await user.click(sendButton());
 
     await findSaid("Scene 2: Open it with this movement Scene 4: Show this handle");
     expect(backend.sent).toEqual([
@@ -1442,7 +1279,7 @@ test.each(["picker", "drop"])(
         video_scenes: [2],
       },
     ]);
-    expect(within(sceneCard(2)).queryByRole("button", { name: "Remove opening.mp4" })).toBeNull();
+    await waitFor(() => expect(noteRows()).toEqual([]));
   },
 );
 
@@ -1455,31 +1292,33 @@ test.each([
   },
   { name: "large.mp4", type: "video/mp4", field: "videos", reason: "large.mp4 is over 100 MB." },
 ])(
-  "a refused scene note attachment keeps the note and shows the chat's message: $name",
+  "a refused scene note attachment keeps the note and shows the server's reason: $name",
   async ({ name, type, field, reason }) => {
     const { backend, user } = await openFinishedAd();
     const file = new File(["file"], name, { type });
     fireEvent.drop(noteBox(2), { dataTransfer: { files: [file] } });
-    await user.type(noteBox(2), "Use this movement");
+    await addNote(user, 2, "Use this movement");
     backend.refuseNextSend({ [field]: [reason] });
-    await user.click(sendNotesButton());
+    await user.click(sendButton());
 
-    expect(within(scenesArea()).getByRole("alert").textContent).toBe(reason);
-    expect((noteBox(2) as HTMLTextAreaElement).value).toBe("Use this movement");
-    expect(within(sceneCard(2)).getByRole("button", { name: `Remove ${name}` })).toBeDefined();
+    const form = sendButton().closest("form") as HTMLElement;
+    expect((await within(form).findByRole("alert")).textContent).toBe(reason);
+    expect(noteRows()).toEqual([
+      `Scene 2Use this movement1 ${type.startsWith("video/") ? "video" : "photo"}`,
+    ]);
   },
 );
 
 test("pasting a video into a note keeps pasting photos only", async () => {
   const { backend, user } = await openFinishedAd();
   pastePhotos(noteBox(2), new File(["video"], "movement.mp4", { type: "video/mp4" }));
-  await user.type(noteBox(2), "Show the handle");
-  await user.click(sendNotesButton());
+  await addNote(user, 2, "Show the handle");
+  await user.click(sendButton());
   await findSaid("Scene 2: Show the handle");
   expect(backend.sent).toEqual([{ text: "Scene 2: Show the handle", photos: [] }]);
 });
 
-test("a scene's note takes up to 3 photos and still lets the owner add videos", async () => {
+test("a scene's notes take up to 3 photos: the photo button is off then, and videos still come in", async () => {
   const { user } = await openFinishedAd();
 
   await user.upload(within(sceneCard(1)).getByLabelText("Photos or videos for scene 1"), [
@@ -1493,15 +1332,20 @@ test("a scene's note takes up to 3 photos and still lets the owner add videos", 
     "Photo for scene 1: b.png",
     "Photo for scene 1: c.png",
   ]);
-  const button = within(sceneCard(1)).getByRole("button", {
-    name: "Add a photo or video to scene 1",
+  const button = () =>
+    within(sceneCard(1)).getByRole("button", { name: "Add a photo or video to scene 1" });
+  expect(button().hasAttribute("disabled")).toBe(true);
+  expect(button().getAttribute("title")).toBe("Up to 3 photos per scene");
+
+  // Added to the list, the three still count for the scene's next note.
+  await addNote(user, 1, "These three angles");
+  expect(notePhotos(1)).toEqual([]);
+  expect(button().hasAttribute("disabled")).toBe(true);
+  pastePhotos(noteBox(1), photoFile("e.png"));
+  expect(notePhotos(1)).toEqual([]);
+  fireEvent.drop(noteBox(1), {
+    dataTransfer: { files: [new File(["video"], "movement.mp4", { type: "video/mp4" })] },
   });
-  expect(button.hasAttribute("disabled")).toBe(false);
-  expect(button.getAttribute("title")).toBe("Up to 3 photos per scene; you can still add videos");
-  await user.upload(
-    within(sceneCard(1)).getByLabelText("Photos or videos for scene 1"),
-    new File(["video"], "movement.mp4", { type: "video/mp4" }),
-  );
   expect(within(sceneCard(1)).getByRole("button", { name: "Remove movement.mp4" })).toBeDefined();
 });
 
@@ -1519,21 +1363,20 @@ test("two pasted screenshots with the same name are two photos", async () => {
   errors.mockRestore();
 });
 
-test("a photo with no words in its note can't be sent, and the form says what to write", async () => {
-  const { backend, user } = await openFinishedAd();
+test("a photo with no words in its note can't be added, and Add says what to write", async () => {
+  const { user } = await openFinishedAd();
 
-  await user.type(noteBox(1), "Slower");
   pastePhotos(noteBox(3), photoFile("tile.png"));
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(true);
-  expect(
-    within(scenesArea()).getByText("Say in scene 3's note what to take from its photo."),
-  ).toBeDefined();
-  await user.click(sendNotesButton());
-  expect(backend.sent).toEqual([]);
+  expect(addButton(3).hasAttribute("disabled")).toBe(true);
+  expect(addButton(3).getAttribute("title")).toBe("Say in the note what to take from its files.");
+  await user.click(addButton(3));
+  fireEvent.keyDown(noteBox(3), { key: "Enter" });
+  expect(noteRows()).toEqual([]);
 
   await user.type(noteBox(3), "This tile, not the white one");
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(false);
-  expect(sendNotesButton().textContent).toBe("Fix 2 scenes");
+  expect(addButton(3).hasAttribute("disabled")).toBe(false);
+  await user.click(addButton(3));
+  expect(noteRows()).toEqual(["Scene 3This tile, not the white one1 photo"]);
 });
 
 test("a photo taken off a scene's note isn't sent", async () => {
@@ -1541,8 +1384,8 @@ test("a photo taken off a scene's note isn't sent", async () => {
 
   pastePhotos(noteBox(2), photoFile("old.png"), photoFile("new.png"));
   await user.click(within(sceneCard(2)).getByRole("button", { name: "Remove old.png" }));
-  await user.type(noteBox(2), "Use this one");
-  await user.click(sendNotesButton());
+  await addNote(user, 2, "Use this one");
+  await user.click(sendButton());
 
   await findSaid("Scene 2: Use this one");
   expect(backend.sent).toEqual([
@@ -1574,36 +1417,36 @@ test("a photo pasted into the chat box is attached like one picked with the pape
   expect(backend.sent).toEqual([{ text: "This is my mug", photos: ["front.png"] }]);
 });
 
-test("with no note anywhere, nothing can be sent and the form says what to do", async () => {
+test("with no note in the list nothing can be sent, and spaces alone aren't a note", async () => {
   const { backend, user } = await openFinishedAd();
 
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(true);
-  expect(
-    within(scenesArea()).getByText(/^Write notes on as many scenes as you like/),
-  ).toBeDefined();
-
-  // Spaces alone aren't a note.
+  expect(sendButton().hasAttribute("disabled")).toBe(true);
   await user.type(noteBox(3), "   ");
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(true);
-  await user.click(sendNotesButton());
+  expect(addButton(3).hasAttribute("disabled")).toBe(true);
+  // Written but not added, a note isn't something to send.
+  expect(sendButton().hasAttribute("disabled")).toBe(true);
+  await user.click(sendButton());
   expect(backend.sent).toEqual([]);
 
   await user.type(noteBox(3), "Brighter");
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(false);
-  expect(sendNotesButton().textContent).toBe("Fix 1 scene");
-  await user.type(noteBox(1), "Slower");
-  expect(sendNotesButton().textContent).toBe("Fix 2 scenes");
+  await user.click(addButton(3));
+  expect(sendButton().hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", { name: "1 scene note" })).toBeDefined();
+  await addNote(user, 1, "Slower");
+  expect(screen.getByRole("button", { name: "2 scene notes" })).toBeDefined();
 });
 
 test("a note of several lines goes whole, its line breaks kept inside its scene's entry", async () => {
   const { backend, user } = await openFinishedAd();
 
-  await user.type(
-    noteBox(3),
-    "The cloth should move.{Enter}{Enter}And the tile should shine after.  ",
+  // Enter adds a note; Shift+Enter starts a new line in it.
+  await addNote(
+    user,
+    3,
+    "The cloth should move.{Shift>}{Enter}{Enter}{/Shift}And the tile should shine after.  ",
   );
-  await user.type(noteBox(1), "  Slower");
-  await user.click(sendNotesButton());
+  await addNote(user, 1, "  Slower");
+  await user.click(sendButton());
 
   await waitFor(() =>
     expect(backend.sent.map((one) => one.text)).toEqual([
@@ -1614,8 +1457,8 @@ test("a note of several lines goes whole, its line breaks kept inside its scene'
 
 test("the producer's report on the notes offers no yes: the owner answers in the chat box", async () => {
   const { backend, user } = await openFinishedAd();
-  await user.type(noteBox(2), "Scrub the tile");
-  await user.click(sendNotesButton());
+  await addNote(user, 2, "Scrub the tile");
+  await user.click(sendButton());
   await findSaid("Scene 2: Scrub the tile");
 
   backend.agentSays("Scene 2's hand now scrubs the tile. That cost $0.40.");
@@ -1637,20 +1480,22 @@ test("the producer's report on the notes offers no yes: the owner answers in the
 /** The owner sends notes on scenes 2 and 4 and the producer says it is on them. */
 async function noteScenes() {
   const ad = await openFinishedAd();
-  await ad.user.type(noteBox(2), "Scrub the tile");
-  await ad.user.type(noteBox(4), "Show the handle");
-  await ad.user.click(sendNotesButton());
+  await addNote(ad.user, 2, "Scrub the tile");
+  await addNote(ad.user, 4, "Show the handle");
+  await ad.user.click(sendButton());
   ad.backend.agentSays("Scene 2 scrubs the tile, scene 4 shows the handle.");
   await nextPoll();
   await findSaid("Scene 2 scrubs the tile, scene 4 shows the handle.");
   return ad;
 }
 
+/** What scene `n`, opened in the panel, says of itself: being fixed, or waiting. */
 function statusOf(n: number) {
-  return sceneCard(n).querySelector(".scene-status")?.textContent ?? null;
+  const opened = sceneCard(n).closest(".ad-scene") as HTMLElement;
+  return opened.querySelector(".ad-scene-mark.busy, .scene-status")?.textContent ?? null;
 }
 
-test("after the notes, a scene being redone keeps its old clip, marked, until the new clip lands", async () => {
+test("after the notes, a scene being redone says so until its new clip lands, the ad and its panel staying", async () => {
   const { backend } = await noteScenes();
 
   // Scene 2's clip is redone; scene 4's picture first, then its clip.
@@ -1661,15 +1506,12 @@ test("after the notes, a scene being redone keeps its old clip, marked, until th
     state: "started",
   });
   await nextPoll();
-  await waitFor(() => expect(statusOf(2)).toBe("Being remade"));
-  expect(statusOf(4)).toBe("Being remade");
+  await waitFor(() => expect(statusOf(2)).toBe("Being fixed"));
+  expect(statusOf(4)).toBe("Being fixed");
   expect([statusOf(1), statusOf(3)]).toEqual([null, null]);
-  expect(sceneCardsShown()).toEqual([
-    ["Scene 1", "/media/c1.mp4"],
-    ["Scene 2", "/media/c2.mp4"],
-    ["Scene 3", "/media/c3.mp4"],
-    ["Scene 4", "/media/c4.mp4"],
-  ]);
+  expect(within(scenesArea()).getByLabelText("Your ad's video").getAttribute("src")).toBe(
+    "/media/ad.mp4",
+  );
 
   // Scene 4's new picture lands: its clip is still to be remade.
   backend.agentSays("", scene(4, "picture", "/media/p4-b.png"), {
@@ -1679,12 +1521,13 @@ test("after the notes, a scene being redone keeps its old clip, marked, until th
   });
   await nextPoll();
   await waitFor(() =>
-    expect(within(sceneCard(4)).queryByAltText("Scene 4's new starting picture")).not.toBeNull(),
+    expect(
+      screen
+        .getAllByAltText("Picture the agent made (1)")
+        .map((picture) => picture.getAttribute("src")),
+    ).toContain("/media/p4-b.png"),
   );
-  expect(statusOf(4)).toBe("Being remade");
-  expect(screen.getByRole("button", { name: /scene by scene/ }).textContent).toContain(
-    "2 being made",
-  );
+  expect(statusOf(4)).toBe("Being fixed");
   backend.notice("Remaking scene 4's clip.", "info", { scene: 4, kind: "clip", state: "started" });
   backend.agentSays("", scene(2, "video", "/media/c2-b.mp4"), {
     scene: 2,
@@ -1693,13 +1536,7 @@ test("after the notes, a scene being redone keeps its old clip, marked, until th
   });
   await nextPoll();
   await waitFor(() => expect(statusOf(2)).toBeNull());
-  expect(statusOf(4)).toBe("Being remade");
-  expect(sceneCardsShown()).toEqual([
-    ["Scene 1", "/media/c1.mp4"],
-    ["Scene 2", "/media/c2-b.mp4"],
-    ["Scene 3", "/media/c3.mp4"],
-    ["Scene 4", "/media/c4.mp4"],
-  ]);
+  expect(statusOf(4)).toBe("Being fixed");
 
   backend.agentSays("", scene(4, "video", "/media/c4-b.mp4"), {
     scene: 4,
@@ -1707,9 +1544,8 @@ test("after the notes, a scene being redone keeps its old clip, marked, until th
     state: "made",
   });
   await nextPoll();
-  // Nothing is being made any more: the panel goes, and the scenes are fixed under the ad.
-  await waitFor(() => expect(sceneCardsShown()).toBeNull());
-  expect(statusOf(4)).toBeNull();
+  await waitFor(() => expect(statusOf(4)).toBeNull());
+  expect(adsShown()).not.toBeNull();
 });
 
 test("a redo that fails clears 'being remade' and says so, with the old clip kept", async () => {
@@ -1721,7 +1557,7 @@ test("a redo that fails clears 'being remade' and says so, with the old clip kep
     state: "started",
   });
   await nextPoll();
-  await waitFor(() => expect(statusOf(2)).toBe("Being remade"));
+  await waitFor(() => expect(statusOf(2)).toBe("Being fixed"));
 
   // Scene 2's clip fails; scene 4's new picture lands, then its clip fails.
   backend.notice("Scene 2's clip couldn't be made.", "problem", {
@@ -1741,10 +1577,9 @@ test("a redo that fails clears 'being remade' and says so, with the old clip kep
     state: "not_made",
   });
   await nextPoll();
-  // Nothing is being made: the panel goes, and no scene under the ad is being fixed.
-  await waitFor(() => expect(sceneCardsShown()).toBeNull());
+  // Nothing is being made: no scene of the ad is being fixed.
+  await waitFor(() => expect(statusOf(2)).toBeNull());
   expect(within(scenesArea()).queryByText("Being fixed")).toBeNull();
-  expect(statusOf(2)).toBeNull();
 });
 
 test("reopening mid-way rebuilds the scenes being remade", async () => {
@@ -1757,6 +1592,9 @@ test("reopening mid-way rebuilds the scenes being remade", async () => {
       state: "made",
     });
   }
+  backend.agentSays("Here's the ad.", [
+    { position: 1, kind: "video", url: "/media/ad.mp4", scene: null },
+  ]);
   backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
   const mug = backend.sessionNamed("Mug ad");
   backend.say(mug, "user", "Scene 2: Scrub the tile");
@@ -1773,7 +1611,7 @@ test("reopening mid-way rebuilds the scenes being remade", async () => {
   await findSaid("Make me an ad for my kettle");
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
 
-  await waitFor(() => expect(statusOf(2)).toBe("Being remade"));
+  await waitFor(() => expect(statusOf(2)).toBe("Being fixed"));
   expect(statusOf(1)).toBeNull();
 });
 
@@ -1809,17 +1647,16 @@ test("a new picture whose clip isn't being made says it's waiting, without claim
   // The run stops before scene 2's clip starts: nothing is running any more.
   backend.notice("Scene 3's picture kept failing its check.", "problem");
   await nextPoll();
-  // Nothing is being made, so the panel goes; the scene under the ad isn't being fixed, and
-  // its opened row says it waits, beside the new picture.
-  await waitFor(() => expect(sceneCardsShown()).toBeNull());
+  // Nothing is being made: the scene isn't being fixed, and the opened scene says it waits,
+  // beside the new picture.
+  await waitFor(() => expect(statusOf(2)).toBe("Waiting to finish"));
   expect(within(scenesArea()).queryByText("Being fixed")).toBeNull();
-  expect(statusOf(2)).toBe("Waiting to finish");
   expect(sceneCard(2).classList.contains("busy")).toBe(false);
   expect(within(sceneCard(2)).getByAltText("Scene 2's new starting picture")).toBeDefined();
 
   backend.notice("Remaking scene 2's clip.", "info", { scene: 2, kind: "clip", state: "started" });
   await nextPoll();
-  await waitFor(() => expect(statusOf(2)).toBe("Being remade"));
+  await waitFor(() => expect(statusOf(2)).toBe("Being fixed"));
 });
 
 test("a failed fix check fills its scene's note box with the reason, ready to send or change", async () => {
@@ -1846,10 +1683,11 @@ test("a failed fix check fills its scene's note box with the reason, ready to se
       .map((shown) => shown.getAttribute("src")),
   ).toEqual(["/media/old.png", "/media/new.png"]);
   expect((noteBox(1) as HTMLTextAreaElement).value).toBe("");
-  expect(sendNotesButton().textContent).toBe("Fix 1 scene");
+  // Waiting in its box, the suggestion isn't in the list until the owner adds it.
+  expect(noteRows()).toEqual([]);
 
-  await user.type(noteBox(2), " Turn it round.");
-  await user.click(sendNotesButton());
+  await addNote(user, 2, " Turn it round.");
+  await user.click(sendButton());
   await waitFor(() =>
     expect(backend.sent.map((one) => one.text)).toEqual([`Scene 2: ${reason} Turn it round.`]),
   );
@@ -1859,7 +1697,7 @@ test("a failed fix check fills its scene's note box with the reason, ready to se
   expect((noteBox(2) as HTMLTextAreaElement).value).toBe("");
 });
 
-test("the owner can clear a suggested note and send nothing for that scene", async () => {
+test("the owner can clear a suggested note and add nothing for that scene", async () => {
   const { backend, user } = await openFinishedAd();
   backend.suggestNote(
     "Scene 3's new clip may not have your change: still hovers",
@@ -1873,7 +1711,8 @@ test("the owner can clear a suggested note and send nothing for that scene", asy
   await user.clear(noteBox(3));
 
   expect((noteBox(3) as HTMLTextAreaElement).value).toBe("");
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(true);
+  expect(addButton(3).hasAttribute("disabled")).toBe(true);
+  expect(sendButton().hasAttribute("disabled")).toBe(true);
 });
 
 test("a newer failed check fills a box the owner cleared for an earlier one", async () => {
@@ -1894,10 +1733,6 @@ test("a newer failed check fills a box the owner cleared for an earlier one", as
 
 type Backend = ReturnType<typeof fakeBackend>;
 
-function scenesRegion() {
-  return within(scenesArea());
-}
-
 test.each([
   {
     why: "about what was written",
@@ -1914,25 +1749,31 @@ test.each([
       ),
   },
 ])(
-  "notes the server refused $why stay in their boxes, with the reason, to send again",
+  "notes the server refused $why stay in the list and marked, with the reason, to send again",
   async ({ reason, refuse }) => {
     const { backend, user } = await openFinishedAd();
     refuse(backend);
 
-    await user.type(noteBox(2), "Scrub the tile");
-    await user.click(sendNotesButton());
+    await addNote(user, 2, "Scrub the tile");
+    await user.click(sendButton());
 
-    const told = await scenesRegion().findByText(reason);
+    const told = await screen.findByText(reason);
     expect(told.getAttribute("role")).toBe("alert");
+    expect(told.closest("form")).toBe(sendButton().closest("form"));
     expect(backend.sent).toEqual([]);
-    expect((noteBox(2) as HTMLTextAreaElement).value).toBe("Scrub the tile");
-    expect(sendNotesButton().hasAttribute("disabled")).toBe(false);
+    expect(noteRows()).toEqual(["Scene 2Scrub the tile"]);
+    expect(
+      within(sceneBar())
+        .getByRole("button", { name: /^Scene 2\b/ })
+        .classList.contains("noted"),
+    ).toBe(true);
+    expect(sendButton().hasAttribute("disabled")).toBe(false);
 
-    await user.click(sendNotesButton());
+    await user.click(sendButton());
     await findSaid("Scene 2: Scrub the tile");
     expect(backend.sent.map((one) => one.text)).toEqual(["Scene 2: Scrub the tile"]);
-    expect(scenesRegion().queryByText(reason)).toBeNull();
-    expect((noteBox(2) as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByText(reason)).toBeNull();
+    await waitFor(() => expect(noteRows()).toEqual([]));
   },
 );
 
@@ -1942,23 +1783,23 @@ function postsTo(backend: Backend, session: string) {
   );
 }
 
-test("the send-notes button is off while the notes are on their way, so a second tap sends nothing", async () => {
+test("the send button is off while the notes are on their way, so a second tap sends nothing", async () => {
   const { backend, user } = await openFinishedAd();
-  await user.type(noteBox(2), "Scrub the tile");
+  await addNote(user, 2, "Scrub the tile");
 
   const release = backend.holdSends();
-  await user.click(sendNotesButton());
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(true);
-  await user.click(sendNotesButton());
+  await user.click(sendButton());
+  expect(sendButton().hasAttribute("disabled")).toBe(true);
+  await user.click(sendButton());
   expect(postsTo(backend, "session-1")).toHaveLength(1);
 
   release();
   await findSaid("Scene 2: Scrub the tile");
-  await waitFor(() => expect((noteBox(2) as HTMLTextAreaElement).value).toBe(""));
+  await waitFor(() => expect(noteRows()).toEqual([]));
   expect(backend.sent.map((one) => one.text)).toEqual(["Scene 2: Scrub the tile"]);
-  // Sent, the form takes the next notes.
-  await user.type(noteBox(4), "Show the handle");
-  expect(sendNotesButton().hasAttribute("disabled")).toBe(false);
+  // Sent, the message box takes the next notes.
+  await addNote(user, 4, "Show the handle");
+  expect(sendButton().hasAttribute("disabled")).toBe(false);
 });
 
 test("opening another scene under the ad keeps the note being written", async () => {
@@ -1969,7 +1810,7 @@ test("opening another scene under the ad keeps the note being written", async ()
   expect(within(scenesArea()).queryByRole("textbox", { name: "Note for scene 2" })).toBeNull();
 
   expect((noteBox(2) as HTMLTextAreaElement).value).toBe("Scrub the tile");
-  expect(sendNotesButton().textContent).toBe("Fix 1 scene");
+  expect(noteRows()).toEqual([]);
 });
 
 test("a scene whose new picture failed its check waits for the owner while another scene is still being made", async () => {
@@ -1995,15 +1836,12 @@ test("a scene whose new picture failed its check waits for the owner while anoth
 
   await waitFor(() => expect(statusOf(2)).toBe("Waiting to finish"));
   expect(sceneCard(2).classList.contains("busy")).toBe(false);
-  expect(statusOf(4)).toBe("Being remade");
+  expect(statusOf(4)).toBe("Being fixed");
   expect(sceneCard(4).classList.contains("busy")).toBe(true);
-  expect(screen.getByRole("button", { name: /scene by scene/ }).textContent).toContain(
-    "1 being made",
-  );
   expect((noteBox(2) as HTMLTextAreaElement).value).toBe("still hovers");
 });
 
-test("a scene with only a picture says its picture is being remade when it starts again", async () => {
+test("a scene with only a picture says it is being fixed when its picture starts again", async () => {
   const { backend } = await openFinishedAd();
   backend.agentSays("", scene(5, "picture", "/media/p5.png"), {
     scene: 5,
@@ -2021,9 +1859,11 @@ test("a scene with only a picture says its picture is being remade when it start
     state: "started",
   });
   await nextPoll();
-  await waitFor(() => expect(statusOf(5)).toBe("Remaking the picture"));
+  await waitFor(() => expect(statusOf(5)).toBe("Being fixed"));
   expect(sceneCard(5).classList.contains("busy")).toBe(true);
-  expect(sceneCardsShown()).toContainEqual(["Scene 5", "/media/p5.png"]);
+  expect(
+    (sceneCard(5).closest(".ad-scene") as HTMLElement).querySelector("img")?.getAttribute("src"),
+  ).toBe("/media/p5.png");
 });
 
 test("a failed clip check shows both clips in its notice, and fills the scene's note", async () => {
@@ -2258,9 +2098,7 @@ test("an old voice version explains its refilm cost and offers a note", async ()
   expect(preview.textContent).toContain("Made with the old voice. Refilm for about $0.60?");
   expect(within(preview).queryByRole("button", { name: "Use this in the ad" })).toBeNull();
   await user.click(within(preview).getByRole("button", { name: "Ask to refilm this version" }));
-  expect((within(sceneCard(2)).getByRole("textbox") as HTMLTextAreaElement).value).toContain(
-    "refilm v1",
-  );
+  expect(noteRows()).toEqual(["Scene 2Please refilm v1 of scene 2."]);
 });
 
 test("a refused swap says why on the card and the clip stays on preview", async () => {
@@ -2310,7 +2148,7 @@ test("a clip can't be put in the ad while the scene's clip is being made", async
   await waitFor(() => strip());
   backend.notice("Remaking scene 2's clip.", "info", { scene: 2, kind: "clip", state: "started" });
   await nextPoll();
-  await within(sceneCard(2)).findByText("Being remade");
+  await waitFor(() => expect(statusOf(2)).toBe("Being fixed"));
 
   await user.click(thumb(/^v1/));
 
@@ -2367,7 +2205,15 @@ test("the pause button stops the producer until the owner writes, and is offered
   expect(await screen.findByRole("button", { name: "Pause" })).toBeDefined();
 });
 
-test("an open chat has no Make a copy button at its top: the session list row keeps it", async () => {
+/** Opens the ⋯ menu on the session list row of the chat named so, and returns the row. */
+async function openRowMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const row = (await screen.findByRole("button", { name })).closest("li")!;
+  await user.hover(row);
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  return row;
+}
+
+test("a chat's row has one ⋯ button and no copy icon or pencil; its menu offers Duplicate", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -2375,12 +2221,21 @@ test("an open chat has no Make a copy button at its top: the session list row ke
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
+  const row = await openRowMenu(user, "Mug ad");
   expect(
-    within(document.querySelector(".chat-top")!).queryByRole("button", { name: "Make a copy" }),
-  ).toBeNull();
-  const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(row);
-  expect(await within(row).findByRole("button", { name: "Make a copy" })).toBeDefined();
+    within(row)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual([null, "Chat options"]);
+  expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole("menu"))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Rename", "Duplicate", "Delete"]),
+  );
 });
 
 test("a new chat with nothing said has nothing to copy", async () => {
@@ -2389,9 +2244,10 @@ test("a new chat with nothing said has nothing to copy", async () => {
   await screen.findByRole("heading", { name: "What are we making today?" });
 
   expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
 });
 
-test("a session list copy asks first, opens below its original, and leaves the original unchanged", async () => {
+test("Duplicate asks nothing, shows it is working, and opens the copy below its original", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [
     ["user", "Make me an ad for my mug"],
@@ -2403,23 +2259,25 @@ test("a session list copy asks first, opens below its original, and leaves the o
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
 
-  const original = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(original);
-  await user.click(await within(original).findByRole("button", { name: "Make a copy" }));
-  const ask = screen.getByRole("dialog", { name: "Make a copy" });
-  expect(
-    within(ask).getByText(/The copy gets the whole chat, the scenes and every clip/),
-  ).toBeDefined();
-  expect(within(ask).getByText(/never change this chat/)).toBeDefined();
-  expect(backend.requests).not.toContain("POST /api/sessions/session-1/copy/");
-  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
+  const original = await openRowMenu(user, "Mug ad");
   const release = backend.holdCopies();
-  await user.click(within(ask).getByRole("button", { name: "Make a copy" }));
-  expect(within(ask).getByRole("button", { name: "Copying…" }).hasAttribute("disabled")).toBe(true);
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/Make a copy of this chat/)).toBeNull();
+  expect(backend.requests).toContain("POST /api/sessions/session-1/copy/");
+  expect(within(original).getByRole("img", { name: "Duplicating" })).toBeDefined();
+  // Pressed again while the copy is made, the entry does nothing.
+  await user.click(within(original).getByRole("button", { name: "Chat options" }));
+  const again = screen.getByRole("menuitem", { name: "Duplicate" });
+  expect(again.getAttribute("aria-disabled")).toBe("true");
+  await user.click(again);
+  await user.keyboard("{Escape}");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
   release();
 
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(sessionNames()).toEqual(["Kettle ad", "Mug ad", "Copy of Mug ad"]);
+  await waitFor(() => expect(sessionNames()).toEqual(["Kettle ad", "Mug ad", "Copy of Mug ad"]));
+  expect(backend.requests.filter((r) => r.endsWith("/copy/"))).toHaveLength(1);
+  expect(within(original).queryByRole("img", { name: "Duplicating" })).toBeNull();
   expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
   expect(screen.getByRole("status").textContent).toContain("This is a copy of “Mug ad”");
   await findSaid("Here's your mug ad.");
@@ -2429,27 +2287,29 @@ test("a session list copy asks first, opens below its original, and leaves the o
 
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("Here's your mug ad.");
-  expect(conversation()).toEqual(["YouMake me an ad for my mug", "AgentHere's your mug ad."]);
+  expect(conversation()).toEqual(["You: Make me an ad for my mug", "Agent: Here's your mug ad."]);
   expect(screen.queryByRole("status")).toBeNull();
   expect(document.querySelector(".chat-title")?.textContent).toBe("Mug ad");
 });
 
-test("the session list only offers copying sessions with messages, even when their names suggest otherwise", async () => {
+test("the menu only offers Duplicate for chats with messages, even when their names suggest otherwise", async () => {
   const backend = fakeBackend();
   backend.existing("Named but empty", []);
   backend.existing("", [["agent", "Send a product link when you're ready."]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  const empty = (await screen.findByRole("button", { name: "Named but empty" })).closest("li")!;
-  await user.hover(empty);
-  expect(within(empty).queryByRole("button", { name: "Make a copy" })).toBeNull();
+  await openRowMenu(user, "Named but empty");
+  await waitFor(() =>
+    expect(backend.requests).toContain("GET /api/sessions/session-1/messages/?after=0"),
+  );
+  expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
+  await user.keyboard("{Escape}");
 
-  const unnamed = screen.getByRole("button", { name: "Untitled" }).closest("li")!;
-  await user.hover(unnamed);
-  expect(await within(unnamed).findByRole("button", { name: "Make a copy" })).toBeDefined();
+  await openRowMenu(user, "Untitled");
+  expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeDefined();
 });
 
-test("copying an older session from the list keeps the copy in its source's day group", async () => {
+test("duplicating an older chat keeps the copy in its source's day group", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   backend.sessionNamed("Mug ad").created_at = "2026-09-19T10:00:00Z";
@@ -2457,10 +2317,8 @@ test("copying an older session from the list keeps the copy in its source's day 
   vi.setSystemTime(new Date(NOW));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  const row = (await screen.findByRole("button", { name: "Mug ad" })).closest("li")!;
-  await user.hover(row);
-  await user.click(await within(row).findByRole("button", { name: "Make a copy" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await openRowMenu(user, "Mug ad");
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
   await findSaid("Make me a mug ad");
   expect(sessionNames()).toEqual(["Mug ad", "Copy of Mug ad"]);
@@ -2469,7 +2327,7 @@ test("copying an older session from the list keeps the copy in its source's day 
   );
 });
 
-test("a refused session list copy explains why without changing the open session or either original", async () => {
+test("a refused Duplicate shows the server's reason in the session list and changes nothing", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   backend.existing("Kettle ad", [["user", "Make me a kettle ad"]]);
@@ -2477,51 +2335,45 @@ test("a refused session list copy explains why without changing the open session
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me a kettle ad");
-  const original = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.hover(original);
-  await user.click(await within(original).findByRole("button", { name: "Make a copy" }));
+  const original = await openRowMenu(user, "Mug ad");
   backend.refuseNextCopy("This chat is still working on the ad. Make a copy once it has finished.");
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
-  expect((await screen.findByRole("alert")).textContent).toBe(
+  const list = within(screen.getByRole("navigation", { name: "Chats" }));
+  expect((await list.findByRole("alert")).textContent).toBe(
     "This chat is still working on the ad. Make a copy once it has finished.",
   );
+  expect(within(original).queryByRole("img", { name: "Duplicating" })).toBeNull();
   expect(sessionNames()).toEqual(["Kettle ad", "Mug ad"]);
   expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
-  expect(conversation()).toEqual(["YouMake me a kettle ad"]);
-  await user.keyboard("{Escape}");
+  expect(conversation()).toEqual(["You: Make me a kettle ad"]);
   await user.click(screen.getByRole("button", { name: "Mug ad" }));
   await findSaid("Make me a mug ad");
-  expect(conversation()).toEqual(["YouMake me a mug ad"]);
+  expect(conversation()).toEqual(["You: Make me a mug ad"]);
 });
 
-test("the session list copy question opens by keyboard and Escape returns focus without copying", async () => {
+test("a chat can be duplicated by keyboard from its row's ⋯ button", async () => {
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await screen.findByRole("button", { name: "Mug ad" });
-  // Hide sessions, New session, New folder, then the session and its row actions.
-  await user.tab();
-  await user.tab();
-  await user.tab();
-  await user.tab();
+  // Hide chats, New chat, New folder, then the chat and its ⋯ button.
+  for (let i = 0; i < 5; i++) await user.tab();
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  const trigger = await within(row).findByRole("button", { name: "Make a copy" });
-  await user.tab();
-  await user.tab();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Chat options" }));
   await user.keyboard("{Enter}");
-  expect(document.activeElement).toBe(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }),
-  );
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(backend.requests).not.toContain("POST /api/sessions/session-1/copy/");
+  await screen.findByRole("menuitem", { name: "Duplicate" });
+  expect(document.activeElement?.textContent).toBe("Rename");
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement?.textContent).toBe("Duplicate");
+  await user.keyboard("{Enter}");
+
+  await findSaid("Make me a mug ad");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
 });
 
-test("on a phone a session can be copied inside its folder without hovering or opening it first", async () => {
+test("on a phone a chat can be duplicated inside its folder without hovering or opening it first", async () => {
   const backend = fakeBackend();
   const folder = backend.folder("Round 1");
   backend.existing("Mug ad", [["user", "Make me a mug ad"]], folder);
@@ -2529,20 +2381,20 @@ test("on a phone a session can be copied inside its folder without hovering or o
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none)" }));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
-  await user.click(await screen.findByRole("button", { name: "Round 1, 1 session" }));
+  await user.click(screen.getByRole("button", { name: "Show chats" }));
+  await user.click(await screen.findByRole("button", { name: "Round 1, 1 chat" }));
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;
-  await user.click(await within(row).findByRole("button", { name: "Make a copy" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make a copy" }));
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
   await findSaid("Make me a mug ad");
   expect(document.querySelector(".chat-title")?.textContent).toBe("Copy of Mug ad");
   expect(screen.getByRole("status").textContent).toContain("This is a copy of “Mug ad”");
   expect(document.querySelector(".app")?.classList.contains("sidebar-closed")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await user.click(screen.getByRole("button", { name: "Show chats" }));
   const members = within(screen.getByRole("list", { name: "Round 1" }));
   expect(
     members.getAllByRole("listitem").map((item) => item.querySelector("button")?.textContent),
   ).toEqual(["Mug ad", "Copy of Mug ad"]);
-  expect(screen.getByRole("button", { name: "Round 1, 2 sessions" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Round 1, 2 chats" })).toBeDefined();
 });

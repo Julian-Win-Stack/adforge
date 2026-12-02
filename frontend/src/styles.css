@@ -5,37 +5,49 @@
 :root {
   color-scheme: dark;
 
-  --bg: #09090b;
-  --bg-sidebar: #0c0c0f;
-  --surface: #121215;
-  --surface-2: #1a1a1f;
-  --surface-3: #232329;
-  --border: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.19);
+  /* Areas are told apart by shade, not lines: the chat on --bg, the session list and the
+     right panel on --bg-sidebar, and a box on the ground on a surface. */
+  --bg: #0f0f10;
+  --bg-sidebar: #141415;
+  --surface: #1b1b1d;
+  --surface-2: #242427;
+  --surface-3: #2e2e32;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  --text: #f6f6f8;
-  --text-2: #b8b8c4;
-  --text-3: #82828e;
+  --text: #ededee;
+  --text-2: #a9a9b0;
+  --text-3: #77777f;
 
-  /* Lime marks primary actions, choices, focus and the logo. */
-  --accent: #c8f04a;
-  --accent-2: #d8f76f;
-  --accent-soft: rgba(200, 240, 74, 0.14);
-  --on-accent: #101400;
+  /* Ember, the brand colour: only the logo, progress, picked things and a notice that needs
+     the owner. Never a button's ground or an outline. */
+  --accent: #ff7a45;
+  --accent-soft: rgba(255, 122, 69, 0.26);
+  /* The main button of a screen: white with dark ink. */
+  --main-button: #f2f2f3;
+  --main-button-hover: #d6d6d9;
+  --main-button-ink: #111112;
   --danger: #ff6b7a;
   --danger-soft: rgba(255, 107, 122, 0.12);
   --ok: #5ee08a;
   --warn: #f5bd4f;
   --warn-soft: rgba(245, 189, 79, 0.12);
 
-  --radius-s: 6px;
-  --radius-m: 8px;
-  --radius-l: 10px;
+  /* 6: small marks, the logo, small pictures. 8: rows, menu items, small buttons.
+     12: cards, pictures, inputs, menus, popups, panels. 18: chat bubbles, the message box,
+     the Ideas card. Pill: buttons with words, chips. */
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-18: 18px;
+  --radius-pill: 999px;
 
   --font-size-12: 12px;
   --font-size-13: 13px;
   --font-size-14: 14px;
   --font-size-15: 15px;
+  /* Only the question on the Ideas card. */
+  --font-size-17: 17px;
   --font-size-20: 20px;
   --font:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
@@ -85,7 +97,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent-2);
+  outline: 2px solid var(--border-strong);
   outline-offset: 2px;
 }
 
@@ -134,7 +146,7 @@ button:disabled {
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
   font-size: var(--font-size-13);
@@ -149,7 +161,6 @@ button:disabled {
   height: 100%;
   overflow: hidden;
   background: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
 }
 
 .sidebar-inner {
@@ -161,7 +172,7 @@ button:disabled {
 }
 
 .sidebar .notice {
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
   font-size: var(--font-size-13);
@@ -182,7 +193,7 @@ button:disabled {
   position: absolute;
   inset: 12px auto 12px 4px;
   width: 2px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
 }
 
 .sidebar-resize:hover::after,
@@ -191,7 +202,7 @@ button:disabled {
 }
 
 .sidebar-resize:focus-visible::after {
-  background: var(--accent);
+  background: var(--text-3);
 }
 
 .brand {
@@ -206,9 +217,9 @@ button:disabled {
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   background: var(--accent);
-  color: var(--on-accent);
+  color: var(--bg);
 }
 
 .brand-name {
@@ -226,7 +237,7 @@ button:disabled {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   color: var(--text-3);
   transition:
     background 120ms,
@@ -236,7 +247,7 @@ button:disabled {
 .sidebar .icon-button {
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
 }
 
 .icon-button:hover {
@@ -244,30 +255,26 @@ button:disabled {
   color: var(--text);
 }
 
+/* New chat: a plain row with a + icon, like the chats under it. */
 .new-session {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 6px 9px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  font-size: var(--font-size-13);
-  font-weight: 550;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--radius-8);
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  outline-offset: -2px;
   transition:
     background 120ms,
-    border-color 120ms,
-    transform 120ms;
+    color 120ms;
 }
 
 .new-session:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-}
-
-.new-session:active {
-  transform: scale(0.99);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .session-groups {
@@ -279,13 +286,11 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* Folders, Today, Yesterday, Older: small grey words, not capitals. */
 .session-group-title {
-  padding: 6px 8px 4px;
+  padding: 14px 10px 4px;
   font-size: var(--font-size-12);
-  font-weight: 600;
   color: var(--text-3);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
 .session-list {
@@ -298,7 +303,7 @@ button:disabled {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   transition: background 120ms;
 }
 
@@ -306,9 +311,9 @@ button:disabled {
   background: var(--surface);
 }
 
+/* The open chat: a lighter shade and bright words, no brand colour. */
 .session-item.active {
   background: var(--surface-2);
-  font-weight: 600;
 }
 
 .session-item.active:hover {
@@ -318,12 +323,13 @@ button:disabled {
 .session-open {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: var(--radius-s);
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -344,9 +350,21 @@ button:disabled {
   transition: opacity 120ms;
 }
 
+/* The ⋯ shows on the row under the pointer, the row with keyboard focus, the open chat
+   and while its menu is open. */
 .session-item.active .icon-button,
-.session-item:hover .icon-button {
+.session-item:hover .icon-button,
+.session-item:focus-within .icon-button,
+.session-item .icon-button[aria-expanded="true"] {
   opacity: 1;
+}
+
+/* A copy being made from this chat. */
+.session-spinner {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0 4px;
 }
 
 .rename-form {
@@ -361,7 +379,7 @@ button:disabled {
   flex: 1;
   min-width: 0;
   padding: 4px 8px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   border: 1px solid var(--border-strong);
   background: var(--bg);
   font-size: var(--font-size-13);
@@ -373,7 +391,7 @@ button:disabled {
 }
 
 .text-button {
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   padding: 6px 10px;
   font-size: var(--font-size-13);
   font-weight: 550;
@@ -389,12 +407,12 @@ button:disabled {
 }
 
 .text-button.primary {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--main-button);
+  color: var(--main-button-ink);
 }
 
 .text-button.primary:hover:not(:disabled) {
-  background: var(--accent-2);
+  background: var(--main-button-hover);
 }
 
 .text-button.primary:disabled {
@@ -430,7 +448,7 @@ button:disabled {
 }
 
 .folder-item {
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   outline: 1px solid transparent;
   outline-offset: -1px;
   transition:
@@ -447,7 +465,7 @@ button:disabled {
 .folder-row {
   display: flex;
   align-items: center;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   transition: background 120ms;
 }
 
@@ -458,15 +476,16 @@ button:disabled {
 .folder-toggle {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 4px 8px;
-  border-radius: var(--radius-s);
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--radius-8);
   text-align: left;
   color: var(--text-2);
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
+  line-height: 20px;
   outline-offset: -2px;
   transition: color 120ms;
 }
@@ -511,7 +530,7 @@ button:disabled {
 }
 
 .folder-row:hover .icon-button,
-.folder-row .icon-button:focus-visible,
+.folder-row:focus-within .icon-button,
 .folder-row .icon-button.pressed {
   opacity: 1;
 }
@@ -523,19 +542,10 @@ button:disabled {
 }
 
 .folder-empty {
-  margin: 2px 0 8px 28px;
-  padding: 6px 8px;
+  margin: 0 0 6px 28px;
+  padding: 4px 10px;
   font-size: var(--font-size-13);
   color: var(--text-3);
-}
-
-.folder-empty svg {
-  vertical-align: -2px;
-}
-
-.folder-empty.top {
-  margin: 0 0 6px;
-  padding: 2px 12px 8px;
 }
 
 .folder-name-form {
@@ -554,7 +564,7 @@ button:disabled {
 .sidebar-confirmation {
   margin: 4px 6px 8px;
   padding: 10px 12px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   background: var(--danger-soft);
   font-size: var(--font-size-13);
   color: var(--text-2);
@@ -582,7 +592,7 @@ button:disabled {
 .loose-sessions {
   min-height: 48px;
   margin-top: 4px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   outline: 1px solid transparent;
   outline-offset: -1px;
   transition:
@@ -594,7 +604,7 @@ button:disabled {
   margin: 4px 6px;
   padding: 10px;
   border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   color: var(--text-2);
   font-size: var(--font-size-13);
   text-align: center;
@@ -620,14 +630,15 @@ button:disabled {
 .menu {
   position: fixed;
   z-index: 60;
-  min-width: 200px;
+  min-width: 180px;
   max-width: 260px;
   max-height: min(360px, calc(100vh - 16px));
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-12);
   background: var(--surface-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 
 .menu-heading {
@@ -649,13 +660,33 @@ button:disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: var(--radius-s);
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--radius-8);
   text-align: left;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   color: var(--text);
   outline-offset: -2px;
+}
+
+/* An entry that opens a list in the same menu, and the way back out of it. */
+.menu-item[aria-haspopup="menu"]::after {
+  content: "›";
+  color: var(--text-3);
+}
+
+.menu-back {
+  color: var(--text-2);
+}
+
+.menu-back::before {
+  content: "‹";
+  color: var(--text-3);
+}
+
+.menu-item[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
 }
 
 .menu-item:hover,
@@ -691,29 +722,6 @@ button:disabled {
   font-weight: 700;
 }
 
-.copy-ask-row .copy-ask-title {
-  font-size: var(--font-size-14);
-}
-
-.copy-ask-row :is(.copy-ask-text, .copy-ask-error, .copy-cancel, .copy-confirm) {
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-row :is(.copy-cancel, .copy-confirm) {
-  border-radius: var(--radius-s);
-}
-
-.copy-ask-row .copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.sidebar-foot {
-  padding: 10px 8px 2px;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
 /* ---------- Chat ---------- */
 
 .chat {
@@ -732,7 +740,6 @@ button:disabled {
   height: 56px;
   padding: 0 16px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
 }
 
 .chat-title {
@@ -751,141 +758,7 @@ button:disabled {
 }
 
 :is(.chat-top, .copy-note, .page-panel-head, .passage-draft) > .icon-button {
-  border-radius: var(--radius-s);
-}
-
-/* Make a copy (#566): a quiet button at the top right of the chat, and its question. */
-.copy {
-  position: relative;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.copy-row {
-  margin-left: 0;
-}
-
-.session-item .icon-button[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.copy-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  transition:
-    background 120ms,
-    color 120ms,
-    border-color 120ms;
-}
-
-.copy-button:hover,
-.copy-button[aria-expanded="true"] {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-ask {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  width: min(320px, calc(100vw - 32px));
-  padding: 16px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  animation: rise 160ms ease-out;
-}
-
-.copy-ask-row {
-  position: fixed;
-  right: auto;
-  z-index: 60;
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-}
-
-.copy-ask-title {
-  margin: 0 0 6px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.copy-ask-text {
-  margin: 0;
-  font-size: var(--font-size-13);
-  color: var(--text-2);
-}
-
-.copy-ask-error {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-s);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: var(--font-size-13);
-}
-
-.copy-ask-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.copy-cancel,
-.copy-confirm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: var(--radius-s);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-}
-
-.copy-cancel {
-  color: var(--text-2);
-}
-
-.copy-cancel:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.copy-confirm {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.copy-confirm:hover:not(:disabled) {
-  background: var(--accent-2);
-}
-
-.copy-cancel:disabled,
-.copy-confirm:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
-.copy-confirm:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.copy-confirm .spinner {
-  width: 14px;
-  height: 14px;
+  border-radius: var(--radius-8);
 }
 
 .copy-note {
@@ -894,8 +767,7 @@ button:disabled {
   gap: 8px;
   margin: 0 16px 4px;
   padding: 6px 6px 6px 12px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text);
   font-size: var(--font-size-13);
@@ -921,8 +793,9 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
+/* The thread's one centred column; the message box takes the same width. */
 .thread-inner {
-  width: min(820px, 100% - 48px);
+  width: min(680px, 100% - 40px);
   margin: 0 auto;
   padding: 12px 0 32px;
 }
@@ -933,7 +806,7 @@ button:disabled {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
 
 .message {
@@ -962,58 +835,72 @@ button:disabled {
   align-items: flex-start;
 }
 
-.who {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+/* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
+   beside it. Read, it brightens with a short fade. */
+.message-waiting > .bubble,
+.message-waiting > .pasted-page,
+.message-waiting > .link-chips {
+  opacity: 0.42;
+}
+
+.message-waiting-read > .bubble,
+.message-waiting-read > .pasted-page,
+.message-waiting-read > .link-chips {
+  animation: message-waiting-read 400ms ease-out;
+}
+
+@keyframes message-waiting-read {
+  from {
+    opacity: 0.42;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-waiting-read > .bubble,
+  .message-waiting-read > .pasted-page,
+  .message-waiting-read > .link-chips {
+    animation: none;
+  }
+}
+
+.waiting-message-error {
   font-size: var(--font-size-12);
-  font-weight: 600;
-  color: var(--text-3);
-  letter-spacing: 0.01em;
-}
-
-.who-mark {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.message.user .who {
-  display: none;
-}
-
-.message-waiting {
-  margin-right: 2px;
-  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
+/* Edit and Remove sit just under a waiting message, shown when it is pointed at, focused or
+   tapped. */
 .waiting-message {
   max-width: min(100%, 420px);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+  margin-top: -2px;
+  opacity: 0;
+}
+
+.message-waiting:hover .waiting-message,
+.message-waiting:focus-within .waiting-message,
+.message-waiting-open .waiting-message {
+  opacity: 1;
 }
 
 .waiting-message button {
-  padding: 4px 8px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  padding: 0 2px;
+  border: 0;
+  background: none;
   color: var(--text-2);
   font: inherit;
   font-size: var(--font-size-12);
 }
 
 .waiting-message button:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -1028,7 +915,7 @@ button:disabled {
   width: 100%;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
@@ -1039,16 +926,52 @@ button:disabled {
   margin-left: 6px;
 }
 
+/* The owner's message: a soft filled shape, no border, on the right. */
 .bubble {
-  max-width: 78%;
-  padding: 12px 16px;
-  border-radius: var(--radius-m);
+  max-width: 80%;
+  padding: 9px 14px;
+  border-radius: var(--radius-18);
   background: var(--surface-2);
-  border: 1px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-15);
+}
+
+.bubble > p {
+  margin: 0;
+}
+
+/* A web link the owner sent, taken out of the words: the site and the end of its address. */
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.bubble > .link-chips {
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.link-chip {
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-chip:hover {
+  color: var(--text);
 }
 
 .prose {
@@ -1071,8 +994,65 @@ button:disabled {
   color: var(--text);
 }
 
-.prose strong {
-  font-weight: 650;
+.prose strong,
+.prose-heading {
+  font-weight: 600;
+}
+
+.prose > :where(p, ul, ol, .prose-table) {
+  margin: 0;
+}
+
+.prose > :where(p, ul, ol, .prose-table) + :where(p, ul, ol, .prose-table) {
+  margin-block-start: 12px;
+}
+
+.prose :where(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+.prose ul {
+  list-style-type: disc;
+}
+
+.prose li + li {
+  margin-block-start: 6px;
+}
+
+.prose-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.prose-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  overflow-wrap: normal;
+}
+
+.prose-table th {
+  padding: 0 12px 8px 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.prose-table td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.prose-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.prose-table :is(th, td):first-child {
+  white-space: nowrap;
 }
 
 [data-passage-text] {
@@ -1080,29 +1060,136 @@ button:disabled {
   user-select: text;
 }
 
-.passage-reply {
+/* The floating Reply pill by selected agent words, and the popup that adds a note. */
+.passage-pill {
   position: fixed;
-  z-index: 10;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 32px;
-  padding: 4px 12px;
+  padding: 6px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
-  background: var(--surface);
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
   color: var(--text);
   font-size: var(--font-size-13);
-  font-weight: 650;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   touch-action: manipulation;
 }
 
-.passage-reply:hover,
-.passage-reply:focus-visible {
+.passage-pill:hover,
+.passage-pill:focus-visible {
   background: var(--surface-2);
+}
+
+.passage-pop {
+  position: fixed;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.passage-pop-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--accent);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  quotes: none;
+}
+
+.passage-pop input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.passage-pop-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.passage-pop-buttons button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.passage-pop-buttons button:hover {
+  color: var(--text);
+}
+
+.passage-pop-buttons .passage-pop-done {
+  border-color: transparent;
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-weight: 500;
+}
+
+.passage-pop-buttons .passage-pop-done:hover {
+  background: var(--main-button-hover);
+  color: var(--main-button-ink);
+}
+
+/* Picked words keep a soft brand ground; the reply's number sits at their end. */
+.passage-mark {
+  border-radius: 0;
+  background: var(--accent-soft);
+  color: inherit;
+}
+
+.passage-badge {
+  display: inline-block;
+  position: relative;
+  top: -0.55em;
+  min-width: 17px;
+  height: 17px;
+  margin-inline: 1px 2px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-12);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  vertical-align: baseline;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.passage-badge::after {
+  content: attr(data-number);
 }
 
 .passage-quote {
   margin: 0;
-  padding: 4px 0 4px 10px;
-  border-inline-start: 1px solid var(--border-strong);
+  padding: 2px 0 2px 10px;
+  border-inline-start: 2px solid var(--accent);
   color: var(--text-2);
   font-size: var(--font-size-13);
   white-space: pre-wrap;
@@ -1118,8 +1205,9 @@ button:disabled {
   margin: 0;
 }
 
-.passage-message .passage-quote + p {
-  margin-block-start: 4px;
+.passage-sent {
+  display: grid;
+  gap: 4px;
 }
 
 .plan-card {
@@ -1134,132 +1222,163 @@ button:disabled {
 .plan-card-form:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-18);
+  background: var(--surface);
 }
 
-.plan-card-opening,
-.plan-card-context,
-.plan-card-longer,
-.plan-card-problem {
-  margin: 0;
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.plan-card-context,
-.plan-card-longer,
-.plan-card-question legend {
-  font-size: var(--font-size-13);
+.plan-card-count {
   color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-steps {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.plan-card-step {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.plan-card-step:not(:disabled):hover {
+  background: var(--surface-3);
+}
+
+.plan-card-step:disabled {
+  color: var(--text-3);
+  opacity: 0.5;
+}
+
+.plan-card-step-back svg {
+  transform: rotate(90deg);
+}
+
+.plan-card-step-next svg {
+  transform: rotate(-90deg);
+}
+
+.plan-card-question {
+  margin: 0;
+  font-size: var(--font-size-17);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.plan-card-plans {
-  border-top: 1px solid var(--border);
+.plan-card-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.plan-card-plan {
+.plan-card-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 14px;
+  gap: 2px 12px;
   width: 100%;
-  padding: 16px 6px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  color: var(--text);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
-button.plan-card-plan:not(:disabled):hover {
-  background: var(--surface);
+button.plan-card-row:not(:disabled):hover,
+.plan-card-row[data-picked="true"] {
+  background: var(--surface-2);
 }
 
 .plan-card-tick {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1.5px solid var(--border-strong);
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--text-3);
   border-radius: 50%;
-  font-size: var(--font-size-13);
-  font-weight: 700;
-  line-height: 1;
+  color: var(--main-button-ink);
 }
 
-.plan-card-plan[data-picked="true"] .plan-card-tick {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+.plan-card-tick[data-shape="square"] {
+  border-radius: var(--radius-6);
 }
 
-.plan-card-plan-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-wrap: anywhere;
+.plan-card-row[data-picked="true"] .plan-card-tick {
+  background: var(--main-button);
+  border-color: var(--main-button);
 }
 
-.plan-card-plan-head {
+.plan-card-row-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 2px 8px;
+  min-width: 0;
 }
 
 .plan-card-title {
   font-size: var(--font-size-15);
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.plan-card-plan[data-picked="true"] .plan-card-title {
-  color: var(--text);
-}
-
-.plan-card-pick,
-.plan-card-style {
-  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
 .plan-card-pick {
-  font-weight: 600;
   color: var(--accent);
+  font-size: var(--font-size-12);
+  font-weight: 500;
 }
 
-.plan-card-style {
-  margin-inline-start: auto;
+.plan-card-kind {
+  padding-top: 2px;
   color: var(--text-3);
+  font-size: var(--font-size-13);
+  white-space: nowrap;
+}
+
+.plan-card-opens,
+.plan-card-why,
+.plan-card-difference {
+  grid-column: 2 / -1;
 }
 
 .plan-card-opens {
-  font-size: var(--font-size-14);
   color: var(--text-2);
+  font-size: var(--font-size-14);
 }
 
-.plan-card-detail {
-  font-size: var(--font-size-13);
-  color: var(--text-3);
-}
-
+.plan-card-why,
 .plan-card-difference {
-  display: grid;
-  gap: 2px;
-  margin-top: 4px;
-  padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--border-strong);
-  color: var(--text-2);
-  font-size: var(--font-size-14);
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-difference strong {
-  font-size: var(--font-size-13);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .plan-card-idea {
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
-  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg);
   color: var(--text);
   font-size: var(--font-size-14);
   resize: none;
@@ -1270,103 +1389,52 @@ button.plan-card-plan:not(:disabled):hover {
   color: var(--text-3);
 }
 
+.plan-card-idea:focus-visible {
+  border-color: var(--border-strong);
+}
+
 .plan-card-saved-idea {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.plan-card-question {
-  min-width: 0;
+.plan-card-longer,
+.plan-card-problem {
   margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.plan-card-question legend {
-  margin-bottom: 8px;
-  padding: 0;
-}
-
-.plan-card-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.plan-card-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
-  color: var(--text-2);
   font-size: var(--font-size-13);
-  overflow-wrap: anywhere;
 }
 
-label.plan-card-chip {
-  cursor: pointer;
-}
-
-.plan-card-chip[data-picked="true"] {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.plan-card-chip input {
-  position: absolute;
-  opacity: 0;
-}
-
-.plan-card-chip:has(input:focus-visible) {
-  outline: 2px solid var(--accent-2);
-  outline-offset: 2px;
+.plan-card-longer {
+  color: var(--text-3);
 }
 
 .plan-card-problem {
-  font-size: var(--font-size-13);
   color: var(--danger);
 }
 
-.plan-card-buttons {
+.plan-card-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px 14px;
+  gap: 10px;
 }
 
-.plan-card-go,
-.plan-card-all {
-  min-height: 42px;
-  border-radius: var(--radius-s);
-  font-size: var(--font-size-14);
-  font-weight: 600;
+.plan-card-hint {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-go {
+  margin-inline-start: auto;
   padding: 8px 18px;
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-14);
+  font-weight: 500;
 }
 
 .plan-card-go:not(:disabled):hover {
-  background: var(--accent-2);
-}
-
-.plan-card-all {
-  padding: 8px;
-  color: var(--text-2);
-}
-
-.plan-card-all:not(:disabled):hover {
-  color: var(--text);
-}
-
-.plan-card-buttons button:disabled {
-  opacity: 0.45;
+  background: var(--main-button-hover);
 }
 
 .plan-card-go:disabled {
@@ -1376,36 +1444,44 @@ label.plan-card-chip {
 
 .plan-card-summary,
 .plan-card-replaced {
+  align-self: flex-start;
+  max-width: 100%;
   min-width: 0;
-  font-size: var(--font-size-13);
+  font-size: var(--font-size-14);
   text-align: left;
 }
 
 .plan-card-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
-  white-space: nowrap;
 }
 
 .plan-card-summary-check {
+  display: grid;
+  flex: none;
   color: var(--accent);
-  font-weight: 700;
+}
+
+.plan-card-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plan-card-summary strong {
-  overflow: hidden;
   color: var(--text);
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 .plan-card-replaced {
   color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .attachments {
@@ -1424,8 +1500,8 @@ label.plan-card-chip {
   display: block;
   max-width: 220px;
   max-height: 280px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  border: 1px solid transparent;
   background: var(--surface);
   object-fit: cover;
   transition: border-color 160ms;
@@ -1439,8 +1515,8 @@ label.plan-card-chip {
   display: block;
   max-width: 360px;
   max-height: 520px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  border: 1px solid transparent;
   background: black;
 }
 
@@ -1467,38 +1543,50 @@ label.plan-card-chip {
 }
 
 /* The finished ad: set apart from the clips, with a way to keep it. */
-.finished-ad {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-}
 
-.finished-ad-top {
+/* A finished ad in the chat: a small card that opens the ads panel on it. */
+.ad-ready {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  font-size: var(--font-size-14);
-  color: var(--text);
+  width: 300px;
+  max-width: 100%;
+  padding: 8px 14px 8px 8px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  text-align: left;
 }
 
-.finished-ad-download {
-  padding: 5px 12px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border-strong);
+.ad-ready:hover {
   background: var(--surface-2);
-  color: var(--text);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  text-decoration: none;
 }
 
-.finished-ad-download:hover {
+.ad-ready-picture {
+  flex: none;
+  width: 40px;
+  height: 70px;
+  border-radius: var(--radius-6);
+  object-fit: cover;
   background: var(--surface-3);
+}
+
+.ad-ready-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ad-ready-text strong {
+  font-weight: 500;
+  font-size: var(--font-size-14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-ready-text span {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .sound {
@@ -1506,8 +1594,7 @@ label.plan-card-chip {
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
   background: var(--surface);
 }
 
@@ -1517,7 +1604,7 @@ label.plan-card-chip {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   background: var(--surface-2);
   color: var(--text-2);
 }
@@ -1543,7 +1630,7 @@ label.plan-card-chip {
   margin-top: 4px;
   justify-self: center;
   border-radius: 50%;
-  border: 2px solid rgba(200, 240, 74, 0.22);
+  border: 2px solid var(--surface-3);
   border-top-color: var(--accent);
   animation: working-turn 0.9s linear infinite;
 }
@@ -1656,9 +1743,9 @@ label.plan-card-chip {
   place-items: center;
   width: 56px;
   height: 56px;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-6);
   background: var(--accent);
-  color: var(--on-accent);
+  color: var(--bg);
   margin-bottom: 22px;
 }
 
@@ -1686,8 +1773,8 @@ label.plan-card-chip {
 
 .suggestion {
   padding: 8px 14px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
   background: var(--surface);
   color: var(--text-2);
   font-size: var(--font-size-13);
@@ -1722,9 +1809,9 @@ label.plan-card-chip {
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-s);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   color: var(--text);
@@ -1738,20 +1825,21 @@ label.plan-card-chip {
 /* The page panel's accent button. */
 .yes-button {
   padding: 8px 22px;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
   font-size: var(--font-size-14);
   font-weight: 700;
   transition: background 150ms;
 }
 
 .yes-button:hover:not(:disabled) {
-  background: var(--accent-2);
+  background: var(--main-button-hover);
 }
 
 .yes-button:disabled {
-  opacity: 0.6;
+  background: var(--surface-3);
+  color: var(--text-3);
   cursor: default;
 }
 
@@ -1769,8 +1857,7 @@ label.plan-card-chip {
   gap: 10px;
   width: min(420px, 92%);
   padding: 12px 14px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
   background: var(--surface-2);
 }
 
@@ -1798,7 +1885,7 @@ label.plan-card-chip {
   display: block;
   width: 56px;
   height: 56px;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-6);
   object-fit: cover;
   border: 1px solid var(--border);
 }
@@ -1844,8 +1931,7 @@ label.plan-card-chip {
   max-height: min(62vh, 580px);
   margin: 0 auto 10px;
   padding: 14px 14px 12px 16px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
   background: var(--surface);
   animation: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -1950,7 +2036,7 @@ label.plan-card-chip {
   height: 156px;
   min-height: 96px;
   padding: 12px 14px 26px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   border: 1px solid var(--border-strong);
   background: var(--bg);
   resize: vertical;
@@ -1960,8 +2046,7 @@ label.plan-card-chip {
 }
 
 .page-panel-text textarea:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  border-color: var(--text-3);
 }
 
 .page-panel-text textarea::placeholder {
@@ -1978,7 +2063,7 @@ label.plan-card-chip {
   right: 10px;
   bottom: 7px;
   padding: 2px 8px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   background: var(--bg);
   border: 1px solid var(--border-strong);
   font-size: var(--font-size-12);
@@ -2002,7 +2087,7 @@ label.plan-card-chip {
   width: 72px;
   height: 72px;
   margin: 0;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-6);
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   overflow: hidden;
@@ -2031,7 +2116,7 @@ label.plan-card-chip {
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -2052,7 +2137,7 @@ label.plan-card-chip {
   min-width: 200px;
   min-height: 72px;
   padding: 12px 16px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   border: 1px dashed var(--border-strong);
   color: var(--text-2);
   font-size: var(--font-size-13);
@@ -2163,8 +2248,6 @@ label.plan-card-chip {
 .page-panel-checking .spinner {
   width: 14px;
   height: 14px;
-  border-color: rgba(200, 240, 74, 0.25);
-  border-top-color: var(--accent);
 }
 
 /* Every try at a scene's clip the judge failed every try of, side by side, to pick from. */
@@ -2174,8 +2257,7 @@ label.plan-card-chip {
   gap: 10px;
   width: min(720px, 100%);
   padding: 14px 16px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
   background: var(--surface);
   font-size: var(--font-size-14);
 }
@@ -2206,8 +2288,8 @@ label.plan-card-chip {
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  border: 1px solid transparent;
   background: var(--surface-2);
 }
 
@@ -2231,7 +2313,7 @@ label.plan-card-chip {
 
 .try-badge {
   padding: 1px 8px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   background: var(--surface-3);
   color: var(--text-2);
   font-size: var(--font-size-12);
@@ -2251,7 +2333,7 @@ label.plan-card-chip {
 .try-use {
   margin-top: auto;
   padding: 6px 12px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   color: var(--text-2);
   font-size: var(--font-size-13);
@@ -2268,16 +2350,19 @@ label.plan-card-chip {
   cursor: default;
 }
 
+/* The message box: one soft filled shape in the thread's column. Focused, a thin strong line
+   and nothing brighter. */
 .composer {
-  width: min(820px, 100%);
+  width: min(680px, 100%);
   margin: 0 auto;
-  border-radius: var(--radius-l);
-  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-18);
+  border: 1px solid transparent;
   background: var(--surface);
+  transition: border-color 120ms;
 }
 
 .composer:focus-within {
-  outline: 2px solid var(--accent);
+  border-color: var(--border-strong);
 }
 
 .composer textarea {
@@ -2285,7 +2370,7 @@ label.plan-card-chip {
   width: 100%;
   min-height: 24px;
   max-height: 200px;
-  padding: 18px 20px 6px;
+  padding: 14px 18px 4px;
   border: 0;
   background: transparent;
   resize: none;
@@ -2304,61 +2389,146 @@ label.plan-card-chip {
   color: var(--text-3);
 }
 
-.passage-drafts {
+/* The replies chip over the message box, and the list it opens. */
+.passage-chip-wrap {
   display: grid;
-  gap: 7px;
-  max-height: min(340px, 40dvh);
-  overflow-y: auto;
-  padding: 12px 12px 0;
+  gap: 6px;
+  padding: 10px 12px 0;
 }
 
-.passage-draft {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 4px 8px;
-  padding: 8px 8px 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
+.passage-chip {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
 }
 
-.passage-draft .passage-quote {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+.passage-chip:hover,
+.passage-chip[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+.passage-list {
+  display: grid;
+  gap: 6px;
+  max-height: min(260px, 32dvh);
+  overflow-y: auto;
+}
+
+.passage-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  font-size: var(--font-size-13);
+}
+
+.passage-row-mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.passage-row-quote {
   overflow: hidden;
-  padding-block: 0;
+  color: var(--text-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  quotes: none;
 }
 
-.passage-draft textarea {
-  grid-column: 1 / -1;
-  min-height: 32px;
-  padding: 5px 10px;
-  border-radius: var(--radius-s);
+.passage-row-note {
+  grid-column: 2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.passage-row-remove {
+  grid-row: 1;
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-6);
+  color: var(--text-3);
+}
+
+.passage-row-remove:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* The replies chip and the scene notes chip side by side. */
+.composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A scene note in the message box's list: where it is, its words in full (a press changes
+   them), what files go with it, and ✕. */
+.scene-note-row-where {
+  white-space: nowrap;
+}
+
+.scene-note-row-words {
+  min-width: 0;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border-radius: var(--radius-6);
+  color: var(--text);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.scene-note-row-words:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.scene-note-row-field {
+  min-width: 0;
+  width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
   background: var(--bg);
-  font-size: var(--font-size-14);
+  color: var(--text);
+  font-size: var(--font-size-13);
 }
 
-.passage-draft textarea:focus-visible {
-  outline: 1px solid var(--accent);
+.scene-note-row-files {
+  grid-column: 2;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
 }
 
 .composer-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 10px 12px;
+  padding: 6px 10px 10px;
 }
 
+/* The round + on the left: photos or videos. */
 .attach {
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
   color: var(--text-2);
   transition:
     background 120ms,
@@ -2366,20 +2536,20 @@ label.plan-card-chip {
 }
 
 .attach:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text);
 }
 
 .attach .count {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: -4px;
+  right: -4px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   background: var(--surface-3);
-  color: var(--text-2);
+  color: var(--text);
   font-size: var(--font-size-12);
   font-weight: 700;
   line-height: 16px;
@@ -2400,8 +2570,7 @@ label.plan-card-chip {
   gap: 6px;
   max-width: 220px;
   padding: 4px 6px 4px 10px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   font-size: var(--font-size-13);
   color: var(--text-2);
@@ -2418,7 +2587,7 @@ label.plan-card-chip {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   color: var(--text-3);
 }
 
@@ -2427,73 +2596,54 @@ label.plan-card-chip {
   color: var(--text);
 }
 
-.composer-hint {
-  margin-left: auto;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
-/* The pause button: quiet beside send, offered only while there is work to pause. */
-.pause {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pause:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.pause:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
+/* The one round button on the right: white with a dark up arrow to send; a white return arrow
+   while the agent works, as the message will wait for it; a dark circle with a white square to
+   pause while the agent works and the box is empty; grey when there is nothing to send. */
 .send {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
+  margin-left: auto;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
   transition:
     background 120ms,
+    color 120ms,
     transform 120ms;
 }
 
 .send:hover:not(:disabled) {
-  background: var(--accent-2);
+  background: var(--main-button-hover);
 }
 
 .send:active:not(:disabled) {
   transform: scale(0.96);
 }
 
+.send[data-look="pause"] {
+  background: var(--surface-3);
+  color: var(--main-button);
+}
+
+.send[data-look="pause"]:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
 .send:disabled {
   background: var(--surface-3);
   color: var(--text-3);
-}
-
-.send .spinner {
-  border-color: var(--border-strong);
-  border-top-color: var(--accent);
+  cursor: default;
 }
 
 .spinner {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 2px solid rgba(16, 20, 0, 0.3);
-  border-top-color: var(--on-accent);
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
   animation: spin 800ms linear infinite;
 }
 
@@ -2503,10 +2653,10 @@ label.plan-card-chip {
   }
 }
 
-/* ---------- Scene cards ---------- */
+/* ---------- The ads panel ---------- */
 
-/* The chat and the scene cards side by side on a wide screen; on a narrower one the cards
-   sit in a strip above the thread (see the media query below). */
+/* The chat and this chat's ads side by side on a wide screen; on a narrower one the panel
+   covers the chat (see the media query below). */
 .chat-body {
   flex: 1;
   min-height: 0;
@@ -2521,170 +2671,224 @@ label.plan-card-chip {
   flex-direction: column;
 }
 
-.scene-panel {
-  position: relative;
+/* The right side: this chat's ads, on the side ground, with no line beside the chat. */
+.ads-panel {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: calc(340px - var(--scene-panel-drag, 0px));
+  width: 340px;
   min-height: 0;
-  border-left: 1px solid var(--border);
   background: var(--bg-sidebar);
-  overflow: hidden;
 }
 
-.scene-panel.closed {
-  width: auto;
-  align-self: flex-start;
-}
-
-.scene-ad-picker {
-  display: flex;
-  padding: 2px 12px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-.scene-ad-picker button {
-  flex-shrink: 0;
-  padding: 6px 12px 8px;
-  border-bottom: 2px solid transparent;
-  color: var(--text-3);
-  font-size: var(--font-size-13);
-}
-
-.scene-ad-picker button:hover {
-  color: var(--text);
-  background: var(--surface);
-}
-
-.scene-ad-picker button:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-ad-picker button[aria-pressed="true"] {
-  border-bottom-color: var(--accent);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.scene-panel-drag-handle {
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 2;
-  width: 10px;
-  cursor: ew-resize;
-  touch-action: none;
-}
-
-.scene-panel-drag-handle::after {
-  content: "";
-  position: absolute;
-  inset: 12px auto 12px 0;
-  width: 2px;
-}
-
-.scene-panel-drag-handle:hover::after,
-.scene-panel.dragging .scene-panel-drag-handle::after {
-  background: var(--text-3);
-}
-
-.scene-panel-drag-handle:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-panel.dragging {
-  cursor: ew-resize;
-  user-select: none;
-}
-
-.scene-panel.dragging .scene-form,
-.scene-panel.dragging .scene-panel-toggle {
-  pointer-events: none;
-}
-
-.scene-panel-toggle {
+.ads-panel-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  color: var(--text);
-  text-align: left;
+  padding: 12px 10px 8px 16px;
 }
 
-.scene-panel-toggle:hover {
+.ads-panel-head h2 {
+  margin: 0;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.ads-panel-close {
+  margin-left: auto;
+}
+
+/* One tab per ad, the chosen one a lighter shade. */
+.ads-panel-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 16px 4px;
+  padding: 3px;
+  border-radius: var(--radius-12);
   background: var(--surface);
 }
 
-.scene-panel-toggle:focus-visible {
-  outline-offset: -2px;
-}
-
-.scene-panel-toggle svg {
-  margin-left: auto;
-  color: var(--text-3);
-  transition: transform 180ms;
-}
-
-.scene-panel.closed .scene-panel-toggle svg {
-  transform: rotate(-90deg);
-}
-
-/* The folded bar's small pictures, one per scene, so the scenes stay in sight. */
-.scene-thumbs {
-  display: inline-flex;
-  gap: 3px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.scene-thumbs img,
-.scene-thumbs i {
-  flex-shrink: 0;
-  width: 14px;
-  height: 24px;
-  border-radius: var(--radius-s);
-  object-fit: cover;
-  background: var(--surface-3);
-}
-
-.scene-panel-busy {
+.ads-panel-tabs button {
+  flex: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  font-weight: 500;
-  font-size: var(--font-size-12);
+  padding: 4px 0;
+  border-radius: var(--radius-8);
   color: var(--text-3);
-  white-space: nowrap;
+  font-size: var(--font-size-13);
 }
 
-.scene-panel-dot {
+.ads-panel-tabs button:hover {
+  color: var(--text);
+}
+
+.ads-panel-tabs button[aria-selected="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* An ad with notes waiting to be sent. */
+.ads-panel-tab-noted {
   width: 6px;
   height: 6px;
-  flex-shrink: 0;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.scene-cards {
-  flex: 1 1 auto;
+.ads-panel-body {
+  flex: 1;
   min-height: 0;
-  list-style: none;
-  margin: 0;
-  padding: 2px 12px 12px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 12px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--surface-3) transparent;
+}
+
+.ads-panel-ad {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 12px;
+}
+
+.ads-panel-video {
+  display: block;
+  align-self: center;
+  width: auto;
+  max-width: 100%;
+  height: min(320px, 42vh);
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-12);
+  background: #000;
+  object-fit: contain;
+}
+
+.ads-panel-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ads-panel-download,
+.ads-panel-earlier-button {
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+/* The panel's main button: white with dark ink. */
+.ads-panel-download {
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.ads-panel-download:hover {
+  background: var(--main-button-hover);
+}
+
+.ads-panel-earlier-button {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ads-panel-earlier-button:hover,
+.ads-panel-earlier-button[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+/* The ad's older videos, newest first, each to play and keep. */
+.ads-panel-earlier {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+}
+
+.ads-panel-earlier li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-8);
+  font-size: var(--font-size-13);
+  color: var(--text-2);
+}
+
+.ads-panel-earlier li[aria-current="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ads-panel-earlier li span {
+  flex: 1;
+}
+
+.ads-panel-earlier button,
+.ads-panel-earlier a,
+.ads-panel-earlier-on button {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ads-panel-earlier button:hover,
+.ads-panel-earlier a:hover,
+.ads-panel-earlier-on button:hover {
+  background: var(--surface-3);
+}
+
+.ads-panel-earlier-on {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+/* An ad the app asked about before it is finished: no video yet. */
+.ads-panel-making {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-align: center;
+}
+
+.ads-panel-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: center;
+}
+
+/* The top bar's way back to the panel: "Your ads · 3". */
+.ads-panel-pill {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ads-panel-pill:hover,
+.ads-panel-pill[aria-expanded="true"] {
+  background: var(--surface-3);
 }
 
 .scene-card {
@@ -2698,8 +2902,8 @@ label.plan-card-chip {
 .scene-media {
   position: relative;
   aspect-ratio: 9 / 16;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  border: 1px solid transparent;
   background: var(--surface);
   overflow: hidden;
 }
@@ -2734,7 +2938,7 @@ label.plan-card-chip {
   width: 36px;
   height: 36px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   color: white;
   background: rgb(0 0 0 / 60%);
   cursor: pointer;
@@ -2748,7 +2952,7 @@ label.plan-card-chip {
   position: absolute;
   inset: auto 8px 70px;
   padding: 8px;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-12);
   color: white;
   background: rgb(0 0 0 / 85%);
   font-size: var(--font-size-12);
@@ -2802,7 +3006,7 @@ label.plan-card-chip {
   gap: 5px;
   max-width: calc(100% - 12px);
   padding: 3px 6px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   background: var(--bg-sidebar);
   color: var(--text-2);
   font-size: var(--font-size-12);
@@ -2843,7 +3047,7 @@ label.plan-card-chip {
   flex-shrink: 0;
   width: 10px;
   height: 10px;
-  border: 1.5px solid var(--accent-soft);
+  border: 1.5px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 900ms linear infinite;
@@ -2865,7 +3069,7 @@ label.plan-card-chip {
   height: auto;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   border: 1px solid var(--border-strong);
   pointer-events: none;
 }
@@ -2911,8 +3115,7 @@ label.plan-card-chip {
   flex: none;
   gap: 5px;
   padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-12);
   background: var(--surface);
 }
 
@@ -2937,7 +3140,7 @@ label.plan-card-chip {
   width: 100%;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   background: var(--surface-2);
 }
 
@@ -2974,7 +3177,7 @@ label.plan-card-chip {
   display: block;
   width: 34px;
   aspect-ratio: 9 / 16;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   overflow: hidden;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
@@ -3077,9 +3280,8 @@ label.plan-card-chip {
   align-items: center;
   gap: 6px;
   padding: 8px;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-12);
   background: var(--surface-2);
-  border: 1px solid var(--border);
   animation: rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -3112,16 +3314,16 @@ label.plan-card-chip {
 .scene-use {
   flex: 1 1 auto;
   padding: 6px 10px;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
   font-size: var(--font-size-12);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .scene-use:hover:not(:disabled) {
-  background: var(--accent-2);
+  background: var(--main-button-hover);
 }
 
 .scene-use:disabled {
@@ -3133,7 +3335,7 @@ label.plan-card-chip {
 .scene-undo {
   flex: 0 0 auto;
   padding: 6px 10px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   font-size: var(--font-size-12);
   color: var(--text-2);
@@ -3154,7 +3356,7 @@ label.plan-card-chip {
   row-gap: 2px;
   margin: 0;
   padding: 6px 10px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--font-size-12);
@@ -3187,7 +3389,7 @@ label.plan-card-chip {
   margin: 0;
   padding: 6px 10px;
   border-left: 3px solid var(--accent);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   background: var(--surface-2);
   color: var(--text);
   font-size: var(--font-size-12);
@@ -3210,7 +3412,7 @@ label.plan-card-chip {
   max-height: 240px;
   padding: 7px 9px;
   resize: none;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
@@ -3241,7 +3443,7 @@ label.plan-card-chip {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-8);
   color: var(--text-3);
   transition:
     background 120ms,
@@ -3281,6 +3483,32 @@ label.plan-card-chip {
   height: 10px;
 }
 
+/* Add moves the note to the message box: the opened scene's main button. */
+.scene-note-add {
+  align-self: flex-end;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.scene-note-add:hover:not(:disabled) {
+  background: var(--main-button-hover);
+}
+
+.scene-note-add:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.scene-note-photo:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* The producer's suggestion fills the box until the owner writes in it, so it says whose it is. */
 .scene-note-suggested {
   margin-bottom: -2px;
@@ -3304,222 +3532,40 @@ label.plan-card-chip {
   border-color: var(--border-strong);
 }
 
-.scene-send {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px 10px;
-  flex-shrink: 0;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--border);
-}
-
-.scene-send .notice {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.scene-send-hint {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--font-size-12);
-  color: var(--text-3);
-}
-
-.scene-send-button {
-  padding: 7px 14px;
-  border-radius: var(--radius-s);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: var(--font-size-13);
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    opacity 150ms,
-    transform 150ms;
-}
-
-.scene-send-button:hover:not(:disabled) {
-  background: var(--accent-2);
-  transform: translateY(-1px);
-}
-
-.scene-send-button:disabled {
-  background: var(--surface-2);
-  color: var(--text-3);
-  cursor: default;
-}
-
 /* Not enough room beside the chat: the cards become a strip above the thread that scrolls
    sideways, and folds away to one line. */
-@media (max-width: 1180px) {
-  .chat-body {
-    flex-direction: column;
-  }
-
-  .scene-panel,
-  .scene-panel.closed {
-    order: -1;
+/* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
+   from the right, and follows a swipe back to the right. */
+@media (max-width: 1099.98px) {
+  .ads-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
     width: auto;
-    align-self: stretch;
-    border-left: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .scene-panel-toggle {
-    padding: 8px 12px;
-  }
-
-  .scene-panel-drag-handle {
-    display: none;
-  }
-
-  .scene-cards {
-    display: flex;
-    gap: 10px;
-    padding: 2px 12px 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  /* A long version name is cut short, never widening its card. */
-  .scene-cards > li {
-    flex: 0 0 104px;
-    min-width: 0;
-  }
-
-  /* The clip keeps the strip's width whatever the card's, so a card opening or closing
-     never makes the strip taller. */
-  .scene-cards .scene-media-block {
-    width: 104px;
-  }
-
-  /* Three clips fit across a narrow card before its strip scrolls. */
-  .scene-cards .scene-thumb {
-    width: 28px;
-  }
-
-  .scene-cards .scene-strip {
-    gap: 4px;
-  }
-
-  .scene-cards .scene-thumb-badge {
-    top: 1.5px;
-    right: 1.5px;
-    width: 11px;
-    height: 11px;
-  }
-
-  .scene-cards .scene-thumb-badge svg {
-    width: 8px;
-    height: 8px;
-  }
-
-  .scene-cards .scene-none-passed {
-    padding: 5px 8px;
-    font-size: var(--font-size-12);
-  }
-
-  .scene-cards .scene-preview {
-    padding: 6px;
-  }
-
-  .scene-cards .scene-use,
-  .scene-cards .scene-back {
-    flex-basis: 100%;
-    padding: 5px 8px;
-    white-space: normal;
-    line-height: 1.25;
-  }
-
-  /* The cards are too narrow to write in, so the one being written on opens wider, its
-     note beside the clip, so the strip doesn't grow taller. */
-  .scene-cards > li:has(.scene-note-box:focus-within) {
-    flex-basis: 300px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-card {
-    display: grid;
-    grid-template-columns: 104px minmax(0, 1fr);
-    /* The third row holds the room the note took under the clip, so the card keeps its
-       height and the send button below doesn't move. */
-    grid-template-rows: auto auto 40px;
-    gap: 6px 10px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-media-block,
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-foot {
-    grid-column: 1;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note-box {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note {
-    flex: 1;
-    height: auto;
-  }
-
-  /* The strip is short: a note's photos sit small under it. */
-  .scene-note-photos {
-    gap: 4px;
-  }
-
-  .scene-note-photos .photo-thumb {
-    width: 28px;
-    height: 28px;
-  }
-
-  .scene-note-photos .photo-thumb button {
-    top: 1px;
-    right: 1px;
-    width: 14px;
-    height: 14px;
-  }
-
-  /* The strip keeps its height, so the mark sits on the box's top edge instead of above
-     it, and goes while the note is being written. */
-  .scene-card {
-    position: relative;
-  }
-
-  .scene-note-suggested {
-    position: absolute;
-    left: 6px;
-    bottom: 39px;
-    z-index: 1;
-    margin: 0;
-    padding: 0 4px;
-    font-size: var(--font-size-12);
-    line-height: 14px;
     background: var(--bg-sidebar);
+    transform: translateX(var(--ads-panel-drag, 0px));
+    animation: ads-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-note-suggested {
-    display: none;
+  .ads-panel.dragging {
+    user-select: none;
   }
 
-  /* The strip keeps its height, so the box doesn't grow with the note here. */
-  .scene-note {
-    height: 46px;
-    max-height: none;
-    min-height: 40px;
-    padding: 6px 8px;
-    font-size: var(--font-size-12);
+  .ads-panel-ad {
+    width: min(520px, 100%);
+    margin: 0 auto;
   }
+}
 
-  /* The strip keeps its height while a note is written, so the send button below it
-     doesn't move away from the tap that leaves the box. */
-  .scene-note:focus {
-    min-height: 40px;
+@keyframes ads-panel-in {
+  from {
+    transform: translateX(100%);
   }
+}
 
-  .scene-send {
-    padding: 8px 12px 10px;
+@media (prefers-reduced-motion: reduce) {
+  .ads-panel {
+    animation: none;
   }
 }
 
@@ -3539,10 +3585,10 @@ label.plan-card-chip {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   font-size: var(--font-size-13);
   line-height: 1.6;
-  border: 1px solid var(--border-strong);
+  border: 0;
   background: var(--surface);
   color: var(--text-2);
   overflow-wrap: anywhere;
@@ -3551,6 +3597,8 @@ label.plan-card-chip {
 /* Requests and problems keep a stronger edge so they stand apart from routine updates. */
 .notice.needs-you {
   border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 /* A long notice: its first line, then the rest only when asked for. */
@@ -3658,7 +3706,7 @@ label.plan-card-chip {
 
 .message.notice-message.notice-action .needs-you {
   max-width: 100%;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-12);
   color: var(--text);
 }
 
@@ -3688,7 +3736,6 @@ label.plan-card-chip {
     z-index: 30;
     width: 272px;
     transform: translateX(-100%);
-    border-right-color: var(--border-strong);
     transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
@@ -3712,20 +3759,12 @@ label.plan-card-chip {
     background: rgba(0, 0, 0, 0.5);
   }
 
-  .bubble {
-    max-width: 92%;
-  }
-
   .thread-inner {
-    width: min(820px, 100% - 24px);
+    width: min(680px, 100% - 32px);
   }
 
   .composer-wrap {
     padding: 0 12px 12px;
-  }
-
-  .composer-hint {
-    display: none;
   }
 
   .page-panel {
@@ -3766,22 +3805,6 @@ label.plan-card-chip {
   .page-panel-drop {
     min-width: 0;
     min-height: 60px;
-  }
-
-  .scene-cards > li {
-    flex-basis: 88px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) {
-    flex-basis: 270px;
-  }
-
-  .scene-cards > li:has(.scene-note-box:focus-within) .scene-card {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-
-  .scene-cards .scene-media-block {
-    width: 88px;
   }
 
   .scene-status {
@@ -3863,172 +3886,80 @@ label.plan-card-chip {
   color: var(--text-2);
 }
 
-/* The scenes panel's line under its title: what the cards are for. */
-.scene-panel-sub {
-  margin: 0;
-  padding: 10px 14px;
-  color: var(--text-3);
-  font-size: var(--font-size-12);
-}
-
-/* The newest finished ad, with its scenes beside the player (stacked under it on a phone),
-   a time bar split into the scenes under the player, and the fix button under both. */
-.finished-ad.with-scenes {
-  width: 100%;
-  max-width: 860px;
-}
-
-.finished-ad-body {
-  display: grid;
-  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
-  gap: 20px;
-}
-
-.finished-ad-player {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
+/* The scene bar under an ad's video: one numbered button per scene, in play order. The
+   scene playing is lightly marked; the open one takes the brand colour; a line marks a note. */
 .ad-bar {
   display: flex;
-  gap: 3px;
+  gap: 4px;
 }
 
 .ad-bar-part {
   position: relative;
-  flex-basis: 0;
-  min-width: 18px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-s);
-  background: var(--surface-3);
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.ad-bar-part:hover {
+  flex: 1 1 0;
+  min-width: 22px;
+  height: 28px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-8);
   background: var(--surface-2);
-}
-
-.ad-bar-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: rgba(255, 255, 255, 0.16);
-  pointer-events: none;
-}
-
-.ad-bar-part span {
-  position: relative;
+  color: var(--text-2);
   font-size: var(--font-size-12);
   font-weight: 600;
-  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.ad-bar-part.on {
-  border-color: var(--text-3);
-}
-
-.ad-bar-part.on span {
+.ad-bar-part:hover,
+.ad-bar-part.playing {
+  background: var(--surface-3);
   color: var(--text);
 }
 
-/* A scene with a note: a dot on its part of the bar. */
+.ad-bar-part[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A scene with a note in the message box: a brand-colour line along its bottom. */
 .ad-bar-part.noted::after {
   content: "";
   position: absolute;
-  top: 4px;
   right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
+  bottom: 2px;
+  left: 4px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
 }
 
-.ad-scenes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ad-scenes-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 4px;
-}
-
-.ad-scenes-head strong {
-  font-size: var(--font-size-13);
-}
-
-.ad-scenes-head span {
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-}
-
-.ad-scene-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
+/* The scene the owner opened under the bar. */
 .ad-scene {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 0;
 }
 
-.ad-scene.open {
-  border-color: var(--border-strong);
-}
-
-/* The scene the ad is playing now, lightly marked. */
-.ad-scene.playing:not(.open) {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
-}
-
+/* The opened scene's head: its picture, name and times, words, and mark. */
 .ad-scene-row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
   grid-template-areas:
     "picture name mark"
     "picture says mark";
-  column-gap: 12px;
+  column-gap: 10px;
   row-gap: 2px;
   align-items: center;
-  width: 100%;
-  padding: 8px 12px 8px 8px;
-  border: 0;
-  border-radius: var(--radius-s);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ad-scene-row:hover {
-  background: var(--surface-3);
+  padding: 7px 10px 7px 7px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
 }
 
 .ad-scene-row img,
 .ad-scene-row > i {
   grid-area: picture;
   display: block;
-  width: 52px;
-  height: 52px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
+  width: 30px;
+  height: 46px;
+  border-radius: var(--radius-6);
   object-fit: cover;
   object-position: 50% 20%;
   background: var(--surface-3);
@@ -4076,6 +4007,16 @@ label.plan-card-chip {
   animation: none;
 }
 
+.ad-scene .scene-card.in-row {
+  padding: 0;
+}
+
+/* A scene of an ad still being made shows its clip, kept small in the panel. */
+.ad-scene .scene-card:not(.in-row) .scene-media-block {
+  align-self: center;
+  width: min(160px, 100%);
+}
+
 .scene-card.in-row .scene-media-block {
   width: min(200px, 100%);
 }
@@ -4095,35 +4036,6 @@ label.plan-card-chip {
   width: 36px;
   aspect-ratio: 9 / 16;
   object-fit: cover;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-6);
   border: 1px solid var(--border-strong);
-}
-
-.ad-fix {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 4px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.ad-fix-hint {
-  flex: 1;
-  min-width: min(200px, 100%);
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-}
-
-.ad-fix .notice {
-  flex-basis: 100%;
-}
-
-@media (max-width: 760px) {
-  .finished-ad-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

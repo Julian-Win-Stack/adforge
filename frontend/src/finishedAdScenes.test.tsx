@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import type { Attachment, CardVersion, Message, SceneStep } from "./api";
 
-// Spec #729: the newest finished ad lists its scenes beside the player. A tap on a scene
-// plays the ad from that scene and opens its note; the notes are fixed together from under the ad.
+// Spec #1006: the chat is for talking, the right side is for this chat's ads. A finished ad
+// plays in the ads panel with a bar of its scenes; a press on a scene plays the ad from it and
+// opens it, to write a note; Add moves each note to the message box, and its one send sends
+// them all.
 
 const NOW = "2026-11-19T10:00:00Z";
 
@@ -157,69 +159,115 @@ async function session(
       onSent={() => {}}
     />,
   );
-  await screen.findByText(numbered[0].text);
-  return { sent, used, user: userEvent.setup() };
+  await screen.findByRole("link", { name: "shop.example › …mug" });
+  /** The server posts another message, for the next poll. */
+  const add = (message: Omit<Message, "seq">) =>
+    numbered.push({ ...message, seq: numbered.length + sent.length + 1 });
+  return { sent, used, add, user: userEvent.setup() };
 }
 
-/** The newest finished ad: the one that lists its scenes. */
-function ad() {
-  return screen.getAllByRole("group", { name: "Your ad" }).at(-1)!;
+const POLL = { timeout: 4000 };
+
+/** The ads panel on the right. */
+function panel() {
+  return screen.getByRole("region", { name: "Your ads" });
 }
 
-function scenes() {
-  return within(ad()).getByRole("list", { name: "Scenes" });
+function bar() {
+  return within(panel()).getByRole("group", { name: "Your ad's scenes" });
 }
 
-function row(scene: number) {
-  return within(scenes()).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
+/** Scene `scene`'s button on the bar under the ad. */
+function sceneButton(scene: number) {
+  return within(bar()).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
+}
+
+/** The scene opened under the bar. */
+function opened() {
+  return panel().querySelector(".ad-scene") as HTMLElement;
 }
 
 function player() {
-  return within(ad()).getByLabelText("Video the agent made") as HTMLVideoElement;
+  return within(panel()).getByLabelText("Your ad's video") as HTMLVideoElement;
 }
 
-function fixButton() {
-  return within(ad()).getByRole("button", { name: /^Fix( \d+)? scenes?$/ });
+/** The opened scene's note box. */
+function noteBox(scene: number) {
+  return within(opened()).getByRole("textbox", { name: `Note for scene ${scene}` });
 }
 
-test("the finished ad lists its scenes in play order, with where each plays and what it says", async () => {
+function addButton() {
+  return within(opened()).getByRole("button", { name: "Add" });
+}
+
+/** The message box's chip for the scene notes, when there are any. */
+function notesChip() {
+  return screen.queryByRole("button", { name: /^\d+ scene notes?$/ });
+}
+
+/** The rows of the message box's list of scene notes. */
+function noteRows() {
+  const list = screen.queryByRole("list", { name: /scene notes?$/ });
+  return list ? within(list).getAllByRole("listitem") : [];
+}
+
+function sendButton() {
+  return screen.getByRole("button", { name: /^Send/ });
+}
+
+function pill() {
+  return screen.getByRole("button", { name: /^Your ads · \d+$/ });
+}
+
+test("opening a chat with a finished ad shows the panel: the video, Download and the scene bar", async () => {
   await session(madeAd());
 
-  const rows = within(scenes()).getAllByRole("listitem");
-  expect(rows).toHaveLength(3);
-  expect(rows[0].textContent).toContain("Scene 1");
-  expect(rows[0].textContent).toContain("0:00–0:04");
-  expect(rows[2].textContent).toContain("0:08–0:15");
-  // Its line in quotes, else what it shows: the version in the ad's.
-  await waitFor(() => expect(rows[0].textContent).toContain("“Meet the mug that keeps it hot.”"));
-  expect(rows[0].querySelector("img")?.getAttribute("src")).toBe("/media/p1-v1.png");
-  expect(rows[1].textContent).toContain("Coffee poured into the mug on a kitchen counter");
-  expect(rows[2].textContent).toContain("“Get yours today.”");
-  expect(rows[2].textContent).not.toContain("The mug on a shelf");
-  expect(
-    within(ad()).getByText("Something off? Tap the scene and write what to change."),
-  ).toBeTruthy();
-  // The time bar under the player has a part per scene, as wide as the scene is long.
-  const bar = within(ad()).getByRole("group", { name: "The ad's scenes" });
-  const parts = within(bar).getAllByRole("button");
+  expect(player().getAttribute("src")).toBe("/media/ad.mp4");
+  expect(within(panel()).getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+    "/media/ad.mp4",
+  );
+  // One video: nothing earlier to show.
+  expect(within(panel()).queryByRole("button", { name: "Earlier versions" })).toBeNull();
+  // One button per scene in play order, named with where each plays.
+  const parts = within(bar()).getAllByRole("button");
   expect(parts.map((part) => part.getAttribute("aria-label"))).toEqual([
     "Scene 1, 0:00 to 0:04",
     "Scene 2, 0:04 to 0:08",
     "Scene 3, 0:08 to 0:15",
   ]);
+  expect(parts.map((part) => part.textContent)).toEqual(["1", "2", "3"]);
+  // Each as wide as its scene is long.
   expect(parts.map((part) => part.style.flexGrow)).toEqual(["4.5", "3.5", "7.25"]);
+  expect(
+    within(panel()).getByText("Tap a scene to jump to it and write what to change."),
+  ).toBeTruthy();
+  // No note box until a scene is opened.
+  expect(within(panel()).queryByRole("textbox")).toBeNull();
+  // One ad: no tabs. The top bar's pill counts the finished ads.
+  expect(within(panel()).queryByRole("tab")).toBeNull();
+  expect(pill().textContent).toBe("Your ads · 1");
+  expect(pill().getAttribute("aria-expanded")).toBe("true");
 });
 
-test("tapping a scene plays the ad from that scene, on past its end, and opens its note", async () => {
+test("a press on a scene plays the ad from its start and opens it; a second press closes it", async () => {
   const { user } = await session(madeAd());
 
-  await user.click(row(2));
+  await user.click(sceneButton(2));
 
   expect(player().currentTime).toBeCloseTo(4.5, 1);
   expect(played).toHaveLength(1);
-  const box = within(scenes()).getByRole("textbox", { name: "Note for scene 2" });
+  expect(sceneButton(2).getAttribute("aria-pressed")).toBe("true");
+  expect(sceneButton(1).getAttribute("aria-pressed")).toBe("false");
+  // The opened scene: its picture, name, times and what it shows, then its note box.
+  await waitFor(() =>
+    expect(opened().textContent).toContain("Coffee poured into the mug on a kitchen counter"),
+  );
+  expect(opened().textContent).toContain("Scene 2");
+  expect(opened().textContent).toContain("0:04–0:08");
+  expect(opened().querySelector("img")?.getAttribute("src")).toBe("/media/p2-v1.png");
+  const box = within(opened()).getByRole("textbox", { name: "Note for scene 2" });
   expect(box.getAttribute("placeholder")).toBe("What should change in this scene?");
-  expect(within(scenes()).queryByRole("textbox", { name: "Note for scene 1" })).toBeNull();
+  expect(within(panel()).queryByText(/^Tap a scene/)).toBeNull();
 
   // Played to the scene's end, the ad plays on into the next scene.
   const pause = vi.mocked(HTMLMediaElement.prototype.pause);
@@ -229,138 +277,295 @@ test("tapping a scene plays the ad from that scene, on past its end, and opens i
   fireEvent.timeUpdate(player());
   expect(pause).not.toHaveBeenCalled();
 
-  // Its part of the bar does the same.
-  const bar = within(ad()).getByRole("group", { name: "The ad's scenes" });
-  await user.click(within(bar).getByRole("button", { name: /^Scene 3,/ }));
+  await user.click(sceneButton(2));
+  expect(sceneButton(2).getAttribute("aria-pressed")).toBe("false");
+  expect(opened()).toBeNull();
+  expect(played).toHaveLength(1);
+
+  await user.click(sceneButton(3));
   expect(player().currentTime).toBeCloseTo(8, 1);
-  expect(within(scenes()).getByRole("textbox", { name: "Note for scene 3" })).toBeTruthy();
+  expect(within(opened()).getByRole("textbox", { name: "Note for scene 3" })).toBeTruthy();
+  // A line the scene says shows in quotes.
+  await waitFor(() => expect(opened().textContent).toContain("“Get yours today.”"));
+  expect(opened().textContent).not.toContain("The mug on a shelf");
 });
 
-test("the scene playing is marked while the ad plays", async () => {
+test("the scene playing is lightly marked on the bar while the ad plays", async () => {
   await session(madeAd());
 
   player().currentTime = 5;
   fireEvent.play(player());
   fireEvent.timeUpdate(player());
 
-  const rows = within(scenes()).getAllByRole("listitem");
-  await waitFor(() => expect(rows[1].classList.contains("playing")).toBe(true));
-  expect(rows[0].classList.contains("playing")).toBe(false);
+  await waitFor(() => expect(sceneButton(2).classList.contains("playing")).toBe(true));
+  expect(sceneButton(1).classList.contains("playing")).toBe(false);
 
   fireEvent.pause(player());
-  await waitFor(() => expect(rows[1].classList.contains("playing")).toBe(false));
+  await waitFor(() => expect(sceneButton(2).classList.contains("playing")).toBe(false));
 });
 
-test("notes on two scenes go as one message in scene order, each photo tagged with its scene", async () => {
+test("Add moves a scene's note to the message box, and one send sends every note in order", async () => {
   const { sent, user } = await session(madeAd());
-  expect(fixButton().hasAttribute("disabled")).toBe(true);
-  expect(fixButton().textContent).toBe("Fix scenes");
 
-  await user.click(row(3));
-  await user.type(
-    within(scenes()).getByRole("textbox", { name: "Note for scene 3" }),
-    "Bigger logo",
-  );
+  await user.click(sceneButton(3));
+  expect(addButton().hasAttribute("disabled")).toBe(true);
+  await user.type(noteBox(3), "Bigger logo");
+  await user.click(addButton());
+
+  // The note box is empty again and the scene stays open for the next note.
+  expect((noteBox(3) as HTMLTextAreaElement).value).toBe("");
+  expect(sceneButton(3).getAttribute("aria-pressed")).toBe("true");
+  expect(notesChip()?.textContent).toBe("1 scene note");
+  expect(notesChip()?.getAttribute("aria-expanded")).toBe("true");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 3Bigger logo"]);
+
+  // A second note on the same scene, with a photo; then one on scene 1, added with Enter.
   const shelf = new File(["x"], "shelf.png", { type: "image/png" });
-  await user.upload(within(scenes()).getByLabelText("Photos or videos for scene 3"), shelf);
-  await user.click(row(1));
-  await user.type(
-    within(scenes()).getByRole("textbox", { name: "Note for scene 1" }),
-    "Warmer light",
-  );
+  await user.upload(within(opened()).getByLabelText("Photos or videos for scene 3"), shelf);
+  expect(addButton().hasAttribute("disabled")).toBe(true);
+  await user.type(noteBox(3), "Like this shelf");
+  await user.click(addButton());
+  expect(within(opened()).queryByRole("img", { name: /^Photo for scene 3/ })).toBeNull();
+  await user.click(sceneButton(1));
+  await user.type(noteBox(1), "Warmer light{Enter}");
+  expect((noteBox(1) as HTMLTextAreaElement).value).toBe("");
 
-  // Each noted scene is marked, on its row and on its part of the bar.
-  expect(row(3).textContent).toContain("Note");
-  const bar = within(ad()).getByRole("group", { name: "The ad's scenes" });
-  expect(
-    within(bar)
-      .getByRole("button", { name: /^Scene 3,/ })
-      .classList.contains("noted"),
-  ).toBe(true);
-  expect(within(ad()).getByText(/Write notes on as many scenes as you like/).textContent).toBe(
-    "Write notes on as many scenes as you like, then fix them together. The other scenes stay as they are.",
-  );
-  expect(fixButton().textContent).toBe("Fix 2 scenes");
+  expect(notesChip()?.textContent).toBe("3 scene notes");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 1Warmer light",
+    "Scene 3Bigger logo",
+    "Scene 3Like this shelf1 photo",
+  ]);
+  expect(sceneButton(1).classList.contains("noted")).toBe(true);
+  expect(sceneButton(2).classList.contains("noted")).toBe(false);
+  expect(sceneButton(3).classList.contains("noted")).toBe(true);
+  expect(within(panel()).queryByRole("button", { name: /^Fix/ })).toBeNull();
 
-  await user.click(fixButton());
+  // The chip closes and opens the list.
+  await user.click(notesChip()!);
+  expect(noteRows()).toEqual([]);
+  await user.click(notesChip()!);
+  expect(noteRows()).toHaveLength(3);
+
+  // Nothing typed: the notes alone are something to send.
+  expect(sendButton().hasAttribute("disabled")).toBe(false);
+  await user.click(sendButton());
 
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
-    text: "Scene 1: Warmer light\nScene 3: Bigger logo",
+    text: "Scene 1: Warmer light\nScene 3: Bigger logo\nScene 3: Like this shelf",
     photos: ["shelf.png"],
     photoScenes: [3],
   });
-  await waitFor(() => expect(fixButton().textContent).toBe("Fix scenes"));
+  await waitFor(() => expect(notesChip()).toBeNull());
+  expect(sceneButton(1).classList.contains("noted")).toBe(false);
+  expect(sceneButton(3).classList.contains("noted")).toBe(false);
 });
 
-test("a photo with no words in its note can't be fixed, and the card says what to write", async () => {
+test("a press on a note's words changes them: Enter saves, empty removes, Escape leaves it", async () => {
   const { user } = await session(madeAd());
-  await user.click(row(2));
-  await user.upload(
-    within(scenes()).getByLabelText("Photos or videos for scene 2"),
-    new File(["x"], "cup.png", { type: "image/png" }),
+  await user.click(sceneButton(2));
+  await user.type(noteBox(2), "Slower{Enter}");
+  await user.type(noteBox(2), "Brighter{Enter}");
+
+  await user.click(screen.getByRole("button", { name: "Slower" }));
+  const field = screen.getByRole("textbox", { name: "Change this note" });
+  expect((field as HTMLInputElement).value).toBe("Slower");
+  expect(document.activeElement).toBe(field);
+  await user.clear(field);
+  await user.type(field, "Much slower{Enter}");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter",
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "Brighter" }));
+  await user.type(screen.getByRole("textbox", { name: "Change this note" }), " still{Escape}");
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter",
+  ]);
+
+  // Leaving the field saves too.
+  await user.click(screen.getByRole("button", { name: "Brighter" }));
+  await user.type(screen.getByRole("textbox", { name: "Change this note" }), " again");
+  await user.click(noteBox(2));
+  expect(noteRows().map((row) => row.textContent)).toEqual([
+    "Scene 2Much slower",
+    "Scene 2Brighter again",
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "Much slower" }));
+  await user.clear(screen.getByRole("textbox", { name: "Change this note" }));
+  await user.keyboard("{Enter}");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 2Brighter again"]);
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Remove the note on scene 2" }));
+  expect(notesChip()).toBeNull();
+  expect(sceneButton(2).classList.contains("noted")).toBe(false);
+});
+
+test("notes go with the typed words after a blank line; a refused send keeps them all", async () => {
+  const { sent, user } = await session(madeAd());
+  let refuse = true;
+  const fetching = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" && refuse) {
+      refuse = false;
+      return Response.json({ text: ["Something went wrong here."] }, { status: 400 });
+    }
+    return fetching(url, init);
+  });
+  await user.click(sceneButton(2));
+  await user.type(noteBox(2), "Slower{Enter}");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "And keep the music.");
+
+  await user.click(sendButton());
+
+  expect(await screen.findByText("Something went wrong here.")).toBeTruthy();
+  expect(sent).toEqual([]);
+  expect(notesChip()?.textContent).toBe("1 scene note");
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
+  expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+    "And keep the music.",
   );
 
-  expect(within(ad()).getByText("Say in scene 2's note what to take from its photo.")).toBeTruthy();
-  expect(fixButton().hasAttribute("disabled")).toBe(true);
+  await user.click(sendButton());
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0].text).toBe("Scene 2: Slower\n\nAnd keep the music.");
+  await waitFor(() => expect(notesChip()).toBeNull());
 });
 
-test("the right panel shows while the ad is made, hides once it's done, and shows again while a scene is remade", async () => {
-  const making = madeAd().slice(0, -1);
-  await session(making);
-  const panel = await screen.findByRole("region", { name: "Scenes" });
-  expect(within(panel).getByText("Your ad, scene by scene")).toBeTruthy();
-  expect(
-    within(panel).getByText("Something off? Write what to change under that scene."),
-  ).toBeTruthy();
-  expect(within(panel).getByRole("button", { name: "Fix scenes" })).toBeTruthy();
-  expect(
-    within(panel).getByRole("textbox", { name: "Note for scene 1" }).getAttribute("placeholder"),
-  ).toBe("What should change in this scene?");
-  cleanup();
+test("while the agent works, a note in the list turns the button into the return arrow", async () => {
+  const { user } = await session([
+    ...madeAd(),
+    said("user", "Make it brighter"),
+    said("notice", "Remaking scene 1's clip.", { step: step(1, "started") }),
+  ]);
+  await screen.findByRole("button", { name: "Pause" });
+  await user.click(sceneButton(2));
+  await user.type(noteBox(2), "Slower{Enter}");
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(sendButton().getAttribute("aria-label")).toBe("Send, the agent reads it next");
+});
 
-  await session(madeAd());
-  await screen.findByRole("group", { name: "Your ad" });
-  expect(screen.queryByRole("region", { name: "Scenes" })).toBeNull();
-  cleanup();
+test("no panel while the ad is made; it opens by itself on the ad once finished, ✕ keeps it closed, the pill brings it back", async () => {
+  const making = madeAd();
+  const finished = making.pop()!;
+  const { add, user } = await session(making);
+  // Pictures and clips land in the chat; nothing on the right, no pill.
+  expect(screen.getAllByLabelText("Video the agent made").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Your ads/ })).toBeNull();
+  expect(screen.queryByRole("group", { name: /scenes$/ })).toBeNull();
 
-  await session([
+  add(finished);
+  await screen.findByRole("region", { name: "Your ads" }, POLL);
+  expect(player().getAttribute("src")).toBe("/media/ad.mp4");
+  expect(within(bar()).getAllByRole("button")).toHaveLength(3);
+
+  await user.click(within(panel()).getByRole("button", { name: "Close your ads" }));
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  expect(pill().getAttribute("aria-expanded")).toBe("false");
+
+  // The ad changed and finished again: the panel stays closed.
+  add(
+    said("agent", "Here's the ad again.", {
+      attachments: [{ ...file("video", "/media/ad-2.mp4", null), scene_times: TIMES }],
+    }),
+  );
+  await screen.findByText("Here's the ad again.", {}, POLL);
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+
+  await user.click(pill());
+  expect(player().getAttribute("src")).toBe("/media/ad-2.mp4");
+});
+
+test("a scene being fixed says so on the opened scene, and the panel stays", async () => {
+  const { user } = await session([
     ...madeAd(),
     said("user", "Scene 2: Warmer light"),
     said("notice", "Remaking scene 2's clip.", { step: step(2, "started") }),
   ]);
-  expect(await screen.findByRole("region", { name: "Scenes" })).toBeTruthy();
-  expect(row(2).textContent).toContain("Being fixed");
+  await user.click(sceneButton(2));
+  expect(opened().textContent).toContain("Being fixed");
 });
 
-test("an ad made before scene times were kept still lists its scenes and opens their notes", async () => {
+test("an ad made before scene times were kept still has a button per scene that opens it", async () => {
   const { user } = await session(madeAd(null));
 
-  expect(within(scenes()).getAllByRole("listitem")).toHaveLength(3);
-  expect(within(ad()).queryByRole("group", { name: "The ad's scenes" })).toBeNull();
-  expect(scenes().textContent).not.toMatch(/\d:\d\d–/);
+  expect(
+    within(bar())
+      .getAllByRole("button")
+      .map((one) => one.getAttribute("aria-label")),
+  ).toEqual(["Scene 1", "Scene 2", "Scene 3"]);
 
-  await user.click(row(1));
+  await user.click(sceneButton(1));
 
-  expect(within(scenes()).getByRole("textbox", { name: "Note for scene 1" })).toBeTruthy();
+  expect(within(opened()).getByRole("textbox", { name: "Note for scene 1" })).toBeTruthy();
+  expect(opened().textContent).not.toMatch(/\d:\d\d–/);
   expect(played).toHaveLength(0);
 });
 
-test("only the newest ad lists its scenes; an older one is a plain player", async () => {
-  const first = madeAd();
-  await session([
-    ...first,
+test("a finished ad is a small card in the chat; an older video's card says Earlier version", async () => {
+  const { user } = await session([
+    ...madeAd(),
     said("agent", "Here's the new one.", {
       attachments: [{ ...file("video", "/media/ad-2.mp4", null), scene_times: TIMES }],
     }),
   ]);
-  await screen.findByText("Here's the new one.");
+  const thread = screen.getByRole("list", { name: "Conversation" });
+  // No player for the ad in the chat: a card with its name, length and Watch.
+  expect(within(thread).queryByLabelText("Your ad's video")).toBeNull();
+  const cards = within(thread).getAllByRole("button", { name: /^Your ad/ });
+  expect(cards.map((card) => card.textContent)).toEqual([
+    "Your ad0:15 · Earlier version",
+    "Your ad0:15 · Watch",
+  ]);
+  // Its picture: the first scene as it is in the ad.
+  await waitFor(() =>
+    expect(cards[1].querySelector("img")?.getAttribute("src")).toBe("/media/p1-v1.png"),
+  );
 
-  const ads = screen.getAllByRole("group", { name: "Your ad" });
-  expect(ads).toHaveLength(2);
-  expect(within(ads[0]).queryByRole("list", { name: "Scenes" })).toBeNull();
-  expect(within(ads[0]).getByRole("link", { name: "Download" })).toBeTruthy();
-  expect(within(ads[1]).getByRole("list", { name: "Scenes" })).toBeTruthy();
+  await user.click(within(panel()).getByRole("button", { name: "Close your ads" }));
+  await user.click(cards[1]);
+  expect(player().getAttribute("src")).toBe("/media/ad-2.mp4");
+  expect(within(panel()).queryByRole("list", { name: "Earlier versions" })).toBeNull();
+
+  await user.click(within(panel()).getByRole("button", { name: "Close your ads" }));
+  await user.click(cards[0]);
+  expect(within(panel()).getByRole("list", { name: "Earlier versions" })).toBeTruthy();
+});
+
+test("earlier versions list the older videos newest first, each to play and download, with a way back", async () => {
+  const again = (n: number) =>
+    said("agent", `Take ${n}.`, {
+      attachments: [{ ...file("video", `/media/ad-${n}.mp4`, null), scene_times: TIMES }],
+    });
+  const { user } = await session([...madeAd(), again(2), again(3)]);
+  expect(player().getAttribute("src")).toBe("/media/ad-3.mp4");
+  expect(within(panel()).getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+    "/media/ad-3.mp4",
+  );
+
+  await user.click(within(panel()).getByRole("button", { name: "Earlier versions" }));
+  const list = within(panel()).getByRole("list", { name: "Earlier versions" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items.map((item) => item.querySelector("span")?.textContent)).toEqual([
+    "Version 2",
+    "Version 1",
+  ]);
+  expect(within(list).getByRole("link", { name: "Download version 1" }).getAttribute("href")).toBe(
+    "/media/ad.mp4",
+  );
+
+  await user.click(within(list).getByRole("button", { name: "Play version 1" }));
+  const earlier = within(panel()).getByLabelText("Your ad's earlier version");
+  expect(earlier.getAttribute("src")).toBe("/media/ad.mp4");
+
+  await user.click(within(panel()).getByRole("button", { name: "Back to the newest" }));
+  expect(player().getAttribute("src")).toBe("/media/ad-3.mp4");
 });
 
 test("an opened scene with several versions swaps one in for free, and Undo swaps back", async () => {
@@ -369,57 +574,95 @@ test("an opened scene with several versions swaps one in for free, and Undo swap
     2: [version(2, 1, { verdict: "fail" }), version(2, 2, { in_ad: false, verdict: "fail" })],
     3: [version(3, 1)],
   });
-  await user.click(row(2));
-  const strip = await within(scenes()).findByRole("list", { name: "Scene 2's clips" });
+  await user.click(sceneButton(2));
+  const strip = await within(opened()).findByRole("list", { name: "Scene 2's clips" });
   expect(
-    within(scenes()).getByText("No version passed the check. Pick the best one."),
+    within(opened()).getByText("No version passed the check. Pick the best one."),
   ).toBeTruthy();
 
   await user.click(within(strip).getByRole("button", { name: /^v2/ }));
-  // The version previews in the row itself.
-  expect(within(scenes()).getByLabelText("Scene 2's v2")).toBeTruthy();
-  await user.click(within(scenes()).getByRole("button", { name: "Use this in the ad" }));
+  // The version previews in the opened scene itself.
+  expect(within(opened()).getByLabelText("Scene 2's v2")).toBeTruthy();
+  await user.click(within(opened()).getByRole("button", { name: "Use this in the ad" }));
 
-  await within(scenes()).findByText("v2 is in the ad now");
+  await within(opened()).findByText("v2 is in the ad now");
   expect(used).toEqual([{ scene: 2, version: 2 }]);
-  // The ad made again lands as the newest ad: the row stays open with its Undo.
-  await screen.findByText("Here's the ad with v2 of scene 2.", {}, { timeout: 4000 });
-  expect(screen.getAllByRole("group", { name: "Your ad" })).toHaveLength(2);
-  expect(within(scenes()).getByText("v2 is in the ad now")).toBeTruthy();
+  // The ad made again lands as the newest video: the scene stays open with its Undo.
+  await screen.findByText("Here's the ad with v2 of scene 2.", {}, POLL);
+  await waitFor(() => expect(player().getAttribute("src")).toMatch(/ad-\d+\.mp4$/));
+  expect(within(opened()).getByText("v2 is in the ad now")).toBeTruthy();
 
-  await user.click(within(scenes()).getByRole("button", { name: "Undo" }));
+  await user.click(within(opened()).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(used).toHaveLength(2));
   expect(used[1]).toEqual({ scene: 2, version: 1 });
 });
 
-test("a version that needs refilming can be asked for from the opened row", async () => {
+test("a version that needs refilming can be asked for from the opened scene", async () => {
   const { user } = await session(madeAd(), {
     1: [version(1, 1)],
     2: [version(2, 1), version(2, 2, { in_ad: false, free: false, refilm: "The voice changed." })],
     3: [version(3, 1)],
   });
-  await user.click(row(2));
-  const strip = await within(scenes()).findByRole("list", { name: "Scene 2's clips" });
+  await user.click(sceneButton(2));
+  const strip = await within(opened()).findByRole("list", { name: "Scene 2's clips" });
   await user.click(within(strip).getByRole("button", { name: /^v2/ }));
 
-  expect(within(scenes()).getByText("The voice changed.")).toBeTruthy();
-  await user.click(within(scenes()).getByRole("button", { name: "Ask to refilm this version" }));
+  expect(within(opened()).getByText("The voice changed.")).toBeTruthy();
+  await user.click(within(opened()).getByRole("button", { name: "Ask to refilm this version" }));
 
-  const box = within(scenes()).getByRole("textbox", { name: "Note for scene 2" });
-  expect((box as HTMLTextAreaElement).value).toBe("Please refilm v2 of scene 2.");
-  expect(fixButton().textContent).toBe("Fix 1 scene");
+  // Straight to the message box's list; the note box stays empty.
+  expect((noteBox(2) as HTMLTextAreaElement).value).toBe("");
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 2Please refilm v2 of scene 2."]);
+  expect(sceneButton(2).classList.contains("noted")).toBe(true);
 });
 
-test("a suggested note fills its scene's note under the ad", async () => {
-  const { user } = await session([
-    ...madeAd(),
+test("a note the app suggests opens the panel on its scene, filled in", async () => {
+  const { add, user } = await session(madeAd());
+  await user.click(within(panel()).getByRole("button", { name: "Close your ads" }));
+
+  add(
     said("notice", "The check didn't see the change.", {
       suggested_note: { scene: 3, text: "Show the logo bigger" },
     }),
-  ]);
-  await user.click(row(3));
+  );
 
-  const box = within(scenes()).getByRole("textbox", { name: "Note for scene 3" });
+  await screen.findByRole("region", { name: "Your ads" }, POLL);
+  expect(sceneButton(3).getAttribute("aria-pressed")).toBe("true");
+  const box = within(opened()).getByRole("textbox", { name: "Note for scene 3" });
   expect((box as HTMLTextAreaElement).value).toBe("Show the logo bigger");
-  expect(within(scenes()).getByText("Suggested")).toBeTruthy();
+  expect(within(opened()).getByText("Suggested")).toBeTruthy();
+  expect(noteRows()).toEqual([]);
+
+  // Add moves it to the list like any note, and the box is the owner's again.
+  await user.click(addButton());
+  expect(noteRows().map((row) => row.textContent)).toEqual(["Scene 3Show the logo bigger"]);
+  expect((noteBox(3) as HTMLTextAreaElement).value).toBe("");
+  expect(within(opened()).queryByText("Suggested")).toBeNull();
+});
+
+test("on a narrow screen the panel waits for the pill, covers the chat, and closes with ✕ or a swipe right", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width") }));
+  const making = madeAd();
+  const finished = making.pop()!;
+  const { user } = await session(madeAd());
+
+  // Opening a chat doesn't open it here.
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  await user.click(pill());
+  expect(panel()).toBeTruthy();
+
+  await user.click(within(panel()).getByRole("button", { name: "Close your ads" }));
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+
+  await user.click(pill());
+  fireEvent.pointerDown(panel(), { pointerId: 1, isPrimary: true, clientX: 40, clientY: 300 });
+  fireEvent.pointerMove(panel(), { pointerId: 1, isPrimary: true, clientX: 90, clientY: 305 });
+  fireEvent.pointerUp(panel(), { pointerId: 1, isPrimary: true, clientX: 160, clientY: 305 });
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+  cleanup();
+
+  // An ad finished while the owner watches opens it.
+  const watching = await session(making);
+  watching.add(finished);
+  expect(await screen.findByRole("region", { name: "Your ads" }, POLL)).toBeTruthy();
 });

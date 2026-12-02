@@ -7,6 +7,7 @@ from decimal import Decimal
 from threading import Event
 from time import monotonic, sleep
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -244,6 +245,7 @@ def test_a_failed_optional_reply_leaves_the_questions_on_the_ideas_card(
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
     assert [warning["kind"] for warning in warnings].count("first_reply_failed") == 1
     assert len([request for request in fake_model.asked if request.purpose == PURPOSE]) == 1
+    assert _chat_name(api, session_id) == messages.name_from(product_page_url)
 
 
 def test_an_unusable_page_has_no_first_reply(
@@ -503,6 +505,116 @@ def test_a_restarted_read_keeps_one_first_reply_and_one_paid_call(
     say(shampoo_page_url)
     assert len([message for message in api.get(url).json() if message.get("first_reply")]) == 1
     assert times_paid_for(PURPOSE) == 1
+
+
+@pytest.mark.parametrize(
+    ("answered", "named"),
+    [
+        ("Insulated travel mug", "Insulated travel mug"),
+        (
+            '  "Insulated stainless steel travel mug\nwith leak-proof lid"  ',
+            "Insulated stainless steel travel mug",
+        ),
+        ("\u201cTravel mug\u201d", "Travel mug"),
+        ("'Travel mug'", "Travel mug"),
+        ("\u2018Travel mug\u2019", "Travel mug"),
+        ("\"'Travel mug'\"", "Travel mug"),
+        ("Bob's travel mug", "Bob's travel mug"),
+    ],
+    ids=[
+        "plain",
+        "long_quoted_two_lines",
+        "curly_quotes",
+        "single_quotes",
+        "curly_single_quotes",
+        "single_inside_double",
+        "apostrophe_kept",
+    ],
+)
+def test_the_first_reply_names_the_chat_after_its_product(
+    answered: str,
+    named: str,
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY, "name": answered})
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(product_page_url)
+
+    assert _chat_name(api, session_id) == named
+    shown = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert [message["text"] for message in shown if message.get("first_reply")] == [FIRST_REPLY]
+
+
+@pytest.mark.parametrize("answer", [{"text": FIRST_REPLY}, {"text": FIRST_REPLY, "name": " \n "}])
+def test_a_first_reply_without_a_name_keeps_the_chat_name_from_the_first_words(
+    answer: dict[str, str],
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, answer)
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(product_page_url)
+
+    assert _chat_name(api, session_id) == messages.name_from(product_page_url)
+    shown = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert [message["text"] for message in shown if message.get("first_reply")] == [FIRST_REPLY]
+
+
+def test_a_name_the_owner_typed_is_kept_over_the_first_reply_name(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    renamed = api.patch(f"/api/sessions/{session_id}/", {"name": "Mug ad"}, format="json")
+    assert renamed.status_code == 200
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY, "name": "Insulated travel mug"})
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(product_page_url)
+
+    assert _chat_name(api, session_id) == "Mug ad"
+
+
+def test_a_copied_chat_keeps_its_copy_name_over_the_first_reply_name(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("produce", turn(says="Send me the product link."))
+    say("Hello")
+    copied = api.post(f"/api/sessions/{session_id}/copy/")
+    assert copied.status_code == 201, copied.json()
+    copy_id = copied.json()["id"]
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY, "name": "Insulated travel mug"})
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    sent = api.post(f"/api/sessions/{copy_id}/messages/", {"text": product_page_url}, format="json")
+
+    assert sent.status_code == 201, sent.json()
+    assert Message.objects.filter(session_id=copy_id, first_reply=True).exists()
+    assert _chat_name(api, copy_id) == "Copy of Hello"
+
+
+def _chat_name(api: APIClient, session_id: str) -> str:
+    """The name the next poll's header carries, as the session list reads it."""
+    return unquote(api.get(f"/api/sessions/{session_id}/messages/").headers["X-Session-Name"])
 
 
 def test_the_regression_runner_waits_for_the_ideas_card_before_choosing(

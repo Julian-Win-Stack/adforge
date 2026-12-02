@@ -121,8 +121,7 @@ export type MessageTries = {
 
 /** One turn in a session, from the user or the agent, or a notice the server posts when a
  * step fell back or failed, or a scene's picture or clip started. Only a notice has a level:
- * notices use the app's lime accent, with a green bar for a problem (the ad waits on the
- * owner). A message about a scene's picture or clip has its step. */
+ * a notice that needs the owner gets the brand colour's left edge (the ad waits on them). A message about a scene's picture or clip has its step. */
 export type Message = {
   first_reply?: boolean;
   ad?: number;
@@ -405,15 +404,21 @@ function scenePlanOf(response: Response): ScenePlanRevision {
 }
 
 /** What a message is besides its words: the page panel's Done sends the page text and photos
- * as a `pastedPage`, never typed. The scene cards name the scene of each file's note,
- * with `photoScenes` and `videoScenes` each in its kind's file order. */
+ * as a `pastedPage`, never typed. Scene notes name the scene of each file's note, with
+ * `photoScenes` and `videoScenes` each in its kind's file order, and in a chat with several
+ * ads its ad beside it, with `photoAds` and `videoAds`. */
 export type SendAs = {
   ad?: number;
   pastedPage?: boolean;
   photoScenes?: number[];
   videoScenes?: number[];
+  photoAds?: number[];
+  videoAds?: number[];
   passages?: PassageReply[];
 };
+
+/** Whether a file the owner added is a video; anything else they add is a photo. */
+export const isVideoFile = (file: File) => file.type.startsWith("video/");
 
 /** Say something in a session, with photos or videos when there are any. The server takes it
  * straight away, even while the agent is working. */
@@ -421,7 +426,7 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { ad, pastedPage, photoScenes, videoScenes, passages }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes, photoAds, videoAds, passages }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
   let request: RequestInit;
@@ -431,10 +436,11 @@ export async function sendMessage(
     if (replies) form.append("passages", JSON.stringify(replies));
     if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
-    for (const photo of photos)
-      form.append(photo.type.startsWith("video/") ? "videos" : "photos", photo);
+    for (const photo of photos) form.append(isVideoFile(photo) ? "videos" : "photos", photo);
     for (const scene of photoScenes ?? []) form.append("photo_scenes", String(scene));
     for (const scene of videoScenes ?? []) form.append("video_scenes", String(scene));
+    for (const ad of photoAds ?? []) form.append("photo_ads", String(ad));
+    for (const ad of videoAds ?? []) form.append("video_ads", String(ad));
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {

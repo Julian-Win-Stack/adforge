@@ -17,6 +17,7 @@ backend/media/
 # Frontend
 node_modules/
 dist/
+*.tsbuildinfo
 
 # Editors and OS
 .DS_Store

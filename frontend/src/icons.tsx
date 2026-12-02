@@ -167,3 +167,30 @@ export function CopyIcon({ size = 16 }: IconProps) {
     </svg>
   );
 }
+
+/** The message box's pause: a filled, rounded square. */
+export function SquareIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...base(size)} fill="currentColor" stroke="none">
+      <rect x="4" y="4" width="16" height="16" rx="4.5" />
+    </svg>
+  );
+}
+
+/** The message box's send while the agent works: a return arrow, as on the Enter key. */
+export function ReturnIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...base(size)} strokeWidth={2.4}>
+      <path d="M19 5v5a3 3 0 0 1-3 3H5M9 9l-4 4 4 4" />
+    </svg>
+  );
+}
+
+/** A speech bubble: a reply to the agent's words. */
+export function ChatIcon({ size = 14 }: IconProps) {
+  return (
+    <svg {...base(size)} strokeWidth={1.6}>
+      <path d="M3.75 5.25h16.5v10.5h-9l-4.5 3.75v-3.75h-3z" />
+    </svg>
+  );
+}
