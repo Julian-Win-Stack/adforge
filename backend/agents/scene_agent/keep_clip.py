@@ -249,11 +249,10 @@ def _record_clean_section(
     if start is not None or end is not None:
         if start is None or end is None or clip.seconds is None or not start < end <= clip.seconds:
             raise Refused("Give both clean times in order, within the clip's actual duration.")
-    elif not outside:
-        if "clean_section" in ruling:
-            return
-        if clip.seconds and ruling.get("verdict") == "pass":
-            start, end = 0.0, clip.seconds
+    elif not outside and "clean_section" in ruling:
+        # An earlier selection of this exact clip already recorded the inspected range.
+        return
+    # Even a passing clip judge only checks product fidelity and pass-through, not motion.
     clip.ruling = {**ruling, "clean_section": {"start": start, "end": end, "outside": outside}}
     clip.save(update_fields=["ruling"])
 
@@ -263,8 +262,6 @@ def clean_section_words(clip: ProducedItem) -> str:
     ruling = clip.ruling or {}
     section = ruling.get("clean_section")
     if section is None:
-        if clip.seconds and ruling.get("verdict") == "pass":
-            return f"Clean throughout (0 to {clip.seconds:g} s)."
         return "Clean seconds were not confirmed."
     start, end, outside = section["start"], section["end"], section["outside"]
     if start is None or end is None:
