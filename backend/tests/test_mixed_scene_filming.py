@@ -599,9 +599,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         ("make_person_in_room", ProducedItem.Kind.PERSON_IN_ROOM),
         ("make_room_alone", ProducedItem.Kind.ROOM_ALONE),
     ):
-        (request,) = handoffs(purpose)
+        (handoff,) = handoffs(purpose)
         base = job.produced.get(kind=kind).text
-        assert request["prompt"] == (f"{base}\n\n{look}" if look else base)
+        assert handoff["prompt"] == (f"{base}\n\n{look}" if look else base)
     drawn = handoffs("draw_scene_picture")
     ending = handoffs("make_end_picture")
     filmed = handoffs("make_broll_clip")
@@ -675,11 +675,11 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
             "draw_scene_room",
             "edit_scene_place",
         ):
-            (request,) = handoffs(purpose)
-            assert str(request["prompt"]).endswith(changed_look)
+            (handoff,) = handoffs(purpose)
+            assert str(handoff["prompt"]).endswith(changed_look)
         for purpose in ("draw_scene_picture", "make_broll_clip"):
-            *_, request = handoffs(purpose)
-            assert str(request["prompt"]).endswith(changed_look)
+            *_, handoff = handoffs(purpose)
+            assert str(handoff["prompt"]).endswith(changed_look)
 
 
 @pytest.mark.parametrize("saved_person", [False, True], ids=["people-from-plan", "saved-person"])
