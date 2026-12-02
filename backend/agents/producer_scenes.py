@@ -438,6 +438,7 @@ class EditScene(_SceneFields):
                 fallback = (
                     self.scene_plan is not None
                     and not self.owner_asked
+                    and not self._changes_only_plan_metadata(scene, self.scene_plan)
                     and _check_replacement(scene, self.scene_plan)
                 )
                 return plan_edits.edit_form_scene(
@@ -474,6 +475,14 @@ class EditScene(_SceneFields):
         if not edited.changed:
             return f"Scene {scene.number} already is as asked, so nothing was changed."
         return _plan_edited(scene.job, edited)
+
+    def _changes_only_plan_metadata(self, scene: Scene, plan: ScenePlan) -> bool:
+        return (
+            isinstance(plan, SceneWithPurpose)
+            and self.person is None
+            and self.voice is None
+            and plan.model_dump(exclude={"purpose"}) == plan_edits.scene_plan(scene).model_dump()
+        )
 
 
 class OneAgentEditScene(EditScene):

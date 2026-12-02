@@ -3,9 +3,12 @@
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from pytest_django import Settings
 
+from agents.scene_agent import NO_USABLE_CLIP
 from gateway.fake import FakeModel
+from jobs.models import Job, SceneStep
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
@@ -103,6 +106,34 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     assert changed_showing in before and PURPOSES[0] in before
     assert changed_purpose in after and PURPOSES[0] not in after
     assert new_purpose in added_scene
+
+
+def test_the_purpose_can_change_after_the_recorded_filming_failures(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, a_plan())
+    job = Job.objects.get()
+    job.chosen_plan = {"idea": {"title": "A familiar morning", "seconds": 15}}
+    job.save(update_fields=["chosen_plan"])
+    scene = job.scenes.get(number=1)
+    for _ in range(3):
+        scene.steps.create(
+            kind=SceneStep.Kind.SCENE_AGENT,
+            tool_call=job.tool_calls.get(tool="write_plan"),
+            status=SceneStep.Status.FINISHED,
+            finished_at=timezone.now(),
+            result=NO_USABLE_CLIP,
+        )
+    purpose = "Make the opening feel like the viewer's own routine."
+
+    producer.told(
+        "Review the opening.",
+        ("edit_scene", {"scene": 1, "scene_plan": {**MIXED_SCENES[0], "purpose": purpose}}),
+        ("read_ad", {"scene": 1}),
+        "I checked the opening.",
+    )
+
+    assert purpose in results_of("read_ad")[-1]
 
 
 def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
