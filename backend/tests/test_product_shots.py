@@ -534,11 +534,12 @@ def test_a_changed_overlay_makes_a_new_version_without_filming_again(
     filmed_product_shots(producer, fake_model, product_page_url)
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad!")
     edit = playbooks.read("edit")
-    before_assembly, delivered = handoffs("produce")[-2:]
+    before_assembly, before_delivery = handoffs("produce")[-2:]
     assert edit in before_assembly["snapshot"]
-    assert edit not in delivered["snapshot"]
+    assert edit in before_delivery["snapshot"]
     fake_model.respond("fact_check", facts_ok(1))
 
+    next_turn = len(handoffs("produce"))
     producer.told(
         "Make scene 1 say Made by hand",
         ("edit_scene", {"scene": 1, "overlay": "Made by hand", "owner_asked": True}),
@@ -546,6 +547,7 @@ def test_a_changed_overlay_makes_a_new_version_without_filming_again(
         ("assemble_ad", {}),
         "Here's the new version.",
     )
+    assert edit not in handoffs("produce")[next_turn]["snapshot"]
 
     ads = list(
         Job.objects.get().produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version")
