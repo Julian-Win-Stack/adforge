@@ -38,7 +38,8 @@ with the V numbers of every video that sits in THIS product's own photo gallery:
 the product photos, as one of the gallery's slides or thumbnails. Where a video sits decides, \
 not what its frame shows: the frame only tells the players apart and is not used to judge what \
 the video shows, which a later step does by watching it. The rules above apply only to pictures. \
-Never leave out a gallery video because its frame looks like another product, shade or version. Never a video \
+Never leave out a gallery video because its frame looks like another product, shade or version. \
+Never a video \
 in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
 a muted background banner. Say in video_notes why you left out each video you did not pick."""
 
