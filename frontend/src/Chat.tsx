@@ -68,6 +68,7 @@ const SUGGESTIONS = [
 export function Chat({
   sessionId,
   title,
+  titleSite,
   sidebarOpen,
   onShowSidebar,
   onSent,
@@ -77,6 +78,7 @@ export function Chat({
 }: {
   sessionId: string | null;
   title: string | null;
+  titleSite?: string;
   sidebarOpen: boolean;
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
@@ -442,7 +444,10 @@ export function Chat({
             <SidebarIcon />
           </button>
         )}
-        <span className="chat-title">{title ?? (sessionId ? "Untitled" : "New session")}</span>
+        <span className="chat-title">
+          {title ?? (sessionId ? "Untitled" : "New session")}
+          {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
+        </span>
       </header>
       {copyNote !== null && (
         <div className="copy-note" role="status">
@@ -956,13 +961,13 @@ function AttachmentView({
     );
   }
   if (attachment.kind === "sound") {
-    return (
+    return labelled(
       <div className="sound">
         <span className="sound-mark">
           <SoundIcon />
         </span>
         <audio controls src={attachment.url} aria-label="Sound the agent made" />
-      </div>
+      </div>,
     );
   }
   if (finishedLabel !== null) {

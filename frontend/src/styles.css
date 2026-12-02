@@ -730,16 +730,26 @@ button:disabled {
   height: 56px;
   padding: 0 16px;
   flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .chat-title {
   min-width: 0;
   font-weight: 550;
-  font-size: 14px;
-  color: var(--text-2);
+  font-size: var(--font-size-13);
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.chat-title-site {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+:is(.chat-top, .copy-note, .page-panel-head, .passage-draft) > .icon-button {
+  border-radius: var(--radius-s);
 }
 
 /* Make a copy (#566): a quiet button at the top right of the chat, and its question. */
@@ -763,11 +773,11 @@ button:disabled {
   gap: 7px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-weight: 600;
   transition:
     background 120ms,
@@ -810,7 +820,7 @@ button:disabled {
 
 .copy-ask-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -820,7 +830,7 @@ button:disabled {
   border-radius: var(--radius-s);
   background: var(--warn-soft);
   color: var(--warn);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
 
 .copy-ask-actions {
@@ -837,8 +847,8 @@ button:disabled {
   gap: 8px;
   height: 34px;
   padding: 0 14px;
-  border-radius: 10px;
-  font-size: 13px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-13);
   font-weight: 600;
 }
 
@@ -866,6 +876,11 @@ button:disabled {
   cursor: default;
 }
 
+.copy-confirm:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
 .copy-confirm .spinner {
   width: 14px;
   height: 14px;
@@ -879,9 +894,9 @@ button:disabled {
   padding: 6px 6px 6px 12px;
   border-radius: var(--radius-s);
   border: 1px solid var(--border);
-  background: var(--accent-soft);
+  background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   flex-shrink: 0;
   animation: rise 200ms ease-out;
 }
@@ -892,7 +907,7 @@ button:disabled {
 }
 
 .copy-note > svg {
-  color: var(--accent);
+  color: var(--text-2);
   flex-shrink: 0;
 }
 
@@ -949,7 +964,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   font-weight: 600;
   color: var(--text-3);
   letter-spacing: 0.01em;
@@ -958,9 +973,9 @@ button:disabled {
 .who-mark {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-s);
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -971,8 +986,8 @@ button:disabled {
 
 .message-waiting {
   margin-right: 2px;
-  font-size: 11px;
-  color: var(--text-2);
+  font-size: var(--font-size-12);
+  color: var(--text-3);
 }
 
 .waiting-message {
@@ -986,15 +1001,17 @@ button:disabled {
 
 .waiting-message button {
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--font-size-12);
 }
 
 .waiting-message button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -1009,7 +1026,7 @@ button:disabled {
   width: 100%;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
@@ -1023,27 +1040,33 @@ button:disabled {
 .bubble {
   max-width: 78%;
   padding: 12px 16px;
-  border-radius: var(--radius-l);
-  border-bottom-right-radius: 6px;
+  border-radius: var(--radius-m);
   background: var(--surface-2);
   border: 1px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
+  font-size: var(--font-size-14);
 }
 
 .prose {
   margin: 0;
   max-width: 100%;
-  font-size: 15.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-15);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text);
 }
 
 .prose a {
-  color: var(--accent-2);
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.prose a:hover {
+  color: var(--text);
 }
 
 .prose strong {
@@ -1060,28 +1083,26 @@ button:disabled {
   z-index: 10;
   min-height: 32px;
   padding: 4px 12px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-s);
   background: var(--surface);
-  color: var(--accent-2);
-  box-shadow: var(--shadow);
-  font-size: 13px;
+  color: var(--text);
+  font-size: var(--font-size-13);
   font-weight: 650;
   touch-action: manipulation;
 }
 
 .passage-reply:hover,
 .passage-reply:focus-visible {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface-2);
 }
 
 .passage-quote {
   margin: 0;
   padding: 4px 0 4px 10px;
-  border-inline-start: 2px solid var(--accent);
+  border-inline-start: 1px solid var(--border-strong);
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1386,11 +1407,11 @@ label.plan-card-chip {
   border: 1px solid var(--border);
   background: var(--surface);
   object-fit: cover;
-  transition: transform 160ms;
+  transition: border-color 160ms;
 }
 
-.picture:hover {
-  transform: translateY(-1px);
+.attachments a:hover .picture {
+  border-color: var(--border-strong);
 }
 
 .video {
@@ -1413,7 +1434,7 @@ label.plan-card-chip {
 
 .chat-media figcaption {
   max-width: 220px;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -1431,8 +1452,8 @@ label.plan-card-chip {
   gap: 10px;
   padding: 12px;
   border-radius: var(--radius-m);
-  border: 1px solid var(--accent-2);
-  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
 }
 
 .finished-ad-top {
@@ -1440,22 +1461,23 @@ label.plan-card-chip {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 14px;
+  font-size: var(--font-size-14);
   color: var(--text);
 }
 
 .finished-ad-download {
   padding: 5px 12px;
   border-radius: var(--radius-s);
-  background: var(--accent-2);
-  color: var(--bg, white);
-  font-size: 13px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
   font-weight: 600;
   text-decoration: none;
 }
 
 .finished-ad-download:hover {
-  filter: brightness(1.08);
+  background: var(--surface-3);
 }
 
 .sound {
@@ -1474,9 +1496,9 @@ label.plan-card-chip {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent-2);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text-2);
 }
 
 .sound audio {
@@ -1559,6 +1581,8 @@ label.plan-card-chip {
 
 .working-waiting {
   margin-top: 22px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1664,7 +1688,7 @@ label.plan-card-chip {
   position: relative;
   flex-shrink: 0;
   padding: 0 24px 18px;
-  background: linear-gradient(to top, var(--bg) 70%, transparent);
+  background: var(--bg);
 }
 
 /* The down arrow that takes a reader who scrolled up back to the newest message. It floats
@@ -1679,11 +1703,10 @@ label.plan-card-chip {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   color: var(--text);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   transition: background 150ms;
 }
 
@@ -1694,16 +1717,16 @@ label.plan-card-chip {
 /* The page panel's accent button. */
 .yes-button {
   padding: 8px 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--accent);
-  color: #0b0b0e;
-  font-size: 14px;
+  color: var(--on-accent);
+  font-size: var(--font-size-14);
   font-weight: 700;
-  transition: transform 150ms;
+  transition: background 150ms;
 }
 
 .yes-button:hover:not(:disabled) {
-  transform: translateY(-1px);
+  background: var(--accent-2);
 }
 
 .yes-button:disabled {
@@ -1725,7 +1748,7 @@ label.plan-card-chip {
   gap: 10px;
   width: min(420px, 92%);
   padding: 12px 14px;
-  border-radius: var(--radius-l);
+  border-radius: var(--radius-m);
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
 }
@@ -1736,11 +1759,11 @@ label.plan-card-chip {
   align-items: baseline;
   justify-content: space-between;
   gap: 4px 12px;
-  font-size: 14px;
+  font-size: var(--font-size-14);
 }
 
 .pasted-page-top span {
-  font-size: 12.5px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -1754,9 +1777,17 @@ label.plan-card-chip {
   display: block;
   width: 56px;
   height: 56px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   object-fit: cover;
   border: 1px solid var(--border);
+}
+
+.pasted-page-photos a:focus-visible {
+  outline-offset: -2px;
+}
+
+.pasted-page-photos a:hover img {
+  border-color: var(--border-strong);
 }
 
 .pasted-page-text {
@@ -1765,24 +1796,25 @@ label.plan-card-chip {
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
 .pasted-page-toggle {
   align-self: flex-start;
-  font-size: 12.5px;
+  font-size: var(--font-size-13);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .pasted-page-toggle:hover {
-  text-decoration: underline;
+  color: var(--text);
 }
 
 /* The page panel: when the page can't be read from its link, the shop owner pastes the page
-   text and adds its photos here. It sits on the composer like the yes bar, in the same
-   lime-edged card, and folds to one line to give the chat room. */
+   text and adds its photos here. It sits above the message box and folds to one line. */
 .page-panel {
   display: flex;
   flex-direction: column;
@@ -1791,10 +1823,9 @@ label.plan-card-chip {
   max-height: min(62vh, 580px);
   margin: 0 auto 10px;
   padding: 14px 14px 12px 16px;
-  border-radius: var(--radius-l);
-  border: 1px solid rgba(200, 240, 74, 0.35);
-  background:
-    linear-gradient(180deg, rgba(200, 240, 74, 0.07), rgba(200, 240, 74, 0.02) 60%), var(--surface);
+  border-radius: var(--radius-m);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   animation: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -1820,9 +1851,17 @@ label.plan-card-chip {
   gap: 10px;
   width: 100%;
   padding: 11px 14px 11px 16px;
-  font-size: 14px;
+  font-size: var(--font-size-14);
   font-weight: 600;
   text-align: left;
+}
+
+.page-panel-unfold:hover {
+  background: var(--surface-2);
+}
+
+.page-panel-unfold:focus-visible {
+  outline-offset: -2px;
 }
 
 .page-panel-unfold-hint {
@@ -1840,8 +1879,7 @@ label.plan-card-chip {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
+  background: var(--text-3);
 }
 
 .page-panel-chevron.up,
@@ -1867,13 +1905,13 @@ label.plan-card-chip {
 
 .page-panel-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--font-size-15);
   font-weight: 650;
 }
 
 .page-panel-sub {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -1891,21 +1929,18 @@ label.plan-card-chip {
   height: 156px;
   min-height: 96px;
   padding: 12px 14px 26px;
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-s);
   border: 1px solid var(--border-strong);
   background: var(--bg);
   resize: vertical;
   outline: none;
-  font-size: 14px;
+  font-size: var(--font-size-14);
   line-height: 1.5;
-  transition:
-    border-color 160ms,
-    box-shadow 160ms;
 }
 
 .page-panel-text textarea:focus {
-  border-color: rgba(200, 240, 74, 0.5);
-  box-shadow: 0 0 0 4px rgba(200, 240, 74, 0.08);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .page-panel-text textarea::placeholder {
@@ -1916,16 +1951,16 @@ label.plan-card-chip {
   opacity: 0.6;
 }
 
-/* On a pill of its own, so a long paste scrolling under it stays readable. */
+/* A separate background keeps the count readable over a long paste. */
 .page-panel-count {
   position: absolute;
   right: 10px;
   bottom: 7px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--bg);
-  box-shadow: 0 0 0 1px var(--border-strong);
-  font-size: 11.5px;
+  border: 1px solid var(--border-strong);
+  font-size: var(--font-size-12);
   color: var(--text-3);
   pointer-events: none;
 }
@@ -1946,7 +1981,7 @@ label.plan-card-chip {
   width: 72px;
   height: 72px;
   margin: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   overflow: hidden;
@@ -1962,7 +1997,7 @@ label.plan-card-chip {
 /* A photo the browser can't picture shows its name. */
 .photo-thumb img:not([src]) {
   padding: 6px;
-  font-size: 11px;
+  font-size: var(--font-size-12);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -1975,10 +2010,10 @@ label.plan-card-chip {
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
-  background: rgba(10, 10, 14, 0.75);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
-  backdrop-filter: blur(4px);
 }
 
 .photo-thumb button:hover {
@@ -1996,10 +2031,10 @@ label.plan-card-chip {
   min-width: 200px;
   min-height: 72px;
   padding: 12px 16px;
-  border-radius: var(--radius-m);
-  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-s);
+  border: 1px dashed var(--border-strong);
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   cursor: pointer;
   transition:
     border-color 140ms,
@@ -2020,7 +2055,7 @@ label.plan-card-chip {
 }
 
 .page-panel-drop-how {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
@@ -2043,14 +2078,13 @@ label.plan-card-chip {
   min-width: 72px;
   gap: 2px;
   padding: 6px;
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
 }
 
-.page-panel-drop:hover,
+.page-panel-drop:hover:not([aria-disabled="true"]),
 .page-panel-drop:focus-visible,
 .page-panel-drop.over {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--surface-2);
   color: var(--text);
 }
 
@@ -2061,7 +2095,7 @@ label.plan-card-chip {
 
 .page-panel-skipped {
   margin: -4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
@@ -2078,7 +2112,7 @@ label.plan-card-chip {
 .page-panel-hint {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--font-size-13);
   color: var(--text-3);
 }
 
@@ -2088,7 +2122,7 @@ label.plan-card-chip {
   border: 0;
   background: none;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -2119,10 +2153,10 @@ label.plan-card-chip {
   gap: 10px;
   width: min(720px, 100%);
   padding: 14px 16px;
-  border-radius: var(--radius-l);
+  border-radius: var(--radius-m);
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  font-size: 14px;
+  font-size: var(--font-size-14);
 }
 
 .tries-title,
@@ -2133,7 +2167,7 @@ label.plan-card-chip {
 
 .tries-reason,
 .tries-gone {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -2157,8 +2191,7 @@ label.plan-card-chip {
 }
 
 .try.in-ad {
-  border-color: rgba(200, 240, 74, 0.55);
-  background: rgba(200, 240, 74, 0.06);
+  border-color: var(--border-strong);
 }
 
 .try .video {
@@ -2177,10 +2210,10 @@ label.plan-card-chip {
 
 .try-badge {
   padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 12px;
+  border-radius: var(--radius-s);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
   font-weight: 700;
 }
 
@@ -2190,22 +2223,23 @@ label.plan-card-chip {
 }
 
 .try-problem {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
 .try-use {
   margin-top: auto;
   padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font-size: 13px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
   font-weight: 600;
 }
 
 .try-use:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .try-use:disabled {
@@ -2217,16 +2251,12 @@ label.plan-card-chip {
   width: min(820px, 100%);
   margin: 0 auto;
   border-radius: var(--radius-l);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
-  transition:
-    border-color 160ms,
-    box-shadow 160ms;
 }
 
 .composer:focus-within {
-  border-color: rgba(200, 240, 74, 0.5);
-  box-shadow: 0 0 0 4px rgba(200, 240, 74, 0.08);
+  outline: 2px solid var(--accent);
 }
 
 .composer textarea {
@@ -2241,7 +2271,7 @@ label.plan-card-chip {
   overflow-y: auto;
   scrollbar-width: none;
   outline: none;
-  font-size: 15.5px;
+  font-size: var(--font-size-15);
   line-height: 1.5;
 }
 
@@ -2284,9 +2314,9 @@ label.plan-card-chip {
   grid-column: 1 / -1;
   min-height: 32px;
   padding: 5px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-s);
   background: var(--bg);
-  font-size: 14px;
+  font-size: var(--font-size-14);
 }
 
 .passage-draft textarea:focus-visible {
@@ -2306,7 +2336,8 @@ label.plan-card-chip {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 12px;
+  flex-shrink: 0;
+  border-radius: var(--radius-s);
   color: var(--text-2);
   transition:
     background 120ms,
@@ -2325,10 +2356,10 @@ label.plan-card-chip {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 10px;
+  border-radius: var(--radius-s);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
   font-weight: 700;
   line-height: 16px;
   text-align: center;
@@ -2348,10 +2379,10 @@ label.plan-card-chip {
   gap: 6px;
   max-width: 220px;
   padding: 4px 6px 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border);
   background: var(--surface-2);
-  font-size: 12.5px;
+  font-size: var(--font-size-13);
   color: var(--text-2);
 }
 
@@ -2366,7 +2397,7 @@ label.plan-card-chip {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--radius-s);
   color: var(--text-3);
 }
 
@@ -2377,24 +2408,25 @@ label.plan-card-chip {
 
 .composer-hint {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-3);
 }
 
 /* The pause button: quiet beside send, offered only while there is work to pause. */
 .pause {
-  height: 36px;
+  height: 30px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   font-weight: 600;
   cursor: pointer;
 }
 
 .pause:hover:not(:disabled) {
+  background: var(--surface-2);
   color: var(--text);
 }
 
@@ -2406,30 +2438,33 @@ label.plan-card-chip {
 .send {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--radius-s);
   background: var(--accent);
   color: var(--on-accent);
   transition:
     background 120ms,
-    transform 120ms,
-    opacity 120ms,
-    box-shadow 120ms;
+    transform 120ms;
 }
 
-.send:hover {
+.send:hover:not(:disabled) {
   background: var(--accent-2);
 }
 
-.send:active {
+.send:active:not(:disabled) {
   transform: scale(0.96);
 }
 
 .send:disabled {
   background: var(--surface-3);
   color: var(--text-3);
-  box-shadow: none;
+}
+
+.send .spinner {
+  border-color: var(--border-strong);
+  border-top-color: var(--accent);
 }
 
 .spinner {

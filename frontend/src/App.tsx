@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Chat } from "./Chat";
-import { SessionList, sessionTitle } from "./SessionList";
+import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { listFolders, listSessions, type Folder, type Session } from "./api";
 
 const SIDEBAR_MIN = 200;
@@ -81,6 +81,7 @@ export function App() {
   }
 
   const open = sessions.find((one) => one.id === openId) ?? null;
+  const heading = open ? sessionTitleParts(open) : null;
 
   /** On a phone the sidebar covers the chat, so picking a session puts it away. */
   function go(sessionId: string | null) {
@@ -176,7 +177,8 @@ export function App() {
       <Chat
         key={openId ?? "new"}
         sessionId={openId}
-        title={open ? sessionTitle(open) : null}
+        title={heading?.main ?? null}
+        titleSite={heading?.site}
         sidebarOpen={sidebarOpen}
         onShowSidebar={() => setSidebarOpen(true)}
         onTitleChanged={(id, name) => {

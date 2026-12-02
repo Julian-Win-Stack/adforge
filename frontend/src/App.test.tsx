@@ -925,16 +925,29 @@ test("the chat is titled with the open session's name, Untitled without one, or 
   expect(chatTitle()).toBe("New session");
 });
 
-test("a session named after a product link is titled with the product in the chat too", async () => {
-  const backend = fakeBackend();
-  backend.existing("https://www.allbirds.com/products/mens-tree-runners", [
-    ["user", "https://www.allbirds.com/products/mens-tree-runners"],
-  ]);
-  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Mens Tree Runners · allbirds.com" }));
-  expect(chatTitle()).toBe("Mens Tree Runners · allbirds.com");
-});
+test.each([
+  [
+    "https://www.allbirds.com/products/mens-tree-runners",
+    "Mens Tree Runners · allbirds.com",
+    " · allbirds.com",
+  ],
+  ["https://müller.de/products/mug", "Mug · müller.de", " · müller.de"],
+  ["http://localhost:8080/products/mug", "Mug · localhost", " · localhost"],
+  ["http://[::1]:8080/products/mug", "Mug · [::1]", " · [::1]"],
+  ["https://shop.example/", "shop.example", null],
+  ["Campaign · v2.0", "Campaign · v2.0", null],
+])(
+  "shows the session named %s with the original title parts in the chat",
+  async (name, heading, site) => {
+    const backend = fakeBackend();
+    backend.existing(name, [["user", "Make me an ad"]]);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: heading }));
+    expect(chatTitle()).toBe(heading);
+    expect(document.querySelector(".chat-title-site")?.textContent ?? null).toBe(site);
+  },
+);
 
 test("says so when the sessions can't be listed", async () => {
   const backend = fakeBackend();
