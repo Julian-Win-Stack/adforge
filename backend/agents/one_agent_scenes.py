@@ -75,15 +75,16 @@ class EarlierPicturePick(BaseModel):
 
 
 class DrawScenePicture(AdTool):
-    """Draw a scene's starting picture in the background. The answer arrives with the
-    picture and its check findings. Send draws for independent scenes in the same turn.
-    Code adds the ad's product photos and labels the references. Give the picture in your
-    own words, including what's visible at the start.
-    """
+    __doc__ = (
+        "Draw a scene's starting picture in the background. The answer arrives with the "
+        "picture and its check findings. Send draws for independent scenes in the same turn. "
+        "Code adds the ad's product photos and labels the references. Give the picture in your "
+        f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE}"
+    )
 
     name = "draw_scene_picture"
     scene: int
-    description: str = Field(description=f"Describe the picture. {SIDE_RULE} {OPEN_RULE}")
+    description: str = Field(description="The picture in your own words.")
     picks: list[LibraryPick | EarlierPicturePick] = Field(default_factory=list)
 
     def run(self, call: ToolCall) -> str:
