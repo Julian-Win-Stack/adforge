@@ -99,6 +99,7 @@ class Edited:
     changed: dict[int, list[str]] = field(default_factory=dict)
     stale: list[str] = field(default_factory=list)
     to_check: list[int] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def edit_form_scene(
@@ -187,7 +188,7 @@ def edit_form_scene(
             tell_line_change(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
-        edited = Edited(changed={number: changed} if changed else {})
+        edited = Edited(changed={number: changed} if changed else {}, warnings=checked.warnings)
         if set(changed) - {"purpose"} and not text_only:
             _told(edited, scene)
         return edited
@@ -224,7 +225,11 @@ def add_form_scene(
         _save_form_choices(job, person, voice)
         scenes.insert(at - 1, added)
         renumber(job, scenes)
-        return Edited(changed={at: ["added"]}, to_check=[] if added.fact_checked else [at])
+        return Edited(
+            changed={at: ["added"]},
+            to_check=[] if added.fact_checked else [at],
+            warnings=checked.warnings,
+        )
 
 
 def _scene_index(scenes: Sequence[Scene], number: int) -> int:
@@ -257,6 +262,7 @@ def _check_form(
     person: SavedPerson | None = None,
     voice: str | None = None,
 ) -> CheckedPlan:
+    free_scenes = job.session is not None and job.session.one_agent
     saved_person = (
         SavedPerson(looks=job.person_looks, gender="man" if job.person_gender == "man" else "woman")
         if job.person_looks and job.person_gender in ("man", "woman")
@@ -266,8 +272,15 @@ def _check_form(
     candidate = PlanForm(
         scenes=scenes,
         person=person
-        or (saved_person if any(scene.saved_person_in_shot for scene in scenes) else None),
-        voice=voice or (saved_voice if any(scene.sound != "music" for scene in scenes) else None),
+        or (
+            saved_person
+            if free_scenes or any(scene.saved_person_in_shot for scene in scenes)
+            else None
+        ),
+        voice=voice
+        or (
+            saved_voice if free_scenes or any(scene.sound != "music" for scene in scenes) else None
+        ),
         music_mood=job.music_mood,
         product_option=job.product_option or None,
         product_colour=job.product_colour or None,
@@ -278,13 +291,14 @@ def _check_form(
         library_of(job),
         listed_options=job.product.product_options,
         owner_option=(job.chosen_plan or {}).get("product_option"),
+        listed_colours=job.product.colours if free_scenes else [],
+        free_scenes=free_scenes,
     )
+    findings = checked.warnings if free_scenes else checked.problems
     if person is not None and saved_person is not None and saved_person != person:
-        checked.problems.append("The ad already has a saved person. Change it with remake_person.")
+        findings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:
-        checked.problems.append(
-            "The ad already has a voice. Use the voice-change tools to change it."
-        )
+        findings.append("The ad already has a voice. Use the voice-change tools to change it.")
     if checked.problems:
         raise CantEdit("the plan has problems:\n- " + "\n- ".join(checked.problems))
     return checked
@@ -399,7 +413,7 @@ def remove_scene(scene: Scene) -> Edited:
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.get(pk=scene.pk)
-        if job.scenes.count() == 1:
+        if job.scenes.count() == 1 and not (job.session and job.session.one_agent):
             raise CantEdit("it is the ad's only scene, and an ad has at least one.")
         running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
         if running is not None:
@@ -411,10 +425,10 @@ def remove_scene(scene: Scene) -> Edited:
         number = scene.number
         if scene.on_screen:
             remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
-            _check_form(job, [scene_plan(each) for each in remaining])
+            checked = _check_form(job, [scene_plan(each) for each in remaining])
             take_out(job, [scene])
             renumber(job, remaining)
-            return Edited(changed={number: ["removed"]})
+            return Edited(changed={number: ["removed"]}, warnings=checked.warnings)
         take_out(job, [scene])
         renumber(job, list(job.scenes.order_by("number")))
         edited = Edited(changed={number: ["removed"]})
@@ -432,10 +446,8 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
 def reorder(job: Job, order: Sequence[int]) -> Edited:
     """Play the scenes in `order`, each scene by its number now: every scene once."""
     with transaction.atomic():
-        scenes = {
-            scene.number: scene
-            for scene in Job.objects.select_for_update().get(pk=job.pk).scenes.all()
-        }
+        job = Job.objects.select_for_update().get(pk=job.pk)
+        scenes = {scene.number: scene for scene in job.scenes.all()}
         if sorted(order) != sorted(scenes):
             raise CantEdit(
                 f"the new order names each scene once: the ad's scenes are 1 to {len(scenes)}, "
@@ -444,9 +456,11 @@ def reorder(job: Job, order: Sequence[int]) -> Edited:
         moved = [number for position, number in enumerate(order, start=1) if position != number]
         in_order = [scenes[number] for number in order]
         if in_order and in_order[0].on_screen:
-            _check_form(job, [scene_plan(each) for each in in_order])
+            checked = _check_form(job, [scene_plan(each) for each in in_order])
             renumber(job, in_order)
-            return Edited(changed={number: ["moved"] for number in moved})
+            return Edited(
+                changed={number: ["moved"] for number in moved}, warnings=checked.warnings
+            )
         renumber(job, in_order)
         edited = Edited(changed={number: ["moved"] for number in moved})
     return edited

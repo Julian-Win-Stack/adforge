@@ -49,6 +49,19 @@ def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     ]
 
 
+def test_a_free_scene_refuses_a_derived_starting_picture_with_a_fix() -> None:
+    made = photo(2, "green").model_copy(update={"source": Made(references=[1])})
+    scene = {**MIXED_SCENES[2], "seconds": 5}
+    form = PlanForm.model_validate(plan(scenes=[scene], product_photos=[1]))
+
+    checked = check_plan(form, [photo(1, "green"), made], free_scenes=True)
+
+    assert checked.problems == [
+        "Scene 1: Library picture 2 is not an original shop photo. "
+        "Choose an original shop photo or leave start_photo null to draw a picture."
+    ]
+
+
 @pytest.mark.parametrize(
     ("kind", "colour"), [("chart", "green"), ("content", "none"), ("result", "none")]
 )
