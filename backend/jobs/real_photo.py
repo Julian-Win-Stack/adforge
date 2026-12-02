@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import PIL.Image
+import PIL.ImageFilter
 import PIL.ImageOps
 
 from adforge import file_store
@@ -28,15 +29,12 @@ LEAST_WIDTH_KEPT = 0.8
 # How far the extended picture's shape may be from the tall frame's before the photo's
 # pixels can't be laid back where they were.
 SHAPE_TOLERANCE = 0.05
-# The rows over which the photo's pasted edge fades into the drawn bands, so no seam shows.
-MOST_FEATHER_ROWS = 24
-
 EXTEND_PROMPT = (
     "Image 1 is a product photo placed in the middle of a tall frame, with empty grey bands "
     "above and below it. Fill only the empty bands: continue the photo's own background, "
     "surface, light and colours outward, seamlessly, so the whole frame reads as one tall "
-    "photo. Add no new objects, no text, no people and no second product. Leave the photo in "
-    "the middle exactly as it is."
+    "photo. Above: {above} Below: {below} Add no new objects, no text, no people and no "
+    "second product. Leave the photo in the middle exactly as it is."
 )
 
 
@@ -63,6 +61,7 @@ class Fitted:
 
     file: str
     how: FitMethod
+    prompt: str = ""
 
 
 @dataclass(frozen=True)
@@ -129,7 +128,14 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
 
 
 def fit(
-    job: Job, photo: str, focus_x: int = 50, focus_y: int = 50, extended: str | None = None
+    job: Job,
+    photo: str,
+    focus_x: int = 50,
+    focus_y: int = 50,
+    extended: str | None = None,
+    *,
+    above: str = "",
+    below: str = "",
 ) -> Fitted:
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) when a crop keeps enough of it, else extended (with
@@ -145,10 +151,14 @@ def fit(
     kept = right - left
     if kept >= width * LEAST_WIDTH_KEPT:
         return Fitted(_tall(picture.crop(box)), "cropped")
-    return Fitted(_extended(job, picture, extended), "extended")
+    prompt = EXTEND_PROMPT.format(
+        above=(above.strip().rstrip(".") or "Continue what reaches the upper edge") + ".",
+        below=(below.strip().rstrip(".") or "Continue what reaches the lower edge") + ".",
+    )
+    return Fitted(_extended(job, picture, extended, prompt), "extended", prompt)
 
 
-def _extended(job: Job, picture: PIL.Image.Image, drawn_before: str | None) -> str:
+def _extended(job: Job, picture: PIL.Image.Image, drawn_before: str | None, prompt: str) -> str:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`), and its own pixels pasted back over the middle."""
     shown = _across(picture)
@@ -160,7 +170,7 @@ def _extended(job: Job, picture: PIL.Image.Image, drawn_before: str | None) -> s
         key = edit_picture(
             job=job,
             purpose="extend_real_photo",
-            prompt=EXTEND_PROMPT,
+            prompt=prompt,
             pictures=[_saved(canvas, "real-photo-canvas.png")],
             keep_shape=True,
         )
@@ -178,18 +188,31 @@ def _extended(job: Job, picture: PIL.Image.Image, drawn_before: str | None) -> s
 def _feathered(height: int) -> PIL.Image.Image:
     """The paste mask of a photo `height` rows tall: whole, fading over its top and bottom
     rows."""
-    mask = PIL.Image.new("L", (FRAME_WIDTH, height), 255)
+    mask = PIL.Image.new("L", (1, height), 255)
     feather = feather_rows(height)
-    for row in range(feather):
-        value = round(255 * (row + 1) / (feather + 1))
-        for y in (row, height - 1 - row):
-            mask.paste(value, (0, y, FRAME_WIDTH, y + 1))
-    return mask
+    if feather:
+        # Blur a linear fade, then pin its ends to transparent and opaque so the blend
+        # begins at the edge and the source photo is untouched outside the soft zone.
+        ramp = PIL.Image.new("L", (1, 3 * feather + 1), 0)
+        ramp.paste(255, (0, 2 * feather, 1, ramp.height))
+        for row in range(feather):
+            ramp.putpixel((0, feather + row), round(255 * row / feather))
+        softened = ramp.filter(PIL.ImageFilter.GaussianBlur(feather / 8))
+        low = softened.getpixel((0, feather))
+        high = softened.getpixel((0, 2 * feather))
+        assert isinstance(low, int) and isinstance(high, int)
+        for row in range(feather):
+            alpha = softened.getpixel((0, feather + row))
+            assert isinstance(alpha, int)
+            value = round(255 * (alpha - low) / (high - low))
+            mask.putpixel((0, row), value)
+            mask.putpixel((0, height - 1 - row), value)
+    return mask.resize((FRAME_WIDTH, height), PIL.Image.Resampling.NEAREST)
 
 
 def feather_rows(height: int) -> int:
     """How many rows at each edge of a pasted photo `height` rows tall are faded."""
-    return min(MOST_FEATHER_ROWS, height // 10)
+    return round(height * 0.04)
 
 
 def _across(picture: PIL.Image.Image) -> PIL.Image.Image:

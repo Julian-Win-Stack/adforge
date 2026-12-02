@@ -5,6 +5,11 @@ from pydantic import Field
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
 
+REPLACEMENT_SHOT = (
+    "Try drawing the shot from the same photo, filming another photo or action "
+    "that serves the idea, or dropping the shot if it still cannot be made."
+)
+
 
 class GiveUp(Tool):
     """End this run when the scene cannot be made, explaining why to the producer."""

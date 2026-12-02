@@ -29,7 +29,7 @@ from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
 from .conftest import NO_CHOICES, READABLE, facts_ok, keep_film_if_ready
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE
+from .test_product_shots import SILENT_PICTURE, film_silent
 from .test_regression_runner import (
     WORDS,
     WORDS_PAGE,
@@ -58,11 +58,14 @@ def scene_turn(request: TurnRequest) -> Turn:
             isinstance(event, ToolUse) and event.tool == "draw_silent_picture"
             for event in request.handoff.conversation
         )
-        return turn(
-            calls=[("film_silent", SILENT_FILM)]
-            if drawn_silent
-            else [("draw_silent_picture", SILENT_PICTURE)]
+        previewed = any(
+            isinstance(event, ToolUse) and event.tool == "preview_close_frame"
+            for event in request.handoff.conversation
         )
+        if not drawn_silent:
+            return turn(calls=[("draw_silent_picture", SILENT_PICTURE)])
+        preview, filming = film_silent()
+        return filming if previewed else preview
     drawn = [
         event
         for event in request.handoff.conversation

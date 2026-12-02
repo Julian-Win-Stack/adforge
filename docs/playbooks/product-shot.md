@@ -2,10 +2,10 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
-- Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
-- A clip with nothing moving tends to look frozen, so a camera move can take a still shot from the whole product to a detail or back out when the shot is about where it fits or how it looks. The close frame uses a crop that keeps 40% of each side, using native pixels where a larger shop photo covers it.
-- The model tends to slow down the whole shot when asked for slow or gentle movement, so keep that wording for a silent product shot filmed between the picture and its crop.
-- In a silent product shot, the video model tends to add unwanted sound, so start movement on the first frame, lock the product's shape, colour and details, and say “Sound: none. No speech, no voices, no music.”
+- Start from the shop's real photo whenever one fits the shot. Draw a starting picture when the shot needs someone or the product to act, or when no photo shows the setting.
+- A clip with nothing moving tends to look frozen. Pin the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
+- Name the camera move, where it opens, how it travels, and where it ends. Name the movement of light across the product or of something in the background. For an action on a drawn picture, describe the visible events in order so they fill the clip. The product keeps its exact shape. In a pinned shot it also lies still.
+- Leave out words that weaken visible movement. The model already tends to make it too subtle. A camera move may be slow or smooth. Describe only the quiet sound of the place. Code specifies no speech or music for a music-only shot.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
 - Never show a side or part no photo shows. The model tends to invent what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen.
 - The video model tends to improvise an interior or hidden action, so pick a view a real camera could follow throughout.
@@ -27,13 +27,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The model tends to drift if it has to land a gradual change, so with an end picture, describe a page-backed finished state, an early counted beat that reaches it, and what comes afterwards. A short negative can clarify what stays the same.
 - The model tends to distort a moving product, so finish with “The [product] keeps its exact shape, colour and printed words.” Name any part that drifted on the previous try. Lock the look while the wanted movement continues.
 
-## How product shots are made
-
-9. A before and after is two shots, not one.
-10. Don't turn the product to a side no photo shows.
-11. Creams, gels and powders: show them coming out or already on, never being rubbed in.
-12. When the shop has photos of its own model with the product, prefer them.
-
 ## Camera movement and action
 
 - For shots in a row in the same place, use the last frame of one as the first frame of the next.
@@ -47,13 +40,13 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Ask for movement you can name, such as "steam rises" or "curtain sways". The model's default is too subtle.
 - Leave "locked-off" and "static" out of the prompt unless the owner asks for a still frame.
 - Film a part that changes state, such as a lid, in clips of five seconds or less, one state to the next. A long take can make the part morph.
-- With the product in view, ask for a modest change of pose from the exact starting picture.
+- With the product in view, ask for a visible change of pose from the exact starting picture.
 
 ## When the product is in view
 
 - Keep made footage from passing as the shop's own place, staff or customers.
 - Use the shop photo as the first frame when it already gives you the shot.
-- Extend a flat background with its own colour. Have the picture model extend a textured background.
+- For a shop photo with bands to fill, describe what continues above and below it. Where something touches an edge and two fits fail, return the shot to the Producer and name the part that touches the edge.
 - For a product in a new place, give the product photo first when drawing the starting picture.
 - Describe each part of the product and its printed words in the drawing prompt, ending with "Do not alter the product design."
 - Look at every starting picture before filming from it.
@@ -63,4 +56,3 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Make the close frame of a push-in from the starting picture's real pixels. Leave the scaling out of the finished video.
 - For a product with parts, such as a lid, make one picture per state from the product photo and the previous picture.
 - Compare the first and last frames for colour drift. Describe the colours you want to keep.
-- When you want no speech, say "no speech, no voices, no voiceover" and check that no words are heard.

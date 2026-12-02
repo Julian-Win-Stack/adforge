@@ -86,7 +86,8 @@ _CLOSING_INSTRUCTIONS = (
     "When code refuses a tool, read its reason and correct the call. "
     "Call give_up with a plain reason that names what you tried when no workable approach "
     "remains or when the owner's own words rule out the remaining approaches. "
-    "The producer offers a way out. A turn must call a tool.\n"
+    "The Producer chooses a replacement or drops the scene during the first build. "
+    "A turn must call a tool.\n"
 )
 
 INSTRUCTIONS = (

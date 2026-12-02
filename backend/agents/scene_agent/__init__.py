@@ -28,7 +28,7 @@ from .change_scene import SNAPSHOT, ChangeScene
 from .draw_starting_picture import DrawStartingPicture
 from .edit_starting_picture import EditStartingPicture
 from .film import Film
-from .give_up import GiveUp
+from .give_up import REPLACEMENT_SHOT, GiveUp
 from .hand_back import HANDED_BACK, HandBack
 from .instructions import INSTRUCTIONS, instructions_for
 from .keep_clip import KeepClip, keep_latest, kept_before, restore_earlier
@@ -39,6 +39,7 @@ from .silent import (
     REAL_PHOTO,
     DrawSilentPicture,
     FilmSilent,
+    PreviewCloseFrame,
     UseRealPhoto,
     clip_seconds,
     scene_facts,
@@ -67,6 +68,7 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     LookAtTry,
     UseRealPhoto,
     DrawSilentPicture,
+    PreviewCloseFrame,
     FilmSilent,
     KeepClip,
     GiveUp,
@@ -75,7 +77,7 @@ AGENT_SPEC = loop.Agent(
     name=AGENT,
     purpose=PURPOSE,
     instructions=INSTRUCTIONS,
-    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, FilmSilent],
+    tools=[*TOOLS, UseRealPhoto, DrawSilentPicture, PreviewCloseFrame, FilmSilent],
 )
 
 
@@ -85,7 +87,7 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
     if not scene.on_screen:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
-    return [LookAtLibrary, LookAtTry, picture, FilmSilent, KeepClip, GiveUp]
+    return [LookAtLibrary, LookAtTry, picture, PreviewCloseFrame, FilmSilent, KeepClip, GiveUp]
 
 
 @cache
@@ -167,10 +169,11 @@ def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = No
                 else "The scene is still in the plan."
             )
             reported = f"Scene {number} couldn't be filmed as planned. {kept_words}"
+        tell_owner = kept or run.asked_filing_id is not None or lifecycle.owner_asked(run)
         notices.post_notice(
             fixing.step.scene.job,
-            notices.SCENE_AGENT_GAVE_UP,
-            reported,
+            notices.SCENE_AGENT_GAVE_UP if tell_owner else notices.SCENE_AGENT_GAVE_UP_DURING_BUILD,
+            reported if tell_owner else f"{reported} {reason}",
             Message.Level.INFO,
             step=messages.StepSignal(
                 number,
@@ -576,12 +579,23 @@ def failed(step: SceneStep) -> tuple[bool, str]:
 
 
 def _findings(run: SceneAgentRun) -> str:
-    if not run.still_wrong:
-        return ""
-    return (
-        f" What is still wrong: {run.still_wrong} "
-        "Tell the shop owner what is still wrong and offer what to do next."
-    )
+    findings = f" What is still wrong: {run.still_wrong}" if run.still_wrong else ""
+    clip = run.kept or run.agent_fix.passed
+    if clip is not None:
+        filmed = run.agent_fix.tries.filter(clip=clip).select_related("picture").last()
+        if filmed is not None and filmed.picture is not None:
+            form = (filmed.picture.sent or {}).get("form") or {}
+            if form.get("shop_model_fallback"):
+                findings += (
+                    " The picture model declined the shop model photo, so this scene was "
+                    "redrawn with hands or a faceless person using product references."
+                )
+    if findings:
+        findings += (
+            " Decide what to do next yourself. After the owner's go, report the change once "
+            "with the finished video."
+        )
+    return findings
 
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
@@ -596,13 +610,13 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
             end = (
                 run.reason + " Save requested on-screen words, including readable label letters, "
                 "with write_words_page once the clips and music are ready. For other requests, "
-                "tell the owner once in plain words why, and offer the alternative."
+                "decide whether to use the alternative and report the change with the video."
             )
         else:
             end = (
                 run.reason + " If the owner asked for words shown on screen, set them as the "
                 "overlay with edit_scene. Otherwise, including readable tiny print or label "
-                "letters, tell the owner once in plain words why, and offer the alternative."
+                "letters, decide whether to use the alternative and report it with the video."
             )
     if not fixing.paused_at and (run.kept is not None or fixing.passed_id is not None):
         end = (
@@ -629,6 +643,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         end += f" The old clip stays as a version. {stale_reason}"
     if not fixing.paused_at and (clip is None or stale_reason):
         end += f" {NO_USABLE_CLIP}"
+        if not handed_back and REPLACEMENT_SHOT not in end:
+            end += f" {REPLACEMENT_SHOT}"
         if not handed_back:
             notices.post_notice(
                 step.scene.job,

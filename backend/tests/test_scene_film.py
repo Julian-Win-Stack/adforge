@@ -601,7 +601,8 @@ def test_a_last_render_failure_leaves_the_agent_to_keep_what_it_has(
         assert "Kept try 1" in results_of("keep_clip")[-1]
     else:
         # No clip to pick from: the failed scene stays in the plan.
+        assert not any("Scene 3 couldn't be filmed as planned" in text for text in shown)
         assert any(
             "Scene 3 couldn't be filmed as planned" in text and "still in the plan" in text
-            for text in shown
+            for _, text in recorded(api, session_id)
         )

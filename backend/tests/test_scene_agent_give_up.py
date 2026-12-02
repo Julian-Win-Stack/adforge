@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 
-from .conftest import HeldSteps, chat, handoffs
+from .conftest import HeldSteps, chat, handoffs, recorded
 from .scene_script import make_scene_clip
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -33,7 +33,8 @@ def test_give_up_without_a_clip_tells_the_producer_why_it_failed(
     )
     run(fake_model, steps)
     shown = str(chat(api, session_id))
-    assert "couldn't be filmed as planned" in shown
+    assert "couldn't be filmed as planned" not in shown
+    assert any("couldn't be filmed as planned" in text for _, text in recorded(api, session_id))
     assert "No photo shows the working part" not in shown
     told = str(handoffs("produce")[-1])
     assert "No photo shows the working part" in told

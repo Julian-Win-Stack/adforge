@@ -29,7 +29,7 @@ from .conftest import (
 )
 from .test_mixed_scene_filming import MIXED_PLAN
 from .test_plan_card import CARD, _answer, _the_card
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE
+from .test_product_shots import SILENT_PICTURE, film_silent
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 from .test_write_plan import plan, write_through_chat
@@ -127,10 +127,10 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
         turn(calls=[("film", FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
-        turn(calls=[("film_silent", SILENT_FILM)]),
+        *film_silent(),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
     )
     fake_model.respond(
