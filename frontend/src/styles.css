@@ -2618,7 +2618,7 @@ label.plan-card-chip {
   align-self: center;
   width: auto;
   max-width: 100%;
-  height: min(380px, 52vh);
+  height: min(320px, 42vh);
   aspect-ratio: 9 / 16;
   border-radius: var(--radius-12);
   background: #000;
@@ -3911,7 +3911,7 @@ label.plan-card-chip {
 /* A scene of an ad still being made shows its clip, kept small in the panel. */
 .ad-scene .scene-card:not(.in-row) .scene-media-block {
   align-self: center;
-  width: min(200px, 100%);
+  width: min(160px, 100%);
 }
 
 .scene-card.in-row .scene-media-block {
