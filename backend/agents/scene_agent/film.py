@@ -200,11 +200,12 @@ def submit_try(
     sent: library.SentList,
     *,
     background_step: SceneStep | None = None,
+    clip_limit: int = lifecycle.MOST_TRIES,
 ) -> AgentFixTry:
     """Keep a new clip try of `window` before it is paid for: its clip step, its row and one
     more of the run's clips used."""
     with transaction.atomic():
-        reserved = SceneAgentRun.objects.filter(pk=window.pk, clips__lt=lifecycle.MOST_TRIES)
+        reserved = SceneAgentRun.objects.filter(pk=window.pk, clips__lt=clip_limit)
         if not reserved.update(clips=F("clips") + 1):
             raise Refused(lifecycle.CLIP_LIMIT_REACHED)
         step = lifecycle._try_step(
@@ -234,6 +235,7 @@ def render_try(
     *,
     transcribe: bool,
     background_step: SceneStep | None = None,
+    clip_limit: int = lifecycle.MOST_TRIES,
 ) -> SceneAgentRun:
     """Make the try's clip, or take the one already made, and have it judged; with
     `transcribe`, its spoken words are read too. Whether it passes is kept on the row. Gives
@@ -249,9 +251,9 @@ def render_try(
         # Older workers could reserve a third try before making the provider request.
         # Recover clips already requested, but apply the new cap to unstarted renders.
         beyond_cap = (
-            window.clips > lifecycle.MOST_TRIES
+            window.clips > clip_limit
             and fixing.tries.filter(sent__scene_run=window.pk, number__lte=row.number).count()
-            > lifecycle.MOST_TRIES
+            > clip_limit
         )
         try:
             clip = step.produced.filter(kind=ProducedItem.Kind.CLIP).first()

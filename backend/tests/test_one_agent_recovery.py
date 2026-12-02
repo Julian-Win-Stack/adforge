@@ -1,0 +1,152 @@
+"""The one-agent Producer has room to try another angle without losing the idea."""
+
+import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from agents.one_agent_filming import UNCHANGED_THIRD_TRY
+from gateway.fake import FakeModel, turn
+from jobs import plan_edits
+from jobs.models import Job, Scene
+
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, recorded, results_of
+from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_producer_auto_fix import failing
+from .test_scene_pictures import PICTURE_PASSES
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+IDEA = "A familiar morning gets one small improvement."
+PURPOSE = "Make the improvement visible at a glance."
+FINDING = "The hand briefly moves away from the handle."
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def _approved_plan() -> dict[str, object]:
+    plan = product_plan()
+    return {
+        **plan,
+        "idea": IDEA,
+        "scenes": [{**scene, "purpose": PURPOSE} for scene in plan["scenes"]],
+    }
+
+
+@pytest.mark.parametrize("change_scene", [False, True], ids=["same-scene", "changed-scene"])
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_four_tries_keep_the_same_scene_run_and_its_purpose(
+    planned: None,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    change_scene: bool,
+) -> None:
+    job = Job.objects.get()
+    scene = job.scenes.get(number=2)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Draw the starting picture.", draw(scene.number), "Started the picture.")
+    producer.steps.run_held()
+
+    for number in range(1, 5):
+        if number == 3 and change_scene:
+            changed = plan_edits.scene_plan(scene).model_dump()
+            changed["shows"] = "The product is seen from a closer side angle."
+            producer.told(
+                "Try a closer angle.",
+                ("edit_scene", {"scene": scene.number, "scene_plan": changed}),
+                draw(scene.number, description=changed["shows"]),
+                "I changed how the scene is framed.",
+            )
+            assert results_of("edit_scene")[-1].startswith("Changed the plan")
+            producer.steps.run_held()
+        producer.told("Film the scene.", film(scene.number), "Started filming.")
+        assert results_of("film")[-1].startswith("Started")
+        producer.steps.run_held()
+        result = recent_results(fake_model)[-1]
+        assert f"Try {number}." in result.text
+        assert IDEA in result.text and PURPOSE in result.text and FINDING in result.text
+        phase = "the scene as written" if number <= 2 else "a different scene with the same purpose"
+        assert phase in result.text
+        assert (UNCHANGED_THIRD_TRY in result.text) == (number == 3 and not change_scene)
+
+    producer.told("Film once more.", film(scene.number), "I checked the remaining tries.")
+    refused = results_of("film")[-1].lower()
+    assert (
+        refused.startswith("refused") and "keep the best take" in refused and "give up" in refused
+    )
+    assert len(handoffs("make_broll_clip")) == 4
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    [card] = [card for card in cards if card["scene"] == scene.number]
+    assert len(card["versions"]) == 4
+    assert Scene.objects.get(pk=scene.pk).purpose == PURPOSE
+
+    producer.told(
+        "Keep the best usable moment.",
+        keep(scene.number, **{"try": 1, "still_wrong": FINDING, "clean_seconds": [0, 2.5]}),
+        "I kept the usable part of the take.",
+    )
+    assert results_of("keep_clip")[-1].startswith("Kept try 1")
+
+
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_an_abandoned_scene_can_be_removed_and_is_explained_with_the_ad(
+    planned: None,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw both pictures.", [draw(1), draw(2)], "Started both pictures.")
+    producer.steps.run_held()
+    producer.told("Film the opening.", film(1), "Started the opening clip.")
+    producer.steps.run_held()
+    clean = recent_results(fake_model)[-1].text
+    assert IDEA not in clean and PURPOSE not in clean
+
+    alternative = "Used the opening to show the same detail"
+    producer.told(
+        "A shorter cut is fine if you can't make the second scene.",
+        keep(1),
+        (
+            "give_up",
+            {
+                "scene": 2,
+                "reason": "The detail is hard to show from that angle",
+                "alternative": alternative,
+            },
+        ),
+        ("remove_scene", {"scene": 2}),
+        "The opening carries the detail by itself.",
+    )
+    assert "run ended" in results_of("give_up")[-1]
+    assert "scene 2 removed" in results_of("remove_scene")[-1]
+    history = f"/api/sessions/{producer.session_id}/messages/"
+    assert all(alternative not in message["text"] for message in api.get(history).json())
+
+    producer.told(
+        "Join the shorter ad.",
+        ("create_music", {}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here is the ad.",
+    )
+    shown = api.get(history).json()
+    videos = [
+        message
+        for message in shown
+        if any(file.get("finished_ad") for file in message["attachments"])
+    ]
+    [notice] = [message for message in shown if alternative in message["text"]]
+    assert videos and notice["seq"] > videos[-1]["seq"]
+    assert any(
+        "Scene 2 couldn't be made" in text and alternative in text
+        for _, text in recorded(api, producer.session_id)
+    )

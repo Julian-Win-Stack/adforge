@@ -643,6 +643,7 @@ def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
         _post_ad(session, ad, made_for)
 
 
+@transaction.atomic
 def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
     messages.add(
         session,
@@ -651,6 +652,26 @@ def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
         text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
     )
+    if session.one_agent:
+        _report_give_ups(ad)
+
+
+def _report_give_ups(ad: ProducedItem) -> None:
+    """Tell the owner about abandoned scenes when their ad is shown."""
+    kind = notices.SCENE_REPLACED_AFTER_GIVE_UP
+    said = {warning["text"] for warning in ad.job.ad_warnings if warning.get("kind") == kind.name}
+    calls = ad.job.tool_calls.filter(
+        tool="give_up", agent="producer", answer="made", finished_at__lte=ad.created_at
+    ).order_by("finished_at", "pk")
+    for call in calls:
+        number = call.arguments["scene"]
+        reason = call.arguments["reason"].strip().rstrip(".")
+        alternative = call.arguments["alternative"].strip().rstrip(".")
+        text = f"Scene {number} couldn't be made. {reason}.\n{alternative}."
+        if text in said:
+            continue
+        notices.post_notice(ad.job, kind, text, Message.Level.INFO, scene=number)
+        said.add(text)
 
 
 def _current_clip_in_use(scene: Scene) -> ProducedItem | None:

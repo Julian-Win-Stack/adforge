@@ -26,6 +26,7 @@ from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, Unusa
 from jobs import notices, owner_answers, product_card, stale, step_lines
 from jobs.models import (
     AgentFix,
+    AgentFixTry,
     Job,
     PageVideoWatch,
     ProducedItem,
@@ -341,7 +342,7 @@ def _nudge(session: Session) -> bool:
     since = spoke.created_at if spoke is not None else session.created_at
     if _chat_is_waiting(session, since):
         return False
-    active_recoveries = _active_recoveries(session, since)
+    active_recoveries = {} if session.one_agent else _active_recoveries(session, since)
     left = _whats_left(session, since)
     if left is None:
         return False
@@ -547,6 +548,8 @@ def _after_go(step: SceneStep) -> bool:
 def failed_approaches(scene: Scene) -> list[SceneStep]:
     """A checked shot's failed filming approaches in the current approved build."""
     job = scene.job
+    if job.session is not None and job.session.one_agent:
+        return []
     since = _production_since(job)
     if not scene.on_screen or since is None or _joined_since(job, since):
         return []
@@ -555,6 +558,8 @@ def failed_approaches(scene: Scene) -> list[SceneStep]:
 
 def fallback_scenes(job: Job) -> dict[int, Scene]:
     """The text cuts standing in for failed filming until the ad reaches the owner."""
+    if job.session is not None and job.session.one_agent:
+        return {}
     scenes = list(job.scenes.filter(kind=Scene.Kind.TEXT))
     if not scenes:
         return {}
@@ -601,6 +606,8 @@ def _active_recoveries(session: Session, since: datetime) -> dict[UUID, datetime
 
 def recovery_state(session: Session, through: int) -> str:
     """Keep retry progress visible even after older tool turns have been folded."""
+    if session.one_agent:
+        return ""
     jobs = list(session.jobs.order_by("number"))
     owner_message = session.messages.filter(role=Message.Role.USER, seq__lte=through).last()
     since = owner_message.created_at if owner_message is not None else session.created_at
@@ -638,9 +645,12 @@ def recovery_state(session: Session, through: int) -> str:
 
 def _report_recoveries(session: Session) -> None:
     """Report recovered shots once, after the videos are delivered and no filming is running."""
-    if SceneStep.objects.filter(
-        scene__job__session=session, status=SceneStep.Status.RUNNING
-    ).exists():
+    if (
+        session.one_agent
+        or SceneStep.objects.filter(
+            scene__job__session=session, status=SceneStep.Status.RUNNING
+        ).exists()
+    ):
         return
     lines = []
     for job in session.jobs.order_by("number"):
@@ -1209,6 +1219,10 @@ def _fail(
         step.result += (
             f"{scene_failure} Offer to film it again or remove it, and wait for the owner's choice."
         )
+    if step.kind == SceneStep.Kind.FILM_SCENE:
+        filmed = AgentFixTry.objects.filter(tool_call=step.tool_call).first()
+        if filmed is not None:
+            step.result += one_agent_filming.retry_advice(step.scene, filmed.number)
     step.save(update_fields=["status", "reason", "result", "finished_at"])
     if plainly is not None:
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help and not recover)
