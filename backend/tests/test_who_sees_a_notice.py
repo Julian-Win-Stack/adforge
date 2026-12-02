@@ -35,7 +35,6 @@ FOR_THE_OWNER = {
     "part_drawn",
     "agent_asked",
     "tries_to_pick",
-    "scene_agent_gave_up",
     "check_it_yourself",
     "owner_file_unusable",
     "owner_picture_failed",

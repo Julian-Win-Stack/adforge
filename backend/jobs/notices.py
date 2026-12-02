@@ -119,7 +119,7 @@ SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
 CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
-SCENE_AGENT_GAVE_UP = _owner("scene_agent_gave_up")
+SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).

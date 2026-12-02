@@ -23,6 +23,10 @@ words-page change needs a new join and no refilm. Saved legacy ads can still use
 overlays. The edit playbook also gives tips on lettering. A scene agent can use
 `hand_back` to give the producer a reason and an alternative. Each call records a developer
 notice (`SCENE_HANDED_BACK`). Use `give_up` when the scene agent could not make the scene.
+After go, the Producer uses the reason for two different replacement approaches. If both
+fail, it keeps the planned shot length and uses a shop photo with moving words on the words
+page. The scene agent's give-up is recorded for developers. The Producer tells the owner
+what changed with the videos (`agents/tasks.py:recovery_state`, `agents/producer.py:ASSEMBLY_RULES`).
 
 Planning checks tell the Producer when an app-written line leaves a long pause. A short
 line can still be filmed in a five-second clip. The spoken maximum remains 14 seconds.

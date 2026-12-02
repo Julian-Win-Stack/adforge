@@ -1,6 +1,8 @@
 """The Producer can handle a failed run without code changing the ad's plan."""
 
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_django import Settings as SettingsWrapper
@@ -9,16 +11,149 @@ from rest_framework.test import APIClient
 from agents.models import SystemNote
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed, Turn
+from jobs import assembly, words_page
 from jobs.models import Job, Scene, SceneAgentRun, SceneStep
 
-from .conftest import HeldSteps, facts_ok, handoffs, recorded, results_of
+from .conftest import HeldSteps, ScriptedProducer, chat, facts_ok, handoffs, recorded, results_of
 from .scene_script import make_scene_clip
+from .test_plan_card import _card_shown
 from .test_producer_broll import calling, checked  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_agent_changes import ACTION, change
+from .test_write_plan import MIXED_SCENES, plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
 RAW_REASON = "Please send real product-use footage so I can film this accurately."
+
+
+def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
+    api: APIClient,
+    settings: SettingsWrapper,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    producer: ScriptedProducer,
+    product_page_url: str,
+) -> None:
+    go = "Go ahead."
+    shot = MIXED_SCENES[2]
+
+    def film(instruction: str) -> tuple[str, dict[str, Any]]:
+        return "start_scene_agent", {"scene": 1, "instruction": instruction, "quotes": [go]}
+
+    def edit(**changes: Any) -> tuple[str, dict[str, Any]]:
+        return "edit_scene", {"scene": 1, "scene_plan": {**shot, **changes}}
+
+    _card_shown(producer, product_page_url)
+    producer.told(
+        go,
+        ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
+        ("write_plan", plan(scenes=[shot], person=None, voice=None)),
+        ("create_music", {}),
+        film("Film the shop photo of the mug in someone's hands."),
+        "I’ll make the ad.",
+    )
+    shot_id = Scene.objects.get().pk
+    settings.PRODUCER_MOST_NUDGES = 2
+
+    def given_recovery(expected: str) -> None:
+        assert expected in fake_model.turns_taken[-1].handoff.snapshot
+
+    first = "The hand hid the product in the shop photo."
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": first})]))
+
+    def first_replacement() -> Turn:
+        given_recovery("replacement attempt 1 of 2")
+        return turn(calls=[edit(starts_from="drawn", start_photo=None)])
+
+    producer.woken(
+        "I’m continuing with the ad.",  # A reply without tools does not park the shot.
+        film("Repeat the first idea in the same photo."),
+        ("remove_scene", {"scene": 1}),
+        first_replacement,
+        film("Draw the hands below the product, then film the fingers lifting it."),
+        turn(),
+    )
+    fake_model.respond("scene_agent", ClipFailed("The video service stopped."))
+
+    def second_replacement() -> Turn:
+        given_recovery("replacement attempt 2 of 2")
+        return turn(calls=[edit(on_screen="product", start_photo=1, shows="Steam rises.")])
+
+    producer.woken(second_replacement, film("Film the mug alone with steam rising."), turn())
+
+    drawn: list[tuple[str, list[assembly.Cut]]] = []
+
+    def draft(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        drawn.append((html, options["cuts"]))
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("Take it anywhere",)))
+
+    def ffmpeg(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the finished ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draft)
+    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    last = "The steam blurred the product outline."
+    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": last})]))
+
+    def fallback() -> Turn:
+        given_recovery("both replacement attempts failed")
+        return turn(
+            calls=[
+                edit(
+                    on_screen="text",
+                    starts_from="drawn",
+                    start_photo=None,
+                    shows="Shop library picture 1 with moving words: Take it anywhere.",
+                )
+            ]
+        )
+
+    html = (
+        "<style>@keyframes enter {from {opacity: 0} to {opacity: 1}}"
+        "p {animation: enter 0.5s both}</style>"
+        '<section data-start="cut:1:start" data-end="cut:1:end">'
+        '<img src="picture-1.png"><p>Take it anywhere</p></section>'
+    )
+    report = "Ad 1: I used a shop photo with moving words after the filmed shots hid the mug."
+    producer.woken(
+        film("Try one more film version."),
+        edit(on_screen="text", starts_from="drawn", start_photo=None, seconds=2.5),
+        fallback,
+        ("assemble_ad", {}),
+        ("write_words_page", {"html": html}),
+        ("assemble_ad", {}),
+        report,
+    )
+
+    scene = Scene.objects.get()
+    assert (scene.pk, scene.kind, scene.seconds) == (shot_id, Scene.Kind.TEXT, 3.5)
+    assert SceneAgentRun.objects.filter(agent_fix__step__scene=scene).count() == 3
+    assert "change" in results_of("start_scene_agent")[1]
+    assert "words page" in results_of("start_scene_agent")[-1]
+    assert "keep" in results_of("remove_scene")[0].lower()
+    assert "3.5" in results_of("edit_scene")[-2]
+    [(actual_html, [cut])] = drawn
+    assert actual_html == html
+    assert (cut.scene, cut.start, cut.end) == (1, 0, 3.5)
+    assert "write the words page" in results_of("assemble_ad")[0]
+    ad = scene.job.produced.get(kind="finished_ad")
+    messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+    assert (
+        sum(
+            ad.file in item["url"] and item["kind"] == "video"
+            for message in messages
+            for item in message["attachments"]
+        )
+        == 1
+    )
+    assert producer.said().count(report) == 1
+    assert all(
+        "couldn't be filmed as planned" not in text for _, text in chat(api, producer.session_id)
+    )
+    assert any(
+        "couldn't be filmed as planned" in text for _, text in recorded(api, producer.session_id)
+    )
 
 
 def test_failed_scene_stays_in_the_plan_and_blocks_assembly(

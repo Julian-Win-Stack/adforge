@@ -14,7 +14,15 @@ from agents.owner_quotes import QuoteNotFound, check_quotes, check_session_quote
 from agents.producer_common import AdTool, _a_checked_scene, _the_ad
 from chat.models import Message, Session
 from jobs import notices, work
-from jobs.models import Job, OwnerQuestion, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import (
+    PICTURE_PLAN_CHOICES,
+    Job,
+    OwnerQuestion,
+    ProducedItem,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 from jobs.pace import h3_clip_seconds
 from jobs.scene_paths import is_silent
 
@@ -35,8 +43,9 @@ class StartSceneAgent(AdTool):
         min_length=1, description="Exact chunks of the owner's own messages for this scene."
     )
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall, *, owner_asked: bool = False) -> str:
         from . import producer
+        from .tasks import failed_approaches
 
         try:
             check_session_quotes(call.session, self.quotes, through=call.read_up_to)
@@ -78,6 +87,19 @@ class StartSceneAgent(AdTool):
                         "Read the current plan and start the scene still needed."
                     )
                 asked_changes.require_producer_start(call, scene)
+            if not owner_asked:
+                failed = failed_approaches(scene)
+                if len(failed) >= 3:
+                    raise Refused("both replacements failed. Keep the shot on the words page.")
+                if any(
+                    step.shows == scene.shows
+                    and all(
+                        step.plan_choices.get(field) == getattr(scene, field)
+                        for field in PICTURE_PLAN_CHOICES
+                    )
+                    for step in failed
+                ):
+                    raise Refused("change how you plan to film this shot with edit_scene first.")
             producer._start_step(
                 call,
                 scene,
@@ -292,7 +314,7 @@ def _start_idle_note(
     try:
         answer = StartSceneAgent(
             scene=scene.number, instruction=note.instruction, quotes=note.quotes
-        ).run(call)
+        ).run(call, owner_asked=asked_filing is not None)
     except Refused as error:
         return f"Scene {scene.number}'s note couldn't start: {error}"
     step = call.scene_steps.filter(

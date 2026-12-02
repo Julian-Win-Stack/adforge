@@ -390,6 +390,8 @@ def assemble_the_ad(session: Session, job: Job, made_for: str = "") -> tuple[Pro
 
 
 def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[ProducedItem, bool]:
+    from .tasks import failed_approaches
+
     try:
         with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
@@ -397,6 +399,10 @@ def _assemble_current(session: Session, job: Job, made_for: str) -> tuple[Produc
             job = Job.objects.select_for_update().get(pk=job.pk)
             scenes, music = assembly_inputs(job)
             assert music is not None
+            if job.words_page is None and any(
+                cut.scene.kind == Scene.Kind.TEXT and failed_approaches(cut.scene) for cut in scenes
+            ):
+                raise Refused("write the words page with the replacement shot's photo and words.")
             timeline = work.ad_timeline(scenes, music, job=job)
             layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
@@ -447,6 +453,8 @@ def assembly_inputs(
     job: Job, *, music_required: bool = True
 ) -> tuple[list[work.SceneCut], ProducedItem | None]:
     """The scenes, any kept footage and music, shared by previewing cuts and joining."""
+    from .tasks import failed_approaches
+
     scenes = list(job.scenes.all())
     being_made = [
         scene.number
@@ -457,17 +465,21 @@ def assembly_inputs(
         ).exists()
     ]
     unfinished = [
-        scene.number
+        scene
         for scene in scenes
         if scene.status != Scene.Status.FINISHED and scene.number not in being_made
     ]
     blockers = []
     if unfinished:
         isnt, them = ("isn't", "it") if len(unfinished) == 1 else ("aren't", "them")
-        blockers.append(
-            f"{_scenes(unfinished)} {isnt} finished. Film {them} again or remove {them} "
-            f"with remove_scene{'.' if being_made else ', then assemble the ad.'}"
-        )
+        problem = f"{_scenes([scene.number for scene in unfinished])} {isnt} finished."
+        if any(failed_approaches(scene) for scene in unfinished):
+            blockers.append(f"{problem} Follow the next replacement step in Shot recovery.")
+        else:
+            blockers.append(
+                f"{problem} Film {them} again or remove {them} with remove_scene"
+                f"{'.' if being_made else ', then assemble the ad.'}"
+            )
     if being_made:
         is_, it = ("clip is", "it's") if len(being_made) == 1 else ("clips are", "they're")
         blockers.append(
