@@ -476,6 +476,13 @@ def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
     accepted = paste(PASTE, ("front.png", FRONT))
     assert accepted.status_code == 201
 
+    # The failed first paste may briefly still have a terminal card status. Wait
+    # for the corrected card itself, which is saved by a separate background step.
+    _wait_for(
+        lambda: Product.objects.filter(
+            product_name=MUG_CARD["name"], product_card_status=product_card.READY
+        ).exists()
+    )
     job = _written()
     assert (job.product.product_url, job.product.product_name) == (unreadable, MUG_CARD["name"])
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 2

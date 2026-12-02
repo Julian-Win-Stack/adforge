@@ -24,10 +24,12 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # #664 shows drawn parts as information.
 # #768 tells the owner that a plan card they answered was replaced, and #780 that no photo
 # shows the product option they chose.
+# #946 tells the owner when recovery needs another product photo.
 # Check failures and outages remain developer-only.
 FOR_THE_OWNER = {
     "page_unreadable",
     "no_product_photo",
+    "recovery_needs_product_photo",
     "paste_refused",
     "paste_kept",
     "paste_wants_photos",
