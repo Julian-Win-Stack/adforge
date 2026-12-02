@@ -111,7 +111,7 @@ def run_producer(session_id: str) -> None:
     finally:
         tracing.flush()
     # Keep the first join available even if its review ended with an exception.
-    show_unposted_ads(session)
+    show_unposted_ads(session, force=True)
     # No producer is working any more, so the next message starts one.
     with transaction.atomic():
         loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
@@ -217,6 +217,15 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
             continue
         retried = 0
         if _stop_unless_theres_more_to_read(str(session.pk), end, copy):
+            # With no working Producer or scene step left to wake one, deliver any
+            # joined ad that is still waiting for review.
+            if (
+                not Session.objects.filter(pk=session.pk, producer_running=True).exists()
+                and not SceneStep.objects.filter(
+                    scene__job__session=session, status=SceneStep.Status.RUNNING
+                ).exists()
+            ):
+                show_unposted_ads(session, force=True)
             return
 
 
