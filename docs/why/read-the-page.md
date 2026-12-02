@@ -13,6 +13,8 @@ One model call marks distractions and buyers' words in the page's numbered text 
 
 The Producer sees up to 20 entries of buyers' reviews and shoppers' questions and answers in their own section, at most 800 characters each. The app records when those limits leave anything out.
 
+To compare links, the Producer uses one Firecrawl page read per link. The text classification also checks whether the read shows a product, and the comparison shows up to eight photos declared for that product. The selected link goes through the full page read.
+
 Stock comes from the shop record or the page's declared data, by option when available. Rating and review count come from the page's declared data. The Producer sees `not on the page` for missing stock or rating. A sale deadline comes from the page's visible words. If those words give no deadline or show only a countdown, the Producer asks the owner before using one in an ad.
 
 **Still can't read:** TikTok Shop, Chewy, Target, Temu. The user can paste the text and photos in instead.

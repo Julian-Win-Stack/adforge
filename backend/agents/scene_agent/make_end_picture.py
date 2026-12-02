@@ -15,6 +15,7 @@ from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import cut_and_send
 from jobs.models import ProducedItem, SceneAgentRun
+from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views
 from .draw_starting_picture import current_picture
@@ -24,10 +25,9 @@ from .picture_check import check
 
 class MakeEndPicture(EditForm, Tool):
     """Edit the starting picture into an end picture: the clip's last frame, sent to H3 with
-    the starting picture. Use it, from the first try on, when the clip must end on a result
-    where the product touched; when a push-in must end on a crop of the real label; when the
-    clip drifts or ends in the wrong place; or when the action must stop at a set point, such
-    as a press that stops part way down. These are examples, not a limit.
+    the starting picture. Start from one picture by default. Make an end picture when the
+    last frame needs to be exact or a prior clip changed shape or drifted near the end. For a
+    zoom on the product alone that must land on a real detail, crop the real photo instead.
     Each run has six end-picture tries, separate from its six starting-picture tries."""
 
     name: ClassVar[str] = "make_end_picture"
@@ -37,8 +37,8 @@ class MakeEndPicture(EditForm, Tool):
     )
     change: str = Field(
         description="Change only what the clip's last frame must show: the result at the spot "
-        "the product touched, the crop of the real label, where the clip ends, or where the "
-        "action stops; say what it becomes."
+        "the product touched, the exact ending, or the product shape that drifted. Say what "
+        "it becomes. Use a real photo crop for a zoom that needs a real detail."
     )
 
     def run(self, call: ToolCall) -> ToolResult:
@@ -51,13 +51,37 @@ class MakeEndPicture(EditForm, Tool):
         ).first()
         if old is not None:
             return result(old)
-        picture = current_picture(call)
+        previous = ModelCall.objects.filter(
+            tool_call=call, purpose=self.name, outcome=ModelCall.Outcome.SUCCEEDED
+        ).first()
+        original_id = (
+            previous.handoff.get("details", {}).get("silent_starting_picture") if previous else None
+        )
+        silent = is_silent(scene) or original_id is not None
+        if silent:
+            if previous is not None and previous.output:
+                starts = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+                picture = (
+                    starts.filter(pk=original_id).first()
+                    if original_id is not None
+                    else starts.filter(
+                        file=previous.handoff["pictures"][0], created_at__lte=previous.created_at
+                    ).last()
+                )
+            else:
+                # Film and end edits use the same definition of a current starting picture.
+                from .film import starting_picture
+
+                picture = starting_picture(call, None)
+        else:
+            picture = current_picture(call)
         if picture is None:
             raise Refused("There is no starting picture yet; draw one first.")
         if not self.change.strip() or self.change.strip().lower() == "not needed here":
             raise Refused("Write the action's result to change in the end picture.")
-        window = current_run(call.agent_fix)
-        if window.end_pictures >= window.end_picture_limit:
+        window = (call.scene_run if silent else None) or current_run(call.agent_fix)
+        recovering = silent and previous is not None and bool(previous.output)
+        if not recovering and window.end_pictures >= window.end_picture_limit:
             raise Refused(lifecycle.picture_tries_used_up(window, "end"))
         photos = evidence_photos(picture)
         sent = edit_photos(picture, photos, making="end picture")
@@ -72,20 +96,18 @@ class MakeEndPicture(EditForm, Tool):
         sent = [*sent, *views]
         photos = [*photos, *views]
         prompt = edit_prompt(self, [photo.line for photo in sent])
-        previous = ModelCall.objects.filter(
-            tool_call=call, purpose="make_end_picture", outcome=ModelCall.Outcome.SUCCEEDED
-        ).first()
         # A failed edit is recorded for the developer by the loop, with the scene.
-        key = (
-            str(previous.output["file"])
-            if previous and previous.output
-            else edit_picture(
+        if previous is not None and previous.output:
+            key = str(previous.output["file"])
+            prompt = str(previous.handoff["prompt"])
+        else:
+            key = edit_picture(
                 job=scene.job,
-                purpose="make_end_picture",
+                purpose=self.name,
                 prompt=prompt,
                 pictures=[picture.file, *(photo.file for photo in sent)],
+                details={"silent_starting_picture": picture.pk} if silent else None,
             )
-        )
         ruling = check(
             scene.job,
             key,

@@ -4597,6 +4597,7 @@ def ad_timeline(
     sounded = []
     lengths = []
     clip_starts = []
+    keep_ends = []
     windows = []
     adjustments = []
     source_frames: list[float | None] = []
@@ -4611,6 +4612,10 @@ def ad_timeline(
         assert held is not None, "every clip or only-text scene has a length"
         window = clip_window(scene, clip.pk) if clip is not None else None
         windows.append(window)
+        keep_end = (
+            window is None and clip is not None and bool((clip.sent or {}).get("keep_final_frame"))
+        )
+        keep_ends.append(keep_end)
         begin, end = window if window is not None else (0.0, held)
         sound = clip is not None and _keeps_clip_sound(scene)
         sounded.append(sound)
@@ -4665,7 +4670,7 @@ def ad_timeline(
         clip_starts.append(begin)
         measured.append((scene, clip.pk if clip is not None else None, held - begin))
         heard.append(words)
-        last_words.append(last_word)
+        last_words.append(None if keep_end else last_word)
 
     music_length = None
     no_footage = [part.clip is None for part in scenes]
@@ -4700,7 +4705,11 @@ def ad_timeline(
                         f"before, so it is cut at its {basis} length, off the beat.",
                     )
                 )
-    # Only a spoken opening trims its lead-in. A music-only opening stays on its plan.
+    # Pick the tail only after beat fitting, so the chosen ending survives a shorter cut.
+    for index, (_, _, held) in enumerate(measured):
+        if keep_ends[index]:
+            clip_starts[index] = max(0.0, held - lengths[index])
+    # Only a spoken opening trims its lead-in beyond the selected clip start.
     placed = assembly.planned_cuts(
         [
             (scene.number, clip, length, "" if page or clip is None else scene.overlay)

@@ -223,7 +223,7 @@ def _frame_at_half_a_second(video: bytes) -> bytes | None:
                 )
             except subprocess.TimeoutExpired:
                 return None
-            if ran.returncode == 0 and _opens(ran.stdout):
+            if ran.returncode == 0 and picture_opens(ran.stdout):
                 return ran.stdout
     return None
 
@@ -243,7 +243,7 @@ def _picture(url: str) -> bytes | None:
     except page.PageUnreadable, OutsideServiceDown:
         return None
     # Any picture that opens will do: the grid is drawn afresh as a JPEG.
-    if not _opens(fetched.content):
+    if not picture_opens(fetched.content):
         return None
     size = photos.size_of(fetched.content)
     if size is None or min(size) < photos.SMALLEST_PHOTO:
@@ -258,7 +258,8 @@ def _fetched[T, Got](fetch: Callable[[T], Got], each: list[T]) -> list[Got]:
         return [ask.result() for ask in asked]
 
 
-def _opens(content: bytes) -> bool:
+def picture_opens(content: bytes) -> bool:
+    """Check that a picture can be completely decoded before giving it to a grid."""
     try:
         with PIL.Image.open(io.BytesIO(content)) as picture:
             picture.load()

@@ -71,7 +71,9 @@ def make_picture(
     from . import current_run
 
     assert call.agent_fix is not None
-    window = current_run(call.agent_fix)
+    window = (call.scene_run if isinstance(form, SilentPictureForm) else None) or current_run(
+        call.agent_fix
+    )
     old = ProducedItem.objects.filter(
         step=call.agent_fix.step,
         kind=ProducedItem.Kind.STARTING_PICTURE,
@@ -229,6 +231,7 @@ def make_picture(
         call,
         key,
         prompt=prompt,
+        window=window,
         ruling=ruling,
         photos=photos,
         colour=colour,
@@ -250,6 +253,7 @@ def keep_picture(
     colour: str | None,
     form: dict[str, Any],
     previous_picture: ProducedItem | None,
+    window: SceneAgentRun | None = None,
     editing: ProducedItem | None = None,
     logo_record: dict[str, Any] | None = None,
 ) -> ProducedItem:
@@ -258,7 +262,7 @@ def keep_picture(
     from . import current_run
 
     assert call.agent_fix is not None
-    window = current_run(call.agent_fix)
+    window = window or current_run(call.agent_fix)
     scene = call.agent_fix.step.scene
     with transaction.atomic():
         version = (

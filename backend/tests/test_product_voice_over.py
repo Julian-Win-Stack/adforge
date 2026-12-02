@@ -3,7 +3,7 @@
 import pytest
 
 from adforge import file_store
-from agents.scene_forms import BROLL_SOUND, SILENT_SOUND
+from agents.scene_forms import BROLL_SOUND, NO_SILENT_VOCALS
 from gateway.fake import FakeModel, turn
 from gateway.types import Said
 from jobs.models import Job, ProducedItem, Scene
@@ -59,7 +59,10 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     fake_model.respond(
         "scene_agent",
         turn(calls=[picture]),
-        turn(calls=[("film_silent", {**SILENT_FILM, "move": move, "form": form})]),
+        turn(calls=[("show_close_frame", {"closeness": 2.0})]),
+        turn(
+            calls=[("film_silent", {**SILENT_FILM, "move": move, "closeness": 2.0, "form": form})]
+        ),
     )
     message = "Film the mug with the voice over."
     producer.told(
@@ -81,7 +84,7 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     assert LINE in prompt
     assert written["voice"] in prompt
     assert BROLL_SOUND in prompt
-    assert SILENT_SOUND not in prompt
+    assert NO_SILENT_VOCALS not in prompt
     for part in ("camera_move", "light", "background"):
         assert form[part].casefold() in prompt.casefold()
     assert paid_for().count("transcribe_line") == 1

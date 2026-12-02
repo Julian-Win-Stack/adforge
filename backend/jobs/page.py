@@ -164,7 +164,12 @@ def _fetched[T](url: str, take: Callable[[httpx.Response, str], T]) -> T:
             try:
                 with httpx.stream("GET", current, headers=HEADERS, timeout=20) as response:
                     if response.is_redirect:
-                        current = urljoin(current, response.headers["location"])
+                        location = (response.headers.get("location") or "").strip()
+                        if not location:
+                            raise PageUnreadable(
+                                f"{current} answered {response.status_code} without a location."
+                            )
+                        current = urljoin(current, location)
                         continue
                     status = f"{response.status_code} {response.reason_phrase}".strip()
                     if response.status_code == 429 or response.status_code >= 500:
@@ -221,11 +226,15 @@ def check_where_it_points(url: str) -> None:
 _NO_SUCH_HOST = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)}
 
 
-def parse(page: Download) -> ProductPage:
+def parse(page: Download, *, only_page_product: bool = False) -> ProductPage:
     """The page text is the words a visitor sees, then the product data the page declares
-    for search engines, where the price, brand and stock are sometimes the only copy."""
+    for search engines, where the price, brand and stock are sometimes the only copy.
+    A comparison only uses declarations matched to this product page."""
     soup = BeautifulSoup(page.content, "html.parser", from_encoding=page.charset)
     declared_products = _declared_products(soup)
+    canonical = _canonical(soup, page.final_url)
+    if only_page_product:
+        declared_products = matching_products(declared_products, page.final_url, canonical)
     products = [item for item in declared_products if "Product" in schema_types(item)]
     groups = [item for item in declared_products if "ProductGroup" in schema_types(item)]
     described = products or groups
@@ -236,7 +245,6 @@ def parse(page: Download) -> ProductPage:
         for url in _photo_urls(soup, described, page.final_url)
         if same_key(url) not in logo_keys
     ]
-    canonical = _canonical(soup, page.final_url)
     name = _first_text(product.get("name") for product in described) or _title(soup)
     for hidden in soup(["script", "style", "noscript", "template", "svg"]):
         hidden.decompose()
@@ -255,6 +263,27 @@ def parse(page: Download) -> ProductPage:
         product_groups=groups,
         shop_logo_urls=logo_urls,
     )
+
+
+def matching_products(
+    products: list[dict[str, Any]], page_url: str, canonical: str
+) -> list[dict[str, Any]]:
+    """Use explicitly linked declarations, or a sole declaration with no stated URL."""
+    addresses = {page_url.rstrip("/"), canonical.rstrip("/")}
+    matched = []
+    for product in products:
+        url = product.get("url")
+        if not isinstance(url, str) or not url.strip():
+            continue
+        try:
+            address = urljoin(page_url, url.strip()).rstrip("/")
+        except ValueError:
+            continue
+        if address in addresses:
+            matched.append(product)
+    if matched:
+        return matched
+    return products if len(products) == 1 and not products[0].get("url") else []
 
 
 def _canonical(soup: BeautifulSoup, final_url: str) -> str:
