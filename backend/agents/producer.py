@@ -249,8 +249,9 @@ Then create the person when a scene calls for them and make the music. A text-on
 keeps its planned length and gets its words and background from the words page.
 Start a scene agent for each scene that needs filming, with your instruction and exact
 quotes from the owner's messages. When planning to redraw the shop's model, name the
-library photo in the scene description and that instruction. The scene agent makes the
-picture, films and checks the clip. Code makes shared room and presenter pictures as needed.
+library photo in the scene description and that instruction. The scene agent draws the
+starting picture when needed, films and checks the clip. Code makes shared room and
+presenter pictures as needed.
 """
 
 CHECKS_RULES = """\
