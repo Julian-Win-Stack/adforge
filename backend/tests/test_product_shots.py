@@ -1,14 +1,11 @@
 """Film and rejoin historical silent scenes through the current Producer tools."""
 
 import io
-import random
 from collections.abc import Callable
 from typing import Any
 
 import PIL.Image
 import PIL.ImageChops
-import PIL.ImageDraw
-import PIL.ImageFilter
 import pytest
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
@@ -37,6 +34,7 @@ from .conftest import (
     results_of,
     video,
 )
+from .test_real_photo import scene_seeded
 from .test_scene_face_swap import FACE_PASSES
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -677,20 +675,21 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
         assert form[field].casefold() in sent["prompt"].casefold()
 
 
-def detailed_photo(width: int, height: int) -> bytes:
-    """A photo full of detail: soft blobs of many colours."""
-    rng = random.Random(3)
-    picture = PIL.Image.new("RGB", (width, height), (180, 170, 150))
-    draw = PIL.ImageDraw.Draw(picture)
-    for _ in range(800):
-        x, y, r = rng.randrange(width), rng.randrange(height), rng.randrange(10, 50)
-        colour = (rng.randrange(60, 240), rng.randrange(60, 240), rng.randrange(60, 240))
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=colour)
+def detailed_photo(*, top_half_only: bool = False) -> bytes:
+    """A 1,600 x 1,200 photo full of detail: soft blobs of many greys crossed by two dark
+    lines, its bottom half plain when `top_half_only`."""
+    picture = scene_seeded(3).resize((1600, 1200))
+    if top_half_only:
+        picture.paste((180, 170, 150), (0, 600, 1600, 1200))
     out = io.BytesIO()
-    picture.filter(PIL.ImageFilter.GaussianBlur(2)).save(out, format="PNG")
+    picture.save(out, format="PNG")
     return out.getvalue()
 
 
+@pytest.mark.parametrize(
+    ("top_half_only", "edges"),
+    [(False, "top and bottom edges"), (True, "top edge")],
+)
 def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_recorded(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -698,13 +697,15 @@ def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_record
     httpserver: HTTPServer,
     api: APIClient,
     session_id: str,
+    top_half_only: bool,
+    edges: str,
 ) -> None:
     from .conftest import recorded
 
-    # The shop's side photo is full of detail; the picture model's drawing (a plain colour,
-    # as the fake draws) holds no copy of it to line the bands up by.
+    # The shop's side photo has detail (in its top half only, or all over); the picture
+    # model's drawing (a plain colour, as the fake draws) holds no copy of it to line up by.
     httpserver.expect_oneshot_request("/cdn/mug-side.png").respond_with_data(
-        detailed_photo(1600, 1200), content_type="image/png"
+        detailed_photo(top_half_only=top_half_only), content_type="image/png"
     )
     one_scene_started(
         producer,
@@ -719,7 +720,7 @@ def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_record
     assert paid_for().count("extend_real_photo") == 1
     assert any(
         "Scene 1: library item 2's drawn background couldn't be lined up under the photo "
-        "along its top and bottom edges" in text
+        f"along its {edges}, so" in text
         for _, text in recorded(api, session_id)
     )
 

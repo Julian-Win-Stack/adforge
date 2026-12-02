@@ -49,7 +49,8 @@ EDGE_SHARE = 0.06
 PIECES_PER_EDGE = 4
 MOST_DRIFT = 0.08
 SHRINK = 4
-# A piece plainer than this (the spread of its greys, 0 to 255) has nothing to line up by,
+REACH = round(FRAME_WIDTH * MOST_DRIFT)
+# A piece plainer than this (the spread of its colours, 0 to 255) has nothing to line up by,
 # such as a clear sky or a plain backdrop: no seam can show in it either.
 LEAST_DETAIL = 6.0
 # A piece is found only when its best place matches it this much better than a typical place
@@ -57,8 +58,12 @@ LEAST_DETAIL = 6.0
 # and down) is trusted only when moving off the best place by a few pixels that way spoils the
 # match at least this share as much as moving the other way does: a line running across
 # matches just as well moved along itself, so it says how far up or down it is, not across.
-FOUND_SHARE = 0.6
+FOUND_SHARE = 0.4
 SURE_SHARE = 0.3
+# The pieces along one edge must agree to this many pixels on how far up or down the copy is
+# (a copy is moved or resized as a whole); pieces that disagree matched by chance, and the edge
+# is left as drawn.
+MOST_SPREAD = 8
 # A copy off by less than this many pixels all along the edges is left as drawn: a seam that
 # small doesn't show, and a match is only sure to a pixel or two.
 LEAST_OFF = 2.5
@@ -85,6 +90,7 @@ class OriginalNotReadable(Exception):
 
 
 FitMethod = Literal["cropped", "extended"]
+Edge = Literal["top", "bottom"]
 type Box = tuple[int, int, int, int]
 
 
@@ -97,7 +103,7 @@ class Fitted:
 
     file: str
     how: FitMethod
-    unaligned: tuple[str, ...] = ()
+    unaligned: tuple[Edge, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -186,7 +192,7 @@ def fit(
 
 def _extended(
     job: Job, picture: PIL.Image.Image, drawn_before: str | None
-) -> tuple[str, tuple[str, ...]]:
+) -> tuple[str, tuple[Edge, ...]]:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`) and lined up under it, and its own pixels pasted back
     over the middle; with the edges along which the drawing could not be lined up."""
@@ -230,60 +236,64 @@ type _Offset = tuple[float, float]  # across, up and down
 
 def _lined_up(
     drawn: PIL.Image.Image, shown: PIL.Image.Image, top: int
-) -> tuple[PIL.Image.Image, tuple[str, ...]]:
+) -> tuple[PIL.Image.Image, tuple[Edge, ...]]:
     """`drawn` bent so its copy of `shown` (pasted from row `top`) lies under it along the
     photo's top and bottom edges, the bands' outer edges kept where they are; with the edges
-    along which the copy could not be found."""
+    along which the copy could not be found (each left as drawn)."""
     height = shown.height
     strip = max(SHRINK * 8, round(height * EDGE_SHARE))
     if height < 3 * strip:
         return drawn, ()
     grey_drawn = drawn.convert("L")
-    grey_shown = shown.convert("L")
-    rows = {"top": top, "bottom": top + height - strip}
-    found: dict[str, list[_Found]] = {}
-    unaligned = []
-    for name, row in rows.items():
-        pieces = _pieces_found(grey_drawn, grey_shown, top, row, strip)
+    rows: dict[Edge, int] = {"top": top, "bottom": top + height - strip}
+    found: dict[Edge, list[_Found]] = {}
+    unaligned: list[Edge] = []
+    for edge, row in rows.items():
+        pieces = _pieces_found(grey_drawn, shown, top, row, strip)
         if pieces is None:
-            unaligned.append(name)
-        found[name] = pieces or []
+            unaligned.append(edge)
+        found[edge] = pieces or []
     # The drawing is bent between columns at the pieces found, so each piece's own offset is
     # undone where it was found, whatever the others' (two strands crossing the edge may
     # each be off their own way).
     columns = sorted(
         {0, FRAME_WIDTH, *(round(piece.x) for each in found.values() for piece in each)}
     )
-    measured = {
-        name: [_along(pieces, columns, across=True), _along(pieces, columns, across=False)]
-        for name, pieces in found.items()
-    }
+    across = {edge: _along(pieces, columns, across=True) for edge, pieces in found.items()}
+    up_down = {edge: _along(pieces, columns, across=False) for edge, pieces in found.items()}
     # Measured through the middle of each strip; carried on to the photo's very edges along
     # the change from one strip to the other, as a copy drawn bigger or smaller is off by
     # more the farther from its middle.
-    middles = {name: row + strip / 2 for name, row in rows.items()}
-    span = middles["bottom"] - middles["top"]
-    before, after = middles["top"] - top, top + height - middles["bottom"]
-    for direction in range(2):
-        upper, lower = measured["top"][direction], measured["bottom"][direction]
-        if upper is None or lower is None:
-            continue
-        changes = [(low - up) / span for up, low in zip(upper, lower, strict=True)]
-        measured["top"][direction] = [
-            up - change * before for up, change in zip(upper, changes, strict=True)
-        ]
-        measured["bottom"][direction] = [
-            low + change * after for low, change in zip(lower, changes, strict=True)
-        ]
+    middles = {edge: row + strip / 2 for edge, row in rows.items()}
+    for direction in (across, up_down):
+        upper, lower = direction["top"], direction["bottom"]
+        if upper is not None and lower is not None:
+            direction["top"], direction["bottom"] = _carried_to_the_edges(
+                upper, lower, middles, top, top + height
+            )
     nothing = [0.0] * len(columns)
     offsets = {
-        name: list(zip(dx or nothing, dy or nothing, strict=True))
-        for name, (dx, dy) in measured.items()
+        edge: list(zip(across[edge] or nothing, up_down[edge] or nothing, strict=True))
+        for edge in rows
     }
     if all(abs(value) < LEAST_OFF for each in offsets.values() for at in each for value in at):
         return drawn, tuple(unaligned)
     bent = _bent(drawn, top, top + height, columns, offsets["top"], offsets["bottom"])
     return bent, tuple(unaligned)
+
+
+def _carried_to_the_edges(
+    upper: list[float], lower: list[float], middles: dict[Edge, float], top: int, bottom: int
+) -> tuple[list[float], list[float]]:
+    """Offsets measured at the strips' `middles` carried on to the photo's `top` and `bottom`
+    rows along the change between them."""
+    span = middles["bottom"] - middles["top"]
+    before, after = middles["top"] - top, bottom - middles["bottom"]
+    changes = [(low - up) / span for up, low in zip(upper, lower, strict=True)]
+    return (
+        [up - change * before for up, change in zip(upper, changes, strict=True)],
+        [low + change * after for low, change in zip(lower, changes, strict=True)],
+    )
 
 
 def _along(pieces: Sequence[_Found], columns: Sequence[int], *, across: bool) -> list[float] | None:
@@ -316,25 +326,30 @@ def _pieces_found(
     drawn: PIL.Image.Image, shown: PIL.Image.Image, top: int, row: int, strip: int
 ) -> list[_Found] | None:
     """Where each piece of the photo's strip from frame row `row`, `strip` rows tall, lies in
-    the drawing; None when some piece has detail to be found by and none was found."""
-    reach = round(FRAME_WIDTH * MOST_DRIFT)
+    the (grey) drawing; None when some piece has detail to be found by and none was found
+    for sure, or the pieces found disagree."""
     small_drawn = drawn.resize(
         (FRAME_WIDTH // SHRINK, FRAME_HEIGHT // SHRINK), PIL.Image.Resampling.BOX
     )
     found: list[_Found] = []
     detailed = False
     # Kept in from the sides by the reach, so every place a piece is looked for is drawn.
-    width = (FRAME_WIDTH - 2 * reach) // PIECES_PER_EDGE
+    width = (FRAME_WIDTH - 2 * REACH) // PIECES_PER_EDGE
     for piece in range(PIECES_PER_EDGE):
-        left = reach + piece * width
+        left = REACH + piece * width
         box = (left, row, left + width, row + strip)
         own = shown.crop((box[0], box[1] - top, box[2], box[3] - top))
-        if PIL.ImageStat.Stat(own).stddev[0] < LEAST_DETAIL:
+        if max(PIL.ImageStat.Stat(own).stddev) < LEAST_DETAIL:
             continue
         detailed = True
-        place = _place(small_drawn, own, box, reach)
-        if place is not None:
-            found.append(_place_refined(drawn, own, box, place))
+        place = _place(small_drawn, own.convert("L"), box)
+        if place is not None and (place.dx is not None or place.dy is not None):
+            found.append(_place_refined(drawn, own.convert("L"), box, place))
+    up_down = [piece.dy for piece in found if piece.dy is not None]
+    if up_down:
+        middle = statistics.median(up_down)
+        if any(abs(dy - middle) > MOST_SPREAD for dy in up_down):
+            return None
     if detailed and not found:
         return None
     return found
@@ -350,18 +365,13 @@ def _moved(box: Box, dx: int, dy: int) -> Box:
     return (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
 
 
-def _place(
-    small_drawn: PIL.Image.Image,
-    own: PIL.Image.Image,
-    box: Box,
-    reach: int,
-) -> _Found | None:
+def _place(small_drawn: PIL.Image.Image, own: PIL.Image.Image, box: Box) -> _Found | None:
     """Where `own` (the photo's pixels at frame `box`) best matches the shrunk drawing, to
     within `SHRINK` pixels; None when no place matches it clearly better than the rest."""
     small_own = own.resize((own.width // SHRINK, own.height // SHRINK), PIL.Image.Resampling.BOX)
     left, upper = box[0] // SHRINK, box[1] // SHRINK
     small_box = (left, upper, left + small_own.width, upper + small_own.height)
-    steps = range(-(reach // SHRINK), reach // SHRINK + 1)
+    steps = range(-(REACH // SHRINK), REACH // SHRINK + 1)
     scores = {
         (dx, dy): _difference(small_drawn, small_own, _moved(small_box, dx, dy))
         for dy in steps
@@ -440,7 +450,6 @@ def _bent(
     `top_offsets` along the photo's top edge and `bottom_offsets` along its bottom edge (one
     at each of `columns`, straight between them), the offset easing to none toward the
     frame's top and bottom edges: the bands are stretched or squeezed a little, never cut."""
-    reach = round(FRAME_WIDTH * MOST_DRIFT)
     upper_band, lower_band = photo_top, FRAME_HEIGHT - photo_bottom
     none = [(0.0, 0.0)] * len(columns)
     rows = [
@@ -449,14 +458,14 @@ def _bent(
         (photo_bottom, bottom_offsets, lower_band),
         (FRAME_HEIGHT, none, 0),
     ]
-    margin = reach + max(upper_band, lower_band) // 2 + 1
+    margin = REACH + max(upper_band, lower_band) // 2 + 1
     padded = _mirrored(drawn, margin)
 
     def source(at: int, row: int, offsets: Sequence[_Offset], band: int) -> list[float]:
         dx, dy = offsets[at]
         # Never pulled farther than half the band, so the band is never turned inside out,
         # nor farther across than a piece was looked for.
-        dx = min(max(dx, -reach), reach)
+        dx = min(max(dx, -REACH), REACH)
         dy = min(max(dy, -band / 2), band / 2)
         return [columns[at] + dx + margin, row + dy + margin]
 

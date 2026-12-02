@@ -226,18 +226,20 @@ def scene_drawn_over(truth: PIL.Image.Image) -> PIL.Image.Image:
 
 
 @pytest.mark.parametrize(
-    ("drawn", "unaligned"),
+    "drawn",
     [
-        # The model drew something else entirely: nothing of the photo to line up by.
-        pytest.param(lambda: frame_of(scene_seeded(8)), ("top", "bottom"), id="another scene"),
-        # A plain grey: the photo's detail is nowhere in it.
-        pytest.param(
-            lambda: PIL.Image.new("RGB", (72, 128), "grey"), ("top", "bottom"), id="plain"
+        # The model drew something else entirely: nothing of the photo to line up by, though
+        # some piece of it may match some piece of the photo by chance.
+        *(
+            pytest.param(lambda seed=seed: frame_of(scene_seeded(seed)), id=f"scene {seed}")
+            for seed in (8, 11, 13, 17, 25)
         ),
+        # A plain grey: the photo's detail is nowhere in it.
+        pytest.param(lambda: PIL.Image.new("RGB", (72, 128), "grey"), id="plain"),
     ],
 )
 def test_a_drawing_with_no_copy_of_the_photo_is_left_as_drawn_and_said(
-    monkeypatch: pytest.MonkeyPatch, drawn: Any, unaligned: tuple[str, ...]
+    monkeypatch: pytest.MonkeyPatch, drawn: Any
 ) -> None:
     photo = frame_of(scene()).crop((0, PHOTO_TOP, FRAME_WIDTH, PHOTO_BOTTOM))
     picture = drawn()
@@ -245,11 +247,54 @@ def test_a_drawing_with_no_copy_of_the_photo_is_left_as_drawn_and_said(
 
     fitted = real_photo.fit(None, saved(photo))  # type: ignore[arg-type]
 
-    assert fitted.unaligned == unaligned
+    assert fitted.unaligned == ("top", "bottom")
     start = opened(fitted.file)
     as_drawn = picture.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
-    band = (0, 0, FRAME_WIDTH, PHOTO_TOP)
-    assert PIL.ImageChops.difference(start.crop(band), as_drawn.crop(band)).getbbox() is None
+    for band in ((0, 0, FRAME_WIDTH, PHOTO_TOP), (0, PHOTO_BOTTOM, FRAME_WIDTH, FRAME_HEIGHT)):
+        assert PIL.ImageChops.difference(start.crop(band), as_drawn.crop(band)).getbbox() is None
+
+
+def test_detail_in_colour_alone_is_still_looked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Red and green stripes of the same grey: a plain drawing has no copy of them.
+    photo = PIL.Image.new("RGB", (1200, 1200), (255, 0, 0))
+    draw = PIL.ImageDraw.Draw(photo)
+    for x in range(0, 1200, 60):
+        draw.rectangle((x, 0, x + 29, 1200), fill=(0, 130, 0))
+    plain = saved(PIL.Image.new("RGB", (72, 128), (76, 76, 76)))
+    monkeypatch.setattr(real_photo, "edit_picture", lambda **_: plain)
+
+    fitted = real_photo.fit(None, saved(photo))  # type: ignore[arg-type]
+
+    assert fitted.unaligned == ("top", "bottom")
+
+
+def test_a_photo_too_thin_to_line_up_by_is_pasted_on_the_drawing_as_drawn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 72 rows tall across the frame: too few for an edge strip at each edge and the middle.
+    photo = frame_of(scene()).crop((0, 900, FRAME_WIDTH, 972)).resize((1500, 100))
+    drawn = frame_of(scene_seeded(8))
+    monkeypatch.setattr(real_photo, "edit_picture", lambda **_: saved(drawn))
+
+    fitted = real_photo.fit(None, saved(photo))  # type: ignore[arg-type]
+
+    assert fitted.unaligned == ()
+    band = (0, 0, FRAME_WIDTH, 900)
+    assert (
+        PIL.ImageChops.difference(opened(fitted.file).crop(band), drawn.crop(band)).getbbox()
+        is None
+    )
+
+
+def test_a_bend_farther_than_the_reach_keeps_every_pixel_drawn() -> None:
+    # Offsets past how far a piece is looked for are held at it, so no pixel is taken from
+    # beyond the drawing's mirrored margin.
+    drawn = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), (120, 130, 140))
+    far = [(5.0 * real_photo.REACH, 0.0), (-5.0 * real_photo.REACH, 0.0)]
+
+    bent = real_photo._bent(drawn, 420, 1500, [0, FRAME_WIDTH], far, far)
+
+    assert bent.getcolors() == [(FRAME_WIDTH * FRAME_HEIGHT, (120, 130, 140))]
 
 
 def test_a_plain_photo_has_nothing_to_line_up_and_is_not_said(
