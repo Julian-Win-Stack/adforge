@@ -35,6 +35,7 @@ from jobs import (
 )
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
+from jobs.scene_look import with_ad_look
 
 from . import lifecycle, media, page_views
 from .close_frame import shown_close_frame
@@ -479,6 +480,7 @@ class FilmSilent(Tool):
                 line=scene.line if voice is not None else "",
                 voice_words=voice or "",
             )
+            prompt = with_ad_look(scene.job, prompt)
             photos = [
                 *(photo for photo in evidence if photo.library_number is not None),
                 *page_views.drawn_with(picture),

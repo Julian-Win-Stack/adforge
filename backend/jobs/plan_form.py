@@ -1,9 +1,9 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
@@ -60,6 +60,10 @@ class PlanForm(BaseModel):
     )
     voice: str | None = Field(
         default=None, description="How the voice sounds, or null when no scene has speech."
+    )
+    look: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
+        default=None,
+        description="One sentence for this ad's light, colour and camera feel. Saved verbatim.",
     )
     music_mood: str = Field(description="How the ad's music should sound.")
     product_option: str | None = Field(

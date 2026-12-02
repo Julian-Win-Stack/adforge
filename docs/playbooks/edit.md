@@ -29,7 +29,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Let text leave faster than it arrived.
 - Ease the motion as it lands. Avoid bouncing, glowing, particles, shaking, colour-split glitches, spinning, stock lower-thirds and emoji clutter.
 - Use CSS keyframes and delays on the ad clock. The page takes no script. The app draws spoken captions separately.
-- Use the shop's colours and logo, at most two shipped fonts and two or three sizes per ad. Keep text large enough for a phone and its placement consistent across shots.
+- Use the shop's colours and logo, at most two shipped fonts and two or three sizes per ad. Size the opening line at about 6% of the frame height (115 px on a 1920 px frame) and later lines at about 3% (60 px). Keep placement consistent across shots.
+- When cropping a product photo on the words page, keep the full printed design and lettering in view. Cropped lettering can read as a misprint.
 - Use a soft dark gradient or a pill behind text over busy footage.
 - Use wording from the page or the owner verbatim. Leave unconfirmed details such as a sale price or size off.
 

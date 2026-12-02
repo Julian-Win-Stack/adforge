@@ -899,6 +899,7 @@ def _the_plan(job: Job) -> str:
     return "\n".join(
         [
             f"Planned {job.scenes.count()} scenes.",
+            *([f"The ad's look: {job.look}"] if job.look else []),
             _script(job),
             _overlays(job),
             f"The product's name: {product_card.card_of(job).name}",

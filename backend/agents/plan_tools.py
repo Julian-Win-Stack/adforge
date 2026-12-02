@@ -208,6 +208,7 @@ class WritePlan(AdTool, PlanForm):
         job.person_looks = self.person.looks if self.person else ""
         job.person_voice = self.voice or ""
         job.music_mood = self.music_mood
+        job.look = self.look or ""
         job.product_option = checked.product_option
         job.product_colour = colours.entry(self.product_colour or "")
         job.product_photos = list(dict.fromkeys(self.product_photos))
@@ -219,6 +220,7 @@ class WritePlan(AdTool, PlanForm):
                 "person_looks",
                 "person_voice",
                 "music_mood",
+                "look",
                 "product_option",
                 "product_colour",
                 "product_photos",

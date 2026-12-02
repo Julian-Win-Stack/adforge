@@ -15,6 +15,7 @@ from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import cut_and_send
 from jobs.models import ProducedItem, SceneAgentRun
+from jobs.scene_look import with_ad_look
 from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views
@@ -96,12 +97,12 @@ class MakeEndPicture(EditForm, Tool):
         )
         sent = [*sent, *views]
         photos = [*photos, *views]
-        prompt = edit_prompt(self, [photo.line for photo in sent])
         # A failed edit is recorded for the developer by the loop, with the scene.
         if previous is not None and previous.output:
             key = str(previous.output["file"])
             prompt = str(previous.handoff["prompt"])
         else:
+            prompt = with_ad_look(scene.job, edit_prompt(self, [photo.line for photo in sent]))
             key = edit_picture(
                 job=scene.job,
                 purpose=self.name,
