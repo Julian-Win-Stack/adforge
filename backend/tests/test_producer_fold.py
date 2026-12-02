@@ -159,6 +159,7 @@ def test_a_folded_page_keeps_one_copy_of_each_planning_playbook_while_planning(
     given = snapshot_given(producer_turns())
     assert given.count(playbooks.read("planning")) == 1
     assert given.count(playbooks.read("starting-guide")) == 1
+    assert given.count(playbooks.read("ad-types")) == 1
     assert playbooks.read("edit") not in given
 
 

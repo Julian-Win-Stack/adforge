@@ -5,7 +5,14 @@ from pathlib import Path
 from typing import Literal
 
 Playbook = Literal[
-    "product-shot", "people", "talking-scene", "checking", "planning", "edit", "starting-guide"
+    "product-shot",
+    "people",
+    "talking-scene",
+    "checking",
+    "planning",
+    "edit",
+    "starting-guide",
+    "ad-types",
 ]
 
 _HERE = Path(__file__).resolve()
@@ -33,6 +40,7 @@ def load() -> None:
         "planning",
         "edit",
         "starting-guide",
+        "ad-types",
     )
     for name in names:
         read(name)

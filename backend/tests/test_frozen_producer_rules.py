@@ -125,7 +125,7 @@ def test_the_work_order_keeps_the_page_timeline_and_word_sections() -> None:
     positions = [PRODUCER.instructions.index(section) for section in sections if section]
     assert positions == sorted(set(positions))
     assert "tell the owner the planned length with the end card" in WORK_ORDER_RULES
-    for kind in ("planning", "starting-guide", "edit"):
+    for kind in ("planning", "starting-guide", "ad-types", "edit"):
         for line in playbooks.read(kind).splitlines():
             if line.startswith("- "):
                 assert line not in PRODUCER.instructions

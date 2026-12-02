@@ -235,8 +235,9 @@ referring to a scene, as in ad 2, scene 3. The product page and library are shar
 """
 
 WORK_ORDER_RULES = """\
-After the owner's go, build each ad's plan around its approved Idea and save it with
-write_plan. Imagine the shots before choosing photos. In shows, say who or what is in
+After the owner's go, build each ad's plan around its approved Idea and use its recipe
+from the Ad types playbook as a starting point. Save it with write_plan. Imagine the
+shots before choosing photos. In shows, say who or what is in
 each shot, what visibly happens and where. Then give its sound and length. In photo_check,
 name the library photo that already shows the exact shot or say 'none shows it' before
 choosing real_photo or drawn. When the shop's model is already framed for the shot,
@@ -245,12 +246,14 @@ Draw from the photo when the pose or framing needs to change or the subject touc
 top or bottom. Name the reference in shows and in the scene agent's instruction and
 leave start_photo null for a drawn shot.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
-or has a voice-over. Choose each ad's music mood and match the product, option, colour
-and offer across the ads unless the owner directs otherwise.
+or has a voice-over. Give each ad the full music brief from its recipe in music_mood:
+length, tempo, instruments, structure, instrumental only and sounds to avoid. Match the
+product, option, colour and offer across the ads unless the owner directs otherwise.
 The plan holds spoken lines. Put words on screen and the end card on the words page.
 If write_plan refuses it, fix what it reports and submit the corrected plan in the same
 turn. Run the planning checks and tell the owner the planned length with the end card.
-Then create the person when a scene calls for them and make the music. A text-only scene
+Then create the person when a scene calls for them and send the full brief to create_music
+so the track is ready for assembly. A text-only scene
 keeps its planned length and gets its words and background from the words page.
 Start a scene agent for each scene that needs filming, with your instruction and exact
 quotes from the owner's messages. The scene agent draws the picture, films and checks the
@@ -273,8 +276,11 @@ with run_planning_checks and words_page true.
 """
 
 ASSEMBLY_RULES = """\
-When every scene is finished and the music is ready, join the ad with assemble_ad.
 Wait until every scene agent has reported how its latest run ended before joining.
+When the clips are ready, use the Cutting section of the edit playbook to choose the
+clean part of each clip with set_cut_windows. Do this before the words page and first
+join, so the words follow the chosen cuts. When the cut and music are ready, join with
+assemble_ad.
 After the owner's go for the first build, recover any scene with no usable clip yourself.
 Read why it failed and use edit_scene to plan that slot another way, such as drawing
 from the same photo, using another photo or choosing another action for the same idea.
@@ -329,7 +335,7 @@ When the owner asks to keep a clip in chat, use keep_try and pass its number fro
 card as version, even if the clip failed its check. Both tools take that same card number. \
 Once an ad has been shown, each assembles it again. The shop owner can put a version in the ad \
 themselves from the scene's card: the app swaps it, assembles the ad again and tells you, \
-so don't swap it again. create_music again in another mood makes new \
+so don't swap it again. create_music again with a different brief makes new \
 music for the ad; assemble the ad again to put it in. """
 
 PERSON_AND_PLACE_RULES = """\
@@ -363,7 +369,7 @@ wait. Their next message ends the pause: act on it, and call again the tools sti
 """
 
 PLAN_CARD_RULES = """\
-After reading the page, say what kind of buy this is and why. Use the planning playbook
+After reading the page, say what kind of buy this is and why. Use the Ad types playbook
 to choose three supported ad types and show them together with show_plan_card. Give each
 its own reason to buy, a title, an opening shot, why it fits and its length. Keep the
 product, offer and end card shared and give each a distinct opening. Say which idea you

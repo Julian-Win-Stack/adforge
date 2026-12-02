@@ -58,7 +58,11 @@ class PlanForm(BaseModel):
     voice: str | None = Field(
         default=None, description="How the voice sounds, or null when no scene has speech."
     )
-    music_mood: str = Field(description="How the ad's music should sound.")
+    music_mood: str = Field(
+        description="Full music brief: duration in words, tempo in beats per minute, "
+        "two to four instruments, where the music builds and lifts, instrumental only "
+        "with no vocals, and what to avoid."
+    )
     product_option: str | None = Field(
         default=None, description="The pack, size or other option sold, in the shop's own words."
     )
