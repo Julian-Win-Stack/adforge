@@ -53,12 +53,14 @@ const brandMarks = new Set([
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
 ]);
-const brandProperties = /^(?:color|background(?:-color)?|border-(?:left|inline-start|top-color|bottom-color|left-color|color))$/;
+const brandProperties =
+  /^(?:color|background(?:-color)?|border-(?:left|inline-start|top-color|bottom-color|left-color|color))$/;
 const brandColour = /var\(--accent(?:-soft)?\)/;
 const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|--on-accent\b/i;
 
 const raisedOverlays = new Set([
   ".menu", // session and folder menus sit over the sidebar
+  ".copy-ask", // the copy dialog opens over the chat
   ".copy-ask-row", // the session copy dialog is portalled above the sidebar
 ]);
 
@@ -104,8 +106,7 @@ function violations(css: string): string[] {
     if (valid && limeColours.test(`${sourceProperty}: ${value}`)) {
       valid = false;
     } else if (valid && !prop.startsWith("--") && brandColour.test(value)) {
-      valid =
-        brandProperties.test(prop) && selectors.every((selector) => brandMarks.has(selector));
+      valid = brandProperties.test(prop) && selectors.every((selector) => brandMarks.has(selector));
     }
     if (!valid) found.push(`${rule} { ${sourceProperty}: ${value} }`);
   });
