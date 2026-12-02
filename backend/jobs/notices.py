@@ -240,6 +240,7 @@ WORDS_PAGE_MISSING = _developer("words_page_missing")
 WORDS_PAGE_LAYER_MISSING = _developer("words_page_layer_missing")
 WORDS_PAGE_DRAW_FAILED = _developer("words_page_draw_failed")
 WORDS_PAGE_CHECK_FAILED = _developer("words_page_check_failed")
+WORDS_PAGE_FINDING = _developer("words_page_finding")
 # Every product photo shows a stranger's face, so the end card shows a page photo cropped to
 # the product, its face left out (#789). Not a failure: the card has its photo.
 END_CARD_PHOTO_CROPPED = _developer("end_card_photo_cropped", failure=False)

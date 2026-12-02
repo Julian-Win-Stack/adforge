@@ -22,6 +22,8 @@ LONGEST_CLIP_SECONDS = 15
 # The end card counts toward the ad's length. The extra three seconds allow a 15-second
 # request to fit three of H3's shortest clips and the three-second end card.
 END_CARD_SECONDS = 3
+SHORTEST_END_CARD_SECONDS = 2.5
+LONGEST_END_CARD_SECONDS = 3.5
 LENGTH_ALLOWANCE_SECONDS = 3
 
 
