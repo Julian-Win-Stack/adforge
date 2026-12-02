@@ -311,7 +311,7 @@ test("the first page read shows each phase in the waiting bubble before there ar
   const working = screen.getByRole("group", { name: "The agent's turn" });
   expect(within(working).getByText(line)).toBeTruthy();
   for (const phase of [
-    "Copying text and picking photos",
+    "Reading text and picking photos",
     "Noting the photos",
     "Watching the page's videos",
   ]) {

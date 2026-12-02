@@ -118,23 +118,26 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     session_id: str,
     paste: Callable[..., Any],
 ) -> None:
+    raw = PASTE + "\nCustomers also bought: the stoneware bowl.\nI love my mug."
     fake_model.respond("check_page", READABLE)
+    fake_model.respond("filter_page_text", {"distractions": [5], "buyers_words": [6]})
     fake_model.respond(
         "produce",
         turn(calls=[("write_plan", checked_plan(product_colour=None))]),
         turn(says="Here's the plan."),
     )
 
-    sent = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
+    sent = paste(raw, ("front.png", FRONT), ("side.png", SIDE))
 
     assert sent.status_code == 201, sent.json()
     # The page check judged the paste, as the page at the shop's link with 2 photos.
     (checked,) = handoffs("check_page")
     assert (checked["product_url"], checked["page_url"]) == (unreadable, unreadable)
-    assert (checked["page_text"], checked["photo_count"]) == (PASTE, 2)
+    assert (checked["page_text"], checked["photo_count"]) == (raw, 2)
     job = Job.objects.get()
     assert job.product.page_text == PASTE
-    assert job.product.page_text_full == PASTE
+    assert job.product.page_text_full == raw
+    assert job.product.page_reviews == ["I love my mug."]
     assert job.product.page_html_key
     # The owner's photos are the product photos, kept where the chat stored them.
     photos = list(job.product.photos.all())
@@ -144,7 +147,7 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     # Each owner photo is labelled for the job's library, as the picker never saw it.
     assert paid_for(including_card=False) == [
         "check_page",
-        "copy_page_text",
+        "filter_page_text",
         "note_face",
         "note_face",
         "label_photo",
@@ -166,7 +169,7 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     told = given_as_text(given_to_the_producer(3))
     assert "Free shipping on orders over $50." not in told
-    assert "sent the product page's text (22 words) and 2 photos through the page panel" in told
+    assert "sent the product page's text (32 words) and 2 photos through the page panel" in told
     assert producer_turns() == 4
 
 
@@ -268,8 +271,7 @@ def test_a_pasted_page_that_cant_be_checked_keeps_nothing_and_says_so_once(
     session_id: str,
     paste: Callable[..., Any],
 ) -> None:
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("503 from the provider")] * 3)
+    fake_model.respond("check_page", *[OutsideServiceDown("503 from the provider")] * 3)
 
     paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
 

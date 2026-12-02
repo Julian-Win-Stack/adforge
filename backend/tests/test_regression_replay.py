@@ -103,7 +103,7 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
     assert exported["scenes"][0]["line"].startswith("Try the Stoneware Mug")
     calls = read_json(store.run_dir("new-plan") / "spend.json")["calls"].values()
     assert all(
-        call["purpose"] not in {"check_page", "copy_page_text", "pick_photos", "label_photo"}
+        call["purpose"] not in {"check_page", "filter_page_text", "pick_photos", "label_photo"}
         for call in calls
     )
     metadata = read_json(store.scenario_dir("new-plan", scenario.key) / "scenario.json")

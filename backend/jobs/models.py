@@ -34,14 +34,13 @@ class Product(models.Model):
     product_url = models.URLField(max_length=2000)
     page_text = models.TextField(
         blank=True,
-        help_text="Only this product's own text: the sentences a model copied out of the "
-        "page about it, each found on the page, then the product data the page declares for "
-        "search engines. Model calls read this.",
+        help_text="The product page's words in page order with distractions and buyers' words "
+        "removed, followed by prices and declared product data. Model calls read this.",
     )
     page_reviews = models.JSONField(
         default=list,
         blank=True,
-        help_text="Buyers' reviews and questions matched back to the product page.",
+        help_text="Buyers' reviews and shoppers' questions and answers from the product page.",
     )
     selling_facts = models.JSONField(
         default=dict,

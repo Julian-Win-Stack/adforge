@@ -31,7 +31,12 @@ from .conftest import (
     recorded,
     shampoo_picked,
 )
-from .test_producer_page import notices, read_page_result, reading
+from .test_producer_page import (
+    interrupt_first_page_save,  # noqa: F401 (fixture)
+    notices,
+    read_page_result,
+    reading,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -487,14 +492,11 @@ def test_a_page_read_again_shows_the_picker_the_same_grids_and_pays_once(
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     say: Callable[..., None],
+    interrupt_first_page_save: None,  # noqa: F811
 ) -> None:
-    from adforge.retry import OutsideServiceDown
-
     with_hidden_gallery(firecrawl, httpserver)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    # The first read stops when the copy call fails, after the picker has answered.
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("503 from the provider")] * 3)
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 40]}))
     say(f"Make an ad for {shampoo_page_url}")
     asked = len(httpserver.log)
@@ -515,13 +517,11 @@ def test_a_page_read_before_the_grids_had_lines_is_shown_the_grids_afresh(
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     say: Callable[..., None],
+    interrupt_first_page_save: None,  # noqa: F811
 ) -> None:
-    from adforge.retry import OutsideServiceDown
-
     with_hidden_gallery(firecrawl, httpserver)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("copy_page_text", *[OutsideServiceDown("503 from the provider")] * 3)
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 40]}))
     say(f"Make an ad for {shampoo_page_url}")
     # As a job read before the picker's lines were kept with its pictures.

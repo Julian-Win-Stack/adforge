@@ -275,7 +275,7 @@ How the presenter is placed with the product in a scene's starting picture.
 _Avoid_: Framing, composition, blocking
 
 **Page text**:
-The shop's words about the product this page sells, copied word for word and matched back to the page, plus its declared product data. The models read this as a source of product facts.
+The shopper-visible words in page order, with distractions and buyers' words removed, followed by prices and declared product data. The models read this as a source of product facts.
 _Avoid_: Page content, scraped text, HTML
 
 **Reviews**:
