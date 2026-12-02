@@ -472,19 +472,40 @@ def _awaiting_review(job: Job) -> ProducedItem | None:
     ).first()
 
 
-def show_unposted_ads(session: Session) -> None:
-    """Deliver each initial ad once, even if looking at it or joining its edits failed."""
-    waiting = session.jobs.filter(produced__end_card__awaiting_initial_review=True).order_by()
-    for job_id in waiting.values_list("pk", flat=True).distinct():
+def show_unposted_ads(session: Session, *, force: bool = False) -> None:
+    """Deliver the latest join after review, or the initial join when work ends early."""
+    waiting = list(
+        session.jobs.filter(produced__end_card__awaiting_initial_review=True)
+        .order_by("number")
+        .values_list("pk", flat=True)
+        .distinct()
+    )
+    if not waiting:
+        return
+    # A progress reply while another ad is still being made can precede this ad's review.
+    other_work = not force and any(first_build(job) for job in session.jobs.exclude(pk__in=waiting))
+    for job_id in waiting:
         with transaction.atomic():
             job = Job.objects.select_for_update().get(pk=job_id)
             initial = _awaiting_review(job)
             if initial is None:
                 continue
-            _show(session, latest(job, ProducedItem.Kind.FINISHED_AD) or initial)
+            ad = latest(job, ProducedItem.Kind.FINISHED_AD) or initial
+            if other_work and ad == initial and not _review_attempted(initial):
+                continue
+            _show(session, ad)
             assert initial.end_card is not None
             initial.end_card.pop(_AWAITING_REVIEW)
             initial.save(update_fields=["end_card"])
+
+
+def _review_attempted(ad: ProducedItem) -> bool:
+    return ad.job.tool_calls.filter(
+        tool="see",
+        arguments__what="finished_ad",
+        created_at__gte=ad.created_at,
+        finished_at__isnull=False,
+    ).exists()
 
 
 def assembly_inputs(

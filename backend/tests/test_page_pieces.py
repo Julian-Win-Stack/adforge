@@ -8,7 +8,7 @@ import PIL.Image
 import PIL.ImageDraw
 import pytest
 
-from jobs import picker_grids
+from jobs import picker_grids, selling_facts
 from jobs.page import DECLARED_DATA_HEADING, Download, parse
 from jobs.page_text import PRICES_HEADING, declared_claims, match_back, prices, record_prices
 from jobs.photos import (
@@ -267,15 +267,21 @@ def test_with_no_record_the_page_supplies_the_prices(declared: str, price: str) 
 
 
 def test_product_data_with_trailing_text_keeps_each_named_option_price() -> None:
+    url = "https://shop.example/mugs"
     page = parse(
         Download(
-            "https://shop.example/mugs",
+            url,
             b"""<script type="application/ld+json">
-          {"@type":"Product","name":"Mug","offers":[
+          {"@type":"Product","name":"Mug","url":"/mugs","offers":[
             {"@type":"Offer","name":"Small","price":"19","priceCurrency":"USD"},
             {"@type":"Offer","itemOffered":{"name":"Large"},"price":"24","priceCurrency":"USD"},
             {"@type":"Offer","name":"Tall","price":"24","priceCurrency":"USD"}
           ]} extra script text
+        </script>
+        <script type="application/ld+json">
+          {"@type":"ProductGroup","name":"Mugs","url":"/mugs","hasVariant":[
+            {"@type":"Product","name":"Set of two","offers":{"price":"34.50","priceCurrency":"USD"}}
+          ]}
         </script>""",
             "text/html",
             "utf-8",
@@ -285,6 +291,10 @@ def test_product_data_with_trailing_text_keeps_each_named_option_price() -> None
     assert page.name == "Mug"
     assert (
         prices(None, page.declared) == PRICES_HEADING + "19.00 USD: Small\n24.00 USD: Large; Tall"
+    )
+    declared = selling_facts.declared_for_page(page, url)
+    assert prices(None, page.declared, products=declared) == (
+        PRICES_HEADING + "19.00 USD: Small\n24.00 USD: Large; Tall\n34.50 USD: Set of two"
     )
 
 
