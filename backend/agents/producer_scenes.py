@@ -57,6 +57,7 @@ from . import (
 )
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
+from .plan_tools import first_build_failure
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -433,6 +434,15 @@ class EditScene(_SceneFields):
             self._refuse_mixed_fields()
             if self.scene_plan is None and self.overlay is None:
                 raise Refused("give the whole changed scene with scene_plan.")
+            if (
+                not self.owner_asked
+                and self.scene_plan is not None
+                and self.scene_plan.on_screen == "text"
+                and (first_failure := first_build_failure(scene)) is not None
+            ):
+                seconds = (first_failure.plan_choices or {}).get("seconds", scene.seconds)
+                if seconds is not None and self.scene_plan.seconds != seconds:
+                    raise Refused(f"keep this photo-backed shot at its original {seconds:g} seconds.")
             return _run_form_edit(
                 call,
                 scene.job,
@@ -567,6 +577,8 @@ class RemoveScene(_OwnerChange):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
+        if not self.owner_asked and first_build_failure(scene) is not None:
+            raise Refused("keep this shot and use edit_scene to follow its filming recovery steps.")
         if scene.on_screen:
             return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
         try:
