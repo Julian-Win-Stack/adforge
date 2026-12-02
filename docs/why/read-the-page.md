@@ -17,6 +17,8 @@ When the owner sends two to five links from the same site to a chat without a pr
 
 For a compared link, the full read parses and checks the saved Firecrawl page answer while fetching the marked screenshot and product record. It fetches the page again if the saved answer fails the page check. The Ideas card follows once the photos are ready.
 
+After a worker restart, comparison reuses the page reads it already received. If a request may have reached Firecrawl but its reply was lost, the comparison reports that link as interrupted and carries on with the others. A new comparison can try the link again.
+
 Stock comes from the shop record or the page's declared data, by option when available. Rating and review count come from the page's declared data. The Producer sees `not on the page` for missing stock or rating. A sale deadline comes from the page's visible words. If those words give no deadline or show only a countdown, the Producer asks the owner before using one in an ad.
 
 **Still can't read:** TikTok Shop, Chewy, Target, Temu. The user can paste the text and photos in instead.

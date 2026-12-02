@@ -4,9 +4,10 @@ import contextvars
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from django.conf import settings
-from django.db import connection
+from django.db import connection, transaction
 from pydantic import Field
 
 from adforge import file_store, monitoring
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 MOST_LINKS = 5
 MOST_PHOTOS_PER_LINK = 8
+
+
+class _ReadInterrupted(Exception):
+    """This comparison requested the page before the worker stopped and has no reply."""
 
 
 class CompareProductPages(Tool):
@@ -70,8 +75,14 @@ def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
         OutsideServiceDown,
         page.PageUnreadable,
         ValueError,
+        _ReadInterrupted,
     ) as error:
-        _report(call, notices.COMPARISON_PAGE_UNREADABLE, f"Page {number} {link}: {error}")
+        kind = (
+            notices.COMPARISON_PAGE_READ_INTERRUPTED
+            if isinstance(error, _ReadInterrupted)
+            else notices.COMPARISON_PAGE_UNREADABLE
+        )
+        _report(call, kind, f"Page {number} {link}: {error}")
         return ToolResult(f"Page {number}: {link}\nCould not read this page: {error}", [])
     finally:
         connection.close()
@@ -80,14 +91,7 @@ def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
 def _read(call: ToolCall, number: int, link: str) -> ToolResult:
     page.product_link(link)
     with_retries(lambda: page.check_where_it_points(link))
-    source = page_source.current_source() or firecrawl
-    key = file_store.save_once(
-        _page_key(call, number),
-        lambda: json.dumps(source.read_page(link), ensure_ascii=False).encode(),
-        whole=_whole_answer,
-    )
-    answer = json.loads(file_store.read(key))
-    download = firecrawl.as_download(answer, link)
+    download = firecrawl.as_download(_page_answer(call, number, link), link)
     parsed = page.parse(download, only_page_product=True)
     if not any(text.strip() for text in (download.markdown or "", parsed.words, parsed.declared)):
         raise page.PageUnreadable("the page did not return any product text.")
@@ -118,15 +122,51 @@ def _read(call: ToolCall, number: int, link: str) -> ToolResult:
     return ToolResult("\n".join(text), sheets)
 
 
-def _page_key(call: ToolCall, number: int) -> str:
-    return f"sessions/{call.session_id}/comparisons/{call.pk}/page-{number}.json"
+def _page_answer(call: ToolCall, number: int, link: str) -> dict[str, Any]:
+    """Keep the request before it can bill and the answer as soon as it arrives."""
+    prefix = _page_path(call, number)
+    with transaction.atomic():
+        ToolCall.objects.select_for_update().get(pk=call.pk)
+        answer = _saved_json(f"{prefix}.json")
+        if answer is not None:
+            return answer
+        failure = _saved_json(f"{prefix}-failed.json")
+        if failure is not None:
+            if failure["unreadable"]:
+                raise page.PageUnreadable(failure["reason"])
+            raise firecrawl.FirecrawlFailed(failure["reason"])
+        if file_store.exists(f"{prefix}-requested"):
+            raise _ReadInterrupted(
+                "The page request was interrupted before its answer was saved. "
+                "A new comparison can try this link again."
+            )
+        file_store.save(f"{prefix}-requested", b"requested")
 
-
-def _whole_answer(data: bytes) -> bool:
+    source = page_source.current_source() or firecrawl
     try:
-        return isinstance(json.loads(data), dict)
+        answer = source.read_page(link)
+    except (page.PageUnreadable, firecrawl.FirecrawlFailed, OutsideServiceDown) as error:
+        # Even an unreadable shop response can cost a Firecrawl credit.
+        failure = {"unreadable": isinstance(error, page.PageUnreadable), "reason": str(error)}
+        file_store.save(f"{prefix}-failed.json", json.dumps(failure).encode())
+        raise
+    file_store.save(f"{prefix}.json", json.dumps(answer, ensure_ascii=False).encode())
+    return answer
+
+
+def _page_path(call: ToolCall, number: int) -> str:
+    return f"sessions/{call.session_id}/comparisons/{call.pk}/page-{number}"
+
+
+def _saved_json(key: str) -> dict[str, Any] | None:
+    if not file_store.exists(key):
+        return None
+    try:
+        value = json.loads(file_store.read(key))
     except ValueError:
-        return False
+        # The worker may have stopped while writing the response.
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def kept_page(session: Session, link: str) -> str | None:
@@ -137,7 +177,8 @@ def kept_page(session: Session, link: str) -> str | None:
     for compared in comparisons:
         links: list[str] = compared.arguments["links"]
         for number, chosen in enumerate(links, 1):
-            if chosen == link and file_store.exists(key := _page_key(compared, number)):
+            key = f"{_page_path(compared, number)}.json"
+            if chosen == link and _saved_json(key) is not None:
                 return key
     return None
 

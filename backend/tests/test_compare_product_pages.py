@@ -22,6 +22,7 @@ from gateway import service_limits
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequest
+from jobs import firecrawl as firecrawl_service
 from jobs import product_card
 from jobs.models import Job, LibraryItem, Product, ProductPhoto
 
@@ -266,13 +267,21 @@ def test_a_compared_page_that_fails_the_full_check_is_fetched_fresh(
     assert Product.objects.get().photos.exists()
 
 
+@pytest.mark.parametrize("unreadable", [False, True])
 def test_restarting_an_automatic_comparison_replays_its_saved_reads_and_model_answers(
+    unreadable: bool,
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     say: Callable[..., None],
     session_id: str,
     product_links: list[str],
 ) -> None:
+    if unreadable:
+        link = product_links[1]
+        answer = _product_answer(link, "", "", [])
+        answer["data"]["metadata"]["statusCode"] = 404
+        firecrawl.page_reads[link] = answer
+    paid_filters = 2 if unreadable else 3
     with (
         the_worker_stops(
             pre_save,
@@ -286,16 +295,66 @@ def test_restarting_an_automatic_comparison_replays_its_saved_reads_and_model_an
     assert not ToolCall.objects.get(tool="compare_product_pages").finished
     assert not fake_model.turns_taken
     assert len(firecrawl.asked("page")) == 3
-    assert paid_for().count("filter_page_text") == 3
+    assert paid_for().count("filter_page_text") == paid_filters
 
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="I recommend the shampoo. Which should I use?"))
     restart_dead_producers()
 
-    assert ToolCall.objects.get(tool="compare_product_pages").finished
+    compared = ToolCall.objects.get(tool="compare_product_pages")
+    assert compared.finished
+    if unreadable:
+        assert "answered 404" in compared.result
     assert len(firecrawl.asked("page")) == 3
-    assert paid_for().count("filter_page_text") == 3
+    assert paid_for().count("filter_page_text") == paid_filters
     assert any(item.get("tool") == "compare_product_pages" for item in given_to_the_producer(1))
+
+
+def test_restarting_a_comparison_does_not_resubmit_the_page_that_was_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    say: Callable[..., None],
+    session_id: str,
+    product_links: list[str],
+    sentry_events: list[dict[str, Any]],
+) -> None:
+    interrupted = product_links[1]
+    actual_read = firecrawl_service.read_page
+
+    def interrupted_read(link: str, *, fresh: bool = False) -> dict[str, Any]:
+        answer = actual_read(link, fresh=fresh)
+        if link == interrupted:
+            raise WorkerStopped
+        return answer
+
+    with monkeypatch.context() as during_read, pytest.raises(WorkerStopped):
+        during_read.setattr(firecrawl_service, "read_page", interrupted_read)
+        say("Which product should I use?\n" + "\n".join(product_links))
+
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="I recommend the mug. Which should I use?"))
+    restart_dead_producers()
+
+    compared = ToolCall.objects.get(tool="compare_product_pages")
+    assert compared.finished
+    assert "Stoneware Mug 1" in compared.result and "Stoneware Mug 3" in compared.result
+    assert "Could not read this page" in compared.result
+    assert len(firecrawl.asked("page")) == 3
+    assert any(
+        event["tags"].get("kind") == "comparison_page_read_interrupted"
+        for event in sentry_events
+        if event.get("tags")
+    )
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[("compare_product_pages", {"links": product_links})]),
+        turn(says="I was able to compare all three this time."),
+    )
+    say("Compare the products again.")
+
+    assert [request["url"] for request in firecrawl.asked("page")].count(interrupted) == 2
 
 
 @pytest.mark.parametrize("choose_with_link", [False, True], ids=["product-name", "link"])
