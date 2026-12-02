@@ -272,6 +272,27 @@ def test_the_first_join_is_shown_if_its_review_fails(
     )
 
 
+def test_the_first_join_is_shown_if_the_worker_cannot_start_its_look(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    settings: Settings,
+) -> None:
+    def interrupted() -> Turn:
+        assert ads_shown(api, session_id) == []
+        raise RuntimeError("The worker could not start its look at the ad")
+
+    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), interrupted)
+    say("Put the ad together")
+
+    (first,) = ads()
+    (message,) = ads_shown(api, session_id)
+    (video,) = message["attachments"]
+    assert served(video["url"], settings) == read(first.file)
+
+
 def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_no_ad(
     api: APIClient,
     fake_model: FakeModel,

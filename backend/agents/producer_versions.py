@@ -550,8 +550,10 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
     return clip, transcript
 
 
-def publish_first_joins(session: Session, *, producer_copy: UUID) -> None:
-    """Deliver an ad once its own review has been attempted and the Producer is replying."""
+def publish_first_joins(
+    session: Session, *, producer_copy: UUID, review_interrupted: bool = False
+) -> None:
+    """Deliver an ad once its review was attempted or the Producer stopped with an error."""
     joined = ProducedItem.objects.filter(
         job__session=session, kind=ProducedItem.Kind.FINISHED_AD
     ).values("job_id")
@@ -583,11 +585,14 @@ def publish_first_joins(session: Session, *, producer_copy: UUID) -> None:
                 .order_by("finished_at", "pk")
                 .first()
             )
-            if look is not None:
-                revised = (
-                    latest(job, ProducedItem.Kind.FINISHED_AD) if look.answer == "made" else None
-                )
-                _post_ad(session, revised or first, "")
+            if look is None and not review_interrupted:
+                continue
+            revised = (
+                latest(job, ProducedItem.Kind.FINISHED_AD)
+                if look is not None and look.answer == "made"
+                else None
+            )
+            _post_ad(session, revised or first, "")
 
 
 def awaits_first_review(session: Session, job: Job) -> bool:

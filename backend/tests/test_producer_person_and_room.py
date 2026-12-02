@@ -141,7 +141,11 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
         "Go on",
         ("see", {"scene": None, "what": "person", "number": None}),
     )
-    [seen] = [each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"]
+    seen = next(
+        each
+        for each in reversed(given_to_the_producer(producer_turns()))
+        if each.get("tool") == "see"
+    )
     assert seen["pictures"] == [
         {"label": "The presenter's portrait, version 2", "key": portrait.file}
     ]

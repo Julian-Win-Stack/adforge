@@ -15,7 +15,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import notices
 from jobs.models import ProducedItem, SceneStep
 
-from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, facts_ok, handoffs, results_of
 from .scene_script import script_scene_agents
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_write_plan import MIXED_SCENES, plan
@@ -99,7 +99,11 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     # A worker for ad 3 is the first to return, while ads 1 and 2 remain in flight.
     pending.insert(0, pending.pop())
     script_scene_agents(fake_model)
-    producer.woken(("assemble_ad", {"ad": 3}), "Here is ad 3.")
+    producer.woken(
+        ("assemble_ad", {"ad": 3}),
+        ("see", {**REVIEW_FIRST_AD[1], "ad": 3}),
+        "Here is ad 3.",
+    )
     finished = ads[2].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert any(
@@ -118,7 +122,11 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     assert not ads[1].produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
 
     script_scene_agents(fake_model)
-    producer.woken(("assemble_ad", {"ad": 1}), "Here is ad 1.")
+    producer.woken(
+        ("assemble_ad", {"ad": 1}),
+        REVIEW_FIRST_AD,
+        "Here is ad 1.",
+    )
     other_finished = ads[0].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert other_finished.file != finished.file
     files = [

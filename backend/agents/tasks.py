@@ -111,7 +111,7 @@ def run_producer(session_id: str) -> None:
         tracing.flush()
     # No producer is working any more, so the next message starts one.
     with transaction.atomic():
-        publish_first_joins(session, producer_copy=copy)
+        publish_first_joins(session, producer_copy=copy, review_interrupted=True)
         loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
         Session.objects.filter(pk=session_id, producer_copy=copy).update(
             producer_running=False, **LET_GO
