@@ -1,9 +1,10 @@
-"""Show the newest running operation in the waiting bubble."""
+"""Show the newest running operation on the chat's status line."""
 
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
@@ -102,8 +103,15 @@ def showing(
             _clear(scope, line)
 
 
-def current(session: Session) -> str | None:
-    """The newest line still owned by a running operation in this session."""
+@dataclass(frozen=True)
+class StepLineText:
+    place: str
+    action: str
+    legacy: str
+
+
+def current(session: Session) -> StepLineText | None:
+    """The newest line still owned by a running operation, with its place and action."""
     now = timezone.now()
     alive_since = now - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
     video_alive_since = now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS)
@@ -148,19 +156,24 @@ def current(session: Session) -> str | None:
     if latest is None:
         return None
     action, scene_number, ad_number = latest
+    place = ""
+    display_action = legacy = action[:1].upper() + action[1:]
     if ad_number is not None and session.jobs.exclude(number=ad_number).exists():
         if scene_number is not None:
-            text = f"Ad {ad_number} · scene {scene_number}: {action}"
+            place = f"Ad {ad_number} · scene {scene_number}"
+            legacy = f"{place}: {action}"
         elif action == JOINING_AD:
-            text = f"Joining ad {ad_number}"
+            display_action = legacy = f"Joining ad {ad_number}"
         else:
-            text = f"Ad {ad_number} · {action[:1].lower()}{action[1:]}"
-    else:
-        text = (
-            f"Scene {scene_number}: {action}"
-            if scene_number is not None
-            else action[:1].upper() + action[1:]
-        )
+            place = f"Ad {ad_number}"
+            legacy = f"{place} · {action[:1].lower()}{action[1:]}"
+    elif scene_number is not None:
+        place = f"Scene {scene_number}"
+        legacy = f"{place}: {action}"
+    return StepLineText(place=place, action=_shorten(display_action), legacy=_shorten(legacy))
+
+
+def _shorten(text: str) -> str:
     if len(text) > MAX_DISPLAY_LENGTH:
         return text[: MAX_DISPLAY_LENGTH - 1].rstrip() + "…"
     return text

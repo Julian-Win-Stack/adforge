@@ -181,6 +181,23 @@ test("a starting picture appears beside a legacy clip filmed without one", async
   expect(card.getByLabelText("Scene 1's clip").getAttribute("poster")).toBeNull();
 });
 
+test("remake progress has its own line while the old clip and replacement picture stay visible", () => {
+  const replacement = said([file("picture", "/p1-remade.png", 1)]);
+  const started: Message = {
+    ...said([]),
+    step: { scene: 1, kind: "clip", state: "started" },
+  };
+  showPanel([...SCENES, replacement, started]);
+
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  const player = card.getByLabelText("Scene 1's clip");
+  const picture = card.getByAltText("Scene 1's new starting picture");
+  const progress = card.getByText("Being remade");
+  const frame = player.closest(".scene-media");
+  expect(frame?.contains(picture)).toBe(true);
+  expect(frame?.contains(progress)).toBe(false);
+});
+
 test("on a phone, the scene cards start folded once the ad is finished, with each scene's picture small in the bar", async () => {
   showPanel([...SCENES, FINISHED_AD], 390);
 

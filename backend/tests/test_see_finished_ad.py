@@ -26,7 +26,7 @@ from .conftest import (
     results_of,
 )
 from .test_assembly import clip, music
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,7 +59,7 @@ def test_finished_ad_uses_its_number_and_may_be_opened_again(
             cuts=[{"scene": 1, "start": 0.0, "end": 0.8}],
             end_card={"start": 0.8, "end": 1.2},
         )
-    active: list[str | None] = []
+    active: list[dict[str, str] | None] = []
     cut = clip_judge.cut_frames
 
     def while_looking(*arguments: Any, **keywords: Any) -> list[tuple[Path, float]]:
@@ -90,9 +90,9 @@ def test_finished_ad_uses_its_number_and_may_be_opened_again(
             assert sheet.width == frame_sheets.FRAMES_PER_SHEET * 72
             assert _rgb(sheet, 20, 20)[channel] > 220
     assert active == [
-        "Ad 2 · looking at the finished ad",
-        "Ad 2 · looking at the finished ad",
-        "Ad 1 · looking at the finished ad",
+        _step("Looking at the finished ad", "Ad 2"),
+        _step("Looking at the finished ad", "Ad 2"),
+        _step("Looking at the finished ad", "Ad 1"),
     ]
     assert _line(api, session_id) is None
     assert paid_for() == []
@@ -156,7 +156,7 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     revised = page.replace("Stoneware mug", "Shop the range").replace(
         "background:lime", "background:cyan"
     )
-    active: list[str | None] = []
+    active: list[dict[str, str] | None] = []
     cut = clip_judge.cut_frames
 
     def while_looking(*arguments: Any, **keywords: Any) -> list[tuple[Path, float]]:
@@ -208,7 +208,7 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     assert revised_answer["result"].startswith("Finished ad 2, version 2.")
     with PIL.Image.open(io.BytesIO(file_store.read(revised_answer["pictures"][0]["key"]))) as sheet:
         assert min(_rgb(sheet, 100, 285)[1:]) > 230
-    assert active == ["Ad 2 · looking at the finished ad"] * 2
+    assert active == [_step("Looking at the finished ad", "Ad 2")] * 2
     assert _line(api, session_id) is None
     assert paid_for() == []
 

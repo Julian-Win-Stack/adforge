@@ -27,6 +27,7 @@ import {
   type PlanCardAnswer,
   type SendAs,
   type Sent,
+  type StepLine,
 } from "./api";
 import { FinishedAd, FinishedAdTop } from "./FinishedAd";
 import { PlanCardView } from "./PlanCard";
@@ -67,6 +68,7 @@ const SUGGESTIONS = [
 export function Chat({
   sessionId,
   title,
+  titleSite,
   sidebarOpen,
   onShowSidebar,
   onSent,
@@ -76,6 +78,7 @@ export function Chat({
 }: {
   sessionId: string | null;
   title: string | null;
+  titleSite?: string;
   sidebarOpen: boolean;
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
@@ -94,7 +97,7 @@ export function Chat({
   const [paused, setPaused] = useState(false);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
-  const [stepLine, setStepLine] = useState<string | null>(null);
+  const [stepLine, setStepLine] = useState<StepLine | null>(null);
   const [taken, setTaken] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
@@ -404,6 +407,35 @@ export function Chat({
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
 
+  function noticeView(message: Message) {
+    const target = message.watch;
+    return (
+      <>
+        <NoticeText
+          text={message.text}
+          ownerCheck={target?.owner_check}
+          onWatch={
+            target
+              ? () => {
+                  const ad = messageAd(message);
+                  setChosenAd(ad);
+                  setWatch((was) => ({ ad, ...target, request: (was?.request ?? 0) + 1 }));
+                }
+              : undefined
+          }
+          tone={message.level === "problem" ? "needs-you" : "info"}
+        />
+        {message.attachments.length > 0 && (
+          <div className="attachments">
+            {message.attachments.map((attachment, index) =>
+              attachmentView(message, attachment, index),
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <section className="chat">
       <header className="chat-top">
@@ -412,7 +444,10 @@ export function Chat({
             <SidebarIcon />
           </button>
         )}
-        <span className="chat-title">{title ?? (sessionId ? "Untitled" : "New session")}</span>
+        <span className="chat-title">
+          {title ?? (sessionId ? "Untitled" : "New session")}
+          {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
+        </span>
       </header>
       {copyNote !== null && (
         <div className="copy-note" role="status">
@@ -463,39 +498,28 @@ export function Chat({
               )}
 
               <ol aria-label="Conversation" className="messages">
-                {joinStarts(messages.filter(shown), work.multiAd).map((message) =>
-                  message.tries ? (
+                {groupNotices(joinStarts(messages.filter(shown), work.multiAd)).map((entry) => {
+                  if (Array.isArray(entry)) {
+                    return (
+                      <li key={entry[0].seq} className="message notice-message notice-routine">
+                        <ul role="list" aria-label="Routine notices" className="notice-list">
+                          {entry.map((message) => (
+                            <li key={message.seq} className="notice-list-item">
+                              {noticeView(message)}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    );
+                  }
+                  const message = entry;
+                  return message.tries ? (
                     <li key={message.seq} className="message notice-message">
                       <TriesView text={message.text} tries={message.tries} />
                     </li>
                   ) : message.role === "notice" ? (
-                    <li key={message.seq} className="message notice-message">
-                      <NoticeText
-                        text={message.text}
-                        ownerCheck={message.watch?.owner_check}
-                        onWatch={
-                          message.watch
-                            ? () => {
-                                const target = message.watch!;
-                                const ad = messageAd(message);
-                                setChosenAd(ad);
-                                setWatch((was) => ({
-                                  ad,
-                                  ...target,
-                                  request: (was?.request ?? 0) + 1,
-                                }));
-                              }
-                            : undefined
-                        }
-                        tone={message.level === "problem" ? "needs-you" : "info"}
-                      />
-                      {message.attachments.length > 0 && (
-                        <div className="attachments">
-                          {message.attachments.map((attachment, index) =>
-                            attachmentView(message, attachment, index),
-                          )}
-                        </div>
-                      )}
+                    <li key={message.seq} className="message notice-message notice-action">
+                      {noticeView(message)}
                     </li>
                   ) : (
                     <li
@@ -572,12 +596,12 @@ export function Chat({
                         />
                       )}
                     </li>
-                  ),
-                )}
+                  );
+                })}
               </ol>
 
               {producerHasTheFloor && waitingOnOwner && (
-                <div className="working" aria-live="polite">
+                <div className="working-waiting" aria-live="polite">
                   Waiting for your answer
                 </div>
               )}
@@ -770,7 +794,12 @@ function joinStarts(messages: Message[], multiAd: boolean): Message[] {
         );
     }
     const step =
-      message.role === "notice" && message.step?.state === "started" ? message.step : null;
+      isRoutineNotice(message) &&
+      message.step?.state === "started" &&
+      message.attachments.length === 0 &&
+      !message.watch
+        ? message.step
+        : null;
     const again = step !== null && shown.has(`${messageAd(message)}:${step.kind} ${step.scene}`);
     const previous = joined[joined.length - 1];
     if (
@@ -795,6 +824,22 @@ function joinStarts(messages: Message[], multiAd: boolean): Message[] {
       text: `${again ? "Remaking" : "Making"} ${what} for scenes ${listed}${ad}`,
     };
   });
+}
+
+function isRoutineNotice(message: Message): boolean {
+  return message.role === "notice" && message.level !== "problem" && !message.tries;
+}
+
+/** Consecutive routine notices share a list. Requests and tries keep their own place. */
+function groupNotices(messages: Message[]): (Message | Message[])[] {
+  const grouped: (Message | Message[])[] = [];
+  for (const message of messages) {
+    const previous = grouped.at(-1);
+    if (!isRoutineNotice(message)) grouped.push(message);
+    else if (Array.isArray(previous)) previous.push(message);
+    else grouped.push([message]);
+  }
+  return grouped;
 }
 
 /** Scene numbers as a reader says them: "1-5" for a run, else "2, 4". */
@@ -848,23 +893,26 @@ function NoticeText({
 }) {
   const [open, setOpen] = useState(false);
   const [first, ...rest] = text.split("\n");
+  const line = onWatch ? (
+    <button type="button" className="notice-watch" onClick={onWatch}>
+      {first}
+    </button>
+  ) : (
+    first
+  );
+  const checked = ownerCheck && <span>You checked it: looks {ownerCheck}.</span>;
   if (rest.length === 0) {
     return (
       <p role="status" className={`notice ${tone}`}>
-        {onWatch ? (
-          <button type="button" className="notice-watch" onClick={onWatch}>
-            {text}
-          </button>
-        ) : (
-          text
-        )}
-        {ownerCheck && <span>You checked it: looks {ownerCheck}.</span>}
+        {line}
+        {checked}
       </p>
     );
   }
   return (
     <div role="status" className={`notice ${tone} notice-long`}>
-      <span>{first}</span>
+      <span>{line}</span>
+      {checked}
       {open && <span className="notice-details">{rest.join("\n")}</span>}
       <button type="button" className="notice-toggle" onClick={() => setOpen((was) => !was)}>
         {open ? "Hide details" : "Show details"}
@@ -913,13 +961,13 @@ function AttachmentView({
     );
   }
   if (attachment.kind === "sound") {
-    return (
+    return labelled(
       <div className="sound">
         <span className="sound-mark">
           <SoundIcon />
         </span>
         <audio controls src={attachment.url} aria-label="Sound the agent made" />
-      </div>
+      </div>,
     );
   }
   if (finishedLabel !== null) {

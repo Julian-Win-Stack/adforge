@@ -34,6 +34,7 @@ from .conftest import (
     results_of,
     video,
 )
+from .test_real_photo import scene_seeded
 from .test_scene_face_swap import FACE_PASSES
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -237,8 +238,9 @@ def test_a_saved_silent_ad_films_with_no_person_and_no_spoken_line(
     assert edit not in page["snapshot"]
     assert edit not in later[-2]["snapshot"]
     assert edit in later[-1]["snapshot"]
-    assert planning not in later[-1]["snapshot"]
-    assert starting not in later[-1]["snapshot"]
+    assert planning in later[-1]["snapshot"]
+    assert starting in later[-1]["snapshot"]
+    assert playbooks.read("ad-types") in later[-1]["snapshot"]
     for words in (
         ModelCall.objects.filter(purpose="produce")
         .values_list("system_prompt__instructions", flat=True)
@@ -672,6 +674,56 @@ def test_a_real_photo_scene_starts_on_the_shops_own_pixels_and_films_a_move_over
     assert PIL.ImageChops.difference(opened(detail), expected).getbbox() is None
     for field in ("camera_move", "light", "background", "lock_line"):
         assert form[field].casefold() in sent["prompt"].casefold()
+
+
+def detailed_photo(*, top_half_only: bool = False) -> bytes:
+    """A 1,600 x 1,200 photo full of detail: soft blobs of many greys crossed by two dark
+    lines, its bottom half plain when `top_half_only`."""
+    picture = scene_seeded(3).resize((1600, 1200))
+    if top_half_only:
+        picture.paste((180, 170, 150), (0, 600, 1600, 1200))
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("top_half_only", "edges"),
+    [(False, "top and bottom edges"), (True, "top edge")],
+)
+def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    httpserver: HTTPServer,
+    api: APIClient,
+    session_id: str,
+    top_half_only: bool,
+    edges: str,
+) -> None:
+    from .conftest import recorded
+
+    # The shop's side photo has detail (in its top half only, or all over); the picture
+    # model's drawing (a plain colour, as the fake draws) holds no copy of it to line up by.
+    httpserver.expect_oneshot_request("/cdn/mug-side.png").respond_with_data(
+        detailed_photo(top_half_only=top_half_only), content_type="image/png"
+    )
+    one_scene_started(
+        producer,
+        fake_model,
+        product_page_url,
+        REAL_PHOTO_SCENE,
+        turn(calls=[("use_real_photo", {"focus_x": 50, "focus_y": 50})]),
+        turn(calls=[("film_silent", SILENT_FILM)]),
+    )
+    producer.woken("Scene 1 is filmed.")
+
+    assert paid_for().count("extend_real_photo") == 1
+    assert any(
+        "Scene 1: library item 2's drawn background couldn't be lined up under the photo "
+        f"along its {edges}, so" in text
+        for _, text in recorded(api, session_id)
+    )
 
 
 def test_a_large_real_photo_keeps_its_native_detail_in_the_close_frame(
