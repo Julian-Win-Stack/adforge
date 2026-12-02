@@ -399,12 +399,17 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
     else:
         # A shop model redraw brings its own room. Its draw tool prepares a shared place
         # only if the agent actually chooses the regular drawn path.
-        if not can_redraw_shop_model(fixing.step.scene) and call.tool in {
-            "draw_starting_picture",
-            "edit_starting_picture",
-            "make_end_picture",
-            "film",
-        } and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene)):
+        if (
+            not can_redraw_shop_model(fixing.step.scene)
+            and call.tool
+            in {
+                "draw_starting_picture",
+                "edit_starting_picture",
+                "make_end_picture",
+                "film",
+            }
+            and not (call.tool == MakeEndPicture.name and is_silent(fixing.step.scene))
+        ):
             step = fixing.step
             try:
                 with charged_to(call) if call.scene_run_id is not None else nullcontext():
