@@ -15,8 +15,9 @@ from agents.producer_common import _with_its_page
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ModelRequest
-from jobs import notices
-from jobs.models import Job, ProducedItem, SceneStep
+from jobs import library_sheets, notices
+from jobs.library import Moment, VideoWatch, keep_watch
+from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
 from .conftest import ScriptedProducer, chat, facts_ok, handoffs, paid_for, results_of
 from .scene_script import script_scene_agents
@@ -118,6 +119,30 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         ToolCall.objects.filter(session_id=session_id, tool=tool).update(fold_line="Folded.")
 
     problem = "The $1.00 price from the reference ad is unsupported."
+    page_video_words = "The mug has a ceramic lid."
+    page_video_shows = "The mug sits on a coaster."
+    if already_made:
+        # The movement library can separately hold the very same file, including its words.
+        stored = ReferenceAdBreakdown.objects.get(session_id=session_id)
+        for position, (file, words, visible) in enumerate(
+            [
+                (stored.file, claim, claim),
+                ("page-product-video.mp4", page_video_words, page_video_shows),
+            ],
+            start=1,
+        ):
+            video = first.product.videos.create(
+                kind=ProductVideo.Kind.VIDEO, position=position, file=file, transcript=words
+            )
+            keep_watch(
+                video,
+                VideoWatch(
+                    moments=[Moment(number=1, start=0, end=1, happens=visible, on_screen=visible)],
+                    look_frames=[],
+                    colour="none",
+                    transcript=words,
+                ),
+            )
 
     def check(request: ModelRequest[Any]) -> dict[str, Any]:
         evidence = request.handoff.model_dump()
@@ -125,6 +150,9 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         assert claim not in str(evidence)
         assert "$1.00" not in str(evidence)
         assert "$27.00" in str(evidence)
+        if already_made:
+            assert evidence["video_transcripts"] == [page_video_words]
+            assert page_video_shows in evidence["video_moments"]
         return failing(1, problem)
 
     fake_model.answer_unscripted("fact_check", check)
@@ -144,6 +172,8 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     assert Job.objects.get(number=number + 1).scenes.get().line == claim, results_of("write_plan")
     if already_made:
         assert Job.objects.get(number=1).scenes.get().line == MIXED_SCENES[0]["line"]
+        assert first.product.videos.get(file=stored.file).transcript == claim
+        assert claim in library_sheets.moments_text(first)
     original, reference, *_ = handoffs("produce")[-4:]
     assert difference in str(original["conversation"])
     assert f"Breakdown for owner video 1 (for ad {number + 1})" in reference["snapshot"]

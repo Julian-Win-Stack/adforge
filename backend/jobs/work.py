@@ -117,9 +117,11 @@ from .models import (
     AgentFixTry,
     Job,
     OwnerQuestion,
+    PhotoInAd,
     ProducedItem,
     ProductPhoto,
     ProductVideo,
+    ReferenceAdBreakdown,
     ReferencePhoto,
     Scene,
     SceneStep,
@@ -1362,18 +1364,21 @@ def _labelled(photo: ProductPhoto, picked_by: list[int]) -> Image:
     return Image(label=label, key=photo.file)
 
 
-def _video_transcripts(job: Job) -> list[str]:
+def _video_transcripts(job: Job, *, excluded_videos: Collection[int] = ()) -> list[str]:
     """What the job's product videos say, in order, including old "music only" notes."""
-    return list(job.product.videos.exclude(transcript="").values_list("transcript", flat=True))
+    return list(
+        job.product.videos.exclude(position__in=excluded_videos)
+        .exclude(transcript="")
+        .values_list("transcript", flat=True)
+    )
 
 
-def _photos_to_pick_from(job: Job, room: int) -> list[ProductPhoto]:
+def _photos_to_pick_from(photos: Sequence[PhotoInAd], room: int) -> list[ProductPhoto]:
     """The product photos a starting picture's writer picks its photo from, at most `room`,
     in order: every one when they fit, else those in the ad's colour first, then the page's,
     those cut from its videos and the shop owner's. A job keeps up to page.MAX_PHOTOS page
     photos, more with its video pictures, and a model takes at most clip_judge.MOST_PICTURES
     pictures in one ask."""
-    photos = list(photos_for_ad(job).order_by("position"))
     kept = sorted(
         photos,
         key=lambda photo: (
@@ -1579,8 +1584,14 @@ def run_checks(job: Job) -> PlanReview:
 def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
     """Check current unreviewed work and return all outstanding factual findings."""
     conversation = _conversation(job, for_fact_check=True)
-    owner_words = json.dumps([message.text for message in conversation if message.by == "user"])
-    evidence = hashlib.sha256(owner_words.encode()).hexdigest()
+    excluded_videos = _reference_video_positions(job)
+    owner_words = [message.text for message in conversation if message.by == "user"]
+    evidence_source = (
+        {"owner_words": owner_words, "excluded_videos": sorted(excluded_videos)}
+        if excluded_videos
+        else owner_words
+    )
+    evidence = hashlib.sha256(json.dumps(evidence_source).encode()).hexdigest()
     scenes = list(job.scenes.order_by("number"))
     pending: dict[int, tuple[LineToCheck, str]] = {}
     for scene in scenes:
@@ -1596,7 +1607,11 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
         for given, _ in pending.values()
         if not overlays_only or given.overlay or given.end_card_line is not None
     ]
-    check = _ask_fact_check(job, lines, conversation, pay_once=True) if lines else None
+    check = (
+        _ask_fact_check(job, lines, conversation, pay_once=True, excluded_videos=excluded_videos)
+        if lines
+        else None
+    )
     verdicts = {verdict.scene: verdict for verdict in check.lines} if check is not None else {}
     if pending:
         # Keep the paid receipt outside this transaction. If saving stops halfway, the same
@@ -1690,17 +1705,30 @@ def check_words_page(job: Job, words: list[str]) -> str:
 
 
 def _ask_fact_check(
-    job: Job, lines: list[LineToCheck], conversation: list[ChatMessage], *, pay_once: bool = False
+    job: Job,
+    lines: list[LineToCheck],
+    conversation: list[ChatMessage],
+    *,
+    pay_once: bool = False,
+    excluded_videos: set[int] | None = None,
 ) -> FactCheck:
     """Have `lines`, and what their scenes show, checked against the page and what the user
-    said. With `pay_once`, a check already made of these same lines is answered from its
+    said. With `pay_once`, a check already made with the same evidence is answered from its
     record."""
+    if excluded_videos is None:
+        excluded_videos = _reference_video_positions(job)
     showing = [line.scene for line in lines if line.shows]
     # What a scene shows may be supported by how the product looks in its photos: those in
     # the ad's colour, and those the scenes picked from the library (spec #210 point 11),
     # among them the frames cut from the page videos, which show how the shop uses it. A
     # script where the person talks throughout is checked on text alone.
     positions = library_sheets.photo_positions(job) if showing else {}
+    ad_photos = photos_for_ad(job).exclude(from_video__position__in=excluded_videos)
+    if excluded_videos and positions:
+        kept_positions = set(ad_photos.values_list("position", flat=True))
+        positions = {
+            item: position for item, position in positions.items() if position in kept_positions
+        }
     picked_by: dict[int, list[int]] = {}
     for scene in job.scenes.filter(number__in=showing).order_by("number"):
         for picture in scene.scene_pictures:
@@ -1709,27 +1737,37 @@ def _ask_fact_check(
                 picked_by.setdefault(position, []).append(scene.number)
     # A plan may mark no photo in the ad's colour: then every photo that fits is shown, with
     # the scenes' own picks always among them.
-    ad_photos = photos_for_ad(job)
     marked = ad_photos.filter(shows_product_colour=True).exists()
     photos: list[ProductPhoto] = []
     if showing:
         if marked:
             shown = Q(shows_product_colour=True)
         else:
-            fits = _photos_to_pick_from(job, clip_judge.MOST_PICTURES - len(picked_by))
+            fits = _photos_to_pick_from(
+                list(ad_photos.order_by("position")), clip_judge.MOST_PICTURES - len(picked_by)
+            )
             shown = Q(position__in=[photo.position for photo in fits])
         photos = list(
             ad_photos.filter(shown | Q(position__in=picked_by))
             .select_related("from_video")
             .order_by("position")
         )
+    video_positions = (
+        set(
+            job.product.videos.exclude(position__in=excluded_videos).values_list(
+                "position", flat=True
+            )
+        )
+        if excluded_videos
+        else None
+    )
     handoff = FactCheckHandoff(
         page_text=page.for_model(job.product.page_text),
         conversation=conversation,
         product_colour=job.product_colour,
         lines=lines,
-        video_transcripts=_video_transcripts(job),
-        video_moments=library_sheets.moments_text(job),
+        video_transcripts=_video_transcripts(job, excluded_videos=excluded_videos),
+        video_moments=library_sheets.moments_text(job, positions=video_positions),
     )
     numbers = [line.scene for line in lines]
     output = fact_check_for(numbers, showing=showing)
@@ -1765,6 +1803,14 @@ def _ask_fact_check(
             job, [image.label for image in left_out], "the script's facts were checked"
         )
     return checked
+
+
+def _reference_video_positions(job: Job) -> set[int]:
+    """Keep a dual-use attachment's library watch available for movement, away from facts."""
+    if job.session_id is None:
+        return set()
+    files = ReferenceAdBreakdown.objects.filter(session_id=job.session_id).values("file")
+    return set(job.product.videos.filter(file__in=files).values_list("position", flat=True))
 
 
 def _fact_input_for(scene: Scene, *, overlays_only: bool) -> LineToCheck | None:
