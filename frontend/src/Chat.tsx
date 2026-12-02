@@ -402,6 +402,7 @@ export function Chat({
   const covers = new Map(
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
+  const titleWithSite = title?.match(/^(.+)( · \S+\.\S+)$/);
 
   return (
     <section className="chat">
@@ -411,7 +412,16 @@ export function Chat({
             <SidebarIcon />
           </button>
         )}
-        <span className="chat-title">{title ?? (sessionId ? "Untitled" : "New session")}</span>
+        <span className="chat-title">
+          {titleWithSite ? (
+            <>
+              {titleWithSite[1]}
+              <span className="chat-title-site">{titleWithSite[2]}</span>
+            </>
+          ) : (
+            (title ?? (sessionId ? "Untitled" : "New session"))
+          )}
+        </span>
       </header>
       {copyNote !== null && (
         <div className="copy-note" role="status">
@@ -578,7 +588,7 @@ export function Chat({
               </ol>
 
               {producerHasTheFloor && waitingOnOwner && (
-                <div className="working" aria-live="polite">
+                <div className="waiting-for-answer" aria-live="polite">
                   Waiting for your answer
                 </div>
               )}
@@ -896,13 +906,13 @@ function AttachmentView({
     );
   }
   if (attachment.kind === "sound") {
-    return (
+    return labelled(
       <div className="sound">
         <span className="sound-mark">
           <SoundIcon />
         </span>
         <audio controls src={attachment.url} aria-label="Sound the agent made" />
-      </div>
+      </div>,
     );
   }
   if (finishedLabel !== null) {
