@@ -47,6 +47,7 @@ from jobs.work import (
 from . import (
     card_picks,
     loop,
+    one_agent_filming,
     one_agent_scenes,
     page_panel,
     page_video_watch,
@@ -863,7 +864,7 @@ class StepWork:
 
     # Gives what it made.
     make: Callable[[SceneStep], ProducedItem | None]
-    finished: Callable[[SceneStep, ProducedItem | None], str]
+    finished: Callable[[SceneStep, ProducedItem | None], str | loop.ToolResult]
     shown: Callable[[SceneStep, ProducedItem | None], list[messages.AttachedFile]]
     pictures: Callable[[SceneStep, ProducedItem | None], Sequence[Image | Shown]] | None = None
 
@@ -888,6 +889,11 @@ STEP_WORK = {
         finished=one_agent_scenes.finished,
         shown=one_agent_scenes.shown,
         pictures=one_agent_scenes.pictures,
+    ),
+    SceneStep.Kind.FILM_SCENE: StepWork(
+        make=one_agent_filming.film,
+        finished=one_agent_filming.finished,
+        shown=lambda _step, _clip: [],
     ),
     SceneStep.Kind.SCENE_AGENT: StepWork(
         make=scene_agent.run,
@@ -1095,8 +1101,15 @@ def _finish(
             )
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
-        step.result = work.finished(step, made)
-        if work.pictures is not None:
+        result = work.finished(step, made)
+        if isinstance(result, loop.ToolResult):
+            step.result = result.text
+            step.pictures = [
+                {"label": picture.label, "key": picture.key} for picture in result.pictures
+            ]
+        else:
+            step.result = result
+        if work.pictures is not None and isinstance(result, str):
             step.pictures = [
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)

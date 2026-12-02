@@ -130,6 +130,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
+from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
 from .one_agent_scenes import DrawScenePicture
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import WritePlan
@@ -283,6 +284,9 @@ DIRECT_SCENE_WORK_ORDER = """\
 Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
 words and say what to take from each reference. Start the independent draws in one turn.
 Each answer arrives with the picture and its check as soon as it is ready.
+Film it with film, giving the action and the sounds. Film independent scenes in one turn.
+Read each clip's frames and findings and choose a try with keep_clip. If you cannot make
+it, end the run with give_up and say what you will do instead.
 """
 
 CHECKS_RULES = """\
@@ -661,9 +665,11 @@ PRODUCER = Agent(
 ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
-        DrawScenePicture if tool is StartSceneAgent else tool
-        for tool in PRODUCER.tools
-        if tool is not PassNote
+        *(tool for tool in PRODUCER.tools if tool not in (StartSceneAgent, PassNote)),
+        DrawScenePicture,
+        FilmScene,
+        KeepSceneClip,
+        GiveUpScene,
     ],
     instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
     .replace(

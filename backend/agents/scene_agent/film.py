@@ -129,14 +129,7 @@ class Film(Tool):
                 first_file, last_file = stills.frames(
                     picture.file, self.still_shot, self.crop_x, self.crop_y
                 )
-            selected = evidence_photos(picture)
-            # The clip judge gets the page views the picture was drawn and checked with.
-            photos = [
-                *(photo for photo in selected if photo.library_number is not None),
-                *page_views.drawn_with(picture),
-            ]
             colour = cut_and_send.planned_colour(scene)
-            labels = page_views.judge_labels(scene.job, photos, colour, scene=scene.number)
             sent = library.SentList(
                 colour=colour or colours.NONE,
                 pictures=[
@@ -172,18 +165,7 @@ class Film(Tool):
                 scene_run=window.pk,
                 voice_words=voice_words,
                 seconds=seconds,
-                picture_photos=[
-                    library.SentPicture(
-                        image=number,
-                        tier=library.PAGE_VIEW_TIER if photo.page_view else 2,
-                        library_number=photo.library_number,
-                        drawn=None,
-                        for_=None,
-                        label=label,
-                        file=photo.file,
-                    )
-                    for number, (photo, label) in enumerate(zip(photos, labels, strict=True), 1)
-                ],
+                picture_photos=judge_picture_references(scene, picture, colour),
             )
             row = submit_try(fixing, call, window, picture, prompt, sent)
         window = render_try(fixing, row, transcribe=speaks)
@@ -216,6 +198,8 @@ def submit_try(
     picture: ProducedItem,
     prompt: str,
     sent: library.SentList,
+    *,
+    background_step: SceneStep | None = None,
 ) -> AgentFixTry:
     """Keep a new clip try of `window` before it is paid for: its clip step, its row and one
     more of the run's clips used."""
@@ -230,6 +214,8 @@ def submit_try(
             picture=picture,
             motion_prompt=prompt,
         )
+        if background_step is not None:
+            step.reference_photos.set(background_step.reference_photos.all())
         return AgentFixTry.objects.create(
             agent_fix=fixing,
             number=fixing.tries.count() + 1,
@@ -242,13 +228,20 @@ def submit_try(
         )
 
 
-def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> SceneAgentRun:
+def render_try(
+    fixing: AgentFix,
+    row: AgentFixTry,
+    *,
+    transcribe: bool,
+    background_step: SceneStep | None = None,
+) -> SceneAgentRun:
     """Make the try's clip, or take the one already made, and have it judged; with
     `transcribe`, its spoken words are read too. Whether it passes is kept on the row. Gives
     back the run that submitted it."""
     scene = fixing.step.scene
     assert row.step is not None and row.sent is not None
     step = row.step
+    reporting_step = background_step or fixing.step
     sent = library.SentList.model_validate(row.sent)
     assert sent.scene_run is not None
     window = SceneAgentRun.objects.get(pk=sent.scene_run)
@@ -266,7 +259,7 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
                 with step_lines.showing(
                     scene.job,
                     f"filming clip {row.number}",
-                    scene_step=fixing.step,
+                    scene_step=reporting_step,
                     detail=row.tool_call.why,
                 ):
                     clip = work._make_clip(
@@ -293,7 +286,7 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
                 clip_words.trim_leading_words(step, clip, transcript)
             if "verdict" not in (clip.ruling or {}):
                 with step_lines.showing(
-                    scene.job, f"checking clip {row.number}", scene_step=fixing.step
+                    scene.job, f"checking clip {row.number}", scene_step=reporting_step
                 ):
                     work._judge_clip(step, clip)
                 clip.refresh_from_db()
@@ -307,6 +300,29 @@ def render_try(fixing: AgentFix, row: AgentFixTry, *, transcribe: bool) -> Scene
     row.passed = lifecycle.passes(row)
     row.save(update_fields=["passed"])
     return window
+
+
+def judge_picture_references(
+    scene: Scene, picture: ProducedItem, colour: str
+) -> list[library.SentPicture]:
+    """The clip judge gets the real photos and page views used to draw the picture."""
+    photos = [
+        *(photo for photo in evidence_photos(picture) if photo.library_number is not None),
+        *page_views.drawn_with(picture),
+    ]
+    labels = page_views.judge_labels(scene.job, photos, colour, scene=scene.number)
+    return [
+        library.SentPicture(
+            image=number,
+            tier=library.PAGE_VIEW_TIER if photo.page_view else 2,
+            library_number=photo.library_number,
+            drawn=None,
+            for_=None,
+            label=label,
+            file=photo.file,
+        )
+        for number, (photo, label) in enumerate(zip(photos, labels, strict=True), 1)
+    ]
 
 
 def _note_failed_pictures(scene: Scene, row: AgentFixTry, sent: library.SentList) -> None:

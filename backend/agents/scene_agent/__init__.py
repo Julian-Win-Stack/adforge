@@ -191,16 +191,7 @@ def finish(
             return False
         if retain_latest and keep_latest(fixing, run, reason, finding=finding):
             return True
-        fixing.gave_up = reason
-        fixing.finished_at = timezone.now()
-        fixing.save(update_fields=["gave_up", "finished_at"])
-        scene = Scene.objects.get(pk=fixing.step.scene_id)
-        run.reason = reason
-        run.finished_at = fixing.finished_at
-        run.save(update_fields=["reason", "finished_at"])
-        kept = restore_earlier(fixing, run, scene)
-        if not kept:
-            _leave_planned(scene)
+        kept = abandon_run(fixing, run, reason)
         number = fixing.step.scene.number
         if run.asked_filing_id is not None:
             reported = f"Scene {number}'s remake ended."
@@ -225,6 +216,21 @@ def finish(
             ),
         )
         return True
+
+
+def abandon_run(fixing: AgentFix, run: SceneAgentRun, reason: str) -> bool:
+    """Close a run without a new choice while the caller holds the ad lock."""
+    fixing.gave_up = reason
+    fixing.finished_at = timezone.now()
+    fixing.save(update_fields=["gave_up", "finished_at"])
+    scene = Scene.objects.get(pk=fixing.step.scene_id)
+    run.reason = reason
+    run.finished_at = fixing.finished_at
+    run.save(update_fields=["reason", "finished_at"])
+    kept = restore_earlier(fixing, run, scene)
+    if not kept:
+        _leave_planned(scene)
+    return kept
 
 
 def checkpoint_ending(call: ToolCall, run: SceneAgentRun, result: str) -> str:

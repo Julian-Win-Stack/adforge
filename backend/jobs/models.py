@@ -1107,6 +1107,7 @@ class SceneStep(models.Model):
         LINE_AUDIO = "line_audio"
         TRANSCRIPT = "transcript"
         CLIP = "clip"
+        FILM_SCENE = "film_scene"
         SCENE_AGENT = "scene_agent"
 
     class Way(models.IntegerChoices):
