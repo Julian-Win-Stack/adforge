@@ -42,7 +42,7 @@ from .loop import (
     why_it_failed_plainly,
 )
 from .models import REPLAN_GO, SystemNote
-from .plan_tools import all_shots_failed, failed_shots, first_build
+from .plan_tools import failed_shots, first_build
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import show_unposted_ads
@@ -438,9 +438,6 @@ def _left_for_ad(job: Job, *, numbered_ads: bool, building: bool) -> _Left | Non
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
     failures = list(failed_shots(job)) if building else []
-    if all_shots_failed(scenes, failures):
-        # The last failure's result and snapshot tell the Producer to report it.
-        return None
     unmade = [scene.number for scene in scenes if scene.status != Scene.Status.FINISHED]
     failed_at = failures[-1].finished_at if failures else None
     if not unmade:
@@ -937,9 +934,9 @@ def _fail(
         ).exists()
     ):
         step.result += (
-            f"{scene_failure} Follow the first-build assembly recovery steps. Replan it one "
-            "other way, or drop it if the replacement already failed. Report the outcome with "
-            "the finished ads."
+            f"{scene_failure} Follow the first-build assembly recovery steps. Try up to two "
+            "distinct replacements. After both fail, keep the same slot and length with a shop "
+            "photo and moving words in the words page. Report the outcome with the finished ads."
         )
     else:
         step.result += (

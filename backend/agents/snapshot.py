@@ -21,7 +21,7 @@ from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import playbooks
 from .page_for_producer import PAGE_HEADING, page_words
-from .plan_tools import all_shots_failed, failed_shots
+from .plan_tools import failed_shots
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -102,34 +102,41 @@ def _shot_recovery(job: Job, scenes: Sequence[Scene]) -> list[str]:
         return []
     lines = ["First-build shot recovery:"]
     attempts: Counter[int] = Counter()
-    latest = {}
+    latest: dict[int, SceneStep] = {}
     for step in failures:
         attempts[step.scene_id] += 1
         latest[step.scene_id] = step
-        attempt = "original shot" if attempts[step.scene_id] == 1 else "replacement shot"
-        use = "removed" if step.scene.removed_at is not None else "current"
-        lines.append(f"- Scene {step.scene.number} ({use}), {attempt}: {step.shows} {step.result}")
-    if all_shots_failed(scenes, failures):
-        lines.append("Every filmed shot failed. Report this ad as not made with the other ads.")
-    else:
-        for scene in scenes:
-            failed = latest.get(scene.pk)
-            if scene.status != Scene.Status.PLANNED or failed is None:
-                continue
-            if scene.steps.filter(
+        count = attempts[step.scene_id]
+        attempt = "original shot" if count == 1 else f"replacement {count - 1}"
+        lines.append(f"- Scene {step.scene.number}, {attempt}: {step.shows} {step.result}")
+    for scene in scenes:
+        failed = latest.get(scene.pk)
+        if failed is None:
+            continue
+        if scene.kind == Scene.Kind.TEXT:
+            lines.append(f"Scene {scene.number}: Use its named shop photo and animated words.")
+            continue
+        if (
+            scene.status != Scene.Status.PLANNED
+            or scene.steps.filter(
                 kind=SceneStep.Kind.SCENE_AGENT, status=SceneStep.Status.RUNNING
-            ).exists():
-                continue
-            if attempts[scene.pk] >= 2:
-                next_step = "Remove this shot and extend the remaining cuts."
-            elif failed.shows != scene.shows or any(
-                failed.plan_choices.get(field) != getattr(scene, field)
-                for field in PICTURE_PLAN_CHOICES
-            ):
-                next_step = "The replacement is planned. Film it once."
-            else:
-                next_step = "Plan this shot another way and film that replacement once."
-            lines.append(f"Scene {scene.number}: {next_step}")
+            ).exists()
+        ):
+            continue
+        count = attempts[scene.pk]
+        if count >= 3:
+            next_step = (
+                "Use edit_scene to make this slot text-only at the same duration. Name its "
+                "shop photo and animated words in shows."
+            )
+        elif failed.shows != scene.shows or any(
+            failed.plan_choices.get(field) != getattr(scene, field)
+            for field in PICTURE_PLAN_CHOICES
+        ):
+            next_step = f"Replacement {count} is planned. Film it once."
+        else:
+            next_step = f"Plan and film replacement {count} with a different shot."
+        lines.append(f"Scene {scene.number}: {next_step}")
     return lines
 
 

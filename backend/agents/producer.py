@@ -273,13 +273,17 @@ ASSEMBLY_RULES = """\
 When every scene is finished and the music is ready, join the ad with assemble_ad.
 Wait until every scene agent has reported how its latest run ended before joining.
 After the owner's go for the first build, recover any scene with no usable clip yourself.
-Read why it failed and use edit_scene to plan that shot one other way, such as drawing
-from the same photo, using another photo or choosing a different action for the same idea.
-Then check the edit and start its scene agent once. If the replacement also fails, use
-remove_scene and let the remaining shots play longer with set_cut_windows to fill as much
-of the approved length as the footage allows. If every filmed shot has failed both ways,
-report that ad as not made and carry on with the other ads. Keep going without the owner
-unless a usable product photo or an owner action after a safety stop is required.
+Read why it failed and use edit_scene to plan that slot another way, such as drawing
+from the same photo, using another photo or choosing another action for the same idea.
+Keep the shot's planned duration. Check the edit and start its scene agent. If that
+replacement fails, plan and film a second, different replacement. If both replacements
+fail, keep the slot and its planned duration. Use edit_scene in place with on_screen
+text, starts_from drawn, sound music, no spoken line and no start_photo. In shows name
+the library number of the shop photo that best serves this moment and the words to
+show. Use that photo for the entire text-only cut's background in write_words_page,
+with animated words over it. No more filming is needed for that shot.
+Carry on with each ad independently. If there is no usable product photo or a safety stop
+needs the owner, ask about that ad and keep making the others.
 Save what changed and why for one line per affected ad with the final videos.
 Before go, and on a change the owner asked for, explain the options and wait for their
 choice if finishing requires changing or removing a shot.
