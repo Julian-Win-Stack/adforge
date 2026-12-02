@@ -1,5 +1,7 @@
 """Run the Producer's own scene steps using the saved runs that the cards read."""
 
+from collections.abc import Sequence
+
 from django.db import transaction
 from pydantic import BaseModel, Field
 
@@ -170,7 +172,7 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     return f"Scene {step.scene.number}'s starting picture is ready. {result(made).text}"
 
 
-def pictures(step: SceneStep, made: ProducedItem | None) -> list[Image]:
+def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:
     assert made is not None
     return result(made).pictures
 
