@@ -21,10 +21,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 6. Decide the mix of talking and product shots from the product and the idea. Don't repeat the
    same shot: scene after scene of a person holding the product up to the camera made bad ads.
 7. Every word on screen comes from the page or the owner.
-8. A 15-second ad is usually two filmed shots of five to seven seconds, sometimes three, then
-   an end card. Plan filmed shots at four seconds or longer. Use words on screen and music,
-   with or without a voice-over. Follow the owner's request for more shots, more of their
-   photos or a different length.
+8. A product-shots ad is usually 2 to 4 shots, mainly 3, then an end card, with words on screen
+   and music, with or without a voice over.
 
 ## How product shots are made
 

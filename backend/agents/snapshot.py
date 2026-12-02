@@ -39,13 +39,21 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
     # The first tool answer that shows the page starts planning. Its full result stays
-    # on the row after folding, so advice travels with later planning turns too.
+    # on the row after folding. Keep the recipe and brief through music creation,
+    # including when the planning checks have already passed.
     planning = (
-        (playbooks.read("planning"), playbooks.read("starting-guide"))
+        (playbooks.read("planning"), playbooks.read("starting-guide"), playbooks.read("ad-types"))
         if (
             not plans
             or any(
-                not scenes or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
+                not scenes
+                or job.status in (Job.Status.PAGE_READ, Job.Status.PLANNED)
+                or (
+                    job.status == Job.Status.READY_TO_RENDER
+                    and not job.produced.filter(
+                        kind__in=(ProducedItem.Kind.MUSIC, ProducedItem.Kind.FINISHED_AD)
+                    ).exists()
+                )
                 for job, scenes in plans
             )
         )

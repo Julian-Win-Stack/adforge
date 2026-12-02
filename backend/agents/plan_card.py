@@ -34,7 +34,7 @@ _NO_PHOTO_NEXT = (
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
-    kind: str = Field(description="The ad type from the planning playbook.")
+    kind: str = Field(description="The type from the Ad types playbook.")
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
     built_on: str = Field(description="The idea's one reason to buy the product.")
