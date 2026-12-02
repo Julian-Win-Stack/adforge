@@ -442,6 +442,7 @@ def test_a_billed_face_failure_keeps_its_safe_result_after_an_earlier_photo_is_i
 
     assert faces() == [False, True]
     job = Job.objects.get()
+    assert job is not None
     failed_photo = job.product.photos.get(position=2)
     (record,) = ModelCall.objects.filter(
         purpose="note_face", handoff={"photo": failed_photo.source_url}
