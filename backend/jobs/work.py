@@ -442,8 +442,8 @@ def copy_page_text(
         pay_once=True,
     )
     shop_record = record if isinstance(record, dict) else None
-    prices = page_text.prices(shop_record, product_page.declared)
     declared = selling_facts.declared_for_page(product_page, download.final_url)
+    prices = page_text.prices(shop_record, product_page.declared, products=declared)
     declared_claims = page_text.declared_claims(declared)
     reviews = page_text.verbatim_passages(copied.reviews, on_the_page)
     offers = page_text.without_buyers_words(
@@ -4788,14 +4788,14 @@ def ad_timeline(
         sounded=sounded,
         clip_starts=clip_starts,
     )
-    has_text = any(no_footage)
+    uses_words_clock = page is not None or any(no_footage)
     for cut, frame, part in zip(placed, source_frames, scenes, strict=True):
         if frame is None:
             continue
         clip = part.clip
         assert clip is not None and clip.seconds is not None
         length = f"Scene {cut.scene}'s clip is {clip.seconds:g} seconds long."
-        if assembly.output_frames(cut.start, cut.end, text_on_timeline=has_text) <= 0:
+        if assembly.output_frames(cut.start, cut.end, text_on_timeline=uses_words_clock) <= 0:
             raise assembly.InvalidCutWindow(
                 f"{length} Choose a window long enough for at least one frame of the ad."
             )
@@ -4850,6 +4850,7 @@ def assemble_ad(
                 "start": timeline.end_card_start,
                 "end": timeline.seconds,
                 "words_page": page["layer"],
+                "frame_grid": "words_page",
             }
         else:
             card = end_card_parts(job)
@@ -4866,7 +4867,6 @@ def assemble_ad(
             heard=timeline.heard,
             end_card=end_card,
             card_picture=on_the_card,
-            windowed=[window is not None for window in timeline.windows],
             words_layer=layer,
         )
         file = file_store.save("ad.mp4", ad.read_bytes())
@@ -4882,7 +4882,9 @@ def assemble_ad(
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=card_record,
     )
-    if page is None and job.scenes.exclude(on_screen="").exists():
+    if page is not None:
+        ad_words.post_findings(job, timeline)
+    elif job.scenes.exclude(on_screen="").exists():
         post_notice(
             job,
             notices.WORDS_PAGE_MISSING,

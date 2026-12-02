@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from agents.producer import FINISHED_AD_REVIEW_RULES
-from chat.models import Session
+from chat.models import Attachment, Session
 from gateway.models import ModelCall
 from jobs import assembly, clip_judge, frame_sheets
 from jobs.models import Job, ProducedItem
@@ -161,6 +161,8 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
 
     def while_looking(*arguments: Any, **keywords: Any) -> list[tuple[Path, float]]:
         active.append(_line(api, session_id))
+        if len(active) == 1:
+            assert not Attachment.objects.filter(message__session=session, ad=2).exists()
         return cut(*arguments, **keywords)
 
     monkeypatch.setattr(clip_judge, "cut_frames", while_looking)
@@ -201,6 +203,11 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
 
     original, current = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version")
     assert original.file != current.file
+    assert list(
+        Attachment.objects.filter(
+            message__session=session, ad=2, kind=Attachment.Kind.VIDEO
+        ).values_list("file", flat=True)
+    ) == [current.file]
     updated = picture_at(file_store.read(current.file), 0.4)
     assert min(_rgb(updated, 100, 285)[1:]) > 230
     producer.told("Look at the revised ad 2.", _see(2), "I looked at the revised edit.")

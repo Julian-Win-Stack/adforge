@@ -13,12 +13,15 @@ import PIL.Image
 import pytest
 from django.conf import settings
 
+from adforge import file_store
+from chat.models import Session
 from gateway.fake import FakeModel
-from jobs import assembly
+from jobs import ad_words, assembly, words_page, work
 from jobs.card_parts import NEAR_BLACK, CardParts, PartKind, badge_colour, card_colour, rgb_of
+from jobs.models import Job, ProducedItem
 from jobs.pace import END_CARD_SECONDS
 
-from .conftest import loudness, picture
+from .conftest import _rgb, loudness, picture, picture_at
 
 pytestmark = [pytest.mark.real_ffmpeg]
 
@@ -27,12 +30,12 @@ VOICE_HERTZ = FakeModel.VOICE_HERTZ
 MUSIC_HERTZ = FakeModel.MUSIC_HERTZ
 
 
-def generate(into: Path, *inputs: str, seconds: float) -> Path:
+def generate(into: Path, *inputs: str, seconds: float, pixel_format: str = "yuv420p") -> Path:
     """A real tiny media file made by ffmpeg from generated `inputs`, lasting `seconds`."""
     lavfi = [arg for source in inputs for arg in ("-f", "lavfi", "-i", source)]
     subprocess.run(
         [settings.FFMPEG, "-hide_banner", "-loglevel", "error", *lavfi, "-t", str(seconds)]
-        + (["-pix_fmt", "yuv420p"] if into.suffix == ".mp4" else [])
+        + (["-pix_fmt", pixel_format] if into.suffix == ".mp4" else [])
         + [str(into)],
         check=True,
         capture_output=True,
@@ -51,7 +54,9 @@ def clip(folder: Path, name: str, *, seconds: float, colour: str = "red") -> Pat
     )
 
 
-def sized_clip(folder: Path, name: str, *, size: str, fps: int, seconds: float) -> Path:
+def sized_clip(
+    folder: Path, name: str, *, size: str, fps: int, seconds: float, pixel_format: str = "yuv420p"
+) -> Path:
     """A clip as a video model makes it: `size` such as 720x1280, at `fps` frames a second,
     with a steady tone for its voice."""
     return generate(
@@ -59,6 +64,7 @@ def sized_clip(folder: Path, name: str, *, size: str, fps: int, seconds: float) 
         f"color=c=red:s={size}:r={fps}",
         f"sine=frequency={VOICE_HERTZ}:sample_rate=8000",
         seconds=seconds,
+        pixel_format=pixel_format,
     )
 
 
@@ -173,7 +179,9 @@ def test_clips_a_few_pixels_apart_in_size_are_joined(tmp_path: Path) -> None:
             a_cut(1, picture=(0, 2, 0, 2)),
         ),
         (
-            sized_clip(tmp_path, "scene-2", size="768x1365", fps=24, seconds=2),
+            sized_clip(
+                tmp_path, "scene-2", size="768x1365", fps=24, seconds=2, pixel_format="yuv444p"
+            ),
             a_cut(2, picture=(0, 2, 2, 4)),
         ),
     ]
@@ -183,6 +191,86 @@ def test_clips_a_few_pixels_apart_in_size_are_joined(tmp_path: Path) -> None:
 
     assert frame(ad) == (1080, 1920, "25/1", "25/1")
     assert assembly.seconds_of(ad) == pytest.approx(4, abs=0.1)
+
+
+@pytest.mark.real_words_page
+@pytest.mark.django_db
+def test_three_windowed_clips_join_under_a_minute_with_the_end_card_on_the_next_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = Job.start(Session.objects.create(), product_url="https://shop.example/product")
+    scenes = []
+    for number, colour in enumerate(["red", "lime", "blue"], start=1):
+        scene = job.scenes.create(number=number, on_screen="product", sound="music", seconds=4)
+        source = clip(tmp_path, f"scene-{number}", seconds=5, colour=colour)
+        filmed = job.produced.create(
+            scene=scene,
+            kind=ProducedItem.Kind.CLIP,
+            seconds=5,
+            file=file_store.save(source.name, source.read_bytes()),
+        )
+        scene.cut_window = {"clip": filmed.pk, "start": 0, "end": 4}
+        scene.save(update_fields=["cut_window"])
+        scenes.append(work.SceneCut(scene, filmed))
+    timeline = work.ad_timeline(scenes, None, job=job)
+    assert timeline.windows == [(0, 4)] * 3
+
+    # Beat fitting can hold the last frame a little longer than its source window.
+    timeline.cuts[-1] = replace(timeline.cuts[-1], end=12.01, voice_end=12.01)
+    html = (
+        '<div data-start="end-card:start" style="position:absolute;inset:0;background:yellow">'
+        "End card</div>"
+    )
+    layer = words_page.draw_words_draft(
+        html,
+        seconds=timeline.seconds,
+        cuts=timeline.cuts,
+        output=tmp_path / "words.mov",
+        files={},
+    )
+    assert layer.value is not None, layer.problems
+    job.words_page = {
+        "html": html,
+        "end_card_seconds": timeline.end_card_seconds,
+        "pictures": {},
+        "brand_colours": [],
+        "timings": ad_words.timings_of(timeline),
+        "layer": file_store.save_file("words.mov", layer.value.path),
+        "text": list(layer.value.text),
+    }
+    track = job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        seconds=16,
+        file=file_store.save("music.wav", music(tmp_path, seconds=16).read_bytes()),
+    )
+
+    monkeypatch.setattr(assembly, "TIMEOUT_SECONDS", 60)
+    joined = work.assemble_ad(job, scenes, track, timeline)
+
+    ad = tmp_path / "windowed.mp4"
+    file_store.copy_to(joined.file, ad)
+    probe = subprocess.run(
+        [
+            settings.FFPROBE,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_frames",
+            "-of",
+            "json",
+            str(ad),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    [stream] = json.loads(probe.stdout)["streams"]
+    assert int(stream["nb_frames"]) == assembly.frames_before(timeline.seconds)
+    data = ad.read_bytes()
+    assert _rgb(picture_at(data, 12), 400, 400)[2] > 220
+    assert min(_rgb(picture_at(data, 12.04), 400, 400)[:2]) > 220
 
 
 def test_a_clip_with_no_sound_is_joined_silent_and_the_voices_after_it_stay_on_time(

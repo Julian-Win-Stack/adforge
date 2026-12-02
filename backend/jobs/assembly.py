@@ -1159,7 +1159,6 @@ def join(
     heard: Sequence[Sequence[Mapping[str, Any]]] = (),
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
-    windowed: Sequence[bool] = (),
     words_layer: WordsLayer | None = None,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
@@ -1172,7 +1171,7 @@ def join(
     longer than its track, repeat the track and return its original duration. A words
     layer goes above the clips, plain text-only stretches and the plain end-card stretch,
     below the captions. With a words layer, the music repeats even when some clips speak."""
-    has_text = any(clip is None for clip, _ in parts)
+    uses_words_clock = words_layer is not None or any(clip is None for clip, _ in parts)
 
     inputs: list[str] = []
     filters: list[str] = []
@@ -1187,27 +1186,21 @@ def join(
         # one size and rate the ad is made at. Each is cut to the frames between where it
         # starts and ends in the ad, counted from the ad's start, so the pictures never drift
         # from the voices, which are joined apart: its last frame is held for any it lacks.
-        frames = output_frames(cut.start, cut.end, text_on_timeline=has_text)
+        frames = output_frames(cut.start, cut.end, text_on_timeline=uses_words_clock)
         if frames > 0:
             if clip is None:
                 filters.append(_plain_frames(frames, f"v{number}"))
             else:
-                held = max(0.0, cut.end - cut.start - (cut.clip_end - cut.clip_start))
-                # A window can contain just one frame of a slow source. Hold its last frame
-                # until the exact output count is reached, even when frames arrive far apart.
-                pad = (
-                    "stop=-1"
-                    if windowed and windowed[number]
-                    else f"stop_duration={round(held + 2 / FRAME_RATE, 3)}"
-                )
                 filters.append(
                     f"[{input_number}:v]trim=start={cut.clip_start}:end={cut.clip_end},"
                     f"setpts=PTS-STARTPTS,"
-                    f"tpad=stop_mode=clone:{pad},"
                     # Pixels are made square after the scale: clips a few pixels apart in size
                     # would each be left a different hair off square, and concat refuses to join
                     # pictures whose pixel shapes differ (fix triage AC2).
-                    f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE},"
+                    f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE}:eof_action=pass,"
+                    # Even a window that contains just one frame can play for the full cut.
+                    # Cap the pad at the cut's frame count and trim away any surplus.
+                    f"tpad=stop_mode=clone:stop={frames},"
                     f"trim=end_frame={frames}[v{number}]"
                 )
             pictures.append(f"[v{number}]")
@@ -1233,7 +1226,7 @@ def join(
     ad_seconds = parts[-1][1].end
     if words_layer is not None:
         ad_seconds = words_layer.end
-        frames = output_frames(parts[-1][1].end, ad_seconds, text_on_timeline=has_text)
+        frames = output_frames(parts[-1][1].end, ad_seconds, text_on_timeline=uses_words_clock)
         if frames > 0:
             filters.append(_plain_frames(frames, "card"))
             pictures.append("[card]")
@@ -1244,12 +1237,13 @@ def join(
         pictures.append("[card]")
         filters.append(
             _end_card_picture(
-                input_number, output_frames(end_card.start, end_card.end, text_on_timeline=has_text)
+                input_number,
+                output_frames(end_card.start, end_card.end, text_on_timeline=uses_words_clock),
             )
         )
         inputs += ["-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(card_picture)]
     picture_join = f"{''.join(pictures)}concat=n={len(pictures)}:v=1:a=0"
-    if has_text:
+    if uses_words_clock:
         # A one-frame concat input has no second timestamp to indicate its duration.
         # Every input already has the ad's frame rate, so number the joined frames in order.
         picture_join += f",setpts=N/({FRAME_RATE}*TB)"

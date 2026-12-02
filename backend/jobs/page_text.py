@@ -10,6 +10,7 @@ import difflib
 import json
 import math
 import re
+from collections.abc import Iterator, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -235,48 +236,81 @@ def cap_reviews(reviews: list[str]) -> tuple[list[str], int, int]:
     return kept, len(reviews) - len(kept), shortened
 
 
-def prices(record: dict[str, Any] | None, declared: str) -> str:
-    """PRICES_HEADING and the product's prices: its `record`'s, else the one price the page
-    `declared` for it; "" if neither gives one."""
-    return (record_prices(record) if record is not None else "") or declared_price(declared)
+def prices(
+    record: dict[str, Any] | None,
+    declared: str,
+    *,
+    products: Sequence[dict[str, Any]] = (),
+) -> str:
+    """The shop record's prices, or the product's declared prices when it gives none."""
+    kept = record_prices(record) if record is not None else ""
+    return kept or declared_price(declared, products=products)
 
 
-def declared_price(declared: str) -> str:
-    """PRICES_HEADING and the one price the product data a page `declared` gives, as
-    "24.99 USD": every offer's price, and an AggregateOffer's lowPrice when it is its
-    highPrice too. "" when it gives none, or more than one, as one product's options at
-    several prices or several products; and when it declares several products and one of
-    them gives no price, as that one may be this product: which price is this product's
-    can't be told."""
-    if not declared:
+def declared_price(declared: str, *, products: Sequence[dict[str, Any]] = ()) -> str:
+    """List named option prices for the identified product. When the page declares
+    several products without identifying which is sold, keep only a common price."""
+    if not products and declared:
+        products = [
+            json.loads(line) for line in declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
+        ]
+    if not products:
         return ""
+    if len(products) == 1:
+        return _price_lines(_declared_prices(products[0]))
     found: set[str] = set()
-    products = declared.removeprefix(DECLARED_DATA_HEADING).split("\n")
-    for line in products:
-        priced = _declared_prices(json.loads(line))
-        if priced is None or (not priced and len(products) > 1):
+    for product in products:
+        priced = _declared_prices(product)
+        if not priced:
             return ""
-        found |= priced
+        found.update(priced)
     return f"{PRICES_HEADING}{found.pop()}" if len(found) == 1 else ""
 
 
-def _declared_prices(product: dict[str, Any]) -> set[str] | None:
-    """The prices one declared product's offers give, each as "24.99 USD"; None when one of
-    them is a real range, from one price to another."""
-    found: set[str] = set()
-    offers = product.get("offers")
-    for offer in offers if isinstance(offers, list) else [offers]:
-        if not isinstance(offer, dict):
-            continue
+def _objects(value: Any) -> Iterator[dict[str, Any]]:
+    for item in value if isinstance(value, list) else [value]:
+        if isinstance(item, dict):
+            yield item
+
+
+def _name(value: Any) -> str:
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def _offers(
+    value: Any, name: str = "", currency: Any = None
+) -> Iterator[tuple[dict[str, Any], str, Any]]:
+    for offer in _objects(value):
+        offered = offer.get("itemOffered")
+        option = (
+            name
+            or _name(offer.get("name"))
+            or (_name(offered.get("name")) if isinstance(offered, dict) else "")
+        )
+        own_currency = offer.get("priceCurrency") or currency
+        nested = list(_objects(offer.get("offers")))
+        if nested:
+            yield from _offers(nested, name, own_currency)
+        else:
+            yield offer, option, own_currency
+
+
+def _declared_prices(product: dict[str, Any]) -> dict[str, list[str]]:
+    """Price each offer and keep its declared option name, if available."""
+    found: dict[str, list[str]] = {}
+    offers = list(_offers(product.get("offers")))
+    for variant in _objects(product.get("hasVariant")):
+        offers.extend(_offers(variant.get("offers"), _name(variant.get("name"))))
+    for offer, name, currency in offers:
         if "AggregateOffer" in schema_types(offer):
             low, high = _number(offer.get("lowPrice")), _number(offer.get("highPrice"))
             amount = low if low is not None and low == high else None
-            if amount is None and (low is not None or high is not None):
-                return None
         else:
             amount = _number(offer.get("price"))
         if amount is not None:
-            found.add(_written(amount, offer.get("priceCurrency")))
+            names = found.setdefault(_written(amount, currency), [])
+            if name and name not in names:
+                names.append(name)
     return found
 
 
@@ -300,13 +334,17 @@ def record_prices(record: dict[str, Any]) -> str:
         name = str(variant.get("title") or "")
         if name and name not in names:
             names.append(name)
+    return _price_lines(options, most_names=OPTIONS_NAMED)
+
+
+def _price_lines(options: dict[str, list[str]], *, most_names: int | None = None) -> str:
     if not options:
         return ""
     lines = []
     for price, names in options.items():
-        named = "; ".join(names[:OPTIONS_NAMED])
-        if len(names) > OPTIONS_NAMED:
-            named += f"; and {len(names) - OPTIONS_NAMED} more"
+        named = "; ".join(names[:most_names])
+        if most_names is not None and len(names) > most_names:
+            named += f"; and {len(names) - most_names} more"
         lines.append(f"{price}: {named}" if named else price)
     return PRICES_HEADING + "\n".join(lines)
 

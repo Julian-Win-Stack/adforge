@@ -9,7 +9,7 @@ import PIL.ImageDraw
 import pytest
 
 from jobs import picker_grids
-from jobs.page import DECLARED_DATA_HEADING
+from jobs.page import DECLARED_DATA_HEADING, Download, parse
 from jobs.page_text import PRICES_HEADING, declared_claims, match_back, prices, record_prices
 from jobs.photos import (
     Copies,
@@ -236,7 +236,7 @@ def declaring(*offers: Any) -> str:
             declaring(
                 [{"price": 19, "priceCurrency": "USD"}, {"price": 24, "priceCurrency": "USD"}]
             ),
-            "",
+            "19.00 USD\n24.00 USD",
             id="options at several prices",
         ),
         pytest.param(
@@ -258,13 +258,33 @@ def declaring(*offers: Any) -> str:
         pytest.param("", "", id="no declared data"),
     ],
 )
-def test_with_no_record_the_one_price_the_page_declares_is_the_price(
-    declared: str, price: str
-) -> None:
+def test_with_no_record_the_page_supplies_the_prices(declared: str, price: str) -> None:
     assert prices(None, declared) == (f"{PRICES_HEADING}{price}" if price else "")
     # A record with no price for any of its options is the same as none.
     assert prices({"title": "Mug", "variants": [{"title": "Cream"}]}, declared) == prices(
         None, declared
+    )
+
+
+def test_product_data_with_trailing_text_keeps_each_named_option_price() -> None:
+    page = parse(
+        Download(
+            "https://shop.example/mugs",
+            b"""<script type="application/ld+json">
+          {"@type":"Product","name":"Mug","offers":[
+            {"@type":"Offer","name":"Small","price":"19","priceCurrency":"USD"},
+            {"@type":"Offer","itemOffered":{"name":"Large"},"price":"24","priceCurrency":"USD"},
+            {"@type":"Offer","name":"Tall","price":"24","priceCurrency":"USD"}
+          ]} extra script text
+        </script>""",
+            "text/html",
+            "utf-8",
+        )
+    )
+
+    assert page.name == "Mug"
+    assert (
+        prices(None, page.declared) == PRICES_HEADING + "19.00 USD: Small\n24.00 USD: Large; Tall"
     )
 
 
