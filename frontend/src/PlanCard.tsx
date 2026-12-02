@@ -84,9 +84,19 @@ export function PlanCardView({
       aria-label={modern ? "Ideas card" : "Plan card"}
       onSubmit={submit}
     >
-      <p className="plan-card-opening">{card.opening}</p>
-      {card.buy && <p className="plan-card-context">{card.buy}</p>}
-      {card.pick_why && <p className="plan-card-context">{card.pick_why}</p>}
+      <p className="plan-card-opening" data-passage-text={card.opening}>
+        {card.opening}
+      </p>
+      {card.buy && (
+        <p className="plan-card-context" data-passage-text={card.buy}>
+          {card.buy}
+        </p>
+      )}
+      {card.pick_why && (
+        <p className="plan-card-context" data-passage-text={card.pick_why}>
+          {card.pick_why}
+        </p>
+      )}
       {card.questions.map((question) => (
         <Question
           key={question.key}
@@ -165,7 +175,9 @@ function Question({
   const name = useId();
   return (
     <fieldset className="plan-card-question" disabled={disabled}>
-      <legend id={`${name}-asks`}>{question.asks}</legend>
+      <legend id={`${name}-asks`} data-passage-text={question.asks}>
+        {question.asks}
+      </legend>
       <div
         role={multiple ? "group" : "radiogroup"}
         aria-labelledby={`${name}-asks`}
@@ -188,7 +200,7 @@ function Question({
             return (
               <label key={index} className="plan-card-chip">
                 {input}
-                {choice}
+                <span data-passage-text={choice}>{choice}</span>
                 {pick}
               </label>
             );
@@ -198,14 +210,29 @@ function Question({
               {input}
               <span className="plan-card-plan-head">
                 <span className="plan-card-style">
-                  {"kind" in choice ? choice.kind : choice.style} · {choice.seconds} s
+                  {"kind" in choice ? (
+                    <span data-passage-text={choice.kind}>{choice.kind}</span>
+                  ) : (
+                    choice.style
+                  )}{" "}
+                  · {choice.seconds} s
                 </span>
                 {pick}
               </span>
-              <b>“{choice.title}”</b>
-              <span className="plan-card-line">Built on: {choice.built_on}</span>
-              <span className="plan-card-line">{choice.opens}</span>
-              {"why" in choice && <span className="plan-card-line">{choice.why}</span>}
+              <b>
+                “<span data-passage-text={choice.title}>{choice.title}</span>”
+              </b>
+              <span className="plan-card-line">
+                Built on: <span data-passage-text={choice.built_on}>{choice.built_on}</span>
+              </span>
+              <span className="plan-card-line" data-passage-text={choice.opens}>
+                {choice.opens}
+              </span>
+              {"why" in choice && (
+                <span className="plan-card-line" data-passage-text={choice.why}>
+                  {choice.why}
+                </span>
+              )}
             </label>
           );
         })}

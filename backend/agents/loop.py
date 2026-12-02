@@ -1118,7 +1118,9 @@ def _conversation(
 
     A system note comes where the agent was first given it, as a step does."""
     said = list(
-        session.messages.select_related("answers_plan_card").prefetch_related("attachments")
+        session.messages.select_related("answers_plan_card").prefetch_related(
+            "attachments", "passages__source"
+        )
     )
     finished = (
         _finished_steps(agent, session).select_related("scene__job").order_by("finished_at", "id")

@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   ApiError,
@@ -21,6 +22,7 @@ import {
   type Message,
   type MessageTries,
   type OwnerCheck,
+  type PassageReply,
   type PlanCard,
   type PlanCardAnswer,
   type SendAs,
@@ -28,6 +30,7 @@ import {
 } from "./api";
 import { FinishedAd, FinishedAdTop } from "./FinishedAd";
 import { PlanCardView } from "./PlanCard";
+import { MAX_PASSAGES, ReplyToSelection } from "./Passages";
 import { MorePhotosPanel, PagePanel, wordCount } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { ScenePanel } from "./ScenePanel";
@@ -494,7 +497,11 @@ export function Chat({
                       )}
                     </li>
                   ) : (
-                    <li key={message.seq} className={`message ${message.role}`}>
+                    <li
+                      key={message.seq}
+                      className={`message ${message.role}`}
+                      data-passage-message={message.role === "agent" ? message.seq : undefined}
+                    >
                       <strong className="who">
                         {message.role === "agent" && (
                           <span className="who-mark">
@@ -507,12 +514,26 @@ export function Chat({
                         <PastedPage message={message} />
                       ) : (
                         <>
-                          {message.text &&
+                          {message.passages?.length ? (
+                            <div className="bubble passage-message">
+                              {message.passages.map((passage, index) => (
+                                <div key={index}>
+                                  <blockquote className="passage-quote">{passage.text}</blockquote>
+                                  <p>{passage.comment}</p>
+                                </div>
+                              ))}
+                              {message.text_after_passages && <p>{message.text_after_passages}</p>}
+                            </div>
+                          ) : (
+                            message.text &&
                             (message.role === "user" ? (
                               <p className="bubble">{message.text}</p>
                             ) : (
-                              <p className="prose">{message.text}</p>
-                            ))}
+                              <p className="prose" data-passage-text={message.text}>
+                                {message.text}
+                              </p>
+                            ))
+                          )}
                           {message.attachments.length > 0 && (
                             <div className="attachments">
                               {message.attachments.map((attachment, index) =>
@@ -537,6 +558,7 @@ export function Chat({
                           sessionId={sessionId}
                           seq={message.seq}
                           text={message.text}
+                          editable={!message.passages?.length}
                           waiting={
                             message.pasted_page
                               ? pendingPastedPages.includes(message.seq)
@@ -591,6 +613,7 @@ export function Chat({
               />
             )}
             <Composer
+              thread={thread}
               text={draft}
               onChange={setDraft}
               onSend={send}
@@ -608,9 +631,6 @@ export function Chat({
                   : "Write a message…"
               }
             />
-            <p className="composer-foot">
-              The agent only states what the page says, plus what you tell it.
-            </p>
           </div>
         </div>
         {panel && (
@@ -915,20 +935,24 @@ function AttachmentView({
 /** The one box the whole app is driven from: free text, and photos when there are any.
  * It stays open while the agent works, so the user is never locked out of answering. */
 function Composer({
+  thread,
   text,
   onChange,
   onSend,
   onPause,
   placeholder,
 }: {
+  thread: RefObject<HTMLDivElement | null>;
   text: string;
   onChange: (text: string) => void;
-  onSend: (text: string, photos: File[]) => Promise<void>;
+  onSend: (text: string, photos: File[], as?: SendAs) => Promise<void>;
   /** Offered while there is work to pause; the button stays until the pause notice lands. */
   onPause?: () => Promise<void>;
   placeholder: string;
 }) {
   const [photos, setPhotos] = useState<File[]>([]);
+  const [passages, setPassages] = useState<(PassageReply & { id: number })[]>([]);
+  const nextPassage = useRef(0);
   const [sending, setSending] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -943,7 +967,11 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
-  const canSend = !sending && (text.trim().length > 0 || photos.length > 0);
+  const canSend =
+    !sending &&
+    (passages.length > 0
+      ? passages.every(({ comment }) => Boolean(comment.trim()))
+      : text.trim().length > 0 || photos.length > 0);
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -951,8 +979,11 @@ function Composer({
     setSending(true);
     setError(null);
     try {
-      await onSend(text, photos);
+      await onSend(text, photos, {
+        passages: passages.map(({ message, text, comment }) => ({ message, text, comment })),
+      });
       onChange("");
+      setPassages([]);
       setPhotos([]);
       if (photoInput.current) photoInput.current.value = "";
     } catch (e) {
@@ -995,6 +1026,49 @@ function Composer({
 
   return (
     <form className="composer" onSubmit={submit}>
+      {!sending && passages.length < MAX_PASSAGES && (
+        <ReplyToSelection
+          thread={thread}
+          onReply={(passage) => {
+            const id = nextPassage.current++;
+            setPassages((have) => [...have, { ...passage, id, comment: "" }]);
+          }}
+        />
+      )}
+      {passages.length > 0 && (
+        <div className="passage-drafts">
+          {passages.map(({ id, text, comment }, index) => (
+            <div className="passage-draft" key={id}>
+              <blockquote className="passage-quote" title={text}>
+                {text}
+              </blockquote>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Remove passage ${index + 1}`}
+                disabled={sending}
+                onClick={() => setPassages((have) => have.filter((passage) => passage.id !== id))}
+              >
+                <CloseIcon size={15} />
+              </button>
+              <textarea
+                aria-label={`Comment on passage ${index + 1}`}
+                placeholder="Add a comment…"
+                value={comment}
+                onChange={(event) => {
+                  const comment = event.target.value;
+                  setPassages((have) =>
+                    have.map((passage) => (passage.id === id ? { ...passage, comment } : passage)),
+                  );
+                }}
+                rows={1}
+                autoFocus
+                disabled={sending}
+              />
+            </div>
+          ))}
+        </div>
+      )}
       <textarea
         ref={box}
         aria-label="Message"

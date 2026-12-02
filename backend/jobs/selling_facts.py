@@ -3,7 +3,6 @@
 import json
 import math
 from collections.abc import Iterable, Iterator
-from datetime import date
 from typing import Any, TypedDict
 from urllib.parse import urljoin
 
@@ -27,28 +26,21 @@ AVAILABILITY = {
 class SellingFacts(TypedDict, total=False):
     stock: list[str]
     rating: str
-    sale_ends: list[str]
 
 
 def read(record: dict[str, Any] | None, products: list[dict[str, Any]]) -> SellingFacts:
     """Facts from the shop's record and the declared data of this product."""
-    declared = [offer for product in products for offer in _offers(product)]
     declared_stock = [
         (name, sku, status)
-        for offer, name, sku in declared
+        for product in products
+        for offer, name, sku in _offers(product)
         if (status := _availability(offer.get("availability")))
     ]
     stock = _stock(record, declared_stock)
-    sale = [
-        _label(name or sku, ends)
-        for offer, name, sku in declared
-        if (ends := _date(offer.get("priceValidUntil")))
-    ]
     ratings = {score for product in products if (score := _rating(product.get("aggregateRating")))}
     return {
         "stock": list(dict.fromkeys(stock)),
         "rating": ratings.pop() if len(ratings) == 1 else "",
-        "sale_ends": list(dict.fromkeys(sale)),
     }
 
 
@@ -166,15 +158,6 @@ def _number(value: Any) -> float | None:
     except ValueError, OverflowError:
         return None
     return number if math.isfinite(number) else None
-
-
-def _date(value: Any) -> str:
-    written = _text(value)
-    try:
-        date.fromisoformat(written)
-    except ValueError:
-        return ""
-    return written
 
 
 def _label(name: str, value: str) -> str:

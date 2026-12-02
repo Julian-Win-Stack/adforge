@@ -554,10 +554,9 @@ def copy_and_pick(
 
 
 def pick_photos(job: Job, read: PageRead) -> Picked:
-    """Have a model pick this product's photos off Firecrawl's marked screenshot of the page,
-    with the shop's record of the product and its official photos as a reference. Without a
-    marked screenshot, or when the picker fails or picks nothing, the page's declared photos
-    are used. Says what fell back in the notices; posts none itself."""
+    """Keep selling photos from Firecrawl's marked screenshot and any missing gallery shots
+    from the shop record. Without a marked screenshot, or when the picker fails or picks
+    nothing, the page's declared photos are used. Return the fallback notices with the pick."""
     if read.marked is None:  # Firecrawl isn't set up, which was already said.
         return Picked(None, [])
     if isinstance(read.marked, firecrawl.FirecrawlFailed):
@@ -576,9 +575,8 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
     if isinstance(record, firecrawl.FirecrawlFailed):
         told.append(
             (
-                f"Firecrawl couldn't get the shop's record of the product ({record}), so its "
-                "photos were picked without the official photos to compare them with: a "
-                "look-alike product's photo is a little more likely to get through.",
+                f"Firecrawl couldn't get the shop's record of the product ({record}), so the "
+                "picker had no official gallery photos to add.",
                 Message.Level.PROBLEM,
             )
         )
@@ -586,8 +584,8 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
     elif record is None:
         told.append(
             (
-                "Firecrawl found no record of the product on the page, as on many pages, so its "
-                "photos were picked without the shop's official photos to compare them with.",
+                "Firecrawl found no record of the product on the page, as on many pages, so "
+                "the picker had no official gallery photos to add.",
                 Message.Level.INFO,
             )
         )
@@ -599,7 +597,7 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
             job=job,
             purpose="pick_photos",
             instructions=photos.PICK_INSTRUCTIONS,
-            handoff=photos.handoff(record, marked.marks, marked.title, shown),
+            handoff=photos.handoff(marked.marks, marked.title, shown),
             output=photos.PickedPhotos,
             images=images,
             # A page read again, as after a worker stopped, isn't picked and paid for twice.

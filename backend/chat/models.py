@@ -301,6 +301,29 @@ class Message(models.Model):
         return f"#{self.seq} {self.role}: {self.text[:60]}"
 
 
+class Passage(models.Model):
+    """One stretch of the Producer's earlier words and the owner's reply to it."""
+
+    MAX_TEXT_CHARACTERS = 2_000
+
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="passages")
+    position = models.PositiveSmallIntegerField()
+    source = models.ForeignKey(Message, on_delete=models.SET_NULL, null=True, related_name="+")
+    source_number = models.PositiveIntegerField()
+    on_card = models.BooleanField()
+    text = models.CharField(max_length=MAX_TEXT_CHARACTERS)
+    comment = models.TextField()
+
+    class Meta:
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["message", "position"], name="one_passage_per_position")
+        ]
+
+    def __str__(self) -> str:
+        return f"Reply to #{self.source_number}: {self.comment[:60]}"
+
+
 class Attachment(models.Model):
     """A file a message carries: a photo the user attached, or something the agent made,
     such as the portrait, the person's voice, a scene's starting picture or clip, or the

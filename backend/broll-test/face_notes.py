@@ -98,7 +98,6 @@ def run(product: str) -> dict[str, Any]:
             purpose="pick_photos",
             instructions=INSTRUCTIONS,
             handoff=photos.handoff(
-                record,
                 marks,
                 str(answer.get("metadata", {}).get("title") or ""),
                 photos.ShownLines(),

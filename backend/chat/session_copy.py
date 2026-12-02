@@ -45,7 +45,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from .models import Attachment, Message, Session
+from .models import Attachment, Message, Passage, Session
 
 Model = type[models.Model]
 
@@ -55,6 +55,7 @@ MODELS: tuple[Model, ...] = (
     Session,
     Message,
     Attachment,
+    Passage,
     AskedChange,
     AskedChangeScene,
     AskedChangeFiling,

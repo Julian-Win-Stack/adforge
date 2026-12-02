@@ -11,7 +11,7 @@ from django.utils.text import Truncator
 from gateway.types import Handoff
 from jobs.models import ProducedItem, Scene
 
-from .models import Attachment, Message, Session
+from .models import Attachment, Message, Passage, Session
 
 # How long a session's name may be, once it is taken from the first message.
 NAME_LENGTH = 80
@@ -66,6 +66,7 @@ def add(
     text: str = "",
     level: Message.Level | None = None,
     carrying: Sequence[AttachedFile] = (),
+    replying_to: Sequence[Passage] = (),
     ad: int | None = None,
     step: StepSignal | None = None,
     suggested: SuggestedNote | None = None,
@@ -94,6 +95,8 @@ def add(
     `pasted_page`; it and code's notice answering it carry the `pasted_page_result`, and a
     notice keeping one with too few photos `wants_more_photos`. The producer's message showing
     a plan card names it, `plan_card`, and the shop owner's answer to one, `answers_plan_card`.
+    A passage reply includes the owner's comments in its words and keeps the selected
+    passages with their sources.
 
     Messages are numbered 1, 2, 3... per session. The session row is locked while
     numbering, so messages always become visible in number order. Without that, a poll
@@ -101,6 +104,7 @@ def add(
     For the same reason a message and its files are saved together: a poll that saw the
     message first would move past it and never show the picture.
     """
+    text = text_with_comments(text, replying_to)
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         if step is not None and step.ad is not None:
@@ -144,11 +148,47 @@ def add(
             )
             for position, attached in enumerate(carrying, start=1)
         )
+        if replying_to:
+            for passage in replying_to:
+                passage.message = message
+            Passage.objects.bulk_create(replying_to)
         # A user who started with only photos gets the name from the first words they type.
         if role == Message.Role.USER and text and not locked.name:
             locked.name = name_from(text)
             locked.save(update_fields=["name"])
     return message
+
+
+def text_with_comments(text: str, passages: Sequence[Passage]) -> str:
+    return "\n\n".join(part for part in [*(passage.comment for passage in passages), text] if part)
+
+
+def text_after_passages(text: str, passages: Sequence[Passage]) -> str:
+    """Recover the chat box's own words from a passage reply's stored text."""
+    return (
+        text.removeprefix(text_with_comments("", passages)).removeprefix("\n\n") if passages else ""
+    )
+
+
+def _passage_reply_as_read(message: Message) -> str:
+    passages = list(message.passages.all())
+    if not passages:
+        return message.text
+    parts = ["The shop owner replied to parts of your earlier words."]
+    for passage in passages:
+        if passage.on_card:
+            source = f"your Ideas card in message #{passage.source_number}"
+        else:
+            source = f"your message #{passage.source_number}"
+            if passage.source is not None:
+                opening = " ".join(passage.source.text.split())[:80]
+                source += f' beginning "{opening}"'
+        parts.append(
+            f'From {source}:\nYour words: "{passage.text}"\nTheir comment: {passage.comment}'
+        )
+    if text := text_after_passages(message.text, passages):
+        parts.append(text)
+    return "\n\n".join(parts)
 
 
 def _attachment_ad(attached: AttachedFile, ad: int | None) -> int | None:
@@ -164,13 +204,18 @@ def as_read(message: Message, *, numbered: bool = False) -> str:
     since a model given the conversation can't see them. A message may carry only files.
     `numbered` numbers the shop owner's photos and videos through the chat, as "owner photo 3",
     so the producer can name each file and the scene of its note, as
-    "owner video 3, sent with the Scene 2 note"; no other
-    model is told, so what the judges read is as it was."""
+    "owner video 3, sent with the Scene 2 note". The Producer also reads each passage with
+    its source and comment."""
+    words = (
+        _passage_reply_as_read(message)
+        if numbered and message.role == Message.Role.USER
+        else message.text
+    )
     counts: dict[str, int] = {}
     for attachment in message.attachments.all():
         counts[attachment.kind] = counts.get(attachment.kind, 0) + 1
     if not counts:
-        return message.text
+        return words
     carried = [f"{count} {kind}{'s' if count != 1 else ''}" for kind, count in counts.items()]
     numbers_said = ""
     if numbered and message.role == Message.Role.USER:
@@ -183,7 +228,7 @@ def as_read(message: Message, *, numbered: bool = False) -> str:
         ]
         numbers_said = f": {' and '.join(named)}" if named else ""
     note = f"[Attached {' and '.join(carried)}{numbers_said}]"
-    return f"{message.text}\n\n{note}" if message.text else note
+    return f"{words}\n\n{note}" if words else note
 
 
 def owner_photos(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
