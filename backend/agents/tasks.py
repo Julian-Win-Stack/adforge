@@ -64,6 +64,7 @@ from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES, producer_for
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
+from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 
 logger = logging.getLogger(__name__)
 
@@ -1050,7 +1051,7 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                 str(error) if refused else why_it_failed_plainly(error),
                 owner_can_help=isinstance(error, ReferencePhotoUnusable),
             )
-            if isinstance(error, one_agent_scenes.DrawRequestInterrupted):
+            if isinstance(error, DrawRequestInterrupted):
                 post_notice(
                     step.scene.job,
                     notices.SCENE_DRAW_INTERRUPTED,
