@@ -157,10 +157,11 @@ def test_failed_swap_sends_original_and_posts_one_red_warning(
         )
     draw_and_edit(fake_model, steps, say, without_presenter=failure == "no presenter")
     draws = handoffs("draw_scene_picture")
-    original = (
-        next(request for request in fake_model.asked if request.purpose == "note_face")
-        .images[0]
-        .key
+    original = next(
+        request.images[0].key
+        for request in fake_model.asked
+        if request.purpose == "note_face"
+        and request.handoff.model_dump()["photo"].endswith("/mug-front.png")
     )
     assert draws[0]["pictures"][0] == original
     assert draws[1]["pictures"][1] == original
@@ -221,7 +222,14 @@ def test_swapped_photo_is_recoloured_before_drawing(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond("label_photo", LABELLED, {**LABELLED, "colour": "black"})
+    fake_model.answer_unscripted(
+        "label_photo",
+        lambda request: (
+            {**LABELLED, "colour": "black"}
+            if request.handoff.model_dump()["photo"].endswith("/mug-side.png")
+            else LABELLED
+        ),
+    )
     request.getfixturevalue("stranger_photo")
     draw_and_edit(fake_model, steps, say, item=2)
     swap = handoffs("swap_face")[0]

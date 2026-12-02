@@ -432,6 +432,52 @@ def test_two_steps_adding_the_same_owner_photo_at_once_add_it_once(
     assert [(item.number, item.file) for item in library_of(job)] == [(1, key)]
 
 
+def test_an_unlabelled_owner_photo_shares_the_page_photo_concurrency_limit(
+    fake_model: FakeModel,
+) -> None:
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
+    for position in range(1, 6):
+        ProductPhoto.objects.create(
+            product=job.product,
+            position=position,
+            source_url="" if position == 1 else f"https://shop.example/{position}.png",
+            file=file_store.save(f"jobs/{job.pk}/photos/{position}.png", photo(position)),
+        )
+    start = threading.Barrier(3, timeout=15)
+    owner_started = threading.Event()
+    lock = threading.Lock()
+    started = active = peak = 0
+
+    def label(request: ModelRequest[Any]) -> dict[str, Any]:
+        nonlocal started, active, peak
+        with lock:
+            started += 1
+            first_batch = started <= 3
+            active += 1
+            peak = max(peak, active)
+        if not request.handoff.model_dump()["photo"].startswith("https://"):
+            owner_started.set()
+        assert owner_started.wait(timeout=15)
+        if first_batch:
+            start.wait()
+            time.sleep(0.1)
+        with lock:
+            active -= 1
+        return LABELLED
+
+    fake_model.answer_unscripted("label_photo", label)
+    entries = add_kept_photos(job)
+
+    assert peak == 3
+    assert [(item.number, item.source.came_from) for item in entries] == [
+        (1, "owner_photo"),
+        (2, "page_photo"),
+        (3, "page_photo"),
+        (4, "page_photo"),
+        (5, "page_photo"),
+    ]
+
+
 def test_a_page_photo_whose_stored_fields_no_longer_fit_is_labelled_again(
     fake_model: FakeModel,
 ) -> None:

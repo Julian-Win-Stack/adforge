@@ -1069,7 +1069,7 @@ def save_photos(
     to_note = [photo for photo, needs_note, _ in this_read if needs_note]
 
     def face_in(photo: ProductPhoto) -> bool:
-        return note_face(job, photo.source_url, photo.file)
+        return note_face(job, photo.source_url, photo.file, remember_failure=True)
 
     with page_photo_answers(face_in, to_note) as noted:
         for prepared, needs_note, size in this_read:
@@ -1317,12 +1317,21 @@ def keep_attached_photo(job: Job, file: str, *, has_face: bool) -> ProductPhoto:
     )
 
 
-def note_face(job: Job, source: str, key: str) -> bool:
+def note_face(job: Job, source: str, key: str, *, remember_failure: bool = False) -> bool:
     """Whether the photo in the file store at `key` shows a stranger's face, by a call of its
     own: for a photo the picker never saw. `source` names it by where it came from, so a page
     read again pays for nothing twice though its photos are stored again under new keys. A
     failed call counts as a face, the safe side: such a photo is only used when no other shows
-    what's needed. That fallback is recorded in red for the developer, with its warning line."""
+    what's needed. That fallback is recorded for the developer. A page read also keeps the
+    source on the notice so a restart can use the safe result before the photo has been saved."""
+    if (
+        remember_failure
+        and Job.objects.filter(
+            pk=job.pk,
+            ad_warnings__contains=[{"kind": notices.FACE_NOT_NOTED.name, "photo_source": source}],
+        ).exists()
+    ):
+        return True
     try:
         noted = call_model(
             job=job,
@@ -1336,7 +1345,13 @@ def note_face(job: Job, source: str, key: str) -> bool:
         )
     except (UnusableReply, OutsideServiceDown, UnreadableImage, BlockedBySafetyFilter) as error:
         logger.warning("Job %s: photo %s's face note failed (%s)", job.pk, source, error)
-        post_notice(job, notices.FACE_NOT_NOTED, FACE_NOT_NOTED, Message.Level.PROBLEM)
+        post_notice(
+            job,
+            notices.FACE_NOT_NOTED,
+            FACE_NOT_NOTED,
+            Message.Level.PROBLEM,
+            photo_source=source if remember_failure else None,
+        )
         return True
     return noted.has_face
 

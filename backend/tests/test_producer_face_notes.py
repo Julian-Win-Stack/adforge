@@ -403,6 +403,53 @@ def test_a_page_read_again_after_a_restart_pays_for_no_photo_note_twice(
     ]
 
 
+def test_a_billed_face_failure_keeps_its_safe_result_after_an_earlier_photo_is_interrupted(
+    fake_model: FakeModel,
+    product_page_url: str,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    later_photo_failed = threading.Event()
+    fake_model.respond(
+        "produce", turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})])
+    )
+    fake_model.respond("check_page", READABLE)
+
+    def wait_for_later_photo(request: ModelRequest[Any]) -> dict[str, Any]:
+        if request.handoff.model_dump()["photo"].endswith("/mug-front.png"):
+            assert later_photo_failed.wait(timeout=15)
+            raise WorkerStopped
+        raise UnusableReply("The model refused", input_tokens=1_000, output_tokens=10)
+
+    def found_face_failure(instance: Job, **_: Any) -> None:
+        if any(warning["kind"] == "face_not_noted" for warning in instance.ad_warnings):
+            later_photo_failed.set()
+
+    fake_model.answer_unscripted("note_face", wait_for_later_photo)
+    post_save.connect(found_face_failure, sender=Job)
+    try:
+        with pytest.raises(WorkerStopped):
+            say(f"Make an ad for {product_page_url}")
+    finally:
+        post_save.disconnect(found_face_failure, sender=Job)
+    assert not Job.objects.get().product.photos.exists()
+
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="I read your mug's page."))
+    fake_model.answer_unscripted("note_face", lambda _: NO_FACE)
+    restart_dead_producers()
+
+    assert faces() == [False, True]
+    job = Job.objects.get()
+    failed_photo = job.product.photos.get(position=2)
+    (record,) = ModelCall.objects.filter(
+        purpose="note_face", handoff={"photo": failed_photo.source_url}
+    )
+    assert record.outcome == ModelCall.Outcome.FAILED
+    assert record.cost_usd is not None and record.cost_usd > 0
+    assert sum(warning["kind"] == "face_not_noted" for warning in warnings_for_ad(job)) == 1
+
+
 # --- Shown in the admin -----------------------------------------------------------------------
 
 
