@@ -26,6 +26,7 @@ PAGE_VIDEO_WATCH_LOCK = 12
 VIDEO_SAVE_LOCK = 13
 # A reference ad's breakdown is paid for and kept once for its session and file.
 REFERENCE_AD_LOCK = 14
+FIRST_REPLY_LOCK = 15
 
 
 @contextmanager

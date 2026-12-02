@@ -38,7 +38,10 @@ from .scene_script import script_scene_agents
 from .test_end_to_end import TURNED, chat_and_run
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 # Scene 2 shows the presenter's face; scene 3 shows only a hand.
 PLANNED: dict[str, Any] = {

@@ -169,6 +169,11 @@ class Message(models.Model):
         help_text="How a notice is shown. Blank for the user's and the agent's messages.",
     )
     text = models.TextField(blank=True, help_text="Blank when the message only carries files.")
+    first_reply = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="The Producer's early reply before its Ideas card.",
+    )
     step_ad = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="The number of the ad this work belongs to, if any."
     )
@@ -299,7 +304,10 @@ class Message(models.Model):
     class Meta:
         ordering = ["session", "seq"]
         constraints = [
-            models.UniqueConstraint(fields=["session", "seq"], name="one_message_per_seq")
+            models.UniqueConstraint(fields=["session", "seq"], name="one_message_per_seq"),
+            models.UniqueConstraint(
+                fields=["session"], condition=models.Q(first_reply=True), name="one_first_reply"
+            ),
         ]
 
     def __str__(self) -> str:

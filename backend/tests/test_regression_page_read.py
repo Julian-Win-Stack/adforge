@@ -21,7 +21,10 @@ from .conftest import READABLE, FakeFirecrawl, photo, shampoo_picked
 from .test_producer_page import LATHER_PATH, SPLASH_PATH, reading
 from .test_regression_grading import DB, serve_page
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 CROSS_SELL = "#### Pairs Well With"
 

@@ -1,0 +1,378 @@
+"""The first reply and Ideas card, through the chat and real Producer worker."""
+
+import json
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from threading import Event
+from time import monotonic, sleep
+from typing import Any
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import close_old_connections, connection
+from django.db.models import Q
+from django.db.models.signals import post_save
+from rest_framework.test import APIClient
+
+from adforge.retry import OutsideServiceDown
+from agents import tasks
+from chat import messages
+from chat.models import Message, Session
+from evals.regression.budget import SpendLedger
+from evals.regression.database import url_for_database
+from evals.regression.runner import run_scenario
+from evals.regression.scenarios import Scenario
+from evals.regression.store import Store
+from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn, TurnRequest
+from jobs.models import Job
+
+from .conftest import (
+    READABLE,
+    SHAMPOO_PICKED,
+    FakeFirecrawl,
+    facts_ok,
+    given_to_the_producer,
+    handoffs,
+    photo,
+    producer_turns,
+)
+from .test_plan_card import CARD, _the_card
+from .test_producer_restarts import (
+    WorkerStopped,
+    the_producer_died,
+    the_worker_stops,
+    times_paid_for,
+)
+from .test_regression_runner import CARD as REGRESSION_CARD
+from .test_regression_runner import eval_plan, saved_scenario  # noqa: F401
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+PURPOSE = "write_first_reply"
+FIRST_REPLY = "This is an insulated mug. Three ideas are on the way."
+USUAL_QUESTION = {
+    "asks": "Which price is live?",
+    "choices": ["Regular price", "Sale price"],
+    "pick": 2,
+    "product_options": None,
+}
+
+
+def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_message(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    owner_words = f"Make me a 15-second ad for {product_page_url}. Could it open over breakfast?"
+
+    def check(_: ModelRequest[Any]) -> dict[str, str]:
+        assert producer_turns() == 0
+        return READABLE
+
+    fake_model.answer_unscripted("check_page", check)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY})
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(owner_words)
+
+    first = given_to_the_producer(1)
+    assert first[0] == {"kind": "said", "by": "user", "text": owner_words}
+    assert first[1]["kind"] == "tool_use"
+    assert first[1]["tool"] == "read_page"
+    assert first[1]["arguments"]["link"] == product_page_url
+    assert "Kept 2 product photos" in first[1]["result"]
+    assert first[2]["by"] == "agent" and first[2]["text"] == FIRST_REPLY
+    assert _the_card(api, session_id)["opening"] == CARD["opening"]
+    [handoff] = handoffs(PURPOSE)
+    assert handoff["product_url"] == product_page_url
+    assert handoff["owner_messages"] == [owner_words]
+    assert "mug" in handoff["page_words"].lower()
+    assert "mug" in handoff["declared_product_data"].lower()
+    [request] = [request for request in fake_model.asked if request.purpose == PURPOSE]
+    assert request.model == "gpt-6-luna"
+    assert not request.images
+
+
+def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_in_time(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    first_reply = (
+        "This is a clarifying shampoo. Which price is live? I’d use the sale price. "
+        "Three ideas are on the way, and the pick stands if you don’t answer."
+    )
+    owner_answer = "The sale is over. Use the regular price."
+    late_answer = "Open on a quick rinse, please."
+    revised_opening = "Here are three ideas using the regular price and a quick rinse."
+    url = f"/api/sessions/{session_id}/messages/"
+    marked_started, release_marked = Event(), Event()
+    first_reply_posted, producer_started, release_producer = Event(), Event(), Event()
+    picker_started = Event()
+
+    def hold_marked() -> None:
+        marked_started.set()
+        assert release_marked.wait(15), "The first reply waited on the marked screenshot."
+
+    def mark_reply(instance: Message, **_: Any) -> None:
+        if instance.first_reply:
+            first_reply_posted.set()
+
+    def ideas(request: TurnRequest) -> Turn:
+        heard = [getattr(item, "text", None) for item in request.handoff.conversation]
+        assert owner_answer in heard
+        assert first_reply in heard
+        if late_answer in heard:
+            return turn(calls=[("show_plan_card", {**CARD, "opening": revised_opening})])
+        producer_started.set()
+        assert release_producer.wait(15)
+        return turn(calls=[("show_plan_card", CARD)])
+
+    def post_link() -> None:
+        try:
+            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            assert sent.status_code == 201
+        finally:
+            close_old_connections()
+
+    firecrawl.before_answer["marked"] = hold_marked
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": first_reply})
+    fake_model.answer_unscripted("produce", ideas)
+
+    def picker(_: ModelRequest[Any]) -> dict[str, Any]:
+        picker_started.set()
+        return SHAMPOO_PICKED
+
+    fake_model.answer_unscripted("pick_photos", picker)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        post_save.connect(mark_reply, sender=Message)
+        sent = workers.submit(post_link)
+        try:
+            assert marked_started.wait(15)
+            assert first_reply_posted.wait(12)
+            assert not picker_started.is_set()
+            # The signal runs inside the message transaction. Poll until the commit arrives.
+            shown, line = _wait_for_first_reply(api, url)
+            assert shown[-1]["text"] == first_reply
+            assert line == json.dumps("Writing the ideas")
+            structured = api.get(url, headers={"X-Step-Line-Format": "parts"})
+            assert json.loads(structured.headers["X-Step-Line"]) == {
+                "place": "",
+                "action": "Writing the ideas",
+            }
+            assert producer_turns() == 0
+            tasks.run_producer(session_id)
+            assert times_paid_for(PURPOSE) == 1
+            assert producer_turns() == 0
+            assert api.post(url, {"text": owner_answer}, format="json").status_code == 201
+            release_marked.set()
+            assert producer_started.wait(15)
+            assert picker_started.is_set()
+            assert json.loads(api.get(url).headers["X-Step-Line"]) == "Writing the ideas"
+            assert api.post(url, {"text": late_answer}, format="json").status_code == 201
+        finally:
+            post_save.disconnect(mark_reply, sender=Message)
+            release_marked.set()
+            release_producer.set()
+        sent.result(timeout=15)
+
+    assert "X-Step-Line" not in api.get(url).headers
+    assert "X-Step-Line" not in api.get(url, headers={"X-Step-Line-Format": "parts"}).headers
+    assert _the_card(api, session_id)["opening"] == revised_opening
+    assert _the_card(api, session_id)["questions"][0]["key"] == "plan"
+    assert len(_the_card(api, session_id)["questions"]) == 1
+    assert Message.objects.filter(session_id=session_id, first_reply=True).count() == 1
+
+
+def _wait_for_first_reply(api: APIClient, url: str) -> tuple[list[dict[str, Any]], str | None]:
+    until = monotonic() + 5
+    while monotonic() < until:
+        got = api.get(url)
+        shown: list[dict[str, Any]] = got.json()
+        if any(message.get("first_reply") for message in shown):
+            return shown, got.headers.get("X-Step-Line")
+        sleep(0.01)
+    raise AssertionError("The first reply was not visible through the poll.")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [OutsideServiceDown("down"), BlockedBySafetyFilter("refused"), {"text": "   "}],
+    ids=["failed", "filtered", "unusable"],
+)
+def test_a_failed_optional_reply_leaves_the_questions_on_the_ideas_card(
+    answer: dict[str, str] | Exception,
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, answer)
+    fake_model.respond(
+        "produce", turn(calls=[("show_plan_card", {**CARD, "questions": [USUAL_QUESTION]})])
+    )
+
+    say(product_page_url)
+
+    shown = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert not any(message.get("first_reply") for message in shown)
+    assert _the_card(api, session_id)["questions"][1]["asks"] == USUAL_QUESTION["asks"]
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    assert [warning["kind"] for warning in warnings].count("first_reply_failed") == 1
+    assert len([request for request in fake_model.asked if request.purpose == PURPOSE]) == 1
+
+
+def test_an_unusable_page_has_no_first_reply(
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", {"decision": "unreadable", "reason": "It is a login form."})
+    fake_model.respond("produce", turn(says="Send the product page."))
+
+    say(product_page_url)
+
+    shown = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert [message for message in shown if message.get("wants_pasted_page")]
+    assert not any(message.get("first_reply") for message in shown)
+    assert not any(request.purpose == PURPOSE for request in fake_model.asked)
+
+
+@pytest.mark.parametrize("owner_text", ["Hello", "Compare {} and https://example.com/other"])
+def test_no_link_or_several_links_go_to_the_producer_first(
+    owner_text: str, fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="Tell me which product you want to advertise."))
+
+    say(owner_text.format(product_page_url))
+
+    assert fake_model.turns_taken[0].purpose == "produce"
+    assert not fake_model.asked
+    assert not Job.objects.exists()
+
+
+def test_an_existing_product_leaves_the_next_link_to_the_producer(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], session_id: str
+) -> None:
+    Job.start(Session.objects.get(pk=session_id), product_url="https://example.com/first")
+    fake_model.respond("produce", turn(says="Please open a new chat for that product."))
+
+    say(product_page_url)
+
+    assert fake_model.turns_taken[0].purpose == "produce"
+    assert not fake_model.asked
+    assert Job.objects.get().product.product_url == "https://example.com/first"
+
+
+def test_a_pasted_page_never_starts_a_link_read(
+    fake_model: FakeModel, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    Job.start(session, product_url=product_page_url)
+    messages.add(
+        session,
+        role=Message.Role.NOTICE,
+        text="Paste the page.",
+        wants_pasted_page=True,
+    )
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("produce", turn(says="I can use the pasted page."))
+
+    sent = api.post(
+        f"/api/sessions/{session_id}/messages/",
+        {
+            "text": f"A stoneware mug. Holds 350 ml. Details: {product_page_url}",
+            "photos": [SimpleUploadedFile("mug.png", photo(14), content_type="image/png")],
+            "pasted_page": "true",
+        },
+        format="multipart",
+    )
+
+    assert sent.status_code == 201
+    assert not any(request.purpose == PURPOSE for request in fake_model.asked)
+    first = given_to_the_producer(1)
+    assert not any(item.get("tool") == "read_page" for item in first)
+
+
+@pytest.mark.parametrize("crash_on", [ModelCall, Message], ids=["receipt", "posted_reply"])
+def test_a_restarted_read_keeps_one_first_reply_and_one_paid_call(
+    crash_on: type[ModelCall] | type[Message],
+    fake_model: FakeModel,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    api: APIClient,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": FIRST_REPLY})
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    def is_first_reply(instance: ModelCall | Message) -> bool:
+        return (
+            instance.purpose == PURPOSE if isinstance(instance, ModelCall) else instance.first_reply
+        )
+
+    with (
+        the_worker_stops(post_save, crash_on, when=is_first_reply, after_commit=True),
+        pytest.raises(WorkerStopped),
+    ):
+        say(shampoo_page_url)
+
+    the_producer_died(session_id)
+    tasks.restart_dead_producers()
+
+    url = f"/api/sessions/{session_id}/messages/"
+    shown = api.get(url).json()
+    assert [message["text"] for message in shown if message.get("first_reply")] == [FIRST_REPLY]
+    assert times_paid_for(PURPOSE) == 1
+    assert _the_card(api, session_id)["opening"] == CARD["opening"]
+    fake_model.respond("produce", turn(says="I already read that page."))
+    say(shampoo_page_url)
+    assert len([message for message in api.get(url).json() if message.get("first_reply")]) == 1
+    assert times_paid_for(PURPOSE) == 1
+
+
+def test_the_regression_runner_waits_for_the_ideas_card_before_choosing(
+    saved_scenario: tuple[Store, Scenario],  # noqa: F811
+    fake_model: FakeModel,
+) -> None:
+    store, scenario = saved_scenario
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond(PURPOSE, {"text": "This is a shampoo. Three ideas are on the way."})
+    fake_model.respond("fact_check", facts_ok(1, 2, 3))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("show_plan_card", REGRESSION_CARD)]),
+        turn(calls=[("write_plan", eval_plan()), ("create_person", {})]),
+    )
+    ledger = SpendLedger(store.run_dir("first-reply") / "spend.json", Decimal("5"), pacing=False)
+
+    result = run_scenario(
+        store,
+        "first-reply",
+        scenario,
+        ledger,
+        database_url=url_for_database(connection.settings_dict["NAME"]),
+        execution="test-database",
+    )
+
+    assert result.status == "done", result.reason
+    assert result.job_id is not None
+    job = Job.objects.get(pk=result.job_id)
+    assert job.session is not None
+    [first_reply, card, choice] = job.session.messages.filter(
+        Q(first_reply=True) | Q(plan_card__isnull=False) | Q(answers_plan_card__isnull=False)
+    )
+    assert first_reply.first_reply and card.plan_card_id == choice.answers_plan_card_id

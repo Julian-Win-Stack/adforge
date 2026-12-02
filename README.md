@@ -18,7 +18,9 @@ A chat agent that turns a product page into a short video ad. You just send the 
 
 ## How it works
 
-The main agent is the only one you chat with. It reads the page, plans the scenes, then starts one scene agent per scene at the same time, and each one films its clip and fixes it until the clip judge passes it. When every scene is done, the main agent puts the ad together, and your notes go through it to the right scene agent.
+The main agent is the only one you chat with. Send one product link to start the page read. Once the page checks out, the agent says what the product is and asks any questions it can identify from the page. You can answer while it looks at the photos and writes three ideas. Pick an idea or tell the agent to use its recommendations to start the ad.
+
+The agent plans the scenes, then starts one scene agent per scene at the same time. Each scene agent films and fixes its clip until the clip judge passes it. When every scene is done, the main agent puts the ad together. Your notes go through it to the right scene agent.
 
 If you keep asking for the same change, the main agent sees what it already tried and stops filming that change on a scene after three tries.
 

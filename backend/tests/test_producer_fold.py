@@ -48,7 +48,10 @@ from .conftest import (
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401 (fixtures)
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def size_of(request: TurnRequest) -> int:

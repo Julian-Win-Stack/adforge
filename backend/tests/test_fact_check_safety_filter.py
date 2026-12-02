@@ -25,7 +25,10 @@ from .conftest import (
 from .test_producer_checks import images_shown
 from .test_safety_filter_split import refused_over
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def checking_facts(

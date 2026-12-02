@@ -316,7 +316,10 @@ export function Chat({
   // use never reaches the producer: the page panel says what is happening meanwhile.
   const waitingOnAPaste =
     lastSaid?.pasted_page === true && !acceptedPastes(messages).has(lastSaid.seq);
-  const producerHasTheFloor = sessionId !== null && lastSaid?.role === "user" && !waitingOnAPaste;
+  const producerHasTheFloor =
+    sessionId !== null &&
+    !waitingOnAPaste &&
+    (lastSaid?.role === "user" || (lastSaid?.first_reply === true && stepLine !== null));
   const work = useSceneWork({
     sessionId,
     messages,

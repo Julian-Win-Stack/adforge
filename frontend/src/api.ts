@@ -124,6 +124,7 @@ export type MessageTries = {
  * notices use the app's lime accent, with a green bar for a problem (the ad waits on the
  * owner). A message about a scene's picture or clip has its step. */
 export type Message = {
+  first_reply?: boolean;
   ad?: number;
   seq: number;
   change?: number;

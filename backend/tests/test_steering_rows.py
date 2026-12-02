@@ -70,7 +70,10 @@ LINE_3 = "Yours today for just $24.00, from Kiln and Co online every single day.
 # The last line keeps saying the brand (Julian, Nov 8 2026).
 SHORT_3 = "Get your mug today for $24.00 from Kiln & Co right now."
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 # --- What each row reads -----------------------------------------------------------------------

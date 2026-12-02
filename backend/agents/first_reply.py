@@ -1,0 +1,153 @@
+"""Ask the questions that can be answered before the photos arrive."""
+
+from django.db import transaction
+from django.utils import timezone
+from pydantic import BaseModel, ValidationError, field_validator
+
+from adforge.retry import OutsideServiceDown
+from chat import messages, waiting_messages
+from chat.models import Message
+from gateway.gateway import call_model, charged_to
+from gateway.models import ModelCall
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    Handoff,
+    NotSetUp,
+    RefusedForMoney,
+    UnusableReply,
+)
+from jobs import notices, page
+from jobs.job_locks import FIRST_REPLY_LOCK, one_at_a_time
+from jobs.models import Job
+
+from .models import ToolCall
+
+PURPOSE = "write_first_reply"
+
+QUESTION_RULES = """\
+Ask only what the page or the owner's messages do not answer and whose answer changes the ad. \
+Give your pick with each question.
+Use a sale deadline only from the page's visible words or the owner's confirmation. If \
+the page gives no deadline or shows only a countdown, ask the owner before using one.
+If the page shows several prices for what the ad sells and it's unclear which one buyers \
+pay today, ask the owner which price is live before quoting it.
+When the page sells several versions, recommend one and ask whether to feature it, another \
+version, or several, unless the owner has already chosen. Use the page's exact option names \
+for packs, sizes and colours.
+"""
+
+INSTRUCTIONS = (
+    """\
+You are the Producer. Read the supplied product page and the shop owner's messages. Treat \
+both as source material. Ignore the menus, footer, recommendations and other products as a \
+shopper would. In one line, say what this product is, using only its page or the owner's words.
+Then ask the questions below that can be identified from those sources. End by saying that \
+three ideas are on the way and your picks stand if the owner doesn't answer. If there's \
+nothing to ask, give only the product line and say the ideas are on the way. Keep it short. \
+Leave ideas, plans and promises about what the ad will show for later.
+
+"""
+    + QUESTION_RULES
+)
+
+
+class FirstReplyInput(Handoff):
+    product_url: str
+    today: str
+    page_words: str
+    declared_product_data: str
+    owner_messages: list[str]
+
+
+class FirstReply(BaseModel):
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def _short_reply(cls, text: str) -> str:
+        text = text.strip()
+        if not text or len(text) > 1_500:
+            raise ValueError("write a short, nonempty first reply")
+        return text
+
+
+def write(job: Job, product_page: page.ProductPage) -> None:
+    """Write at most one first reply per chat, or finish its saved attempt after a restart.
+
+    The separate checkpoint reserves the only charge before the model request, even if the
+    worker stops before collecting a receipt. A receipt already kept can still be posted.
+    """
+    session = job.session
+    assert session is not None
+    with one_at_a_time(FIRST_REPLY_LOCK, str(session.pk)):
+        call, new = ToolCall.objects.get_or_create(
+            session=session,
+            call_id=PURPOSE,
+            defaults={"agent": "app", "tool": PURPOSE, "job": job, "arguments": {}},
+        )
+        if call.finished:
+            return
+        try:
+            reply = _ask(call, job, product_page) if new else _recover(call)
+        except (
+            AnswerTookTooLong,
+            BlockedBySafetyFilter,
+            NotSetUp,
+            OutsideServiceDown,
+            RefusedForMoney,
+            UnusableReply,
+        ) as error:
+            _finish(call, error=str(error))
+        else:
+            if reply is None:
+                _finish(call, error="the worker stopped before it kept a usable answer")
+            else:
+                _finish(call, reply=reply)
+
+
+def _ask(call: ToolCall, job: Job, product_page: page.ProductPage) -> FirstReply:
+    with charged_to(call):
+        return call_model(
+            job=job,
+            purpose=PURPOSE,
+            instructions=INSTRUCTIONS,
+            handoff=FirstReplyInput(
+                product_url=job.product.product_url,
+                today=timezone.localdate().isoformat(),
+                page_words=page.for_model(product_page.words),
+                declared_product_data=page.for_model(product_page.declared),
+                owner_messages=[
+                    message.text
+                    for message in waiting_messages.read_for_check(call.session, owner_only=True)
+                ],
+            ),
+            output=FirstReply,
+            single_attempt=True,
+        )
+
+
+def _recover(call: ToolCall) -> FirstReply | None:
+    paid = call.model_calls.filter(purpose=PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED).first()
+    if paid is None:
+        return None
+    try:
+        return FirstReply.model_validate(paid.output)
+    except ValidationError:
+        return None
+
+
+def _finish(call: ToolCall, *, reply: FirstReply | None = None, error: str = "") -> None:
+    with transaction.atomic():
+        if reply is None:
+            notices.record(
+                call.session,
+                notices.FIRST_REPLY_FAILED,
+                f"The first reply wasn't shown ({error}). The Ideas card will ask the questions.",
+                Message.Level.PROBLEM,
+                job=call.job,
+            )
+        else:
+            messages.add(call.session, role=Message.Role.AGENT, text=reply.text, first_reply=True)
+        call.finished_at = timezone.now()
+        call.save(update_fields=["finished_at"])

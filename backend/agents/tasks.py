@@ -44,13 +44,22 @@ from jobs.work import (
     version_label,
 )
 
-from . import card_picks, loop, page_panel, page_video_watch, plan_card, scene_agent, step_signals
+from . import (
+    card_picks,
+    loop,
+    page_panel,
+    page_video_watch,
+    plan_card,
+    producer_page,
+    scene_agent,
+    step_signals,
+)
 from .loop import (
     EXPECTED_FAILURES,
     why_it_failed,
     why_it_failed_plainly,
 )
-from .models import REPLAN_GO, SystemNote
+from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
@@ -252,6 +261,7 @@ def _work_on(session: Session, copy: UUID) -> loop.WorkEnd:
         PRODUCER,
         session,
         woken_by=_woken_by(session),
+        before_turn=producer_page.start_owner_link,
         before_reply=partial(publish_first_joins, session, producer_copy=copy),
     )
 
@@ -278,6 +288,10 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
         if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
             return False
         if page_panel.unlooked_at(session).exists():
+            return False
+        if session.tool_calls.filter(
+            call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
+        ).exists():
             return False
         if _a_result_wakes_it(session):
             return False
@@ -345,7 +359,7 @@ def _nudge(session: Session) -> bool:
         if nudges:
             last = nudges[-1].created_at
             said = session.messages.filter(
-                role=Message.Role.AGENT, created_at__gt=last, text__gt=""
+                role=Message.Role.AGENT, created_at__gt=last, text__gt="", first_reply=False
             ).exists()
             notices.record(
                 session,
@@ -410,7 +424,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         ).values_list("scene__job_id", flat=True)
     )
     last_reply = (
-        session.messages.filter(role=Message.Role.AGENT, text__gt="")
+        session.messages.filter(role=Message.Role.AGENT, text__gt="", first_reply=False)
         .order_by("-created_at")
         .values_list("created_at", flat=True)
         .first()

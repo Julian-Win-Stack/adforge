@@ -33,7 +33,10 @@ from .test_pictures_on_azure import script_pictures
 from .test_producer_broll import calling, checked  # noqa: F401
 from .test_providers import wav
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_a_burst_of_pictures_waits_without_failures_or_retries(

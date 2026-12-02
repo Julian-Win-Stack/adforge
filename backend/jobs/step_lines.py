@@ -29,6 +29,7 @@ COMPARING_PRODUCT_PAGES = "Comparing the product pages"
 READING_AND_PICKING = "Reading text and picking photos"
 NOTING_PHOTOS = "Noting the photos"
 WATCHING_PAGE_VIDEOS = "Watching the page's videos"
+WRITING_IDEAS = "Writing the ideas"
 MAKING_PERSON = "Making the person"
 MAKING_PLACE = "making the place"
 MAKING_MUSIC = "Making the music"
@@ -115,6 +116,17 @@ def current(session: Session) -> StepLineText | None:
     now = timezone.now()
     alive_since = now - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
     video_alive_since = now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS)
+    # The first reply is part of a longer turn. Its status spans the photo work and the
+    # Producer's own model call, including the gaps between individual operations.
+    if (
+        session.producer_running
+        and session.paused_at is None
+        and session.producer_beat_at is not None
+        and session.producer_beat_at >= alive_since
+        and session.messages.filter(first_reply=True).exists()
+        and not session.messages.filter(plan_card__isnull=False).exists()
+    ):
+        return StepLineText(place="", action=WRITING_IDEAS, legacy=WRITING_IDEAS)
     latest = (
         StepLine.objects.filter(Q(session=session) | Q(job__session=session), active=True)
         .filter(

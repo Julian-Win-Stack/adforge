@@ -33,6 +33,7 @@ from .legacy_ads import filled_legacy_scene_fields, open_legacy_ad
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [
     pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 

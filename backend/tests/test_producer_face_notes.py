@@ -39,7 +39,10 @@ from .test_producer_page import notices, reading, serve_the_other_photos
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 FACE = {"has_face": True}
 NO_FACE = {"has_face": False}

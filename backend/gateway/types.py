@@ -195,6 +195,14 @@ class Said(Handoff):
     kind: Literal["said"] = "said"
     by: Literal["user", "agent"]
     text: str
+    first_reply: bool = False
+
+    @model_serializer(mode="wrap")
+    def _only_mark_the_first_reply(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        said: dict[str, Any] = dump(self)
+        if not self.first_reply:
+            said.pop("first_reply", None)
+        return said
 
 
 class Shown(Handoff):

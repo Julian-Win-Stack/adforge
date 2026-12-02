@@ -218,7 +218,9 @@ class PageRead:
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None = None
 
 
-def fetch_page(job: Job, link: str) -> PageRead:
+def fetch_page(
+    job: Job, link: str, *, on_download: Callable[[page.Download], None] | None = None
+) -> PageRead:
     """Read the page at `link` through Firecrawl, or with a plain download when Firecrawl
     isn't set up or can't read it; each fallback posts a notice. Firecrawl's three calls are
     made at the same time. A link to a private network address is refused before anything
@@ -227,25 +229,39 @@ def fetch_page(job: Job, link: str) -> PageRead:
     with_retries(lambda: page.check_where_it_points(link))
     if not settings.FIRECRAWL_API_KEY and page_source.current_source() is None:
         post_notice(job, notices.NO_FIRECRAWL, NO_FIRECRAWL, Message.Level.PROBLEM)
-        return PageRead(_plain_download(link))
-    answers = _firecrawl_answers(job, link)
-    marked, record, read = answers["marked"], answers["product"], answers["page"]
-    if isinstance(read, page.PageUnreadable):
-        raise read
-    if isinstance(read, Exception):
-        post_notice(
-            job,
-            notices.FIRECRAWL_FAILED,
-            f"Firecrawl couldn't open the page ({read}). Read it with the plain download "
-            "instead, so text that needs JavaScript or sits in closed tabs may be missing from "
-            "the ad.",
-            Message.Level.PROBLEM,
-        )
         download = _plain_download(link)
-    else:
-        download = firecrawl.as_download(read, link)
+        if on_download is not None:
+            on_download(download)
+        return PageRead(download)
+
+    received: page.Download | None = None
+
+    def page_ready(read: _Answer | Exception) -> None:
+        nonlocal received
+        if isinstance(read, page.PageUnreadable):
+            raise read
+        if isinstance(read, Exception):
+            post_notice(
+                job,
+                notices.FIRECRAWL_FAILED,
+                f"Firecrawl couldn't open the page ({read}). Read it with the plain download "
+                "instead, so text that needs JavaScript or sits in closed tabs may be missing from "
+                "the ad.",
+                Message.Level.PROBLEM,
+            )
+            received = _plain_download(link)
+        else:
+            received = firecrawl.as_download(read, link)
+        if on_download is not None:
+            on_download(received)
+
+    answers = _firecrawl_answers(job, link, page_ready=page_ready if on_download else None)
+    if received is None:
+        page_ready(answers["page"])
+    assert received is not None
+    marked, record = answers["marked"], answers["product"]
     return PageRead(
-        download,
+        received,
         marked=_failed(marked) if isinstance(marked, Exception) else _as_marked(job, marked),
         record=_failed(record) if isinstance(record, Exception) else firecrawl.record_in(record),
     )
@@ -260,19 +276,36 @@ class CheckedRead:
     check: PageCheck
 
 
-def read_and_check_page(job: Job, link: str) -> CheckedRead:
+def read_and_check_page(
+    job: Job, link: str, *, on_usable: Callable[[page.ProductPage], None] | None = None
+) -> CheckedRead:
     """Read the page at `link` (`fetch_page`) and check it can be used (`check_page`). With
     Firecrawl set up, a page that can't be used, such as a shop's bot check, is never kept
     for a read run again, and is read once more through Firecrawl, fresh (firecrawl.FRESH),
     and checked again, even when the first read was the plain download Firecrawl failed
     over to: a read that works is kept, and a notice says so. Raises as `fetch_page` does."""
-    read = fetch_page(job, link)
-    product_page = page.parse(read.download)
-    check = check_page(job, read.download, product_page)
+    checked = None
+
+    def check_download(download: page.Download) -> None:
+        nonlocal checked
+        checked = _check_download(job, link, download)
+        if on_usable is not None and checked[2].decision == "readable":
+            on_usable(checked[1])
+
+    read = fetch_page(job, link, on_download=check_download if on_usable else None)
+    download, product_page, check = checked or _check_download(job, link, read.download)
+    return CheckedRead(PageRead(download, read.marked, read.record), product_page, check)
+
+
+def _check_download(
+    job: Job, link: str, download: page.Download
+) -> tuple[page.Download, page.ProductPage, PageCheck]:
+    product_page = page.parse(download)
+    check = check_page(job, download, product_page)
     if check.decision == "readable" or (
         not settings.FIRECRAWL_API_KEY and page_source.current_source() is None
     ):
-        return CheckedRead(read, product_page, check)
+        return download, product_page, check
     # A read run again, or the same link sent again, asks Firecrawl again.
     if job.product.firecrawl.get("files", {}).pop("page", None) is not None:
         job.product.firecrawl.pop("picker_images", None)
@@ -283,12 +316,12 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
             answer = (source.read_page if source else firecrawl.read_page)(link, fresh=True)
     except (firecrawl.FirecrawlFailed, OutsideServiceDown, page.PageUnreadable) as error:
         logger.warning("Job %s: reading %s again, fresh, failed: %s", job.pk, link, error)
-        return CheckedRead(read, product_page, check)
-    download = firecrawl.as_download(answer, link)
-    fresh_page = page.parse(download)
-    fresh_check = check_page(job, download, fresh_page)
+        return download, product_page, check
+    fresh = firecrawl.as_download(answer, link)
+    fresh_page = page.parse(fresh)
+    fresh_check = check_page(job, fresh, fresh_page)
     if fresh_check.decision == "unreadable":
-        return CheckedRead(read, product_page, check)
+        return download, product_page, check
     product = job.product
     if product.firecrawl.get("url") != link:
         product.firecrawl = {"url": link}
@@ -303,7 +336,7 @@ def read_and_check_page(job: Job, link: str) -> CheckedRead:
         "fresh, and the second read worked.",
         Message.Level.INFO,
     )
-    return CheckedRead(PageRead(download, read.marked, read.record), fresh_page, fresh_check)
+    return fresh, fresh_page, fresh_check
 
 
 def _failed(error: Exception) -> firecrawl.FirecrawlFailed:
@@ -341,7 +374,9 @@ def _firecrawl_answer(job: Job, ask: Callable[[], Any]) -> Any:
         connection.close()
 
 
-def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Exception]:
+def _firecrawl_answers(
+    job: Job, link: str, *, page_ready: Callable[[_Answer | Exception], None] | None = None
+) -> dict[_FirecrawlCall, _Answer | Exception]:
     """Firecrawl's three answers for `link`: the ones this job saved for it, if it read the
     link before, so a read run again is given the same page and pays for nothing twice; else
     new ones, asked for at the same time and each saved as soon as it arrives. A call that
@@ -369,12 +404,16 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
             for call, ask in asks.items()
             if call not in answers
         }
+        if page_ready is not None and "page" in answers:
+            page_ready(answers["page"])
         for done in as_completed(asked):
             call = asked[done]
             try:
                 answer = done.result()
             except (firecrawl.FirecrawlFailed, OutsideServiceDown, page.PageUnreadable) as error:
                 answers[call] = error
+                if call == "page" and page_ready is not None:
+                    page_ready(error)
                 continue
             if call == "marked":
                 answer, shot = answer
@@ -389,6 +428,8 @@ def _firecrawl_answers(job: Job, link: str) -> dict[_FirecrawlCall, _Answer | Ex
                 json.dumps(answer, ensure_ascii=False).encode(),
             )
             job.product.save(update_fields=["firecrawl"])
+            if call == "page" and page_ready is not None:
+                page_ready(answer)
     return answers
 
 

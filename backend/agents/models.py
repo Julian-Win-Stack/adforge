@@ -4,6 +4,7 @@ from django.db import models
 from django.db.models import Sum
 
 REPLAN_GO = "replan go"
+AUTOMATIC_PAGE_CALL = "call_owner_product_link_"
 
 
 class ToolCall(models.Model):

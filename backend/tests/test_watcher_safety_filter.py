@@ -37,7 +37,10 @@ from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read  # noqa: F401
 from .test_video_watcher import look_frame, made_video, moment, serve, watched
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 @pytest.fixture(scope="module")

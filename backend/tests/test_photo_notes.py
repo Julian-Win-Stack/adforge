@@ -30,7 +30,10 @@ from .conftest import (
 from .test_producer_broll import BROLL_PLAN, picture_of
 from .test_producer_sees_the_page import given_tool, read  # noqa: F401 (a fixture)
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(

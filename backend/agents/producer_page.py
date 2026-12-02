@@ -1,6 +1,7 @@
 """Read the product page and keep the owner's product photos and card corrections."""
 
 import re
+from functools import partial
 from typing import Literal
 
 from django.core.exceptions import ValidationError
@@ -8,8 +9,8 @@ from django.core.validators import URLValidator
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from chat import messages
-from chat.models import Message
+from chat import messages, waiting_messages
+from chat.models import Message, Session
 from jobs import (
     firecrawl,
     notices,
@@ -36,12 +37,13 @@ from jobs.work import (
 )
 
 from . import (
+    first_reply,
     hard_list,
     page_for_producer,
     page_video_watch,
 )
 from .loop import Failed, Refused, Tool, ToolResult
-from .models import ToolCall
+from .models import AUTOMATIC_PAGE_CALL, ToolCall
 from .producer_common import (
     _owner_photos,
     _page_read,
@@ -177,6 +179,54 @@ def product_link(link: str) -> str:
     return link
 
 
+_WEB_LINK = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+
+def _unpunctuated_link(link: str) -> str:
+    """Leave balanced parentheses inside URLs while stripping surrounding prose."""
+    link = link.rstrip(".,;:!?")
+    for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
+        while link.endswith(closing) and link.count(closing) > link.count(opening):
+            link = link[:-1].rstrip(".,;:!?")
+    return link
+
+
+def start_owner_link(session: Session) -> ToolCall | None:
+    """Start reading a single link straight from chat, with the session row locked."""
+    if session.paused_at is not None or Product.objects.filter(session=session).exists():
+        return None
+    said = session.messages.filter(
+        role=Message.Role.USER, seq__gt=session.producer_read_up_to, pasted_page=False
+    )
+    for message in said.order_by("-seq"):
+        links = _WEB_LINK.findall(message.text)
+        if not links:
+            continue
+        # Leave a message with multiple links to the Producer's comparison flow.
+        if len(links) != 1:
+            return None
+        try:
+            link = product_link(_unpunctuated_link(links[0]))
+        except ValueError:
+            return None
+        call, new = ToolCall.objects.get_or_create(
+            session=session,
+            call_id=f"{AUTOMATIC_PAGE_CALL}{message.seq}",
+            defaults={
+                "agent": "producer",
+                "tool": ReadPage.name,
+                "arguments": {"link": link, "target_seconds": None},
+                "why": "I’m reading the product link the owner sent.",
+                "read_up_to": message.seq,
+            },
+        )
+        if new:
+            waiting_messages.mark_taken(session, [message])
+            return call
+        return None
+    return None
+
+
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
     its text and its product photos: everything the ad says and shows comes from them. Says
@@ -283,7 +333,13 @@ class ReadPage(Tool):
                 job.save(update_fields=["target_seconds", "status"])
         try:
             with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
-                checked = read_and_check_page(job, self.link)
+                checked = read_and_check_page(
+                    job,
+                    self.link,
+                    on_usable=partial(first_reply.write, job)
+                    if call.call_id.startswith(AUTOMATIC_PAGE_CALL)
+                    else None,
+                )
         except page.PageUnreadable as error:
             post_notice(
                 job,
