@@ -18,7 +18,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Judge each clip yourself from a sheet of its frames. Check the person and product stay the same, the clip follows the prompt, and the pacing works.
 - Read the clip's real length. It can differ from what you asked for by half a second.
 - For motion, morphs and lips, look at every frame of the stretch.
-- Keep the clip when at least two clean seconds visibly move and show what the shot is for. Mark the clean seconds and describe what is wrong outside them, or say it is clean all the way. The Producer can make up the time when the clean part is shorter than planned.
+- When the product looks right throughout, keep the clip if at least two clean seconds visibly move and show what the shot is for. Mark the clean seconds and describe what is wrong outside them, or say it is clean all the way. The Producer can make up the time when the clean part is shorter than planned.
 - Film again by yourself only when a fault affects the shot's main beat, the product looks wrong anywhere, or fewer than two clean seconds remain. Name the correction in the retry's prompt.
 - Crop the label at full size from three frames of every product shot, including the last frame. Put each crop beside the real label to check it.
 - If a product drifts, consider making it bigger in the frame, using real pixels, or holding it with a fixed end picture on the retry.

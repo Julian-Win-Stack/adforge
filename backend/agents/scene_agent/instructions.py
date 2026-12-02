@@ -13,10 +13,11 @@ SECOND_CLIP = (
     "the shop's photo. Never make a third try the same way."
 )
 KEEP_CLIP = (
-    "The clip judge reports what it sees. Decide from the frames. Keep a clip when at least "
-    "two clean seconds visibly move and show what the shot is for, even if that part is "
-    "shorter than planned. Film again only when the fault is in the main beat, the product "
-    "looks wrong anywhere, or fewer than two clean seconds remain. With keep_clip, mark the "
+    "The clip judge reports what it sees. Decide from the frames. When the product looks right "
+    "throughout, keep a clip if at least two clean seconds visibly move and show what the shot "
+    "is for, even if that part is shorter than planned. Film again only when the fault is in "
+    "the main beat, the product looks wrong anywhere, or fewer than two clean seconds remain. "
+    "With keep_clip, mark the "
     "clean seconds and say what is wrong outside them, or say it is clean all the way. "
     "The Producer will cut it and make up any time. If no usable clip or other approach "
     "remains, use give_up and suggest another way to make the same shot."

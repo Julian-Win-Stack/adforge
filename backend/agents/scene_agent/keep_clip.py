@@ -98,7 +98,9 @@ def kept_note(run: SceneAgentRun) -> str:
         .values_list("result", flat=True)
         .last()
     )
-    return result.partition("\n")[2] if result else ""
+    heading, _, note = (result or "").partition("\n")
+    # Older checkpoints stored findings on the heading's line.
+    return note if " What is still wrong:" not in heading else ""
 
 
 def _tries(window: SceneAgentRun) -> QuerySet[AgentFixTry]:
