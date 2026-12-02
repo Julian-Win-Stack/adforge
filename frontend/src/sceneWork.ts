@@ -47,8 +47,9 @@ export type NoteList = {
   /** Changes a note's words; empty words remove it. */
   change: (id: number, text: string) => void;
   remove: (id: number) => void;
-  /** After a send: the list, the marks and every note box are empty. */
-  clear: () => void;
+  /** After a send: the notes that went (by id) leave the list, and every note box is empty.
+   * A note added while the message was on its way stays for the next one. */
+  clear: (sent: readonly number[]) => void;
 };
 
 /** What a message carrying `notes` sends besides its words: every note's files in the list's
@@ -181,6 +182,11 @@ export function useSceneWork({
   const [edits, setEdits] = useState<ReadonlyMap<number, AdEdits>>(new Map());
   // The chat's scene notes, in the order they were added.
   const [listed, setListed] = useState<SceneNote[]>([]);
+  // The list as last shown, for a send that finishes after notes were added behind it.
+  const listedNow = useRef(listed);
+  useLayoutEffect(() => {
+    listedNow.current = listed;
+  }, [listed]);
   const [listOpen, setListOpen] = useState(false);
   const [knownPlan, setKnownPlan] = useState(scenePlan);
   if (!sameScenePlan(knownPlan, scenePlan)) {
@@ -382,9 +388,11 @@ export function useSceneWork({
         );
       },
       remove: (id) => setListed((all) => all.filter((note) => note.id !== id)),
-      clear() {
-        setListed([]);
-        setListOpen(false);
+      clear(sent) {
+        const went = new Set(sent);
+        const left = listedNow.current.filter((note) => !went.has(note.id));
+        setListed((all) => all.filter((note) => !went.has(note.id)));
+        if (left.length === 0) setListOpen(false);
         // Every note box, words and files; an untouched suggestion goes once the message is in.
         setEdits(
           (all) =>

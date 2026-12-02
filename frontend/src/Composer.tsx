@@ -104,7 +104,7 @@ export function Composer({
     setError(null);
     try {
       await onSend(...message);
-      if (withNotes) notes?.clear();
+      if (withNotes) notes?.clear(sceneNotes.map((note) => note.id));
       onChange("");
       replies.clear();
       setRepliesOpen(false);

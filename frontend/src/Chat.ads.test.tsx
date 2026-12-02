@@ -596,3 +596,51 @@ test("reopening a chat where the owner answered the app's suggested note opens t
   expect(panel().queryByRole("tab", { name: /^Ad 2/ })).toBeNull();
   expect(panel().getByLabelText("Ad 1's video")).toBeTruthy();
 });
+
+test("a scene note added while a send is on its way stays for the next message", async () => {
+  const conversation = [
+    message(1, { role: "user", text: "Make an ad for my mug." }),
+    message(2, {
+      ad: 1,
+      attachments: [{ ad: 1, kind: "video", position: 1, scene: 1, url: clip(1, 1).url }],
+    }),
+    finished(3, 1),
+  ];
+  const scenes = [{ ad: 1, scene: 1, versions: [clip(1, 1)] }];
+  let land: () => void = () => {};
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    if (request?.method === "POST") {
+      const { text } = JSON.parse(String(request.body));
+      sent.push(text);
+      await new Promise<void>((resolve) => (land = resolve));
+      const added = message(conversation.length + 1, { role: "user", text });
+      conversation.push(added);
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+
+  const bar = panel().getByRole("group", { name: "Your ad's scenes" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
+  const addNote = (words: string) => {
+    fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
+      target: { value: words },
+    });
+    fireEvent.click(panel().getByRole("button", { name: "Add" }));
+  };
+  addNote("Keep the wide angle.");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  addNote("Warmer light.");
+  await act(async () => land());
+
+  expect(sent).toEqual(["Scene 1: Keep the wide angle."]);
+  const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["Scene 1Warmer light."]);
+});
