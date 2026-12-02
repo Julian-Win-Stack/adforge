@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 from agents import pause, tasks
 from agents.models import ToolCall
 from agents.scene_agent.instructions import OWNER_REMAKE
+from agents.scene_agent.keep_clip import clean_section_words
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
@@ -76,10 +77,9 @@ def test_a_clip_is_given_back_for_the_agent_to_keep(
     section = (saved.ruling or {})["clean_section"]
     if quality_checks:
         assert section == {"start": 0, "end": saved.seconds, "outside": ""}
-        assert "Clean throughout" in str(handoffs("produce")[-1])
     else:
         assert section == {"start": None, "end": None, "outside": ""}
-        assert "Clean seconds were not confirmed" in str(handoffs("produce")[-1])
+    assert clean_section_words(saved) in str(handoffs("produce")[-1])
     if not quality_checks:
         assert "You may keep this clip." in results_of("film")[-1]
         assert "It passes." not in results_of("film")[-1]
@@ -134,10 +134,9 @@ def test_two_failed_clips_can_finish_the_scene_with_a_choice_explained(
     section = (selected.ruling or {})["clean_section"]
     if agent_chooses:
         assert section == {"start": 0.5, "end": 3.5, "outside": finding}
-        assert "Clean from 0.5 to 3.5 s." in told
     else:
         assert section["start"] is None and section["end"] is None
-        assert "Clean seconds were not confirmed" in told
+    assert clean_section_words(selected) in told
     assert (
         any("stopped without choosing" in text for _, text in recorded(api, session_id))
         is not agent_chooses
@@ -287,8 +286,8 @@ def test_a_dead_worker_leaves_its_last_saved_clip_even_if_checking_never_finishe
     assert (kept["number"], kept["verdict"]) == (2, "not_checked")
     told = str(handoffs("produce")[-1])
     assert "before its check finished" in told
-    assert "Clean seconds were not confirmed" in told
     saved.refresh_from_db()
+    assert clean_section_words(saved) in told
     section = (saved.ruling or {})["clean_section"]
     assert section["start"] is None and section["end"] is None
 

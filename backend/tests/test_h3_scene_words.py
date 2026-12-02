@@ -234,7 +234,7 @@ def test_a_resumed_clip_ignores_a_cached_word_only_failure(
     row.tool_call.finished_at = None
     row.tool_call.result = ""
     row.tool_call.save(update_fields=["finished_at", "result"])
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "It should pass."})]))
+    fake_model.respond("scene_agent", turn(says="It should pass."))
     tasks.carry_on_after_the_worker_starts()
     run(fake_model, steps)
 

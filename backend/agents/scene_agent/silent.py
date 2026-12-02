@@ -358,7 +358,12 @@ class UseRealPhoto(Tool):
                     if not finding["passes"]
                 )
             )
-            finish(call.agent_fix, f"{reason} {REPLACEMENT_SHOT}", expected=window)
+            finish(
+                call.agent_fix,
+                f"{reason} {REPLACEMENT_SHOT}",
+                expected=window,
+                keep_unselected=False,
+            )
             answer = replace(answer, text=f"{answer.text} {reason} {REPLACEMENT_SHOT}")
         return answer
 

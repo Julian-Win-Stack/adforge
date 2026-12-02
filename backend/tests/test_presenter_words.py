@@ -43,7 +43,7 @@ def test_presenter_words_reach_the_scene_form_video_and_judge(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
         turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+        turn(says="The clip should pass."),
     )
     calling(
         fake_model,

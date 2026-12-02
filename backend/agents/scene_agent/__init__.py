@@ -151,13 +151,19 @@ def started(step: SceneStep) -> AgentFix:
         return fixing
 
 
-def finish(fixing: AgentFix, reason: str, *, expected: SceneAgentRun | None = None) -> None:
+def finish(
+    fixing: AgentFix,
+    reason: str,
+    *,
+    expected: SceneAgentRun | None = None,
+    keep_unselected: bool = True,
+) -> None:
     with transaction.atomic():
         Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
         run = current_run(fixing)
         if run.finished_at is not None or (expected is not None and expected.pk != run.pk):
             return
-        if keep_latest(fixing, run, reason):
+        if keep_unselected and keep_latest(fixing, run, reason):
             return
         fixing.gave_up = reason
         fixing.finished_at = timezone.now()
