@@ -44,6 +44,13 @@ def failed_shots(job: Job) -> QuerySet[SceneStep]:
     )
 
 
+def first_build_failure(scene: Scene) -> SceneStep | None:
+    """The first failed filming attempt for this slot while making the approved Idea."""
+    if not first_build(scene.job):
+        return None
+    return failed_shots(scene.job).filter(scene=scene).first()
+
+
 class ReplannedScene(ScenePlan):
     same_as: int | None = Field(
         default=None,
