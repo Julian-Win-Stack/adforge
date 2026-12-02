@@ -59,46 +59,48 @@ _AWAITING_REVIEW = "awaiting_initial_review"
 
 class CreateMusic(AdTool):
     """Create background music for the plan and its end card. Use the ad's planned music
-    description unless it needs to change."""
+    brief unless it needs to change."""
 
     name = "create_music"
 
     mood: str | None = Field(
         default=None,
         min_length=1,
-        description="Leave empty to use the music described in the plan. Describe the music "
-        "if it should change or if none is planned.",
+        description="Leave empty to use the plan's music brief. Otherwise give the whole "
+        "request: the track length and clean ending, tempo in BPM, two to four named "
+        "instruments, when it builds and where the lift lands, instrumental only with no "
+        "vocals, and what to avoid. Follow the shop owner's music request.",
     )
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the music is as long as its script.")
-        mood = music_mood(self.mood if self.mood is not None else job.music_mood)
-        if not mood:
-            raise Refused("describe how the music should sound for this plan.")
+        brief = music_mood(self.mood if self.mood is not None else job.music_mood)
+        if not brief:
+            raise Refused("give the music brief for this plan.")
         seconds = music_seconds(job)
         made = job.produced.filter(
-            kind=ProducedItem.Kind.MUSIC, text__in=music_prompts_for(mood), seconds__gte=seconds
+            kind=ProducedItem.Kind.MUSIC, text__in=music_prompts_for(brief), seconds__gte=seconds
         )
         music = made.order_by("version").last()
         if music is not None:
             assert music.seconds is not None
             if music == latest(job, ProducedItem.Kind.MUSIC):
                 return (
-                    "The music was already made in this mood for this script (version "
+                    "The music was already made from this request for this script (version "
                     f"{music.version}, {music.seconds:g} seconds), so nothing was made again."
                 )
             again = use_music_again(job, music)
             return (
-                "The music was already made in this mood for this script (version "
+                "The music was already made from this request for this script (version "
                 f"{music.version}), so it is the ad's music again as version {again.version}, "
                 "and nothing was made again."
             )
-        music = create_music(job, mood, seconds)
+        music = create_music(job, brief, seconds)
         assert music.seconds is not None
         return (
-            f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}. "
+            f"Made the music (version {music.version}, {music.seconds:g} seconds): {brief}. "
             "It isn't shown to the shop owner: they hear it in the finished ad."
         )
 

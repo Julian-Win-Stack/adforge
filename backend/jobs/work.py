@@ -2043,7 +2043,7 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
 
 
 MUSIC_PROMPT = (
-    "{mood}. Background music for a short video ad, with a clear beat. "
+    "{brief}. Background music for a short video ad. "
     "Use an instrumental arrangement unless the request specifies otherwise."
 )
 # A music-only ad can land on a beat just after its planned end. Keep the room
@@ -2052,6 +2052,8 @@ MUSIC_BEAT_ROOM_SECONDS = 3
 
 # Recognize already paid-for music made with earlier prompts.
 _EARLIER_MUSIC_REQUESTS = (
+    "Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise.",
     "Background music for a short video ad, played under a person speaking. "
     "Instrumental only, no vocals, no singing.",
     "Instrumental music for a short, beautiful product video ad, with no voice over it. A "
@@ -2063,20 +2065,20 @@ _EARLIER_MUSIC_REQUESTS = (
 
 
 def music_mood(mood: str) -> str:
-    """The mood the producer gave, tidied, so moods that differ only in spacing, a capital
-    first letter or a closing full stop ask for the same music."""
+    """Tidy the music brief so spacing, a capital first letter or a closing full stop
+    do not make the same request twice."""
     mood = " ".join(mood.split()).rstrip(".")
     return mood[:1].upper() + mood[1:]
 
 
-def music_prompt(mood: str) -> str:
-    """What the music model is asked for, in a mood tidied by `music_mood`."""
-    return MUSIC_PROMPT.format(mood=mood)
+def music_prompt(brief: str) -> str:
+    """Send the complete brief with ad context and an overridable instrumental default."""
+    return MUSIC_PROMPT.format(brief=brief)
 
 
-def music_prompts_for(mood: str) -> tuple[str, ...]:
+def music_prompts_for(brief: str) -> tuple[str, ...]:
     """The prompt to send, then old requests that can supply already paid-for music."""
-    return (music_prompt(mood), *(f"{mood}. {request}" for request in _EARLIER_MUSIC_REQUESTS))
+    return (music_prompt(brief), *(f"{brief}. {request}" for request in _EARLIER_MUSIC_REQUESTS))
 
 
 def music_seconds(job: Job) -> int:
@@ -2111,13 +2113,13 @@ def _keeps_clip_sound(scene: Scene) -> bool:
     return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
 
 
-def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
-    """Make at least `seconds` of music in this mood as the job's next version of its music.
+def create_music(job: Job, brief: str, seconds: int) -> ProducedItem:
+    """Make at least `seconds` of music from the brief as the job's next music version.
 
     Music paid for before a worker stopped, but not kept, is kept rather than paid for
     again."""
     kept = set(job.produced.values_list("file", flat=True))
-    prompts = music_prompts_for(mood)
+    prompts = music_prompts_for(brief)
     paid_for = (
         job.model_calls.filter(
             purpose="make_music",
@@ -4617,6 +4619,23 @@ def clip_window(scene: Scene, clip_id: int) -> tuple[float, float] | None:
     return saved["start"], saved["end"]
 
 
+def _clean_end_for_window(clip: ProducedItem, start: float, end: float) -> float | None:
+    """A confirmed clean section can cap beat fitting for a window chosen inside it."""
+    clean = (clip.ruling or {}).get("clean_section")
+    if not isinstance(clean, dict):
+        return None
+    clean_start, clean_end = clean.get("start"), clean.get("end")
+    if (
+        isinstance(clean_start, (int, float))
+        and isinstance(clean_end, (int, float))
+        and math.isfinite(clean_start)
+        and math.isfinite(clean_end)
+        and clean_start <= start < end <= clean_end
+    ):
+        return clean_end
+    return None
+
+
 def _words_in_window(words: list[dict[str, Any]], start: float, end: float) -> list[dict[str, Any]]:
     return [
         word
@@ -4734,13 +4753,16 @@ def ad_timeline(
             words, last_word = [], None
             timed.append([])
         frame = None
+        playable_end = held
         if window is not None:
             assert clip is not None
             opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
             frame = _first_window_frame(clip, begin + opening, end)
+            if not sound and (clean_end := _clean_end_for_window(clip, begin, end)) is not None:
+                playable_end = min(playable_end, clean_end)
         source_frames.append(frame)
         clip_starts.append(begin)
-        measured.append((scene, clip.pk if clip is not None else None, held - begin))
+        measured.append((scene, clip.pk if clip is not None else None, playable_end - begin))
         heard.append(words)
         last_words.append(last_word)
 

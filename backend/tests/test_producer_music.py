@@ -29,6 +29,10 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # 3 more.
 MUSIC_SECONDS = 18
 MUSIC_PROMPT = music_prompt("Light upbeat lo-fi")
+FORMER_PROMPT_WITH_BEAT = (
+    "Light upbeat lo-fi. Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise."
+)
 FORMER_UNIFIED_PROMPT = (
     "Light upbeat lo-fi. Instrumental background music for a short video ad, with a clear "
     "beat. No vocals or spoken words."
@@ -55,15 +59,22 @@ def test_the_music_covers_every_whole_scene_clip(
 ) -> None:
     shown_before = api.get(f"/api/sessions/{session_id}/messages/").json()
 
-    make_music(fake_model, say, "  Light upbeat\nlo-fi ")
+    brief = (
+        "An 18-second track with a clean ending. 105 BPM, with piano and bass. "
+        "Start without percussion, build from 6 seconds and lift at 12 seconds. "
+        "Instrumental only, no vocals. Avoid a dramatic swell."
+    )
+    make_music(fake_model, say, brief)
 
-    assert handoffs("make_music") == [{"prompt": MUSIC_PROMPT, "seconds": MUSIC_SECONDS}]
+    [request] = handoffs("make_music")
+    assert request["prompt"].startswith(brief)
+    assert request["seconds"] == MUSIC_SECONDS
     music = Job.objects.get().produced.get(kind="music")
     assert (music.version, music.scene, music.seconds, music.text) == (
         1,
         None,
         MUSIC_SECONDS,
-        MUSIC_PROMPT,
+        request["prompt"],
     )
     assert file_store.read(music.file) == fake_model.music[0]
     # A real audio file, so ffmpeg can mix it into the ad.
@@ -73,7 +84,7 @@ def test_the_music_covers_every_whole_scene_clip(
     # Sonilo is billed by the second of music made, at $0.0025 a second.
     assert (paid.audio_seconds, paid.cost_usd) == (MUSIC_SECONDS, Decimal("0.045"))
     assert results_of("create_music") == [
-        "Made the music (version 1, 18 seconds): Light upbeat lo-fi. It isn't "
+        f"Made the music (version 1, 18 seconds): {brief} It isn't "
         "shown to the shop owner: they hear it in the finished ad."
     ]
     # The shop owner sees the portrait, the voice and the finished ad, never the music alone.
@@ -83,7 +94,9 @@ def test_the_music_covers_every_whole_scene_clip(
     ]
 
 
-@pytest.mark.parametrize("saved_prompt", [MUSIC_PROMPT, FORMER_UNIFIED_PROMPT])
+@pytest.mark.parametrize(
+    "saved_prompt", [MUSIC_PROMPT, FORMER_PROMPT_WITH_BEAT, FORMER_UNIFIED_PROMPT]
+)
 def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_again(
     fake_model: FakeModel, checked: None, say: Callable[..., None], saved_prompt: str
 ) -> None:
@@ -99,7 +112,7 @@ def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_ag
     assert paid_for().count("make_music") == 1
     assert Job.objects.get().produced.filter(kind="music").count() == 1
     assert results_of("create_music")[1] == (
-        "The music was already made in this mood for this script (version 1, 18 seconds), "
+        "The music was already made from this request for this script (version 1, 18 seconds), "
         "so nothing was made again."
     )
 
@@ -134,7 +147,7 @@ def test_music_in_a_mood_made_before_is_the_ads_music_again_without_paying_again
     assert (third.version, third.file, third.text) == (3, first.file, MUSIC_PROMPT)
     assert second.file != first.file
     assert results_of("create_music")[2] == (
-        "The music was already made in this mood for this script (version 1), so it is the "
+        "The music was already made from this request for this script (version 1), so it is the "
         "ad's music again as version 3, and nothing was made again."
     )
 

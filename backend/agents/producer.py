@@ -294,10 +294,13 @@ choice if finishing requires changing or removing a shot.
 
 FINISHED_AD_REVIEW_RULES = """\
 The first join is held while you review it. Use see with what finished_ad and the ad number
-to look at the ad once. If it needs a change to the words page or the cuts, make it and join
-once more. The owner receives the revised video if that join succeeds, or the first video if
-you make no change or the look or second join fails. Never film a scene again because of this
-look. Tell the owner with the video what you changed and anything you could not fix that way.
+to look at the ad once. Look for words over a face or the product, words cut off or outside
+the safe area, words that blink off for a frame or two, and any black or frozen frame.
+Check whether the total length is more than half a second from the target. Fix these with
+the words page or the cuts and join once more if you changed anything. The owner receives
+the revised video if that join succeeds. If you make no change or the look or second join
+fails, the owner receives the first video. Never film a scene again because of this look.
+Tell the owner with the video what you changed and anything you could not fix that way.
 An edit the owner asks for after delivery is shown as soon as it is joined.\n
 """
 
