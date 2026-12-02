@@ -68,6 +68,16 @@ class Question(BaseModel):
     )
 
 
+OPENING_GUIDANCE = (
+    "Your message above the ideas. When the shop owner asked questions in their messages, "
+    "answer each one in one short point: write the points as a list, one line each, each line "
+    "starting with '- ', then two to four bold words in **double stars** that name the "
+    "question, then the answer in one or two short sentences. When the owner asked nothing, "
+    "write one or two sentences. Do not list or repeat the ideas; the card shows them. Use "
+    "plain words."
+)
+
+
 class ShowPlanCard(Tool):
     """Show the Ideas card after reading the product page. The card carries all your questions.
     End your turn here and wait for the shop owner's go. A new card replaces an open one."""
@@ -76,7 +86,7 @@ class ShowPlanCard(Tool):
     ends_the_turn = True
     runs_while_paused = True
 
-    opening: str = Field(description="The first sentence or two of your message above the ideas.")
+    opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
     ideas: list[Idea] = Field(description="Three ideas, each a different reason to buy.")
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
