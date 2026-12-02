@@ -364,11 +364,11 @@ def _look_at(file: Path) -> _Looked | None:
     """The video's length in seconds, its first frame and FRAMES frames spread over it, as
     JPEGs; None if ffmpeg can't read it as a video."""
     try:
-        duration = _duration(file)
+        duration = file_duration(file)
         if duration is None:
             return None
-        first = _frame(file, first_frame_time(duration))
-        frames = [_frame(file, at) for at in frame_times(duration)]
+        first = frame_at(file, first_frame_time(duration))
+        frames = [frame_at(file, at) for at in frame_times(duration)]
     except RuntimeError, subprocess.TimeoutExpired:
         return None
     return _Looked(duration, first, frames)
@@ -385,7 +385,8 @@ def frame_times(duration: float) -> list[float]:
     return [round(duration * (number + 0.5) / FRAMES, 3) for number in range(FRAMES)]
 
 
-def _duration(file: Path) -> float | None:
+def file_duration(file: Path) -> float | None:
+    """The video's container length in seconds, if it declares one."""
     probed = subprocess.run(
         [settings.FFPROBE, "-v", "error", *VIDEO_FILE_ONLY]
         + ["-show_entries", "format=duration", "-of", "csv=p=0", str(file)],
@@ -413,7 +414,7 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / f"video{Path(video.file).suffix}"
         file.write_bytes(file_store.read(video.file))
-        return [_frame(file, frame_second(video, second)) for second in seconds]
+        return [frame_at(file, frame_second(video, second)) for second in seconds]
 
 
 def sound_of(video: ProductVideo) -> str | None:
@@ -421,26 +422,29 @@ def sound_of(video: ProductVideo) -> str | None:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / Path(video.file).name
         file.write_bytes(file_store.read(video.file))
-        audio_stream = playback_audio_stream(file, timeout=_TIMEOUT_SECONDS)
-        if audio_stream is None:
-            return None
-        # Pad a late-starting track so word times are measured from the video's start.
-        audio = Path(folder) / "transcript.wav"
-        subprocess.run(
-            [settings.FFMPEG, "-nostdin", "-loglevel", "error", *VIDEO_FILE_ONLY]
-            + ["-i", str(file), "-map", f"0:{audio_stream}", "-af", "aresample=async=1:first_pts=0"]
-            + ["-c:a", "pcm_s16le", "-ac", "1", "-ar", "16000", str(audio)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=_TIMEOUT_SECONDS,
-            check=True,
-        )
-        return file_store.save(
-            f"{Path(video.file).with_suffix('')}-transcript.wav", audio.read_bytes()
-        )
+        return sound_from_file(file, f"{Path(video.file).with_suffix('')}-transcript.wav")
 
 
-def _frame(file: Path, at: float) -> bytes:
+def sound_from_file(file: Path, key: str) -> str | None:
+    """Keep a local video's playback audio at `key`, if it has a track."""
+    audio_stream = playback_audio_stream(file, timeout=_TIMEOUT_SECONDS)
+    if audio_stream is None:
+        return None
+    # Pad a late-starting track so word times are measured from the video's start.
+    audio = file.parent / "transcript.wav"
+    subprocess.run(
+        [settings.FFMPEG, "-nostdin", "-loglevel", "error", *VIDEO_FILE_ONLY]
+        + ["-i", str(file), "-map", f"0:{audio_stream}", "-af", "aresample=async=1:first_pts=0"]
+        + ["-c:a", "pcm_s16le", "-ac", "1", "-ar", "16000", str(audio)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=_TIMEOUT_SECONDS,
+        check=True,
+    )
+    return file_store.save(key, audio.read_bytes())
+
+
+def frame_at(file: Path, at: float) -> bytes:
     """The frame `at` seconds into the video, as a JPEG."""
     ran = subprocess.run(
         [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{at:g}"]
@@ -564,7 +568,7 @@ def _length_of(video: str) -> float:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "video"
         file.write_bytes(file_store.read(video))
-        length = _duration(file)
+        length = file_duration(file)
     if length is None:
         raise RuntimeError(f"ffprobe couldn't read the length of the page video {video}")
     return length
@@ -613,7 +617,7 @@ def _cut(video: str, start: float, end: float, *, sound: bool = False) -> bytes:
         if ran.returncode != 0 or not piece.is_file():
             raise RuntimeError(f"ffmpeg failed: {ran.stderr.decode(errors='replace')[-2000:]}")
         # Never a file that holds no video, sent and paid for as if it did.
-        if _duration(piece) is None:
+        if file_duration(piece) is None:
             raise RuntimeError(f"ffmpeg cut {start:g}-{end:g} s of {video} into no video")
         return piece.read_bytes()
 
@@ -623,4 +627,4 @@ def _is_video(content: bytes) -> bool:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "video.mp4"
         file.write_bytes(content)
-        return _duration(file) is not None
+        return file_duration(file) is not None

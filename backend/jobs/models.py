@@ -389,6 +389,28 @@ class PageVideoWatch(models.Model):
         return f"Page video watch for product {self.product_id}: {self.status}"
 
 
+class ReferenceAdBreakdown(models.Model):
+    """A measured and labelled owner video, kept for the Producer in its session."""
+
+    session = models.ForeignKey(
+        "chat.Session", on_delete=models.CASCADE, related_name="reference_ad_breakdowns"
+    )
+    file = models.CharField(max_length=500, help_text="File-store key of the owner video.")
+    created_at = models.DateTimeField(auto_now_add=True)
+    duration = models.FloatField(help_text="Measured length, in seconds.")
+    shots = models.JSONField(help_text="Measured times and spoken words, with each shot's labels.")
+    hook = models.TextField()
+    pace = models.TextField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "file"], name="one_breakdown_per_owner_file")
+        ]
+
+    def __str__(self) -> str:
+        return f"Reference ad breakdown for session {self.session_id}"
+
+
 class ProductPhoto(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="photos")
     position = models.PositiveSmallIntegerField()

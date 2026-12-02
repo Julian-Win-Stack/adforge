@@ -441,7 +441,7 @@ def call_model[Out: BaseModel](
         def complete(on_openai: bool) -> _Made[Out]:
             admission = (
                 service_limits.slot("video_watcher", job=job)
-                if purpose in {"watch_video", "probe_video"}
+                if purpose in {"watch_video", "probe_video", "label_reference_ad"}
                 else nullcontext()
             )
             with admission:

@@ -15,7 +15,7 @@ from chat.models import Folder, Message, Session, StepLine
 from evals.owner_notes.chat import Chat, Notes, send_notes
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
-from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneStep
+from jobs.models import AgentFixTry, Job, ProducedItem, ReferenceAdBreakdown, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.work import end_card_parts
 
@@ -138,6 +138,14 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     # The end card's parts, kept on the job, go with it.
     job = Job.objects.get(session=original)
     Job.objects.filter(pk=job.pk).update(end_card=end_card_parts(job).record())
+    breakdown = ReferenceAdBreakdown.objects.create(
+        session=original,
+        file="reference.mp4",
+        duration=2,
+        shots=[{"number": 1, "start": 0, "end": 2, "words": []}],
+        hook="Question",
+        pace="Slow",
+    )
     before = snapshot(original)
     chat_before = api.get(f"/api/sessions/{original.pk}/").json()
     cards_before = api.get(f"/api/sessions/{original.pk}/scenes/").json()
@@ -161,6 +169,10 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     assert_self_contained(copy, original)
     assert Job.objects.get(session=copy).end_card == Job.objects.get(session=original).end_card
     assert Job.objects.get(session=copy).end_card["parts"]
+    copied_breakdown = ReferenceAdBreakdown.objects.get(session=copy)
+    assert copied_breakdown.file == breakdown.file
+    assert copied_breakdown.shots == breakdown.shots
+    assert copied_breakdown.created_at == breakdown.created_at
     ads = ProducedItem.objects.filter(kind="finished_ad").order_by("pk")
     assert [ad.end_card for ad in ads.filter(job__session=copy)] == [
         ad.end_card for ad in ads.filter(job__session=original)

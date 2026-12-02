@@ -162,6 +162,8 @@ PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, p
 PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)
+REFERENCE_AD_TRANSCRIPT_FAILED = _developer("reference_ad_transcript_failed", product_wide=True)
+REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)
 # A page's YouTube player, never downloaded on purpose (YouTube refuses cloud machines,
 # docs/limitations.md): recorded, never a failure.
 YOUTUBE_NOT_DOWNLOADED = Kind(
