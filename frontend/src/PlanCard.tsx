@@ -1,8 +1,23 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { ApiError, type CardQuestion, type PlanCard, type PlanCardAnswer } from "./api";
+import { useId, useState, type FormEvent, type MouseEvent } from "react";
+import {
+  ApiError,
+  type CardPlan,
+  type CardQuestion,
+  type PlanCard,
+  type PlanCardAnswer,
+} from "./api";
 
-/** The Ideas card accepts several ideas, a typed idea, or the agent's pick. Historical
- * Plan cards can still take a single pick. */
+/** A pointer release when selecting words is for Reply, not for choosing an idea. */
+function selectedWords(event: MouseEvent<HTMLElement>) {
+  const selection = window.getSelection();
+  return (
+    event.detail > 0 &&
+    selection &&
+    !selection.isCollapsed &&
+    selection.containsNode(event.currentTarget, true)
+  );
+}
+
 export function PlanCardView({
   card,
   state,
@@ -12,50 +27,47 @@ export function PlanCardView({
   card: PlanCard;
   /** How the card stands as the chat sees it, which may be newer than `card.state`. */
   state: PlanCard["state"];
-  /** What was chosen once answered (`PlanCard.answer`), or null. */
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
 }) {
+  const label = useId();
+  const plans = card.questions.find((question) => question.key === "plan");
+  const questions = card.questions.filter((question) => question.key !== "plan");
   const [chosen, setChosen] = useState<Record<string, number>>(() =>
-    Object.fromEntries(
-      card.questions.filter((question) => question.key !== "plan").map((q) => [q.key, q.pick]),
-    ),
+    Object.fromEntries(questions.map(({ key, pick }) => [key, pick])),
   );
   const [idea, setIdea] = useState("");
   const modern = card.buy !== undefined;
-  const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() =>
-    card.questions.filter((question) => question.key === "plan").map((question) => question.pick),
-  );
+  const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() => (plans ? [plans.pick] : []));
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const closed = state !== "open" || sending;
-  const shownChoices = (key: string): number[] => {
-    if (key === "plan" && !answer) return selectedIdeas;
-    const index = answer ? answer[key] : chosen[key];
-    return typeof index === "number" ? [index] : Array.isArray(index) ? index : [];
-  };
-  const shownIdea = answer ? String(answer.idea ?? "") : idea;
+  const [expanded, setExpanded] = useState(false);
+  const readOnly = state !== "open";
+  const savedPlan = answer?.plan;
+  const savedIdeas = Array.isArray(savedPlan)
+    ? savedPlan
+    : typeof savedPlan === "number"
+      ? [savedPlan]
+      : [];
+  const savedIdea = typeof answer?.idea === "string" ? answer.idea : "";
+  const summary =
+    savedIdea ||
+    savedIdeas
+      .map((index) => plans?.choices[index]?.title)
+      .filter(Boolean)
+      .join(" · ");
   const ready = selectedIdeas.length > 0 || idea.trim() !== "";
-  const make = shownChoices("plan").length > 1 ? "Make these ads" : "Make this ad";
-  const allIdeas = card.questions.find((question) => question.key === "plan")?.choices ?? [];
+  const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
 
-  function typeIdea(text: string) {
-    setIdea(text);
-    if (text.trim()) setSelectedIdeas([]);
-  }
-
-  function choose(key: string, index: number) {
-    if (key === "plan") {
-      setIdea("");
-      setSelectedIdeas((was) =>
-        modern ? (was.includes(index) ? was.filter((i) => i !== index) : [...was, index]) : [index],
-      );
-    } else {
-      setChosen((was) => ({ ...was, [key]: index }));
-    }
+  function chooseIdea(index: number) {
+    setIdea("");
+    setSelectedIdeas((was) =>
+      modern ? (was.includes(index) ? was.filter((i) => i !== index) : [...was, index]) : [index],
+    );
   }
 
   async function send(sent: PlanCardAnswer) {
+    if (sending || readOnly) return;
     setSending(true);
     setProblem(null);
     try {
@@ -70,174 +82,262 @@ export function PlanCardView({
     event.preventDefault();
     if (!ready) return;
     if (selectedIdeas.length === 0) {
-      send({ choices: chosen, idea: idea.trim() });
+      void send({ choices: chosen, idea: idea.trim() });
     } else if (modern) {
-      send({ choices: chosen, ideas: selectedIdeas });
+      void send({ choices: chosen, ideas: selectedIdeas });
     } else {
-      send({ choices: { ...chosen, plan: selectedIdeas[0] } });
+      void send({ choices: { ...chosen, plan: selectedIdeas[0] } });
     }
   }
 
   return (
-    <form
-      className={`plan-card${state === "replaced" ? " replaced" : ""}`}
-      aria-label={modern ? "Ideas card" : "Plan card"}
-      onSubmit={submit}
-    >
-      <p className="plan-card-opening" data-passage-text={card.opening}>
-        {card.opening}
-      </p>
-      {card.buy && (
-        <p className="plan-card-context" data-passage-text={card.buy}>
-          {card.buy}
-        </p>
+    <div className="plan-card">
+      {readOnly && (
+        <button
+          type="button"
+          className={state === "replaced" ? "plan-card-replaced" : "plan-card-summary"}
+          aria-expanded={expanded}
+          aria-controls={label}
+          onClick={() => setExpanded((was) => !was)}
+        >
+          {state === "replaced" ? (
+            "Replaced by a newer card"
+          ) : (
+            <>
+              <span className="plan-card-summary-check" aria-hidden="true">
+                ✓
+              </span>
+              {summary ? (
+                <>
+                  You chose <strong>{summary}</strong>
+                </>
+              ) : (
+                "Answered in the chat"
+              )}
+            </>
+          )}
+        </button>
       )}
-      {card.pick_why && (
-        <p className="plan-card-context" data-passage-text={card.pick_why}>
-          {card.pick_why}
+      <form
+        id={label}
+        className="plan-card-form"
+        hidden={readOnly && !expanded}
+        aria-label={modern ? "Ideas card" : "Plan card"}
+        onSubmit={submit}
+      >
+        <p className="prose plan-card-opening" data-passage-text={card.opening}>
+          {card.opening}
         </p>
-      )}
-      {card.questions.map((question) => (
-        <Question
-          key={question.key}
-          question={question}
-          chosen={shownChoices(question.key)}
-          multiple={modern && question.key === "plan"}
-          disabled={closed}
-          onChoose={(index) => choose(question.key, index)}
-          after={
-            question.key === "plan" && (
+        {(card.buy || card.pick_why) && (
+          <p className="plan-card-context">
+            {card.buy && <span data-passage-text={card.buy}>{card.buy}</span>}
+            {card.buy && card.pick_why && " "}
+            {card.pick_why && <span data-passage-text={card.pick_why}>{card.pick_why}</span>}
+          </p>
+        )}
+        {plans && (
+          <>
+            <div className="plan-card-plans" role="group" aria-label={plans.asks}>
+              {plans.choices.map((choice, index) => (
+                <IdeaRow
+                  key={index}
+                  choice={choice}
+                  picked={(state === "answered" ? savedIdeas : selectedIdeas).includes(index)}
+                  recommended={index === plans.pick}
+                  readOnly={readOnly}
+                  disabled={sending}
+                  onChoose={() => chooseIdea(index)}
+                />
+              ))}
+            </div>
+            {readOnly ? (
+              savedIdea && <p className="plan-card-idea plan-card-saved-idea">{savedIdea}</p>
+            ) : (
               <textarea
                 className="plan-card-idea"
-                aria-label="Or tell me what you'd rather have"
-                placeholder="Or tell me what you'd rather have…"
-                rows={2}
-                value={shownIdea}
-                disabled={closed}
-                onChange={(event) => typeIdea(event.target.value)}
+                aria-label="Or describe your own idea"
+                placeholder="Or describe your own idea..."
+                rows={1}
+                value={idea}
+                disabled={sending}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setIdea(text);
+                  if (text) setSelectedIdeas([]);
+                }}
               />
-            )
-          }
-        />
-      ))}
-      {card.longer && <p className="plan-card-longer">{card.longer}</p>}
-      {problem && (
-        <p role="alert" className="plan-card-problem">
-          {problem}
-        </p>
-      )}
-      {state === "open" ? (
-        <div className="plan-card-buttons">
-          <button type="button" disabled={closed} onClick={() => send({ use_picks: true })}>
-            Use the agent's picks
-          </button>
-          {modern && allIdeas.length === 3 && (
-            <button
-              type="button"
-              disabled={closed}
-              onClick={() => send({ choices: chosen, ideas: allIdeas.map((_, index) => index) })}
-            >
-              Do all 3
-            </button>
+            )}
+          </>
+        )}
+        {questions.map((question) => (
+          <Question
+            key={question.key}
+            question={question}
+            chosen={state === "answered" ? answer?.[question.key] : chosen[question.key]}
+            readOnly={readOnly}
+            disabled={sending}
+            onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
+          />
+        ))}
+        {card.longer && (
+          <p className="plan-card-longer" data-passage-text={card.longer}>
+            {card.longer}
+          </p>
+        )}
+        {!readOnly && (
+          <>
+            {problem && (
+              <p role="alert" className="plan-card-problem">
+                {problem}
+              </p>
+            )}
+            <div className="plan-card-buttons">
+              {modern && plans?.choices.length === 3 && (
+                <button
+                  type="button"
+                  className="plan-card-all"
+                  disabled={sending}
+                  onClick={() =>
+                    void send({ choices: chosen, ideas: plans.choices.map((_, index) => index) })
+                  }
+                >
+                  Make all 3
+                </button>
+              )}
+              <button type="submit" className="plan-card-go" disabled={sending || !ready}>
+                {make}
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}
+
+function IdeaRow({
+  choice,
+  picked,
+  recommended,
+  readOnly,
+  disabled,
+  onChoose,
+}: {
+  choice: CardPlan;
+  picked: boolean;
+  recommended: boolean;
+  readOnly: boolean;
+  disabled: boolean;
+  onChoose: () => void;
+}) {
+  const kind = "kind" in choice ? choice.kind : choice.style;
+  const why = "why" in choice ? choice.why : "";
+  const content = (
+    <>
+      <span className="plan-card-tick" aria-hidden="true">
+        {picked && "✓"}
+      </span>
+      <span className="plan-card-plan-body">
+        <span className="plan-card-plan-head">
+          <span className="plan-card-title" data-passage-text={choice.title}>
+            {choice.title}
+          </span>
+          {recommended && <span className="plan-card-pick">Agent's pick</span>}
+          <span className="plan-card-style">
+            <span data-passage-text={kind}>{kind}</span> · {choice.seconds} s
+          </span>
+        </span>
+        <span className="plan-card-opens" data-passage-text={choice.opens}>
+          {choice.opens}
+        </span>
+        <span className="plan-card-detail">
+          Built on <span data-passage-text={choice.built_on}>{choice.built_on}</span>
+          {why && (
+            <>
+              {" "}
+              <span data-passage-text={why}>{why}</span>
+            </>
           )}
-          <button type="submit" className="go" disabled={closed || !ready}>
-            {make}
-          </button>
-        </div>
-      ) : (
-        <div className="plan-card-buttons">
-          <span className="plan-card-state">{state === "answered" ? "Answered" : "Replaced"}</span>
-          <button type="submit" className="go" disabled>
-            {make}
-          </button>
-        </div>
-      )}
-    </form>
+        </span>
+      </span>
+    </>
+  );
+  return readOnly ? (
+    <div className="plan-card-plan" data-picked={picked}>
+      {content}
+    </div>
+  ) : (
+    <button
+      type="button"
+      className="plan-card-plan"
+      data-picked={picked}
+      aria-label={choice.title}
+      aria-pressed={picked}
+      disabled={disabled}
+      onClick={(event) => {
+        if (!selectedWords(event)) onChoose();
+      }}
+    >
+      {content}
+    </button>
   );
 }
 
 function Question({
   question,
   chosen,
-  multiple,
+  readOnly,
   disabled,
   onChoose,
-  after,
 }: {
-  question: CardQuestion;
-  chosen: number[];
-  multiple: boolean;
+  question: Exclude<CardQuestion, { key: "plan" }>;
+  chosen: NonNullable<PlanCard["answer"]>[string] | undefined;
+  readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
-  /** What follows its choices, such as the box for the shop owner's own idea. */
-  after?: ReactNode;
 }) {
   const name = useId();
   return (
     <fieldset className="plan-card-question" disabled={disabled}>
-      <legend id={`${name}-asks`} data-passage-text={question.asks}>
+      <legend id={name} data-passage-text={question.asks}>
         {question.asks}
       </legend>
       <div
-        role={multiple ? "group" : "radiogroup"}
-        aria-labelledby={`${name}-asks`}
-        className={question.key === "plan" ? "plan-card-plans" : "plan-card-chips"}
+        role={readOnly ? undefined : "radiogroup"}
+        aria-labelledby={readOnly ? undefined : name}
+        className="plan-card-chips"
       >
         {question.choices.map((choice, index) => {
-          const pick = index === question.pick && (
-            <span className="plan-card-pick">Agent's pick</span>
+          const content = (
+            <>
+              <span data-passage-text={choice}>{choice}</span>
+              {index === question.pick && <span className="plan-card-pick">Agent's pick</span>}
+            </>
           );
-          const input = (
-            <input
-              type={multiple ? "checkbox" : "radio"}
-              name={name}
-              checked={chosen.includes(index)}
-              disabled={disabled}
-              onChange={() => onChoose(index)}
-            />
-          );
-          if (typeof choice === "string") {
-            return (
-              <label key={index} className="plan-card-chip">
-                {input}
-                <span data-passage-text={choice}>{choice}</span>
-                {pick}
-              </label>
-            );
-          }
-          return (
-            <label key={index} className="plan-card-plan">
-              {input}
-              <span className="plan-card-plan-head">
-                <span className="plan-card-style">
-                  {"kind" in choice ? (
-                    <span data-passage-text={choice.kind}>{choice.kind}</span>
-                  ) : (
-                    choice.style
-                  )}{" "}
-                  · {choice.seconds} s
-                </span>
-                {pick}
-              </span>
-              <b>
-                “<span data-passage-text={choice.title}>{choice.title}</span>”
-              </b>
-              <span className="plan-card-line">
-                Built on: <span data-passage-text={choice.built_on}>{choice.built_on}</span>
-              </span>
-              <span className="plan-card-line" data-passage-text={choice.opens}>
-                {choice.opens}
-              </span>
-              {"why" in choice && (
-                <span className="plan-card-line" data-passage-text={choice.why}>
-                  {choice.why}
-                </span>
-              )}
+          return readOnly ? (
+            <span key={index} className="plan-card-chip" data-picked={index === chosen}>
+              {content}
+            </span>
+          ) : (
+            <label
+              key={index}
+              className="plan-card-chip"
+              data-picked={index === chosen}
+              onClick={(event) => {
+                if (selectedWords(event)) event.preventDefault();
+              }}
+            >
+              <input
+                type="radio"
+                name={name}
+                checked={index === chosen}
+                onChange={() => onChoose(index)}
+              />
+              {content}
             </label>
           );
         })}
       </div>
-      {after}
     </fieldset>
   );
 }
