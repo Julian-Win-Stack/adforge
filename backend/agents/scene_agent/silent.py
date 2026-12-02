@@ -1,6 +1,6 @@
 """Make a product shot from a shop photo fitted to the tall frame or a drawn picture.
 
-Film either between the picture and a crop, or from a drawn picture alone for an action.
+Film from the starting picture by default, with an optional end picture for an exact finish.
 The usual scene try (film.py) makes, judges and settles the clip.
 """
 
@@ -72,18 +72,21 @@ who appears. When the plan names a shop model to redraw, pick that whole photo w
 redraw_shop_model and keep the same person, clothes, setting and product. Keep the face \
 out of frame when the photo allows it."""
 _SILENT_FILM = f"""\
-Then film_silent. For a shot pinned at both ends, the wide frame shows the whole product. \
-Use preview_close_frame with crop_x, crop_y and closeness to see the exact close frame \
+Then film_silent. {lifecycle.END_PICTURE_CASES} \
+Use make_end_picture and pass its ID to film_silent when a shot needs an exact last frame. \
+For a product zoom pinned at both ends, the wide frame shows the whole product. Use \
+preview_close_frame with crop_x, crop_y and closeness to see the exact close frame \
 before filming. A push in ends on it; a pull back starts on it. Keep the whole product \
 with room around it or fill the frame on purpose with the one detail that sells it. \
 If a frame edge cuts the product by accident, move the centre, go less close or frame \
 just the detail. Less than about 1.8 times closer can read as a still photo. If the whole \
 product won't fit at that distance, push in to the detail or pull back from it. \
 Name the camera move and what moves as plain visible events. The product keeps its shape. \
-In a pinned shot it stays where it is while the camera, light and background move. For a \
-drawn action choose action, pin only the drawn picture and describe the visible events in \
-order so they fill the clip. Leave out movement-weakening words such as restrained, faint, \
-subtle, barely, slight, modest and minimal. A camera move may be slow or smooth. \
+The camera, light and background move. A person already in a shop photo can breathe, shift \
+a hand or move their hair naturally. For a larger action on a drawn picture, describe the \
+visible events in order so they fill the clip. In a pinned product zoom keep the product \
+where it is. Leave out movement-weakening words such as restrained, faint, subtle, barely, \
+slight, modest and minimal. A camera move may be slow or smooth. \
 Read the clip judge's answer and the frames. Each run can film two clips. {SECOND_CLIP} \
 {KEEP_CLIP} \
 Every picture and clip result says how many tries the run has used. \
@@ -395,14 +398,22 @@ class PreviewCloseFrame(CloseFrame):
 
 
 class FilmSilent(CloseFrame):
-    """Film a starting picture. Preview the exact close frame before a push in or pull back.
-    Choose action to pin only the drawn starting picture. The clip judge answers and you
-    see the clip's frames."""
+    """Film from one starting picture by default, including a shop photo. Preview the exact
+    close frame when pinning a push in or pull back. For an exact last frame or to correct
+    drift, you can use an end picture made from the starting picture. The clip judge answers
+    and you see the clip's frames."""
 
     name: ClassVar[str] = "film_silent"
     move: SilentMove = Field(
-        description='"push in" ends on the close frame, "pull back" starts on it, and "action" '
-        "pins only a drawn starting picture so the planned action can happen."
+        default="action",
+        description='"action" starts from one picture, whether it is a shop photo or drawn. '
+        'For a pinned zoom, "push in" ends on the previewed close frame and "pull back" '
+        "starts on it.",
+    )
+    end_picture: int | None = Field(
+        default=None,
+        description="Use the ID returned by make_end_picture only for an exact last frame "
+        "or to correct drift on a retry.",
     )
     form: SilentVideoForm
 
@@ -432,7 +443,16 @@ class FilmSilent(CloseFrame):
                     )
             # The clip judge gets the photos and page views the picture was drawn with.
             evidence = evidence_photos(picture)
-            first, last = self._frames(call, scene, picture)
+            end = None
+            if self.end_picture is not None:
+                if self.move != "action":
+                    raise Refused("Choose either the previewed zoom or an exact end picture.")
+                end = scene.produced.filter(
+                    pk=self.end_picture, kind=ProducedItem.Kind.END_PICTURE, made_from=picture
+                ).first()
+                if end is None:
+                    raise Refused("Choose an end picture made from this starting picture.")
+            first, last = self._frames(call, picture, end)
             if all(
                 not value.strip() or NOT_NEEDED.fullmatch(value)
                 for value in (self.form.light, self.form.background)
@@ -462,6 +482,11 @@ class FilmSilent(CloseFrame):
                 mode="start_frame",
                 starting_picture=library.StartingPicture(file=first),
                 end_picture=library.StartingPicture(file=last) if last else None,
+                failed_end_picture_id=(
+                    end.pk
+                    if end is not None and (end.ruling or {}).get("status") == "failed"
+                    else None
+                ),
                 scene_run=window.pk,
                 picture_photos=[
                     library.SentPicture(
@@ -478,20 +503,17 @@ class FilmSilent(CloseFrame):
                 seconds=seconds,
                 voice_words=voice,
             )
-            execution_boundary.before_film(call, fixing, picture, None)
+            execution_boundary.before_film(call, fixing, picture, end)
             row = submit_try(fixing, call, window, picture, prompt, sent)
         # Read the sound from the submitted try, including when recovering a paid render.
         window = render_try(fixing, row, transcribe=(row.sent or {}).get("voice_words") is not None)
         return lifecycle._told(row, window)
 
     def _frames(
-        self, call: ToolCall, scene: Scene, picture: ProducedItem
+        self, call: ToolCall, picture: ProducedItem, end: ProducedItem | None
     ) -> tuple[str, str | None]:
-        form = (picture.sent or {}).get("form") or {}
         if self.move == "action":
-            if starts_on(scene) == REAL_PHOTO or "real_photo" in form:
-                raise Refused("Filming an action from one frame needs a drawn starting picture.")
-            return picture.file, None
+            return picture.file, end.file if end is not None else None
 
         from . import current_run
 

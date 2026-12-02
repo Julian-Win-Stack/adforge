@@ -69,6 +69,7 @@ SILENT_TOOLS: list[type[loop.Tool]] = [
     UseRealPhoto,
     DrawSilentPicture,
     PreviewCloseFrame,
+    MakeEndPicture,
     FilmSilent,
     KeepClip,
     GiveUp,
@@ -87,7 +88,16 @@ def _tools_for(scene: Scene) -> list[type[loop.Tool]]:
     if not scene.on_screen:
         return SILENT_TOOLS
     picture = UseRealPhoto if starts_on(scene) == REAL_PHOTO else DrawSilentPicture
-    return [LookAtLibrary, LookAtTry, picture, PreviewCloseFrame, FilmSilent, KeepClip, GiveUp]
+    return [
+        LookAtLibrary,
+        LookAtTry,
+        picture,
+        PreviewCloseFrame,
+        MakeEndPicture,
+        FilmSilent,
+        KeepClip,
+        GiveUp,
+    ]
 
 
 @cache
@@ -383,7 +393,7 @@ def _settle_checkpoint(fixing: AgentFix, call: ToolCall, *, recovering: bool = F
             reason = "the run ended."
         loop._refuse_unrun(call, reason)
     else:
-        if call.tool in {
+        if not is_silent(fixing.step.scene) and call.tool in {
             "draw_starting_picture",
             "edit_starting_picture",
             "make_end_picture",

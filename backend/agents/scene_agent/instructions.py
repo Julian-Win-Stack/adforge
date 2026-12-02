@@ -6,8 +6,10 @@ from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
 
+from .lifecycle import CLIP_FIX_ORDER, END_PICTURE_CASES
+
 SECOND_CLIP = (
-    "If you film a second clip, change something, such as using a simpler action or a new picture."
+    f"If you film a second clip, change the input that caused the problem. {CLIP_FIX_ORDER}"
 )
 KEEP_CLIP = (
     "The clip judge only reports. Choose with keep_clip and say what is still wrong. "
@@ -48,7 +50,8 @@ _FORM_INSTRUCTIONS = (
     "Use look_at_try to see earlier work and the judge's words. "
     "Pick the library photos you need, each with a line saying what to take from it. "
     "Always draw a starting picture with draw_starting_picture, filling the picture form. "
-    "The clip must follow the starting picture and its end picture when one exists. "
+    + END_PICTURE_CASES
+    + " "
     "Never show a side or part no photo shows.\n"
     "If a missing part needs the owner's approval, other scenes continue while this scene waits.\n"
     "After each redraw or edit, compare the new starting picture with the previous one shown "
@@ -132,9 +135,7 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
     advice: tuple[str, ...]
     if scene.on_screen == "talking" or (not scene.on_screen and scene.kind == Scene.Kind.TALKING):
         advice = (playbooks.read("talking-scene"), playbooks.read("people"))
-    elif scene.on_screen == "product" or (
-        not scene.on_screen and (still_shot or scene.kind == Scene.Kind.SILENT)
-    ):
+    elif scene.kind == Scene.Kind.SILENT or (not scene.on_screen and still_shot):
         advice = (playbooks.read("product-shot"),)
     else:
         advice = (playbooks.read("people"),)

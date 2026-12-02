@@ -3,7 +3,7 @@
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Start from the shop's real photo whenever one fits the shot. Draw a starting picture when the shot needs someone or the product to act, or when no photo shows the setting.
-- A clip with nothing moving tends to look frozen. Pin the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
+- Film from one starting picture by default so people and backgrounds can move naturally. Use an end picture when a product-only zoom must land on a real detail, the last frame must be exact, or the first clip changed the product's shape or drifted near the end. For a pinned zoom, set the wide frame on the whole product and preview the close frame at 1.5 to 2.5 times closer, using native pixels where a larger shop photo covers it. Leave room around the whole product or fill the frame deliberately with one selling detail. A move of less than about 1.8 times can read as a still. If the whole product will not fit at that distance, push in to a detail or pull back from it.
 - Name the camera move, where it opens, how it travels, and where it ends. Name the movement of light across the product or of something in the background. For an action on a drawn picture, describe the visible events in order so they fill the clip. The product keeps its exact shape. In a pinned shot it also lies still.
 - Leave out words that weaken visible movement. The model already tends to make it too subtle. A camera move may be slow or smooth. Describe only the quiet sound of the place. Code specifies no speech or music for a music-only shot.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
@@ -19,7 +19,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The model tends to stretch a large item squeezed into the frame and invent what it cannot see of a small one, so judge scale from the scene and frame a small product whole in the starting picture. A large spread-out product can extend beyond the frame when the clip stays inside the view.
 - The picture model tends to invent missing parts or scale, so give the product's real size and pick relevant photos of the planned product. Use a reference for each visible thing and page words for details a photo does not give. Put what arrives or changes later in the video prompt.
 - The picture model tends to drift when an edit changes several things, so name what changes and what stays, or redraw when several parts are wrong. Keep a hand or product at the spot changing for a result at the end.
-- Use real-time speed. Open with “Film this in real-time speed.” The model tends to open on a still frame, so follow with “Movement starts from the very first frame, never a still opening.” Avoid clock times and “slowly” or “gently” in the opening. Save that motion wording for a silent product shot filmed between a picture and its crop.
 - The video model tends to lose track of quoted speech and labels, so with the starting picture in view, describe what the camera will see in roughly 106 to 150 words. Give the shot size, what is already in frame and the product's colour, material and shape. Supply dialogue separately from action.
 - The video model can drift near the end, so give it an end picture when a result, label push-in, drift or exact stopping point matters. Start and end pictures are orders the clip must follow.
 - The model tends to stall when action ends early and misread clock times. Give it the clip length and describe the reach, move and settling as ordered or counted beats that fill it. Say when an action repeats.
@@ -29,18 +28,17 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Camera movement and action
 
-- For shots in a row in the same place, use the last frame of one as the first frame of the next.
-- Pin arcs and tilts at both ends with a last frame you trust.
-- For a push-in, choose the detail the camera ends on. Say that the product does not move or change during the push-in.
-- Distance is what reads as motion. Start on the whole product, end on the detail and spread the move over the whole clip.
+- For shots in a row in the same place, the last frame of one can be the first frame of the next.
+- For a pinned product push-in, choose the detail the camera ends on. Keep the product still as the camera, light and background move.
+- For a product-only zoom, spread the move between the whole product and the detail over the whole clip.
 - A still with a digital zoom reads as a photo. Use a digital move only to add punch to filmed motion.
 - Keep something moving in every third of the shot.
 - Let the move play beyond the first second. If it lands early, start a light sweep or bring in a hand before it stops.
-- Use a real camera move, such as a push-in, arc, tilt or slider move. Add an action such as a hand picking up, opening or pouring, and a light that moves.
+- Use a real camera move, such as a push-in, arc, tilt or slider move. In a drawn action shot, show a hand picking up, opening or pouring as the light moves.
 - Ask for movement you can name, such as "steam rises" or "curtain sways". The model's default is too subtle.
 - Leave "locked-off" and "static" out of the prompt unless the owner asks for a still frame.
 - Film a part that changes state, such as a lid, in clips of five seconds or less, one state to the next. A long take can make the part morph.
-- With the product in view, ask for a visible change of pose from the exact starting picture.
+- For a drawn action, ask for a visible change of pose from the starting picture.
 
 ## When the product is in view
 
