@@ -116,7 +116,7 @@ One window of a scene agent's work, opened by the producer's instruction and the
 _Avoid_: Session, fix, try
 
 **Idea**:
-One proposed ad, including its kind, title, length, what it is built on, how it opens and why it fits.
+One proposed ad, including its kind, title, length, what it is built on, how it opens and why it fits. An idea following a reference ad can include one line saying what will be different from the owner's video.
 
 **Ideas card**:
 The session's card with three Ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.

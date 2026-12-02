@@ -10,6 +10,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **Can't do:** Stop a clip once filming starts. It still finishes and is paid for. Change the next try instead.
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Insert owner's footage unchanged: movement reference only.
+- **Can't do:** Follow a reference ad by link alone. Attach a video file within the watch limit of 3 minutes. For a video link, the Producer asks for the attachment. It picks the music mood without hearing the reference music. It follows the shot structure with straight cuts. Transitions, split screens and speed changes are unavailable. The video model receives none of the reference footage. The cut detector can miss a slow cross-fade or split a shot at a flash or very fast movement.
 
 - **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the product whose page was read for the ad. A comparison can advise on other products, and a new product needs a new chat.
 
@@ -19,7 +20,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **Product-shots ads show the shop's model as photographed.** A product photo with the shop's own model is used as it is, face included, with no face swap and no made-up person. Only when the owner asks for a made-up person is one created and swapped into the scenes whose photo shows the model, and only those scenes are made again. Person-talking ads still swap every stranger's face for the presenter. (#775, 2026-11-27.)
 
-- **The agent never asks for a photo or video; a wrong guess is fixed by a note afterwards.** An ad needs a readable page and a product photo before it can start. Changing the voice or refilming an old version requires the owner's agreement. (#662, 2026-11-15.)
+- **A note can fix a wrong guess.** An ad needs a readable page and a product photo before it can start. Changing the voice or refilming an old version requires the owner's agreement. (#662, 2026-11-15.)
 
 - **While making the first ad, the producer gives a scene one extra idea after it gives up.** This retry is limited to once per scene per owner message, with the normal scene-run caps. An owner-asked change gets one try per scene per message. Other failing steps still have only the producer's 100-calls-per-message cap. (#259, #662, #743.)
 
