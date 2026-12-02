@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, page_text, step_lines, words_page
+from . import colours, library, notices, page_text, step_lines, words_page
 from .models import Job
 
 if TYPE_CHECKING:
@@ -112,10 +112,12 @@ def findings_of(draft: words_page.Draft, job: Job, timeline: AdTimeline) -> list
         return []
     findings = []
     product_pictures = {
-        _picture_name(f"picture-{item.number}", item.file)
+        name
         for item in library.library_of(job)
-        if item.kind not in {"chart", "how-to"}
+        if item.colour != colours.NONE
+        and item.kind not in {"chart", "how-to"}
         and not isinstance(item.source, (library.OwnerPart, library.Made))
+        and (name := _picture_name(f"picture-{item.number}", item.file)) is not None
     }
     if not content.card_pictures.intersection(product_pictures):
         findings.append("The end card has no product photo. Show a library product photo on it.")
