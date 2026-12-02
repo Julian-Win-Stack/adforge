@@ -437,7 +437,7 @@ test("deleting the open session asks first and leaves a new empty chat", async (
 
   await user.click(menu);
   await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
-  await user.click(within(row).getByRole("button", { name: "Delete", exact: true }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Kettle ad"]));
   expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
@@ -464,7 +464,7 @@ test("the folder menu can delete all its sessions after showing how many", async
       "Delete this folder and its 2 sessions? They will be gone from your list.",
     ),
   ).toBeTruthy();
-  await user.click(within(row).getByRole("button", { name: "Delete", exact: true }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(screen.queryByRole("button", { name: /Round 2/ })).toBeNull());
   expect(looseSessions()).toEqual(["Jacket ad"]);
@@ -486,7 +486,7 @@ test("a delete refused by the server keeps the session and shows the reason", as
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Session options" }));
   await user.click(screen.getByRole("menuitem", { name: "Delete session" }));
-  await user.click(within(row).getByRole("button", { name: "Delete", exact: true }));
+  await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   expect((await sidebar().findByRole("alert")).textContent).toBe(detail);
   expect(looseSessions()).toEqual(["Mug ad"]);
