@@ -6,8 +6,8 @@ from agents.loop import Refused, Tool
 from agents.models import ToolCall
 
 REPLACEMENT_SHOT = (
-    "Try drawing the shot from the same photo, filming another photo or action "
-    "that serves the idea, or dropping the shot if it still cannot be made."
+    "Try drawing the shot from the same photo, filming another photo, or filming "
+    "another action that serves the idea."
 )
 
 
