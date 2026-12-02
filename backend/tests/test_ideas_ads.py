@@ -257,7 +257,9 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     # A worker for ad 3 is the first to return, while ads 1 and 2 remain in flight.
     pending.insert(0, pending.pop())
     script_scene_agents(fake_model)
-    producer.woken(("assemble_ad", {"ad": 3}), "Here is ad 3.")
+    settings.PRODUCER_MOST_NUDGES = 2
+    producer.woken("The third ad's shots are ready.", ("assemble_ad", {"ad": 3}), "Here is ad 3.")
+    settings.PRODUCER_MOST_NUDGES = 0
     finished = ads[2].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert any(

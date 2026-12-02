@@ -93,11 +93,7 @@ def check_plan(
         elif len(listed_options) == 1:
             selected = listed_options[0]
     option = product_options.named_in(listed_options, selected)
-    shop_photos = [
-        item
-        for item in library
-        if isinstance(item.source, (PagePhoto, OwnerPhoto)) and _shows_the_product(item)
-    ]
+    shop_photos = usable_shop_photos(library)
     missing = any(scene.on_screen != "text" for scene in plan.scenes) and not any(
         not option or item.option in ("", option) for item in shop_photos
     )
@@ -278,3 +274,13 @@ def _photo_options(plan: PlanForm, library: Mapping[int, LibraryEntry]) -> set[s
 def _shows_the_product(item: LibraryEntry) -> bool:
     # The picker uses "none" when the product itself is missing from the photo.
     return item.colour != colours.NONE and item.kind not in ("chart", "how-to")
+
+
+def usable_shop_photos(library: Sequence[LibraryEntry], option: str = "") -> list[LibraryEntry]:
+    return [
+        item
+        for item in library
+        if isinstance(item.source, (PagePhoto, OwnerPhoto))
+        and _shows_the_product(item)
+        and (not option or item.option in ("", option))
+    ]

@@ -196,6 +196,63 @@ document.addEventListener("securitypolicyviolation", event => {
 });
 """
 
+_RECOVERED_SHOT_CONTENT = r"""
+(pictures) => {
+    const style = element => getComputedStyle(element);
+    const visible = element => {
+        const rect = element.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.right <= 0 || rect.bottom <= 0 ||
+            rect.left >= innerWidth || rect.top >= innerHeight) return false;
+        for (let node = element; node; node = node.parentElement) {
+            const view = style(node);
+            if (view.display === "none" || view.visibility !== "visible" ||
+                !Number(view.opacity)) return false;
+        }
+        return true;
+    };
+    const isProductPhoto = url => {
+        try {
+            const asset = new URL(url, location.href);
+            return pictures.includes(decodeURIComponent(asset.pathname.slice(1)));
+        }
+        catch { return false; }
+    };
+    const hasPhoto = [...document.querySelectorAll("body, body *")].some(element => {
+        if (!visible(element)) return false;
+        if (element instanceof HTMLImageElement && element.naturalWidth &&
+            isProductPhoto(element.currentSrc)) return true;
+        return [...style(element).backgroundImage.matchAll(/url\("([^"]+)"\)/g)]
+            .some(([, url]) => isProductPhoto(url));
+    });
+    const moving = new Set(window.wordsAnimations.flatMap(animation => {
+        const effect = animation.effect;
+        const target = effect.target;
+        const {delay, duration, iterations} = effect.getTiming();
+        const current = animation.currentTime;
+        return current < delay || current > delay + duration * iterations ? [] :
+            [target instanceof Element ? target : target?.element];
+    }));
+    const readable = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let position = 0;
+    while (walk.nextNode()) {
+        position++;
+        const node = walk.currentNode;
+        const text = node.textContent.trim();
+        if (!text || !visible(node.parentElement)) continue;
+        range.selectNodeContents(node);
+        const onScreen = [...range.getClientRects()].some(rect => rect.width && rect.height &&
+            rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight);
+        if (!onScreen) continue;
+        let animated = node.parentElement;
+        while (animated && !moving.has(animated)) animated = animated.parentElement;
+        if (animated) readable.push([position, text]);
+    }
+    return {hasPhoto, words: readable};
+}
+"""
+
 _SETUP_CLOCK = """
 (intervals) => {
     const timed = new Map([...document.querySelectorAll("[data-words-page-item]")]
@@ -224,6 +281,15 @@ _SETUP_CLOCK = """
         }
         animation.pause();
         return [animation, bounds(target instanceof Element ? target : target?.element)[0]];
+    });
+    window.wordsAnimations = animations.flatMap(([animation]) => {
+        const effect = animation.effect;
+        const frames = effect.getKeyframes();
+        return effect.getTiming().duration > 0 && frames.length > 1 &&
+            frames.some(frame => Object.keys(frame).some(key =>
+                !["offset", "computedOffset", "easing", "composite"].includes(key) &&
+                frame[key] !== frames[0][key]))
+            ? [animation] : [];
     });
     const authorOpacity = new Map();
     for (const element of timed.keys()) {
@@ -287,6 +353,15 @@ class Draft:
     path: Path
     frames: dict[float, bytes]
     text: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RecoveredCut:
+    scene: int
+    start: float
+    end: float
+    pictures: tuple[str, ...]
+    owner_words: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -630,8 +705,10 @@ async def _draw(
     byte_limit: int,
     problems: list[str],
     readable: dict[str, None] | None,
+    recoveries: Sequence[RecoveredCut],
 ) -> bytes | None:
     loaded: dict[str, bytes] = {}
+    recovered_words: dict[int, dict[int, str]] = {cut.scene: {} for cut in recoveries}
 
     async def route_asset(route: Route) -> None:
         url = route.request.url
@@ -704,6 +781,7 @@ async def _draw(
             frame = None
             input_bytes = 0
             last_visibility = None
+            last_recovery = None
             for number, second in enumerate(seconds):
                 if problems:
                     return None
@@ -714,6 +792,16 @@ async def _draw(
                         "(second) => window.drawWordsClock(second)", second
                     )
                     last_visibility = visibility
+                active = next((cut for cut in recoveries if cut.start <= second < cut.end), None)
+                if active is not None and (active != last_recovery or frame is None or changed):
+                    content = await page.evaluate(_RECOVERED_SHOT_CONTENT, active.pictures)
+                    if not content["hasPhoto"]:
+                        problems.append(
+                            f"Scene {active.scene} needs a shop product photo throughout its cut."
+                        )
+                        return None
+                    recovered_words[active.scene].update(content["words"])
+                last_recovery = active
                 if frame is None or changed:
                     if readable is not None:
                         for text in cast(list[str], await page.evaluate(_READABLE_TEXT)):
@@ -732,6 +820,17 @@ async def _draw(
                 ):
                     raise ValueError(_DRAW_SPACE_PROBLEM)
                 (folder / f"frame-{number:06d}.png").write_bytes(frame)
+            for cut in recoveries:
+                seen = recovered_words[cut.scene]
+                readable_line = " ".join(seen[position] for position in sorted(seen))
+                if not readable_line:
+                    problems.append(f"Scene {cut.scene} needs animated words over its photo.")
+                for line in cut.owner_words:
+                    if " ".join(line.split()) not in " ".join(readable_line.split()):
+                        problems.append(
+                            f"Scene {cut.scene} needs the owner's exact words on screen."
+                        )
+                        break
         finally:
             await browser.close()
     return None
@@ -760,6 +859,7 @@ def _render[Value](
     finish: Callable[[bytes | None], Value | None],
     *,
     readable: dict[str, None] | None = None,
+    recoveries: Sequence[RecoveredCut] = (),
 ) -> Drawing[Value]:
     if source.problems:
         return Drawing(None, source.problems)
@@ -768,7 +868,7 @@ def _render[Value](
     technical_failure = False
     try:
         frame = asyncio.run(
-            _draw(source, seconds, folder, deadline, byte_limit, problems, readable)
+            _draw(source, seconds, folder, deadline, byte_limit, problems, readable, recoveries)
         )
         if not problems:
             value = finish(frame)
@@ -844,6 +944,7 @@ def draw_words_draft(
     files: Mapping[str, Picture],
     brand_colours: Sequence[str] = (),
     sample_frames: bool = True,
+    recoveries: Sequence[RecoveredCut] = (),
 ) -> Drawing[Draft]:
     """Draw the page and collect the readable words and optional sample PNGs."""
     return _draw_movie(
@@ -858,6 +959,7 @@ def draw_words_draft(
         DRAW_LIMIT_BYTES,
         inspect=True,
         sample_frames=sample_frames,
+        recoveries=recoveries,
     )
 
 
@@ -874,6 +976,7 @@ def _draw_movie(
     *,
     inspect: bool = False,
     sample_frames: bool = False,
+    recoveries: Sequence[RecoveredCut] = (),
 ) -> Drawing[Draft]:
     deadline = time.monotonic() + time_limit
     try:
@@ -905,6 +1008,7 @@ def _draw_movie(
                 byte_limit,
                 finish,
                 readable=readable,
+                recoveries=recoveries,
             )
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)

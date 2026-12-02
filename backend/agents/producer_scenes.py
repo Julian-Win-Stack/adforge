@@ -433,10 +433,14 @@ class EditScene(_SceneFields):
             self._refuse_mixed_fields()
             if self.scene_plan is None and self.overlay is None:
                 raise Refused("give the whole changed scene with scene_plan.")
-            return _run_form_edit(
-                call,
-                scene.job,
-                lambda: plan_edits.edit_form_scene(
+
+            def edit() -> plan_edits.Edited:
+                fallback = (
+                    self.scene_plan is not None
+                    and not self.owner_asked
+                    and _check_replacement(scene, self.scene_plan)
+                )
+                return plan_edits.edit_form_scene(
                     scene.job,
                     self.scene,
                     self.scene_plan,
@@ -445,8 +449,10 @@ class EditScene(_SceneFields):
                     person=self.person,
                     voice=self.voice,
                     through=call.read_up_to,
-                ),
-            )
+                    recovery_fallback=fallback,
+                )
+
+            return _run_form_edit(call, scene.job, edit)
         if self.scene_plan is not None or self.person is not None or self.voice is not None:
             raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
         _require_footage(scene)
@@ -468,6 +474,23 @@ class EditScene(_SceneFields):
         if not edited.changed:
             return f"Scene {scene.number} already is as asked, so nothing was changed."
         return _plan_edited(scene.job, edited)
+
+
+def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
+    from .tasks import failed_approaches
+
+    Job.objects.select_for_update().get(pk=scene.job_id)
+    failed = failed_approaches(scene)
+    if not failed:
+        return False
+    length = failed[0].plan_choices.get("seconds", scene.seconds)
+    if length is not None and replacement.seconds != length:
+        raise Refused(f"keep scene {scene.number} at its planned {length:g} seconds.")
+    if replacement.on_screen == "text" and len(failed) < 3:
+        raise Refused("first try two different filming approaches for this shot.")
+    if replacement.on_screen != "text" and len(failed) >= 3:
+        raise Refused("replace this shot with a text-only cut and use the words page.")
+    return replacement.on_screen == "text"
 
 
 def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
@@ -566,9 +589,18 @@ class RemoveScene(_OwnerChange):
     scene: int = Field(description="The number of the scene.")
 
     def run(self, call: ToolCall) -> str:
+        from .tasks import failed_approaches
+
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if scene.on_screen:
-            return _run_form_edit(call, scene.job, lambda: plan_edits.remove_scene(scene))
+
+            def remove() -> plan_edits.Edited:
+                Job.objects.select_for_update().get(pk=scene.job_id)
+                if not self.owner_asked and failed_approaches(scene):
+                    raise Refused(f"keep scene {scene.number} and replace the shot in place.")
+                return plan_edits.remove_scene(scene)
+
+            return _run_form_edit(call, scene.job, remove)
         try:
             edited = plan_edits.remove_scene(scene)
         except plan_edits.CantEdit as cant:
