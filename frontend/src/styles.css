@@ -989,6 +989,10 @@ button:disabled {
   color: var(--accent-2);
 }
 
+.prose strong {
+  font-weight: 650;
+}
+
 [data-passage-text] {
   -webkit-user-select: text;
   user-select: text;
