@@ -16,7 +16,8 @@ from rest_framework.test import APIClient
 from adforge.file_store import read, save
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import assembly, notices
+from gateway.types import Turn
+from jobs import assembly, clip_judge, notices
 from jobs.ad_photos import photos_for_ad
 from jobs.card_parts import CardParts, Part, PartKind, Size
 from jobs.models import Job, LibraryItem, ProducedItem
@@ -26,6 +27,7 @@ from jobs.work import end_card_parts
 
 from .conftest import (
     PLAN,
+    REVIEW_FIRST_AD,
     HeldSteps,
     chat,
     colour_at,
@@ -116,8 +118,11 @@ def finished(
     finish(fake_model, steps, say)
 
 
-def assemble(fake_model: FakeModel, say: Callable[..., None]) -> None:
-    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), turn(says="Here's your ad!"))
+def assemble(fake_model: FakeModel, say: Callable[..., None], *, review: bool = False) -> None:
+    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]))
+    if review:
+        fake_model.respond("produce", turn(calls=[REVIEW_FIRST_AD]))
+    fake_model.respond("produce", turn(says="Here's your ad!"))
     say("Put the ad together")
 
 
@@ -151,7 +156,7 @@ def test_the_scenes_are_assembled_into_one_ad_that_plays_in_the_chat(
     session_id: str,
     settings: Settings,
 ) -> None:
-    assemble(fake_model, say)
+    assemble(fake_model, say, review=True)
 
     assert results_of("assemble_ad")[0].startswith("Assembled the ad (version 1, 18 seconds)")
     (ad,) = ads()
@@ -175,6 +180,117 @@ def test_the_scenes_are_assembled_into_one_ad_that_plays_in_the_chat(
     assert attached["scene"] is None
     last = api.get(f"/api/sessions/{session_id}/messages/").json()[-1]
     assert (last["role"], last["text"]) == ("agent", "Here's your ad!")
+
+
+def test_only_the_reviewed_first_ad_is_shown_in_the_chat(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    settings: Settings,
+) -> None:
+    def review() -> Turn:
+        assert ads_shown(api, session_id) == []
+        return turn(
+            calls=[("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None})]
+        )
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {})]),
+        review,
+        turn(
+            calls=[
+                ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 2.5}]}),
+                ("assemble_ad", {}),
+            ]
+        ),
+        turn(says="I tightened the opening cut. Here is your ad."),
+    )
+
+    say("Put the ad together")
+
+    first, revised = ads()
+    assert first.file != revised.file
+    (message,) = ads_shown(api, session_id)
+    (video,) = message["attachments"]
+    assert served(video["url"], settings) == read(revised.file)
+
+
+@pytest.mark.parametrize("failed_at", ["looking", "rejoining"])
+def test_the_first_join_is_shown_if_its_review_fails(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_at: str,
+) -> None:
+    def frames_unavailable(*args: Any, **kwargs: Any) -> None:
+        raise OSError("Video frames could not be read")
+
+    def join_failed(*args: Any, **kwargs: Any) -> None:
+        raise assembly.AssemblyFailed("The revised render failed")
+
+    def look() -> Turn:
+        assert ads_shown(api, session_id) == []
+        if failed_at == "looking":
+            monkeypatch.setattr(clip_judge, "cut_frames", frames_unavailable)
+        return turn(
+            calls=[("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None})]
+        )
+
+    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), look)
+    if failed_at == "rejoining":
+
+        def rejoin() -> Turn:
+            monkeypatch.setattr(assembly, "join", join_failed)
+            return turn(
+                calls=[
+                    ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 2.5}]}),
+                    ("assemble_ad", {}),
+                ]
+            )
+
+        fake_model.respond("produce", rejoin)
+    fake_model.respond("produce", turn(says="Here is the finished ad."))
+
+    say("Put the ad together")
+
+    (first,) = ads()
+    (message,) = ads_shown(api, session_id)
+    (video,) = message["attachments"]
+    assert served(video["url"], settings) == read(first.file)
+    assert any(
+        level == "problem"
+        and ("Could not read frames" if failed_at == "looking" else "The revised render failed")
+        in text
+        for level, text in recorded(api, session_id)
+    )
+
+
+def test_the_first_join_is_shown_if_the_worker_cannot_start_its_look(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    settings: Settings,
+) -> None:
+    def interrupted() -> Turn:
+        assert ads_shown(api, session_id) == []
+        raise RuntimeError("The worker could not start its look at the ad")
+
+    fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), interrupted)
+    say("Put the ad together")
+
+    (first,) = ads()
+    (message,) = ads_shown(api, session_id)
+    (video,) = message["attachments"]
+    assert served(video["url"], settings) == read(first.file)
 
 
 def test_an_ad_ffmpeg_cant_put_together_is_handed_back_as_a_failure_and_leaves_no_ad(
@@ -365,7 +481,7 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     say: Callable[..., None],
     session_id: str,
 ) -> None:
-    assemble(fake_model, say)
+    assemble(fake_model, say, review=True)
     paid = paid_for()
 
     assemble(fake_model, say)
@@ -420,7 +536,7 @@ def test_new_music_gets_a_new_version_of_the_ad_and_the_old_one_is_kept(
     say: Callable[..., None],
     session_id: str,
 ) -> None:
-    assemble(fake_model, say)
+    assemble(fake_model, say, review=True)
     fake_model.respond(
         "produce",
         turn(calls=[("create_music", {"mood": "calm piano"})]),

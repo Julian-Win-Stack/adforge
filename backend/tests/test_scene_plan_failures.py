@@ -10,11 +10,21 @@ from rest_framework.test import APIClient
 
 from agents.models import SystemNote
 from gateway.fake import FakeModel, turn
-from gateway.types import ClipFailed, Turn
-from jobs import assembly, words_page
+from gateway.types import ClipFailed, Turn, UnusableReply
+from jobs import assembly, clip_judge, words_page
 from jobs.models import Job, Scene, SceneAgentRun, SceneStep
 
-from .conftest import HeldSteps, ScriptedProducer, chat, facts_ok, handoffs, recorded, results_of
+from .conftest import (
+    REVIEW_FIRST_AD,
+    HeldSteps,
+    ScriptedProducer,
+    ScriptStep,
+    chat,
+    facts_ok,
+    handoffs,
+    recorded,
+    results_of,
+)
 from .scene_script import make_scene_clip
 from .test_plan_card import _card_shown
 from .test_producer_broll import calling, checked  # noqa: F401
@@ -26,6 +36,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 RAW_REASON = "Please send real product-use footage so I can film this accurately."
 
 
+@pytest.mark.parametrize("review_interrupted", [False, True], ids=["unreadable", "interrupted"])
 def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     api: APIClient,
     settings: SettingsWrapper,
@@ -33,6 +44,7 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     monkeypatch: pytest.MonkeyPatch,
     producer: ScriptedProducer,
     product_page_url: str,
+    review_interrupted: bool,
 ) -> None:
     go = "Go ahead."
     shot = MIXED_SCENES[2]
@@ -91,8 +103,12 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     def ffmpeg(*arguments: str) -> None:
         Path(arguments[-1]).write_bytes(b"the finished ad")
 
+    def no_frames(*args: Any, **kwargs: Any) -> None:
+        raise OSError("The saved ad's frames could not be read.")
+
     monkeypatch.setattr(words_page, "draw_words_draft", draft)
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    monkeypatch.setattr(clip_judge, "cut_frames", no_frames)
     last = "The steam blurred the product outline."
     fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": last})]))
 
@@ -115,6 +131,23 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
         '<section data-start="cut:1:start" data-end="cut:1:end">'
         '<img src="picture-1.png"><p>Take it anywhere</p></section>'
     )
+
+    def review() -> Turn:
+        assert Job.objects.get().produced.filter(kind="finished_ad").count() == 1
+        thread = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+        assert not any(item["kind"] == "video" for row in thread for item in row["attachments"])
+        assert not any("shop photo with moving words" in row["text"] for row in thread)
+        if review_interrupted:
+            raise UnusableReply(
+                "The Producer's review turn was interrupted.", input_tokens=0, output_tokens=0
+            )
+        return turn(calls=[REVIEW_FIRST_AD])
+
+    ending: list[ScriptStep] = [review]
+    if review_interrupted:
+        producer.expect_stop()
+    else:
+        ending.extend([("write_words_page", {"html": "<p>End card</p>"}), "Here's the ad."])
     producer.woken(
         film("Try one more film version."),
         edit(on_screen="text", starts_from="drawn", start_photo=None, seconds=2.5),
@@ -124,7 +157,7 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
         ("assemble_ad", {}),
         ("write_words_page", {"html": html}),
         ("assemble_ad", {}),
-        "Here's the ad.",
+        *ending,
     )
 
     scene = Scene.objects.get()
@@ -139,17 +172,26 @@ def test_after_go_two_replacements_then_the_shot_becomes_a_words_page_cut(
     assert (cut.scene, cut.start, cut.end) == (1, 0, 3.5)
     assert "write the words page" in results_of("assemble_ad")[0]
     assert "write the words page" in results_of("assemble_ad")[1]
+    if review_interrupted:
+        assert any(
+            "The Producer's review turn was interrupted." in text
+            for _, text in recorded(api, producer.session_id)
+        )
+    else:
+        assert "shop product photo" in results_of("write_words_page")[-1]
+        assert "could not be opened for viewing" in results_of("see")[-1]
     ad = scene.job.produced.get(kind="finished_ad")
     messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
-    assert (
-        sum(
-            ad.file in item["url"] and item["kind"] == "video"
-            for message in messages
-            for item in message["attachments"]
-        )
-        == 1
-    )
-    assert sum("shop photo with moving words" in line for line in producer.said()) == 1
+    (delivery,) = [
+        message["seq"]
+        for message in messages
+        for item in message["attachments"]
+        if ad.file in item["url"] and item["kind"] == "video"
+    ]
+    (report,) = [
+        message["seq"] for message in messages if "shop photo with moving words" in message["text"]
+    ]
+    assert delivery < report
     producer.told("Thanks.", "You're welcome.")
     assert sum("shop photo with moving words" in line for line in producer.said()) == 1
     assert all(

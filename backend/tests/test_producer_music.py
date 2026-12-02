@@ -37,6 +37,10 @@ FORMER_SPOKEN_AD_PROMPT = (
     "Light upbeat lo-fi. Background music for a short video ad, played under a person "
     "speaking. Instrumental only, no vocals, no singing."
 )
+FORMER_FLEXIBLE_PROMPT = (
+    "Light upbeat lo-fi. Background music for a short video ad, with a clear beat. "
+    "Use an instrumental arrangement unless the request specifies otherwise."
+)
 
 
 def make_music(fake_model: FakeModel, say: Callable[..., None], mood: str) -> None:
@@ -83,7 +87,22 @@ def test_the_music_covers_every_whole_scene_clip(
     ]
 
 
-@pytest.mark.parametrize("saved_prompt", [MUSIC_PROMPT, FORMER_UNIFIED_PROMPT])
+def test_the_entire_music_brief_reaches_the_model_without_added_direction(
+    fake_model: FakeModel, checked: None, say: Callable[..., None]
+) -> None:
+    brief = (
+        "18 seconds at 74 BPM with felt piano and low strings. Start spare, build in the "
+        "middle and swell on the end card. Instrumental only. No percussion or steady beat"
+    )
+
+    make_music(fake_model, say, brief)
+
+    assert handoffs("make_music") == [{"prompt": brief, "seconds": MUSIC_SECONDS}]
+
+
+@pytest.mark.parametrize(
+    "saved_prompt", [MUSIC_PROMPT, FORMER_UNIFIED_PROMPT, FORMER_FLEXIBLE_PROMPT]
+)
 def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_again(
     fake_model: FakeModel, checked: None, say: Callable[..., None], saved_prompt: str
 ) -> None:
@@ -116,7 +135,7 @@ def test_music_in_another_mood_is_a_new_version_and_the_old_one_is_kept(
     first.refresh_from_db()
     second = Job.objects.get().produced.get(kind="music", version=2)
     assert first.text == MUSIC_PROMPT
-    assert second.text.startswith("Calm acoustic guitar. ")
+    assert second.text == "Calm acoustic guitar"
     assert first.file != second.file
 
 
@@ -155,9 +174,7 @@ def test_an_owner_can_request_music_with_vocals(
     make_music(fake_model, say, "warm piano with soft sung vocals")
 
     (request,) = handoffs("make_music")
-    assert request["prompt"].startswith("Warm piano with soft sung vocals. ")
-    assert "no vocals" not in request["prompt"].casefold()
-    assert "instrumental only" not in request["prompt"].casefold()
+    assert request["prompt"] == "Warm piano with soft sung vocals"
     assert request["seconds"] == MUSIC_SECONDS
 
 

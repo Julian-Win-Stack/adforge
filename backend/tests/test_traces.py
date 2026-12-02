@@ -1082,16 +1082,18 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
     made = [len((each.output or {})["calls"]) for each in taken]
     assert calls.count() == sum(made)
     assert calls.count() > 0
-    assert set(calls.exclude(tool="see").values_list("why", flat=True)) == {DEFAULT_WHY}
-    assert calls.get(tool="see").why == SEE_WHY
+    follow_up = calls.get(tool="see", arguments__what="clip")
+    assert follow_up.why == SEE_WHY
+    assert calls.get(tool="see", arguments__what="finished_ad").why == DEFAULT_WHY
+    assert set(calls.exclude(pk=follow_up.pk).values_list("why", flat=True)) == {DEFAULT_WHY}
 
     # The ad's page lists the calls after the first clip, each with its why, cost and time.
     run = exported(tmp_path)
     listed = json.loads((run / AD / "tool_calls.json").read_text())
     tools = [each["tool"] for each in listed if each["agent"] == "producer"]
     assert "read_page" not in tools and "plan_ad" not in tools
-    assert tools[-2:] == ["assemble_ad", "see"]
-    (seen,) = [each for each in listed if each["tool"] == "see"]
+    assert tools[-3:] == ["assemble_ad", "see", "see"]
+    (seen,) = [each for each in listed if each["tool"] == "see" and each["why"] == SEE_WHY]
     assert seen["why"] == SEE_WHY
     assert Decimal(seen["cost_usd"]) == 0
     assert not seen["model_calls"]

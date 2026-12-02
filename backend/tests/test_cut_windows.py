@@ -11,10 +11,18 @@ from adforge import file_store
 from agents.snapshot import _edit_pending
 from chat.models import Attachment
 from gateway.fake import FakeModel
-from jobs import assembly, card_versions, work
+from jobs import assembly, card_versions, words_page, work
 from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import ScriptedProducer, loudness, paid_for, picture_at, results_of
+from .conftest import (
+    MUG_FRONT,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    loudness,
+    paid_for,
+    picture_at,
+    results_of,
+)
 from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip, _music_only_plan
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
@@ -46,7 +54,7 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
         file=file_store.save("music.wav", music(tmp_path, seconds=18).read_bytes()),
         seconds=18,
     )
-    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
     original = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in original.cuts] == [
         (0.55, 2.3),
@@ -267,6 +275,50 @@ def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
     assert (saved.cuts[2]["clip_start"], saved.cuts[2]["clip_end"]) == (0, 3.5)
     scene.refresh_from_db()
     assert scene.cut_window is None
+
+
+@pytest.mark.real_ffmpeg
+def test_a_saved_words_page_validates_a_window_on_its_frame_grid(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _music_only_plan(producer, fake_model, product_page_url)
+    source = clip(tmp_path, "short-window", seconds=5)
+    for scene in job.scenes.order_by("number"):
+        _finished_clip(scene, source, 5, last_word=1.8)
+    _keep_music(job, music(tmp_path, seconds=8).read_bytes())
+
+    def draw(html: str, *, output: Path, **options: object) -> words_page.Drawing[words_page.Draft]:
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("A line",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    producer.told(
+        "Keep these words on the ad.",
+        ("write_words_page", {"html": "<p>A line</p>"}),
+        "The words are saved.",
+    )
+    assert results_of("write_words_page")[0].startswith("Stored the words page")
+
+    producer.told(
+        "Use the opening and then the first frame of the next view.",
+        (
+            "set_cut_windows",
+            {
+                "windows": [
+                    {"scene": 1, "start": 0, "length": 2.06},
+                    {"scene": 2, "start": 0, "length": 0.04},
+                ]
+            },
+        ),
+        "I checked the windows.",
+    )
+
+    assert "In the ad it plays from 2.06 to 2.1." in results_of("set_cut_windows")[0]
+    assert job.scenes.get(number=2).cut_window is not None
 
 
 @pytest.mark.real_ffmpeg

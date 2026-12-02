@@ -19,7 +19,7 @@ from jobs import library_sheets, notices
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
-from .conftest import ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, facts_ok, handoffs, results_of
 from .scene_script import script_scene_agents
 from .test_owner_video_purpose import send_video
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _messages, _the_card, an_idea
@@ -258,15 +258,23 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     pending.insert(0, pending.pop())
     script_scene_agents(fake_model)
     settings.PRODUCER_MOST_NUDGES = 2
-    producer.woken("The third ad's shots are ready.", ("assemble_ad", {"ad": 3}), "Here is ad 3.")
+    producer.woken(
+        "The third ad's shots are ready.",
+        ("assemble_ad", {"ad": 3}),
+        ("see", {**REVIEW_FIRST_AD[1], "ad": 3}),
+        "Here is ad 3.",
+    )
     settings.PRODUCER_MOST_NUDGES = 0
     finished = ads[2].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    look_call = ToolCall.objects.get(session_id=session_id, tool="see")
+    assert look_call.job_id == ads[2].pk, look_call.result
+    assert look_call.answer == "made", look_call.result
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert any(
         finished.file in item["url"] and item["kind"] == "video"
         for message in messages
         for item in message["attachments"]
-    )
+    ), (look_call.finished_at, finished.created_at)
     assert ads[0].scenes.get().steps.filter(status=SceneStep.Status.RUNNING).exists()
 
     pending.reverse()
@@ -278,7 +286,11 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     assert not ads[1].produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
 
     script_scene_agents(fake_model)
-    producer.woken(("assemble_ad", {"ad": 1}), "Here is ad 1.")
+    producer.woken(
+        ("assemble_ad", {"ad": 1}),
+        REVIEW_FIRST_AD,
+        "Here is ad 1.",
+    )
     other_finished = ads[0].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert other_finished.file != finished.file
     files = [

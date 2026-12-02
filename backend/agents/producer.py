@@ -308,10 +308,14 @@ change or remove the shot.
 """
 
 FINISHED_AD_REVIEW_RULES = """\
-After the first join, use see with what finished_ad and the ad number to look at the
-finished ad once. Fix what you can by changing the words page or the cuts, then join again.
-Never film a scene again because of this look. Tell the owner, with the video, what you
-saw and could not fix that way.\n
+The first join is held for you to review. Use see with what finished_ad and the ad number
+to look at it once. Look for words over a face or the product, cut off or outside the safe
+area, or blinking off for a frame or two. Look for black or frozen frames and a length more
+than half a second off the target. Fix what you can by changing the words page or the cuts,
+then join again once. This review uses the footage you already have.
+When you finish replying, the owner gets the revised join if it worked, or the first join
+if you made no change or if the look or revised join failed. Tell the owner what you changed
+and what you could not fix. Joins after a later owner-requested change are shown as usual.\n
 """
 
 CUT_WINDOW_RULES = """\

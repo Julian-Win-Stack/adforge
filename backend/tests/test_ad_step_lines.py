@@ -19,7 +19,7 @@ from jobs import assembly, step_lines, work
 from jobs.card_parts import CardParts
 from jobs.models import Job, SceneStep
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, plan_for_scenes
+from .conftest import FACTS_OK, NO_CHOICES, REVIEW_FIRST_AD, HeldSteps, plan_for_scenes
 from .test_producer_assemble import ads_shown, finish
 from .test_producer_broll import BROLL_PLAN
 from .test_scene_step_lines import _line, _step
@@ -113,6 +113,7 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     fake_model.respond(
         "produce",
         turn(says="I'll join the clips.", calls=[("assemble_ad", {})]),
+        turn(calls=[REVIEW_FIRST_AD]),
         turn(says="Here's your ad!"),
     )
     say("Try putting the ad together again")

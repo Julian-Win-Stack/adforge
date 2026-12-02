@@ -11,6 +11,7 @@ from jobs.models import Job, ProducedItem
 from .conftest import (
     NO_CHOICES,
     READABLE,
+    REVIEW_FIRST_AD,
     ScriptedProducer,
     facts_ok,
     handoffs,
@@ -70,7 +71,7 @@ def first_h3_ad(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     )
     producer.finished_meanwhile()
     producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), "Here's your ad!")
+    producer.woken(("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")
 
 
 def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(

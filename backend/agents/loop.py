@@ -312,9 +312,16 @@ class WorkEnd:
     withdrawn_wake: bool = False
 
 
-def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> WorkEnd:
+def run(
+    agent: Agent,
+    session: Session,
+    *,
+    woken_by: Sequence[str] = (),
+    before_reply: Callable[[], None] | None = None,
+) -> WorkEnd:
     """Let `agent` work until it replies, or report that its only wake was withdrawn.
-    `woken_by` names the scene steps whose finishing started it, for its trace."""
+    `woken_by` names the scene steps whose finishing started it, for its trace.
+    `before_reply` can deliver work when the agent's tools are done."""
     message = session.messages.filter(role=Message.Role.USER).last()
     with tracing.message_work(
         agent.name,
@@ -330,7 +337,7 @@ def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> Work
             message.trace_id = traced.ids()[0]
             message.save(update_fields=["trace_id"])
         before = session.messages.order_by("seq").values_list("seq", flat=True).last() or 0
-        end = _work(agent, session)
+        end = _work(agent, session, before_reply=before_reply)
         if traced.recording():
             # The work may have read the page or planned the ad: its names are known now.
             session.refresh_from_db(fields=["name"])
@@ -340,7 +347,9 @@ def run(agent: Agent, session: Session, *, woken_by: Sequence[str] = ()) -> Work
         return end
 
 
-def _work(agent: Agent, session: Session) -> WorkEnd:
+def _work(
+    agent: Agent, session: Session, *, before_reply: Callable[[], None] | None = None
+) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
@@ -377,6 +386,8 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # A passive page video note still belongs in its next Producer turn.
             _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
+            if before_reply is not None:
+                before_reply()
             return WorkEnd(read_up_to)
         worked = True
         # The turn is traced with the tools it asked for inside it.
@@ -407,6 +418,8 @@ def _work(agent: Agent, session: Session) -> WorkEnd:
                 # same conversation: folded or not, never folded twice for one turn.
                 if agent.folds:
                     fold.fold_if_past(session, agent.name, agent.purpose)
+                if before_reply is not None and (not turn.calls or stopped):
+                    before_reply()
                 if turn.says:
                     messages.add(session, role=Message.Role.AGENT, text=turn.says)
                 if stopped:

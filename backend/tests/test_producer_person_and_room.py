@@ -27,6 +27,7 @@ from .conftest import (
     NO_CHOICES,
     PLAN,
     READABLE,
+    REVIEW_FIRST_AD,
     HeldSteps,
     broll,
     facts_ok,
@@ -141,7 +142,11 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
         "Go on",
         ("see", {"scene": None, "what": "person", "number": None}),
     )
-    [seen] = [each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"]
+    seen = next(
+        each
+        for each in reversed(given_to_the_producer(producer_turns()))
+        if each.get("tool") == "see"
+    )
     assert seen["pictures"] == [
         {"label": "The presenter's portrait, version 2", "key": portrait.file}
     ]
@@ -465,7 +470,13 @@ def five_shown(
     )
     say("Go on")
     make_scene_clips(fake_model, steps, say, SCENES)
-    owner_says(fake_model, say, "Go on", ("assemble_ad", {}))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {})]),
+        turn(calls=[REVIEW_FIRST_AD]),
+        turn(says="Done."),
+    )
+    say("Go on")
     return Job.objects.get().produced.get(kind="finished_ad")
 
 
