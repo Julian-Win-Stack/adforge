@@ -157,7 +157,7 @@ async function session(
       onSent={() => {}}
     />,
   );
-  await screen.findByText(numbered[0].text);
+  await screen.findByRole("link", { name: "shop.example › …mug" });
   return { sent, used, user: userEvent.setup() };
 }
 

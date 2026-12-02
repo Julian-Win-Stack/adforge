@@ -528,7 +528,7 @@ test("deleting the open session asks first and leaves a new empty chat", async (
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Kettle ad"]));
-  expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New chat");
   expect(backend.requests).toContainEqual({ method: "DELETE", url: `/api/sessions/${id}/` });
 });
 
@@ -577,7 +577,7 @@ test("the list and open chat follow the server's folder membership when deleting
   await user.click(within(row).getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(looseSessions()).toEqual(["Mug ad"]));
-  expect(document.querySelector(".chat-title")?.textContent).toBe("New session");
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New chat");
 });
 
 test("a delete refused by the server keeps the session and shows the reason", async () => {

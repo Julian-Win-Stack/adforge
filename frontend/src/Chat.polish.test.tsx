@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import type { Attachment, Message, SceneStep } from "./api";
+import { ownerLinks } from "./ownerLinks";
 
 const NOW = "2026-10-18T10:00:00Z";
 
@@ -80,7 +81,9 @@ async function session(
     />,
   );
   // Every session here opens with the owner's words, so they on screen means the poll landed.
-  await screen.findByText(numbered[0].text);
+  // A link among them shows as a chip of its own name.
+  const { words, links } = ownerLinks(numbered[0].text);
+  await screen.findByText(words || links[0].label);
 }
 
 test("the first screen has a message box without a footnote", () => {
@@ -531,11 +534,11 @@ test("the finished ad stands out as the owner's ad, ready to download", async ()
   expect(download.hasAttribute("download")).toBe(true);
 });
 
-test("a scene's picture and clip are labelled with the scene and version, and the clip's cover is the picture", async () => {
+test("a scene's picture and clip are captioned with the scene, never the version, and the clip's cover is the picture", async () => {
   await session([
     said("user", "Make it"),
     said("agent", "", {
-      attachments: [file("picture", "/media/s3-v1.png", 3, "v1")],
+      attachments: [file("picture", "/media/s3-v1.png", 3, "v1 Draw a vertical chest-level shot")],
       step: made(3, "starting_picture"),
     }),
     said("agent", "", {
@@ -548,12 +551,31 @@ test("a scene's picture and clip are labelled with the scene and version, and th
     }),
   ]);
 
-  expect(screen.getByText("Scene 3 · v1")).toBeTruthy();
+  expect(screen.getAllByText("Scene 3 picture")).toHaveLength(2);
   const clip = screen.getByLabelText("Video the agent made");
-  expect(clip.closest("figure")?.textContent).toBe("Scene 3 · v2 black toilet");
+  expect(clip.closest("figure")?.textContent).toBe("Scene 3 clip");
   expect(clip.getAttribute("poster")).toBe("/media/s3-v2.png");
-  expect(screen.getAllByText("Scene 3 · v2 black toilet")).toHaveLength(2);
+  expect(screen.queryByText(/v1|v2|Draw a vertical/)).toBeNull();
   expect(screen.queryByRole("group", { name: "Your ad" })).toBeNull();
+});
+
+test("in a chat with several ads a scene's caption names its ad", async () => {
+  await session([
+    said("user", "Make two ads"),
+    said("agent", "", {
+      ad: 1,
+      attachments: [{ ...file("picture", "/media/a1-s1.png", 1, "v1"), ad: 1 }],
+      step: made(1, "starting_picture"),
+    }),
+    said("agent", "", {
+      ad: 2,
+      attachments: [{ ...file("video", "/media/a2-s1.mp4", 1, "v1"), ad: 2 }],
+      step: made(1, "clip"),
+    }),
+  ]);
+
+  expect(screen.getByText("Ad 1 · Scene 1 picture")).toBeTruthy();
+  expect(screen.getByText("Ad 2 · Scene 1 clip")).toBeTruthy();
 });
 
 test("the old and new clip a failed check shows are told apart", async () => {
@@ -772,7 +794,7 @@ test.each([1400, 390])(
         onSent={() => {}}
       />,
     );
-    await screen.findByText("https://shop.example/shoes");
+    await screen.findByRole("link", { name: "shop.example › …shoes" });
     // The ad is done and nothing is being made: the scenes are under the ad, not beside it.
     expect(screen.queryByRole("region", { name: "Scenes" })).toBeNull();
     expect(screen.queryByRole("article", { name: "Scene 1" })).toBeNull();
@@ -827,7 +849,7 @@ test("a watch notice waits for its clip to be published instead of playing a dif
       onSent={() => {}}
     />,
   );
-  await screen.findByText("https://shop.example/shoes");
+  await screen.findByRole("link", { name: "shop.example › …shoes" });
   await userEvent.click(screen.getByRole("button", { name: "Please watch the earlier clip." }));
   const card = screen.getByRole("article", { name: "Scene 1" });
   expect(within(card).getByText("Loading this clip…")).toBeTruthy();
@@ -1018,6 +1040,103 @@ test("agent replies draw paragraphs, headings, lists, tables, bold and italics",
   expect(prose.querySelector("b, script, em, strong, a, code")).toBeNull();
   expect(thread.getByText(owner).textContent).toBe(owner);
   expect(thread.getByText(notice).textContent).toBe(notice);
+});
+
+test("messages show no You or Agent label, yet each is named by who wrote it", async () => {
+  await session([said("user", "Make an ad for my mug."), said("agent", "I'll take a look.")]);
+
+  const conversation = within(screen.getByRole("list", { name: "Conversation" }));
+  expect(conversation.queryByText("You")).toBeNull();
+  expect(conversation.queryByText("Agent")).toBeNull();
+  expect(document.querySelector(".message svg")).toBeNull();
+  expect(conversation.getByRole("listitem", { name: "Your message" }).textContent).toContain(
+    "Make an ad for my mug.",
+  );
+  expect(conversation.getByRole("listitem", { name: "The agent's message" }).textContent).toContain(
+    "I'll take a look.",
+  );
+});
+
+test("links in the owner's message show as chips under the words", async () => {
+  await session([
+    said("user", "Make an ad for my tee."),
+    said(
+      "user",
+      "Which of these should I use? https://www.trainshop.example/products/all-these-trains-tee https://trainshop.example/products/all-these-trains-hoodie www.trainshop.example.",
+    ),
+  ]);
+
+  const mine = screen.getAllByRole("listitem", { name: "Your message" })[1];
+  expect(within(mine).getByText("Which of these should I use?")).toBeTruthy();
+  const chips = within(mine).getAllByRole("link");
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    "trainshop.example › …all-these-trains-tee",
+    "trainshop.example › …all-these-trains-hoodie",
+    "trainshop.example",
+  ]);
+  expect(chips.map((chip) => chip.getAttribute("href"))).toEqual([
+    "https://www.trainshop.example/products/all-these-trains-tee",
+    "https://trainshop.example/products/all-these-trains-hoodie",
+    "https://www.trainshop.example",
+  ]);
+  expect(chips.map((chip) => chip.getAttribute("title"))).toEqual(
+    chips.map((chip) => chip.getAttribute("href")),
+  );
+  for (const chip of chips) {
+    expect(chip.getAttribute("target")).toBe("_blank");
+    expect(chip.getAttribute("rel")).toContain("noreferrer");
+  }
+  expect(mine.textContent).not.toContain("https://");
+});
+
+test("a message that is only a link shows one chip and no empty bubble", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json([{ ...said("user", "https://shop.example/products/red-mug"), seq: 1 }]),
+  );
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+
+  const chip = await screen.findByRole("link", { name: "shop.example › …red-mug" });
+  const mine = screen.getByRole("listitem", { name: "Your message" });
+  expect(within(mine).getAllByRole("link")).toEqual([chip]);
+  expect(mine.querySelector(".bubble")).toBeNull();
+});
+
+test("links in the agent's words are left as written", async () => {
+  await session([
+    said("user", "Make it"),
+    said("agent", "I read https://shop.example/products/red-mug and it's a mug."),
+  ]);
+
+  const agent = screen.getByRole("listitem", { name: "The agent's message" });
+  expect(agent.textContent).toContain(
+    "I read https://shop.example/products/red-mug and it's a mug.",
+  );
+  expect(agent.querySelector(".link-chip")).toBeNull();
+});
+
+test("a chat not yet started is titled New chat, and the list comes back with Show chats", async () => {
+  const shown = vi.fn();
+  render(
+    <Chat
+      sessionId={null}
+      title={null}
+      sidebarOpen={false}
+      onShowSidebar={shown}
+      onSent={() => {}}
+    />,
+  );
+
+  expect(document.querySelector(".chat-title")?.textContent).toBe("New chat");
+  await userEvent.click(screen.getByRole("button", { name: "Show chats" }));
+  expect(shown).toHaveBeenCalled();
 });
 
 /** A chat whose server holds `messages` and says whether the agent works and the pause holds.

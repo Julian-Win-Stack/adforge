@@ -39,7 +39,6 @@ const circles = new Set([
 // The only places the brand colour may show (rule 5): never a button's ground or an outline.
 const brandMarks = new Set([
   ".brand-mark", // the logo
-  ".who-mark", // the logo beside the agent's name
   ".hero-mark", // the logo on the first screen
   ".working-ring", // the progress ring
   ".spinner", // every spinner
