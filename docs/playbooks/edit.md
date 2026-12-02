@@ -31,12 +31,12 @@ Cover the entire frame with the card's background from its first frame to its la
 
 ## Cutting
 
-For filmed shots, use `set_cut_windows` before the first join. Stay inside the clean seconds reported by each scene agent. Check the clip start and end in the returned timeline. If a beat or whole-word adjustment moves either outside the clean footage, adjust the window.
+For filmed shots, use `set_cut_windows` before the first join. Stay inside the clean seconds reported by each scene agent. Check the clip start and end and the actual time each shot plays in the returned timeline. If a beat or whole-word adjustment moves a boundary outside the clean footage or leaves too little time to read the words, adjust the window.
 
 - Start when the action is already moving. Trim away time spent getting the camera or the action going. End when the action lands, before it drifts.
-- Keep at least 2 clean seconds per shot. The opening hook can use 1.5 seconds. Leave enough time to read each shot's words once.
+- Keep at least 2 clean seconds per shot. The opening hook alone can use 1.5 seconds. Leave enough time to read each shot's words once. If the opening runs short, shorten its words to fit.
 - Use one continuous window per clip. Use hard cuts between shots, with a clear change of framing. Several short pieces of the same clip make one view look broken.
-- With music, slide the start and end within the clean footage so cuts land on beats. Keep spoken words whole. If a beat would split a word, use the nearest beat in a gap.
+- With music, slide the start and end within the clean footage so cuts land on beats. Keep spoken words whole. If a beat would split a word, use the nearest beat in a gap. If no beat leaves enough clean footage and time to read the words, keep the clean, readable cut off the beat.
 - Trim picture and sound together. When the last word has a usable time, leave up to half a second of clean footage after it. Otherwise use the clean end of the shot.
 
 If the clean part is shorter than planned, use these steps in order:
