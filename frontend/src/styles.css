@@ -1081,8 +1081,61 @@ button:disabled {
   color: var(--text);
 }
 
-.prose strong {
-  font-weight: 650;
+.prose strong,
+.prose-heading {
+  font-weight: 600;
+}
+
+.prose > :where(p, ul, ol, .prose-table) {
+  margin: 0;
+}
+
+.prose > :where(p, ul, ol, .prose-table) + :where(p, ul, ol, .prose-table) {
+  margin-block-start: 12px;
+}
+
+.prose :where(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+.prose li + li {
+  margin-block-start: 6px;
+}
+
+.prose-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.prose-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  overflow-wrap: normal;
+}
+
+.prose-table th {
+  padding: 0 12px 8px 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.prose-table td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.prose-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.prose-table :is(th, td):first-child {
+  white-space: nowrap;
 }
 
 [data-passage-text] {
