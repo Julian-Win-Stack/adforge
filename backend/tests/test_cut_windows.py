@@ -214,6 +214,20 @@ def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
         > -30
     )
 
+    # The same requested windows can use more footage only within a confirmed clean section.
+    second = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=2)
+    second.ruling = (second.ruling or {}) | {
+        "clean_section": {"start": 0.5, "end": 3.15, "outside": "The product moves out of frame."}
+    }
+    second.save(update_fields=["ruling"])
+    cuts = [
+        work.SceneCut(scene, scene.produced.get(kind=ProducedItem.Kind.CLIP))
+        for scene in job.scenes.order_by("number")
+    ]
+    timeline = work.ad_timeline(cuts, job.produced.get(kind=ProducedItem.Kind.MUSIC), job=job)
+    assert timeline.cuts[0].clip_end == pytest.approx(ad.cuts[0]["clip_end"])
+    assert timeline.cuts[1].clip_end <= second.ruling["clean_section"]["end"]
+
 
 @pytest.mark.real_ffmpeg
 def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
