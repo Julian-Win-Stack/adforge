@@ -60,7 +60,7 @@ from .test_producer_restarts import (
 )
 from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 from .test_write_plan import MIXED_SCENES, plan
 
 
@@ -204,7 +204,7 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
             assert page_video_watch.WATCHING in given_tool("read_page")[0]["result"]
             before = chat(api, session_id)
             turns = producer_turns()
-            assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+            assert _line(api, session_id) == _step(step_lines.WATCHING_PAGE_VIDEOS)
             session = Session.objects.get(pk=session_id)
             assert not session.producer_running
             first_ad = session.jobs.get()
@@ -213,7 +213,7 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
             assert shared_watch.job_id == first_ad.pk
             line = StepLine.objects.get(page_video_watch=shared_watch)
             assert line.session_id == session.pk and line.job_id is None
-            assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+            assert _line(api, session_id) == _step(step_lines.WATCHING_PAGE_VIDEOS)
             assert page_video_watch.in_progress(second_ad)
             page_video_watch.resume(second_ad)
             tasks.run_page_video_watch(shared_watch.pk)
@@ -565,7 +565,7 @@ def test_a_dead_watch_is_reported_and_a_read_again_can_finish_it(
     StepLine.objects.create(
         session_id=session_id, action=step_lines.WATCHING_PAGE_VIDEOS, page_video_watch_id=watch_id
     )
-    assert _line(api, session_id) == step_lines.WATCHING_PAGE_VIDEOS
+    assert _line(api, session_id) == _step(step_lines.WATCHING_PAGE_VIDEOS)
     PageVideoWatch.objects.filter(pk=watch_id).update(
         seen_at=timezone.now()
         - timedelta(

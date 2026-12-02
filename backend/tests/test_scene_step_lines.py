@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rest_framework.test import APIClient
@@ -32,10 +32,17 @@ from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _line(api: APIClient, session_id: str, *, after: int = 0) -> str | None:
-    response = api.get(f"/api/sessions/{session_id}/messages/?after={after}")
+def _line(api: APIClient, session_id: str, *, after: int = 0) -> dict[str, str] | None:
+    response = api.get(
+        f"/api/sessions/{session_id}/messages/?after={after}",
+        headers={"X-Step-Line-Format": "parts"},
+    )
     header = response.headers.get("X-Step-Line")
-    return str(json.loads(header)) if header is not None else None
+    return cast(dict[str, str], json.loads(header)) if header is not None else None
+
+
+def _step(action: str, place: str = "") -> dict[str, str]:
+    return {"place": place, "action": action}
 
 
 def test_the_chat_tracks_picture_checks_and_two_clip_attempts_without_agent_messages(
@@ -46,7 +53,7 @@ def test_the_chat_tracks_picture_checks_and_two_clip_attempts_without_agent_mess
     api: APIClient,
     session_id: str,
 ) -> None:
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
     picture_messages: list[int] = []
 
     def watch() -> dict[str, Any]:
@@ -98,20 +105,20 @@ def test_the_chat_tracks_picture_checks_and_two_clip_attempts_without_agent_mess
     run(fake_model, steps)
 
     assert seen == [
-        "Scene 2: making the starting picture",
-        "Scene 2: checking the picture",
-        "Scene 2: filming clip 1",
-        "Scene 2: checking clip 1",
-        "Scene 2: making the starting picture",
-        "Scene 2: checking the picture",
-        "Scene 2: filming clip 2",
-        "Scene 2: checking clip 2",
+        _step("Making the starting picture", "Scene 2"),
+        _step("Checking the picture", "Scene 2"),
+        _step("Filming clip 1", "Scene 2"),
+        _step("Checking clip 1", "Scene 2"),
+        _step("Making the starting picture", "Scene 2"),
+        _step("Checking the picture", "Scene 2"),
+        _step("Filming clip 2", "Scene 2"),
+        _step("Checking clip 2", "Scene 2"),
     ]
     drawing, checking = picture_messages
     assert drawing == checking
     assert _line(api, session_id) is None
     for model in ("produce", "scene_agent", "check_scene_picture", "check_clip_product"):
-        assert all(line not in str(handoffs(model)) for line in seen if line)
+        assert all(line["action"] not in str(handoffs(model)) for line in seen if line)
 
 
 def test_the_scene_agent_explains_its_next_try_in_the_waiting_bubble(
@@ -128,14 +135,14 @@ def test_the_scene_agent_explains_its_next_try_in_the_waiting_bubble(
         "The cup moved out of the picture, so this time I am filming the pour from much farther "
         "back to keep it in view and show the whole counter."
     )
-    filming: list[str | None] = []
+    filming: list[dict[str, str] | None] = []
 
     def while_drawing() -> dict[str, Any]:
-        assert _line(api, session_id) == f"Scene 2: {drawing}"
+        assert _line(api, session_id) == _step(drawing, "Scene 2")
         return {}
 
     def while_checking_picture() -> dict[str, Any]:
-        assert _line(api, session_id) == "Scene 2: checking the picture"
+        assert _line(api, session_id) == _step("Checking the picture", "Scene 2")
         return PICTURE_PASSES
 
     def while_filming() -> dict[str, Any]:
@@ -168,9 +175,12 @@ def test_the_scene_agent_explains_its_next_try_in_the_waiting_bubble(
     run(fake_model, steps)
 
     assert filming == [
-        "Scene 2: The starting picture is ready, filming the pour.",
-        "Scene 2: The cup moved out of the picture, so this time I am filming the pour from much "
-        "farther back to keep it in view…",
+        _step(first, "Scene 2"),
+        _step(
+            "The cup moved out of the picture, so this time I am filming the pour from much "
+            "farther back to keep it in view and show…",
+            "Scene 2",
+        ),
     ]
     first_try, second_try = AgentFixTry.objects.select_related("tool_call").order_by("number")
     assert first_try.clip_id is not None and second_try.clip_id is not None
@@ -212,7 +222,7 @@ def test_the_scene_agents_two_ad_progress_names_the_ad_and_keeps_the_full_explan
         "The mug handle is hidden behind the hand, so I will film the same pour from farther "
         "to the left to keep the handle and the rim visible."
     )
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def during_work() -> dict[str, Any]:
         seen.append(_line(api, session_id))
@@ -239,9 +249,12 @@ def test_the_scene_agents_two_ad_progress_names_the_ad_and_keeps_the_full_explan
     run(fake_model, steps)
 
     assert seen == [
-        "Ad 2 · scene 2: The mug fits the shot. I’ll draw the starting picture.",
-        "Ad 2 · scene 2: The mug handle is hidden behind the hand, so I will film the same "
-        "pour from farther to the left to keep…",
+        _step(drawing, "Ad 2 · scene 2"),
+        _step(
+            "The mug handle is hidden behind the hand, so I will film the same pour from farther "
+            "to the left to keep the handle and…",
+            "Ad 2 · scene 2",
+        ),
     ]
     kept = AgentFixTry.objects.select_related("tool_call").get(clip__job=second_ad)
     assert kept.tool_call.why == filming
@@ -258,7 +271,7 @@ def test_an_unrecordable_scene_explanation_keeps_the_clip_call_and_fixed_step_li
     api: APIClient,
     session_id: str,
 ) -> None:
-    filming: list[str | None] = []
+    filming: list[dict[str, str] | None] = []
 
     def while_filming() -> dict[str, Any]:
         filming.append(_line(api, session_id))
@@ -279,7 +292,7 @@ def test_an_unrecordable_scene_explanation_keeps_the_clip_call_and_fixed_step_li
     )
     run(fake_model, steps)
 
-    assert filming == ["Scene 2: filming clip 1"]
+    assert filming == [_step("Filming clip 1", "Scene 2")]
     filmed = AgentFixTry.objects.get()
     assert filmed.clip_id is not None
     assert filmed.tool_call.why == ""
@@ -294,7 +307,7 @@ def test_the_newest_running_scene_line_gives_way_to_the_older_one_when_done(
     api: APIClient,
     session_id: str,
 ) -> None:
-    seen: list[str | None] = []
+    seen: list[dict[str, str] | None] = []
 
     def first_picture() -> dict[str, Any]:
         seen.append(_line(api, session_id))
@@ -327,9 +340,9 @@ def test_the_newest_running_scene_line_gives_way_to_the_older_one_when_done(
     run(fake_model, steps)
 
     assert seen == [
-        "Scene 2: making the starting picture",
-        "Scene 3: making the starting picture",
-        "Scene 2: making the starting picture",
+        _step("Making the starting picture", "Scene 2"),
+        _step("Making the starting picture", "Scene 3"),
+        _step("Making the starting picture", "Scene 2"),
     ]
     assert _line(api, session_id) is None
 
@@ -345,7 +358,7 @@ def test_a_scene_line_clears_when_the_work_fails_or_parks_for_pause(
     paused: bool,
 ) -> None:
     def stop_drawing() -> dict[str, Any]:
-        assert _line(api, session_id) == "Scene 2: making the starting picture"
+        assert _line(api, session_id) == _step("Making the starting picture", "Scene 2")
         if paused:
             assert pause(api, session_id) == {"paused": True}
         else:
@@ -427,7 +440,7 @@ def test_a_line_that_cannot_be_deleted_stays_hidden_when_the_picture_is_ready(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    after_picture: list[str | None] = []
+    after_picture: list[dict[str, str] | None] = []
 
     def cannot_delete(_line: StepLine) -> None:
         raise OSError("Deletion unavailable")

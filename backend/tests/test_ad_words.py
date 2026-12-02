@@ -20,7 +20,7 @@ from jobs.notices import warnings_for_ad
 from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, results_of
 from .test_assembly import clip, music
 from .test_mixed_assembly import _finished_clip
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 from .test_write_plan import plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -141,7 +141,7 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
     assert job.session_id is not None
     session_id = str(job.session_id)
     drawn: list[tuple[str, Any]] = []
-    step_lines: list[str | None] = []
+    step_lines: list[dict[str, str] | None] = []
 
     def draft(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
         assert not connection.in_atomic_block
@@ -180,7 +180,7 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
     assert drawn[0][1]["cuts"][1].start != drawn[1][1]["cuts"][1].start
     assert drawn[1][1]["cuts"][1].start == drawn[2][1]["cuts"][1].start
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 3
-    assert step_lines == ["Drawing the words", "Joining the ad"] * 3
+    assert step_lines == [_step("Drawing the words"), _step("Joining the ad")] * 3
     assert _line(api, session_id) is None
     assert paid_for() == paid
 
@@ -330,7 +330,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     )
     commands: list[tuple[str, ...]] = []
     captions: list[str] = []
-    step_lines: list[str | None] = []
+    step_lines: list[dict[str, str] | None] = []
 
     def draft(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
         step_lines.append(_line(api, session_id))
@@ -367,7 +367,11 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert any(arg.endswith("end-card.png") for arg in legacy)
     assert all("overlay=" not in arg for arg in legacy)
     assert "Legacy overlay" in captions[0]
-    assert step_lines == ["Ad 1 · drawing the words", "Joining ad 2", "Ad 2 · drawing the words"]
+    assert step_lines == [
+        _step("Drawing the words", "Ad 1"),
+        _step("Joining ad 2"),
+        _step("Drawing the words", "Ad 2"),
+    ]
     assert _line(api, session_id) is None
     assert any(
         warning["kind"] == notices.WORDS_PAGE_MISSING.name for warning in warnings_for_ad(second)

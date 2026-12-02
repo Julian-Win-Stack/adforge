@@ -22,6 +22,7 @@ from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneSt
 from .conftest import chat, given_to_the_producer, producer_turns
 from .sent_lists import holding_the_fixture, piece
 from .test_scene_step_lines import _line
+from .test_scene_step_lines import _step as _step_text
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -189,7 +190,7 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
     assert clip.picture is not None
     starting_picture = clip.picture.file
     read = file_store.read
-    seen: dict[str, str | None] = {}
+    seen: dict[str, dict[str, str] | None] = {}
 
     def watch(key: str) -> bytes:
         if key in (clip.file, starting_picture) and key not in seen:
@@ -205,7 +206,7 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
         "Can you see the press opening?", turn(calls=[_see("clip", scene=2)]), after_the_look
     )
 
-    action = "Looking at scene 2's clip"
+    action = _step_text("Looking at scene 2's clip")
     assert seen == (
         {clip.file: action} if broken else {clip.file: action, starting_picture: action}
     )
