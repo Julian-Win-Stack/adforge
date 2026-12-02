@@ -367,8 +367,8 @@ def _look_at(file: Path) -> _Looked | None:
         duration = file_duration(file)
         if duration is None:
             return None
-        first = frame_at(file, first_frame_time(duration))
-        frames = [frame_at(file, at) for at in frame_times(duration)]
+        first = _frame(file, first_frame_time(duration))
+        frames = [_frame(file, at) for at in frame_times(duration)]
     except RuntimeError, subprocess.TimeoutExpired:
         return None
     return _Looked(duration, first, frames)
@@ -414,7 +414,7 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / f"video{Path(video.file).suffix}"
         file.write_bytes(file_store.read(video.file))
-        return [frame_at(file, frame_second(video, second)) for second in seconds]
+        return [_frame(file, frame_second(video, second)) for second in seconds]
 
 
 def sound_of(video: ProductVideo) -> str | None:
@@ -444,13 +444,11 @@ def sound_from_file(file: Path, key: str) -> str | None:
     return file_store.save(key, audio.read_bytes())
 
 
-def frame_at(file: Path, at: float, *, stream: str = "") -> bytes:
+def _frame(file: Path, at: float) -> bytes:
     """The frame `at` seconds into the video, as a JPEG."""
     ran = subprocess.run(
         [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{at:g}"]
-        + [*VIDEO_FILE_ONLY, "-i", str(file)]
-        + (["-map", stream] if stream else [])
-        + ["-frames:v", "1", "-f", "image2"]
+        + [*VIDEO_FILE_ONLY, "-i", str(file), "-frames:v", "1", "-f", "image2"]
         + ["-vcodec", "mjpeg", "pipe:1"],
         stdin=subprocess.DEVNULL,
         capture_output=True,

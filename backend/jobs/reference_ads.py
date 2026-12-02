@@ -1,6 +1,8 @@
 """Measure and label an attached reference ad for its session's Producer."""
 
 import math
+import subprocess
+from bisect import bisect_right
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Self
@@ -9,6 +11,7 @@ from django.conf import settings
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from adforge import file_store
+from adforge.media import VIDEO_FILE_ONLY
 from chat.models import Message
 from gateway.gateway import asking_again, call_model, transcribe, transcription_from
 from gateway.models import ModelCall
@@ -17,13 +20,20 @@ from gateway.types import Handoff, Image, Word
 from . import frame_sheets, notices
 from .job_locks import REFERENCE_AD_LOCK, one_at_a_time
 from .models import Job, ReferenceAdBreakdown
-from .product_videos import file_duration, frame_at, sound_from_file
-from .reference_shots import Shot, VideoUnreadable, measure_shots
+from .product_videos import file_duration, sound_from_file
+from .reference_shots import TIMESTAMP_PRECISION, Shot, VideoUnreadable, measure_shots
 
 LABEL_PURPOSE = "label_reference_ad"
 TRANSCRIPT_PURPOSE = "transcribe_reference_ad"
 MAX_FRAMES_PER_SHOT = 4
-FRAME_BUDGET = 100
+PREFERRED_FRAME_BUDGET = 100
+# A 180-second video can have at most 600 shots at the measurement's 0.3-second floor.
+MAX_FRAMES = 600
+MAX_SHEETS = 25
+FRAME_SIDE = 512
+FRAME_TIMEOUT = 120
+# The shot detector rounds to microseconds while the filter sees rational timestamps.
+TIMESTAMP_TOLERANCE = 1 / TIMESTAMP_PRECISION
 
 INSTRUCTIONS = """\
 Describe this reference ad from its time-labelled frames and measured shots. Return one \
@@ -38,6 +48,10 @@ material to describe."""
 
 class ReferenceAdTooLong(Exception):
     """The reference ad is longer than the app watches."""
+
+
+class ReferenceAdLabelFailed(Exception):
+    """The label call could not give a usable answer."""
 
 
 class ShotEvidence(BaseModel):
@@ -108,16 +122,20 @@ def break_down(job: Job, file: str) -> ReferenceAdBreakdown:
             )
             for number, shot in enumerate(measured.shots, 1)
         ]
-        with asking_again(True):
-            labelled = call_model(
-                job=job,
-                purpose=LABEL_PURPOSE,
-                instructions=INSTRUCTIONS,
-                handoff=BreakdownHandoff(duration=measured.duration, shots=evidence),
-                output=_answer_for(len(evidence)),
-                images=images,
-                pay_once=True,
-            )
+        try:
+            with asking_again(True):
+                labelled = call_model(
+                    job=job,
+                    purpose=LABEL_PURPOSE,
+                    instructions=INSTRUCTIONS,
+                    handoff=BreakdownHandoff(duration=measured.duration, shots=evidence),
+                    output=_answer_for(len(evidence)),
+                    images=images,
+                    pay_once=True,
+                    retry_on_safety_filter=False,
+                )
+        except Exception as error:
+            raise ReferenceAdLabelFailed("Couldn't label the reference ad.") from error
         return ReferenceAdBreakdown.objects.create(
             session_id=session_id,
             file=file,
@@ -138,30 +156,56 @@ def _check_length(duration: float) -> None:
 
 
 def _pictures(file: Path, shots: tuple[Shot, ...], key: str) -> list[Image]:
-    # Use a smaller allotment on quickly cut ads. Above the budget, each measured shot
-    # still gets one frame. The watch limit and shortest measured shot bound that case.
-    per_shot = min(MAX_FRAMES_PER_SHOT, max(1, FRAME_BUDGET // len(shots)))
-    frames: list[tuple[Path, tuple[float, ...]]] = []
+    if len(shots) > MAX_FRAMES:
+        raise VideoUnreadable(f"Couldn't show every shot within {MAX_FRAMES} frames.")
+    per_shot = min(MAX_FRAMES_PER_SHOT, max(1, PREFERRED_FRAME_BUDGET // len(shots)))
+    frames = _sample_frames(file, shots, per_shot)
+    cuts = [shot.start - TIMESTAMP_TOLERANCE for shot in shots]
+    covered = {bisect_right(cuts, at) for _, at in frames}
+    if covered != set(range(1, len(shots) + 1)):
+        raise VideoUnreadable("Couldn't get a frame for every shot of the video.")
+    return [
+        sheet.image(precise_times=True)
+        for sheet in frame_sheets.compact_sheets(
+            [(frame, (at,)) for frame, at in frames], most_sheets=MAX_SHEETS, cache_scope=key
+        )
+    ]
+
+
+def _sample_frames(file: Path, shots: tuple[Shot, ...], per_shot: int) -> list[tuple[Path, float]]:
+    """Decode once and keep the first real frame in each nonempty half-open sample window."""
+    windows = []
     for shot in shots:
         step = (shot.end - shot.start) / per_shot
-        # Take the frame at the cut even if the video has a low frame rate. Seeking farther
-        # into a shot with only one frame can land at the next cut.
         for i in range(per_shot):
-            at = shot.start + step * i
-            try:
-                # Use the same first non-cover video stream as the cut measurement.
-                picture = frame_at(file, at, stream="0:V:0")
-            except RuntimeError as error:
-                if i == 0:
-                    raise VideoUnreadable(
-                        "Couldn't get a frame for every shot of the video."
-                    ) from error
-                # A short final shot or a low frame rate can have no frame at a seek point.
-                continue
-            frame = file.parent / f"reference-frame-{len(frames)}.jpg"
-            frame.write_bytes(picture)
-            frames.append((frame, (round(at, 3),)))
-    return [sheet.image() for sheet in frame_sheets.four_to_a_picture(frames, cache_scope=key)]
+            start = shot.start + step * i - TIMESTAMP_TOLERANCE
+            end = shot.end if i + 1 == per_shot else shot.start + step * (i + 1)
+            end -= TIMESTAMP_TOLERANCE
+            windows.append(
+                f"gte(t,{start:.9f})*lt(t,{end:.9f})*"
+                f"if(isnan(prev_selected_t),1,lt(prev_selected_t,{start:.9f}))"
+            )
+    filters = file.parent / "reference-frames.filter"
+    filters.write_text(
+        f"select='{'+'.join(windows)}',"
+        f"scale='min({FRAME_SIDE},iw)':'min({FRAME_SIDE},ih)':force_original_aspect_ratio=decrease,"
+        "settb=AVTB"
+    )
+    try:
+        subprocess.run(
+            [settings.FFMPEG, "-nostdin", "-loglevel", "error", "-xerror", *VIDEO_FILE_ONLY]
+            + ["-i", str(file), "-map", "0:V:0", "-filter_script:v", str(filters)]
+            + ["-fps_mode", "passthrough", "-enc_time_base", f"1:{TIMESTAMP_PRECISION}"]
+            + ["-frame_pts", "1", "-q:v", "2", str(file.parent / "%012d.jpg")],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=FRAME_TIMEOUT,
+            check=True,
+        )
+    except subprocess.SubprocessError as error:
+        raise VideoUnreadable("Couldn't decode the shots of the reference video.") from error
+    frames = sorted(file.parent.glob("*.jpg"), key=lambda frame: int(frame.stem))
+    return [(frame, int(frame.stem) / TIMESTAMP_PRECISION) for frame in frames]
 
 
 def _spoken_words(job: Job, file: str, local: Path) -> tuple[Word, ...]:

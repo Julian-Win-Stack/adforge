@@ -1,7 +1,9 @@
 """Break down an owner video through chat with the paid services faked."""
 
 import io
+import re
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,6 +80,76 @@ def answer() -> dict[str, Any]:
             },
         ],
     }
+
+
+def cut_video(file: Path, *, frames: int, luma: str) -> bytes:
+    source = f"nullsrc=s=64x48:r=3,geq=lum='{luma}':cb=128:cr=128"
+    subprocess.run(
+        [settings.FFMPEG, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", source]
+        + ["-frames:v", str(frames), str(file)],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return file.read_bytes()
+
+
+def test_a_late_single_frame_shot_is_seen_at_its_measured_time(
+    fake_model: FakeModel,
+    page_read: str,
+    api: APIClient,
+    session_id: str,
+    tmp_path: Path,
+) -> None:
+    file = cut_video(
+        tmp_path / "late-cut.mp4", frames=309, luma="if(lt(N,302),16,if(eq(N,302),235,100))"
+    )
+    labelled = answer()
+    labelled["shots"].append({**labelled["shots"][-1], "number": 3})
+    fake_model.respond(LABEL, labelled)
+    breakdown_turn(fake_model)
+
+    send_video(api, session_id, "Make an ad like this.", file)
+
+    call = ModelCall.objects.get(purpose=LABEL, outcome=ModelCall.Outcome.SUCCEEDED)
+    assert call.handoff["shots"][1]["start"] == pytest.approx(100.666667)
+    white_times = []
+    for image in call.images:
+        times = [float(time) for time in re.findall(r"([\d.]+) s", image["label"])]
+        with PIL.Image.open(io.BytesIO(file_store.read(image["key"]))) as sheet:
+            grey = sheet.convert("L")
+            for column, time in enumerate(times):
+                x = int(grey.width * (column + 0.5) / len(times))
+                pixel = grey.getpixel((x, grey.height // 2))
+                assert isinstance(pixel, int)
+                if pixel > 128:
+                    white_times.append(time)
+    assert white_times == [pytest.approx(100.666667)]
+
+
+def test_quick_cuts_still_show_every_shot_on_at_most_25_sheets(
+    fake_model: FakeModel,
+    page_read: str,
+    api: APIClient,
+    session_id: str,
+    tmp_path: Path,
+) -> None:
+    file = cut_video(
+        tmp_path / "quick-cuts.mp4",
+        frames=120,
+        luma="if(eq(mod(N,3),0),16,if(eq(mod(N,3),1),235,100))",
+    )
+    labelled = answer()
+    labelled["shots"] = [{**labelled["shots"][0], "number": i} for i in range(1, 121)]
+    fake_model.respond(LABEL, labelled)
+    breakdown_turn(fake_model)
+
+    send_video(api, session_id, "Make an ad like this.", file)
+
+    call = ModelCall.objects.get(purpose=LABEL, outcome=ModelCall.Outcome.SUCCEEDED)
+    assert len(call.handoff["shots"]) == 120
+    assert len(call.images) <= 25
+    assert sum(len(re.findall(r"[\d.]+ s", image["label"])) for image in call.images) == 120
 
 
 def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
@@ -226,6 +298,7 @@ def test_a_reference_ad_with_failed_transcription_is_labelled_without_speech(
     ) in recorded(api, session_id)
 
 
+@pytest.mark.parametrize("on_azure", [True, False], ids=["Azure fallback", "OpenAI remake"])
 def test_a_blocked_reference_ad_tells_the_owner_and_keeps_no_breakdown(
     fake_model: FakeModel,
     page_read: str,
@@ -233,8 +306,16 @@ def test_a_blocked_reference_ad_tells_the_owner_and_keeps_no_breakdown(
     session_id: str,
     sentry_events: list[dict[str, Any]],
     two_shots: Path,
+    settings: Settings,
+    on_azure: bool,
 ) -> None:
-    fake_model.respond(LABEL, BlockedBySafetyFilter("Video frames refused"))
+    settings.OPENAI_TEXT_ON_AZURE = on_azure
+    fake_model.respond(
+        LABEL,
+        BlockedBySafetyFilter("Video refused", of_what_was_made=not on_azure),
+        provider="azure" if on_azure else "openai",
+    )
+    fake_model.answer_unscripted(LABEL, lambda _: answer(), provider="openai")
     breakdown_turn(fake_model)
 
     send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
@@ -258,3 +339,54 @@ def test_a_blocked_reference_ad_tells_the_owner_and_keeps_no_breakdown(
     )
     assert paid_for().count(LABEL) == 1
     assert not ReferenceAdBreakdown.objects.exists()
+
+
+def test_a_terminal_label_provider_error_tells_the_owner_to_carry_on(
+    fake_model: FakeModel,
+    page_read: str,
+    api: APIClient,
+    session_id: str,
+    sentry_events: list[dict[str, Any]],
+    two_shots: Path,
+) -> None:
+    fake_model.respond(LABEL, RuntimeError("Provider rejected the request."))
+    breakdown_turn(fake_model)
+
+    send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
+
+    failures = [event.get("fingerprint") for event in sentry_events]
+    assert ["notice", "reference_ad_failed"] in failures
+    assert "the owner was told the video couldn't be watched" in results_of(TOOL)[0]
+    assert paid_for().count(LABEL) == 1
+    assert not ReferenceAdBreakdown.objects.exists()
+
+
+def test_a_frame_decoder_failure_is_reported_before_labelling(
+    fake_model: FakeModel,
+    page_read: str,
+    api: APIClient,
+    session_id: str,
+    sentry_events: list[dict[str, Any]],
+    two_shots: Path,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    decoder = tmp_path / "ffmpeg"
+    ffmpeg = settings.FFMPEG
+    decoder.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "if '-filter_script:v' in sys.argv:\n"
+        "    raise SystemExit(1)\n"
+        f"os.execvp({ffmpeg!r}, [{ffmpeg!r}, *sys.argv[1:]])\n"
+    )
+    decoder.chmod(0o700)
+    settings.FFMPEG = str(decoder)
+    breakdown_turn(fake_model)
+
+    send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
+
+    failures = [event.get("fingerprint") for event in sentry_events]
+    assert ["notice", "reference_ad_failed"] in failures
+    assert "the owner was told the video couldn't be watched" in results_of(TOOL)[0]
+    assert LABEL not in paid_for()
