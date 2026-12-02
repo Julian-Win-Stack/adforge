@@ -31,7 +31,7 @@ from .conftest import (
     shampoo_picked,
 )
 from .test_plan_card import CARD, _the_card
-from .test_scene_step_lines import _line
+from .test_scene_step_lines import _line, _step
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -335,6 +335,7 @@ def test_comparison_shows_one_step_while_waiting_for_shared_firecrawl_capacity(
     settings: Settings,
 ) -> None:
     settings.FIRECRAWL_CONCURRENCY = 1
+    step = _step("Comparing the product pages")
 
     def compare() -> None:
         try:
@@ -349,11 +350,9 @@ def test_comparison_shows_one_step_while_waiting_for_shared_firecrawl_capacity(
         with service_limits.slot("firecrawl"):
             pending = pool.submit(compare)
             until = time.monotonic() + 15
-            while (
-                time.monotonic() < until and _line(api, session_id) != "Comparing the product pages"
-            ):
+            while time.monotonic() < until and _line(api, session_id) != step:
                 time.sleep(0.05)
-            assert _line(api, session_id) == "Comparing the product pages"
+            assert _line(api, session_id) == step
             assert firecrawl.requests == []
         pending.result(timeout=30)
 
