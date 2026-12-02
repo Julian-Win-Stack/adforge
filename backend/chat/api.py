@@ -3,10 +3,11 @@ import mimetypes
 import uuid
 from collections import defaultdict
 from dataclasses import asdict
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from django.core.files.uploadedfile import UploadedFile
+from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
@@ -14,6 +15,7 @@ from rest_framework import serializers, status
 from rest_framework.decorators import api_view
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from adforge import file_store
 from agents import card_picks, page_panel, pause, plan_card
@@ -27,7 +29,7 @@ from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
 from . import messages, session_copy, waiting_messages
 from . import sent as sent_lists
-from .models import Attachment, Folder, Message, Session
+from .models import Attachment, Folder, Message, Passage, Session
 
 # As much as one message may say. Long enough for a brief pasted in one go.
 MAX_TEXT_CHARACTERS = 10_000
@@ -41,6 +43,8 @@ VIDEO_TYPES = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".w
 MAX_PHOTOS_PER_NOTE = 3
 # As much as the page panel's message may say: a whole product page pasted in one go.
 MAX_PASTED_PAGE_CHARACTERS = 200_000
+MAX_PASSAGES = 10
+_COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator())
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
 PAUSED_HEADER = "X-Session-Paused"
@@ -217,6 +221,17 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
 
     def to_representation(self, instance: Message) -> dict[str, Any]:
         data = super().to_representation(instance)
+        passages = list(instance.passages.all())
+        data["passages"] = [
+            {
+                "message": passage.source_number,
+                "on_card": passage.on_card,
+                "text": passage.text,
+                "comment": passage.comment,
+            }
+            for passage in passages
+        ]
+        data["text_after_passages"] = messages.text_after_passages(instance.text, passages)
         if instance.step_ad is not None:
             data["ad"] = instance.step_ad
         if instance.answers_plan_card is not None:
@@ -357,7 +372,7 @@ def session(request: Request, session_id: str) -> Response:
         return Response(SessionSerializer(found).data)
     history = found.messages.select_related(
         "owner_question__scene", "watch_clip__scene"
-    ).prefetch_related("attachments__clip__job")
+    ).prefetch_related("attachments__clip__job", "passages")
     return Response(
         {**SessionSerializer(found).data, "messages": MessageSerializer(history, many=True).data}
     )
@@ -431,9 +446,14 @@ def session_warnings(request: Request, session_id: str) -> Response:
     return Response(sorted(notices.warnings_for(found), key=lambda warning: warning.get("at", "")))
 
 
+class PassageInput(NamedTuple):
+    message: int
+    text: str
+    comment: str
+
+
 class SendSerializer(serializers.Serializer[None]):
-    """What the chat box sends: free text, photos, or both. There is no link field, no
-    length field and no set of options to pick from."""
+    """What the chat box sends: free text, passage replies and files."""
 
     # Held to its cap in `validate`, typed text to MAX_TEXT_CHARACTERS and a pasted page to
     # MAX_PASTED_PAGE_CHARACTERS, counted once its line ends are one character each. This
@@ -447,6 +467,8 @@ class SendSerializer(serializers.Serializer[None]):
     videos = serializers.ListField(
         child=serializers.FileField(), required=False, max_length=MAX_VIDEOS, default=list
     )
+    # JSONField reads a JSON list in a form field as well as a list in a JSON body.
+    passages = serializers.JSONField(required=False)
     ad = serializers.IntegerField(min_value=1, required=False)
     photo_scenes = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
@@ -490,8 +512,40 @@ class SendSerializer(serializers.Serializer[None]):
                 )
         return videos
 
+    def validate_passages(self, value: object) -> list[PassageInput]:
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Send the replies to selected text in a list.")
+        if len(value) > MAX_PASSAGES:
+            raise serializers.ValidationError(f"Reply to up to {MAX_PASSAGES} passages at once.")
+        passages = []
+        for selected in value:
+            if not isinstance(selected, dict) or type(selected.get("message")) is not int:
+                raise serializers.ValidationError("Each passage needs its agent message number.")
+            text = selected.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise serializers.ValidationError("Select some text to reply to.")
+            if len(text) > Passage.MAX_TEXT_CHARACTERS:
+                raise serializers.ValidationError(
+                    f"Keep each passage to {Passage.MAX_TEXT_CHARACTERS:,} characters."
+                )
+            comment = selected.get("comment")
+            if not isinstance(comment, str) or not comment.strip():
+                raise serializers.ValidationError("Write a comment for each passage.")
+            for validate in _COMMENT_VALIDATORS:
+                validate(comment)
+            passages.append(
+                PassageInput(selected["message"], text, comment.strip().replace("\r\n", "\n"))
+            )
+        return passages
+
     def validate(self, data: dict[str, object]) -> dict[str, object]:
         text = str(data["text"])
+        if data.get("passages") and (
+            data["pasted_page"] or data["photo_scenes"] or data["video_scenes"]
+        ):
+            raise serializers.ValidationError(
+                {"passages": ["Send replies to selected text from the chat box."]}
+            )
         if data["pasted_page"]:
             if data["videos"]:
                 raise serializers.ValidationError({"videos": "A pasted page takes photos only."})
@@ -538,7 +592,7 @@ class SendSerializer(serializers.Serializer[None]):
                 raise serializers.ValidationError(
                     {"video_scenes": "Say which scene's note each video goes with."}
                 )
-        if not text and not data["photos"] and not data["videos"]:
+        if not text and not data["photos"] and not data["videos"] and not data.get("passages"):
             raise serializers.ValidationError({"text": "Type something, or attach a photo."})
         return {**data, "text": text}
 
@@ -587,7 +641,7 @@ def session_messages(request: Request, session_id: str) -> Response:
             "plan_card",
             "answers_plan_card",
         )
-        .prefetch_related("attachments__clip__job")
+        .prefetch_related("attachments__clip__job", "passages")
     )
     shown = MessageSerializer(newer, many=True).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
@@ -628,6 +682,11 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         if request.method == "DELETE":
             waiting_messages.withdraw(message, locked)
             return Response(status=status.HTTP_204_NO_CONTENT)
+        if message.passages.exists():
+            return Response(
+                {"detail": waiting_messages.PASSAGE_NOT_EDITABLE},
+                status=status.HTTP_409_CONFLICT,
+            )
         edited = EditMessageSerializer(data=request.data)
         edited.is_valid(raise_exception=True)
         words = str(edited.validated_data["text"]).replace("\r\n", "\n")
@@ -698,6 +757,12 @@ def _send(session: Session, sending: SendSerializer) -> Response:
                 {"ad": f"This chat has no ad {ad}."}, status=status.HTTP_400_BAD_REQUEST
             )
         try:
+            passages = _checked_passages(session, sending.validated_data.get("passages", []))
+            text = sending.validated_data["text"]
+            if passages and len(messages.text_with_comments(text, passages)) > MAX_TEXT_CHARACTERS:
+                raise serializers.ValidationError(
+                    {"text": [f"Keep the whole message to {MAX_TEXT_CHARACTERS:,} characters."]}
+                )
             scenes = _scenes_noted(
                 session,
                 sending.validated_data["photo_scenes"],
@@ -731,8 +796,9 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         message = messages.add(
             session,
             role=Message.Role.USER,
-            text=sending.validated_data["text"],
+            text=text,
             carrying=kept,
+            replying_to=passages,
             ad=ad,
             pasted_page=pasted,
         )
@@ -750,6 +816,59 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         },
         status=status.HTTP_201_CREATED,
     )
+
+
+def _checked_passages(session: Session, selected: list[PassageInput]) -> list[Passage]:
+    if not selected:
+        return []
+    sources = {
+        source.seq: source
+        for source in session.messages.filter(
+            seq__in=[passage.message for passage in selected], role=Message.Role.AGENT
+        ).select_related("plan_card")
+    }
+    passages = []
+    for position, passage in enumerate(selected, start=1):
+        source = sources.get(passage.message)
+        if source is None:
+            raise serializers.ValidationError(
+                {"passages": [f"Message {passage.message} isn't an agent message in this chat."]}
+            )
+        text = " ".join(passage.text.split())
+        on_card = text not in " ".join(source.text.split())
+        if on_card and not any(text in " ".join(words.split()) for words in _card_texts(source)):
+            raise serializers.ValidationError(
+                {"passages": [f"The selected text isn't in message {passage.message} or its card."]}
+            )
+        passages.append(
+            Passage(
+                position=position,
+                source=source,
+                source_number=source.seq,
+                on_card=on_card,
+                text=passage.text,
+                comment=passage.comment,
+            )
+        )
+    return passages
+
+
+def _card_texts(source: Message) -> list[str]:
+    """Each text shown on a card, separately, so a selection cannot cross two of them."""
+    if source.plan_card is None:
+        return []
+    card = source.plan_card.card
+    texts = [card.get(field, "") for field in ("opening", "buy", "pick_why")]
+    for question in card["questions"]:
+        texts.append(question["asks"])
+        for choice in question["choices"]:
+            if isinstance(choice, str):
+                texts.append(choice)
+            else:
+                texts.extend(
+                    choice.get(field, "") for field in ("title", "built_on", "opens", "why")
+                )
+    return texts
 
 
 def _scenes_noted(
