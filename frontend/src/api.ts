@@ -290,9 +290,15 @@ export async function renameFolder(folderId: string, name: string): Promise<Fold
   return readJson<Folder>(await fetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { name })));
 }
 
-/** Removes a folder. Its sessions are kept, in no folder. */
-export async function removeFolder(folderId: string): Promise<void> {
-  const response = await fetch(`/api/folders/${folderId}/`, { method: "DELETE" });
+export async function deleteSession(sessionId: string): Promise<void> {
+  const response = await fetch(`/api/sessions/${sessionId}/`, { method: "DELETE" });
+  if (!response.ok) await refused(response);
+}
+
+/** Removes a folder and keeps its sessions loose, or hides them when asked. */
+export async function removeFolder(folderId: string, withSessions = false): Promise<void> {
+  const query = withSessions ? "?sessions=delete" : "";
+  const response = await fetch(`/api/folders/${folderId}/${query}`, { method: "DELETE" });
   if (!response.ok) await refused(response);
 }
 

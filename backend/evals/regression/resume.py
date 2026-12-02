@@ -60,9 +60,11 @@ def carry_on(session_id: str) -> None:
     from jobs.models import SceneStep
 
     with transaction.atomic():
-        Session.objects.filter(pk=session_id).update(
+        reset = Session.objects.filter(pk=session_id, deleted_at__isnull=True).update(
             producer_running=False, producer_seen_at=None, producer_copy=None, producer_beat_at=None
         )
+        if not reset:
+            raise ValueError("The saved session is no longer in the app.")
         running = SceneStep.objects.filter(
             status=SceneStep.Status.RUNNING, tool_call__session_id=session_id
         )

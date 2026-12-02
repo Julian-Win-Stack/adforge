@@ -13,7 +13,7 @@ from typing import Literal
 from django.db import transaction
 from pydantic import BaseModel, field_validator
 
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.gateway import call_model, charged_to
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
@@ -218,7 +218,7 @@ def resume(job: Job) -> None:
 def resume_interrupted() -> None:
     """Resume cards whose accepted page was kept before the worker exited."""
     jobs = (
-        Job.objects.filter(product__product_card_status=PENDING)
+        Job.objects.filter(product__product_card_status=PENDING, session__deleted_at__isnull=True)
         .exclude(product__page_html_key="")
         .select_related("product")
         .order_by("product_id", "number")
@@ -281,6 +281,8 @@ def _write(job: Job, source: _Source) -> None:
             # leaves the rest of the page usable.
             _adopt(job, source, error)
         else:
+            if card is None:
+                return
             _adopt(job, source, card)
 
 
@@ -290,7 +292,7 @@ def _finished(product: Product) -> bool:
     )
 
 
-def _read(job: Job, product: Product, source: _Source) -> ProductCard:
+def _read(job: Job, product: Product, source: _Source) -> ProductCard | None:
     handoff = _PageHandoff(
         product_url=source.url, page_text=source.text, checked_text_digest=source.digest
     )
@@ -311,8 +313,18 @@ def _read(job: Job, product: Product, source: _Source) -> ProductCard:
         raise ValueError("The worker stopped before the Product card's model answer was saved.")
     # Keep the attempt before sending it. A provider may charge even if the worker dies
     # before it can keep the receipt, so an interrupted attempt must not be sent again.
-    product.product_card_attempts.append(attempted)
-    product.save(update_fields=["product_card_attempts"])
+    with transaction.atomic():
+        # Claim the attempt against the same session lock used to hide a chat. Once it
+        # is recorded, the attempt has started and is allowed to keep its result.
+        if (
+            job.session_id is not None
+            and not Session.objects.select_for_update()
+            .filter(pk=job.session_id, deleted_at__isnull=True)
+            .exists()
+        ):
+            return None
+        product.product_card_attempts.append(attempted)
+        product.save(update_fields=["product_card_attempts"])
     # This is the product's work even when a page tool starts it or a scene needs it first.
     with charged_to(None):
         return call_model(

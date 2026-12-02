@@ -55,9 +55,20 @@ export function App() {
     );
   }
 
-  /** A removed folder's sessions are kept, in no folder, as the server keeps them. */
-  function forgetFolder(folderId: string) {
+  function forgetSessions(ids: Set<string>) {
+    setSessions((all) => all.filter((one) => !ids.has(one.id)));
+    setOpenId((current) => (current !== null && ids.has(current) ? null : current));
+    if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
+  }
+
+  function forgetFolder(folderId: string, withSessions: boolean) {
     setFolders((all) => all.filter((one) => one.id !== folderId));
+    if (withSessions) {
+      forgetSessions(
+        new Set(sessions.filter((one) => one.folder === folderId).map((one) => one.id)),
+      );
+      return;
+    }
     setSessions((all) =>
       all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
     );
@@ -99,6 +110,7 @@ export function App() {
         onOpen={go}
         onNew={() => go(null)}
         onSessionSaved={remember}
+        onSessionDeleted={(id) => forgetSessions(new Set([id]))}
         onCopied={openCopy}
         onFolderSaved={rememberFolder}
         onFolderRemoved={forgetFolder}

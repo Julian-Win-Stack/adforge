@@ -10,6 +10,12 @@ A chat app that turns a product page link into a finished short UGC video ad. Th
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project
 
+**Folder**:
+A named group of sessions in the sidebar. Removing a folder keeps its sessions outside any folder. Deleting it with its sessions hides them together.
+
+**Hidden session**:
+A session the owner deleted from the app. Its conversation, ads, files and costs are kept. Clearing its deletion time in the admin restores it.
+
 **Message**:
 One turn in a session, from the user or the producer, or a notice. The only way the user and AdForge communicate.
 _Avoid_: Comment, note, activity entry
