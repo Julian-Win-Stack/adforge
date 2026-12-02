@@ -179,11 +179,7 @@ export function PlanCardView({
             onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
           />
         ))}
-        {card.longer && (
-          <p className="plan-card-longer" data-passage-text={card.longer}>
-            {card.longer}
-          </p>
-        )}
+        {card.longer && <p className="plan-card-longer">{card.longer}</p>}
         {!readOnly && (
           <>
             {problem && (
@@ -230,7 +226,6 @@ function IdeaRow({
   disabled: boolean;
   onChoose: () => void;
 }) {
-  const kind = "kind" in choice ? choice.kind : choice.style;
   const why = "why" in choice ? choice.why : "";
   const content = (
     <>
@@ -244,7 +239,12 @@ function IdeaRow({
           </span>
           {recommended && <span className="plan-card-pick">Agent's pick</span>}
           <span className="plan-card-style">
-            <span data-passage-text={kind}>{kind}</span> · {choice.seconds} s
+            {"kind" in choice ? (
+              <span data-passage-text={choice.kind}>{choice.kind}</span>
+            ) : (
+              choice.style
+            )}{" "}
+            · {choice.seconds} s
           </span>
         </span>
         <span className="plan-card-opens" data-passage-text={choice.opens}>
