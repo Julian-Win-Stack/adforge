@@ -1559,6 +1559,7 @@ class ProducedItem(models.Model):
     )
     audio_mastering_attempted = models.BooleanField(
         default=False,
+        db_default=False,
         help_text="This finished ad went through audio mastering, including any reported fallback.",
     )
     end_card = models.JSONField(

@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='produceditem',
             name='audio_mastering_attempted',
-            field=models.BooleanField(default=False, help_text='This finished ad went through audio mastering, including any reported fallback.'),
+            field=models.BooleanField(db_default=False, default=False, help_text='This finished ad went through audio mastering, including any reported fallback.'),
         ),
     ]
