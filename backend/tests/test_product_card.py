@@ -7,6 +7,7 @@ from threading import Event
 from typing import Any
 
 import pytest
+from django.db import transaction
 from django.db.models.signals import pre_save
 from rest_framework.test import APIClient
 
@@ -479,6 +480,48 @@ def test_a_rejected_paste_cannot_supply_the_card_for_the_next_paste(
     job = _written()
     assert (job.product.product_url, job.product.product_name) == (unreadable, MUG_CARD["name"])
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 2
+
+
+def test_a_card_attempt_can_start_while_a_notice_updates_the_product(
+    fake_model: FakeModel,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session, product_url="https://example.com/mug")
+    product = job.product
+    product.page_html_key = "checked-mug.html"
+    product.page_text_full = "Hand-thrown stoneware mug, 350 ml."
+    product.product_card_status = product_card.PENDING
+    product.save(update_fields=["page_html_key", "page_text_full", "product_card_status"])
+    fake_model.respond(product_card.PURPOSE, MUG_CARD)
+    claiming = Event()
+
+    def before_attempt_save(*, update_fields: frozenset[str] | None, **kwargs: Any) -> None:
+        if update_fields == frozenset({"product_card_attempts"}):
+            claiming.set()
+
+    pre_save.connect(before_attempt_save, sender=Product)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            monkeypatch.setattr(product_card, "_reading", worker)
+            with transaction.atomic():
+                # A shared notice keeps a warning on the Product before adding to chat.
+                Product.objects.select_for_update().get(pk=product.pk)
+                product_card.start(job, product.page_text_full)
+                assert claiming.wait(10)
+                messages.add(
+                    session,
+                    role=Message.Role.NOTICE,
+                    level=Message.Level.INFO,
+                    text="Your page was checked.",
+                )
+    finally:
+        pre_save.disconnect(before_attempt_save, sender=Product)
+
+    product.refresh_from_db()
+    assert product.product_card_status == product_card.READY
+    assert product.product_name == MUG_CARD["name"]
 
 
 def test_a_restarted_card_write_keeps_the_owner_correction_for_both_ads(

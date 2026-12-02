@@ -18,7 +18,7 @@ from jobs.models import ProducedItem, SceneAgentRun
 from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views
-from .draw_starting_picture import current_picture
+from .draw_starting_picture import SHOP_MODEL_FALLBACK, current_picture
 from .photos import edit_photos, evidence_photos
 from .picture_check import check
 
@@ -92,6 +92,7 @@ class MakeEndPicture(EditForm, Tool):
             room=page_views.MOST_PICTURES - 1 - len(sent),
             first=len(sent) + 2,
             making="end picture",
+            refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
         )
         sent = [*sent, *views]
         photos = [*photos, *views]

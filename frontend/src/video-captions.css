@@ -1,0 +1,13 @@
+/* Same 84/1920 type size, white bold words and outline as assembly's Caption style. */
+.scene-clip-player video::cue {
+  color: white;
+  background: transparent;
+  font-family: "DejaVu Sans", sans-serif;
+  font-size: min(4.375cqh, 7.7778cqw);
+  font-weight: 700;
+  text-shadow:
+    max(-0.26cqh, -0.463cqw) max(-0.26cqh, -0.463cqw) 0 black,
+    min(0.26cqh, 0.463cqw) max(-0.26cqh, -0.463cqw) 0 black,
+    max(-0.26cqh, -0.463cqw) min(0.26cqh, 0.463cqw) 0 black,
+    min(0.26cqh, 0.463cqw) min(0.26cqh, 0.463cqw) 0 black;
+}
