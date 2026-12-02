@@ -3830,12 +3830,10 @@ button.plan-card-row:not(:disabled):hover,
     width: min(680px, 100% - 32px);
   }
 
-  .thread-inner:has(.plan-card-form:not([hidden])) {
-    padding-bottom: 48px;
-  }
-
   .plan-card-form:not([hidden]) {
-    margin-inline: 4px;
+    /* Give the shadow more room without narrowing its fields. */
+    margin-inline: 12px;
+    padding-inline: 8px;
   }
 
   .composer-wrap {
