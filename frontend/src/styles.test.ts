@@ -84,7 +84,6 @@ const raisedOverlays = new Set([
 const raisedBoxes = new Set([".composer", ".plan-card-form", ".plan-card-form:not([hidden])"]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
-  [".send", "var(--shadow-ember)"],
   ['.send[data-look="send"]:not(:disabled)', "var(--shadow-ember)"],
   ['.send[data-look="queue"]:not(:disabled)', "var(--shadow-ember)"],
 ]);
@@ -269,6 +268,7 @@ test("checks every Ember value, including literals and shadows", () => {
     [".composer:focus-within", "outline: 2px solid var(--accent-tint-edge)"],
     [".card", "box-shadow: var(--shadow-box)"],
     [".menu", "box-shadow: var(--shadow-ember)"],
+    [".send", "box-shadow: var(--shadow-ember)"],
     [".brand-mark", "box-shadow: var(--shadow-ember)"],
     [".card", "color: var(--accent-ink)"],
     [".card", "color: var(--accent-text)"],
