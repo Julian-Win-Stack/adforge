@@ -9,6 +9,7 @@ from PIL import Image
 
 from jobs.words_page import (
     DRAW_LIMIT_BYTES,
+    DRAW_LIMIT_SECONDS,
     Cut,
     RecoveredCut,
     draw_words_draft,
@@ -118,12 +119,10 @@ def _movie_frames(movie: Path) -> int:
 
 @pytest.mark.real_words_page
 @pytest.mark.parametrize(
-    ("stretches", "rate"),
-    [((3,), 25), ((6,), 15), ((3, 3), 15)],
-    ids=["three-seconds", "six-seconds", "two-photos"],
+    "stretches", [(3,), (6,), (3, 3)], ids=["three-seconds", "six-seconds", "two-photos"]
 )
 def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
-    tmp_path: Path, stretches: tuple[int, ...], rate: int
+    tmp_path: Path, stretches: tuple[int, ...]
 ) -> None:
     output = tmp_path / "words.mov"
     css = """
@@ -135,12 +134,16 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
         </style>
     """
     assets, cuts, sections = {}, [], []
+    seconds = sum(stretches)
+    # A longer stretch can exceed the old budget with a less detailed photo.
+    detail_height = 900 if seconds == 3 else 320
     start = 0
     for number, length in enumerate(stretches, start=1):
         asset = f"picture-{number}.png"
         with io.BytesIO() as image:
-            # The detailed area makes each old lossless frame several MB.
-            detail = Image.frombytes("RGB", (1080, 900), Random(number).randbytes(1080 * 900 * 3))
+            detail = Image.frombytes(
+                "RGB", (1080, detail_height), Random(number).randbytes(1080 * detail_height * 3)
+            )
             photo = Image.new("RGB", (1080, 1920), (30, 40 * number, 70))
             photo.paste(detail.point([value // 2 for value in range(256)] * 3), (0, 420))
             photo.save(image, format="PNG")
@@ -156,18 +159,16 @@ def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
 
     drawing = draw_words_page(
         css + "".join(sections),
-        seconds=start,
+        seconds=seconds,
         output=output,
-        frame_rate=rate,
         cuts=cuts,
         files=assets,
-        # This exercises the disk allowance on busy test runners. The separate
-        # time-limit test exercises the production timer.
-        time_limit=360,
+        # Let the highest-detail disk regression finish on a busy test runner.
+        time_limit=360 if seconds == 3 else DRAW_LIMIT_SECONDS,
     )
     assert drawing.value == output, drawing.problems
     assert output.stat().st_size < DRAW_LIMIT_BYTES
-    assert _movie_frames(output) == start * rate
+    assert _movie_frames(output) == seconds * 25
     for cut, data in zip(cuts, assets.values(), strict=True):
         middle = _frame(output, (cut.start + cut.end) / 2)
         assert middle.size == (1080, 1920)
