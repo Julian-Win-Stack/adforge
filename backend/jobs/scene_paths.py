@@ -78,6 +78,15 @@ def is_silent(scene: Scene) -> bool:
     return scene.kind == Scene.Kind.SILENT
 
 
+def can_redraw_shop_model(scene: Scene) -> bool:
+    """A shop model redraw uses the shop photo instead of the ad's saved person."""
+    return (
+        scene.on_screen == "using"
+        and scene.starts_from == "drawn"
+        and scene.saved_person_in_shot is False
+    )
+
+
 def silent_scene_seconds(scene: Scene) -> float:
     """How long the producer planned the silent scene to play."""
     if scene.seconds is not None:

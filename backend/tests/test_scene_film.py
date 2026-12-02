@@ -504,9 +504,14 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     ended = SceneStep.objects.get(kind="scene_agent")
     clips = work.clip_tries(ended)
     assert len(clips) == count
-    assert f"kept try {count}" in str(handoffs("produce"))
+    assert "no usable clip" in str(handoffs("produce"))
     visible = recorded(api, session_id)
-    assert any("stopped without choosing" in text for _, text in visible)
+    assert any("couldn't be filmed as planned" in text for _, text in visible)
+    card = next(
+        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 3
+    )
+    assert [version["verdict"] for version in card["versions"]] == ["fail"] * count
+    assert not any(version["in_ad"] for version in card["versions"])
 
 
 def test_a_refused_h3_render_is_told_to_the_agent_and_kept_in_the_warnings_report(

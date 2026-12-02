@@ -5,6 +5,7 @@ from agents.scene_forms import BROLL_CODE_LINES, CODE_LINES, NO_CLIP_SPEECH
 from jobs.models import Scene
 from jobs.owner_direction import OWNER_WORDS_RULE
 from jobs.presenter_words import presenter_words
+from jobs.scene_paths import can_redraw_shop_model
 
 SECOND_CLIP = (
     "Change what caused the problem on a retry. After two failed starting pictures of the same "
@@ -159,6 +160,15 @@ def instructions_for(scene: Scene, *, still_shot: bool = False, owner_remake: bo
         fixed += (
             "\n\nFollow your scene's description for who appears and what happens. "
             "Use the ad's saved person only when your scene says they appear."
+        )
+    if can_redraw_shop_model(scene):
+        fixed += (
+            " When the plan and instruction name a shop model photo to redraw, pick it with "
+            "whole_shop_model true. Draw it tall, keeping the person, clothes, setting and "
+            "product. Keep the face out of frame when possible and film from the starting "
+            "picture alone. If the picture safety filter refuses that redraw, leave the model "
+            "photo out and draw the same action with a hand or faceless person using other "
+            "product references."
         )
     instructions = "\n\n".join((fixed, STEP_LINE, *remake, *advice, checking))
     if scene.kind == Scene.Kind.SILENT:
