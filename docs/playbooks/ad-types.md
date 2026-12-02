@@ -2,6 +2,14 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- Give each idea a different reason to buy.
+- Open each ad with a different shot.
+- Pick ideas the product page can support with evidence.
+- Let a creator present page facts without posing as a customer.
+- Put the music's lift on the ad's biggest moment.
+
 ## Choosing the three ad types
 
 Give each of the three ideas a different reason to buy. Use the same product, offer and
