@@ -103,10 +103,12 @@ def _shot_recovery(job: Job, scenes: Sequence[Scene], *, read_up_to: int) -> lis
         return []
     joined = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version").first()
     if joined is not None:
+        session_id = job.session_id
         if (
-            not (joined.end_card or {}).get("awaiting_initial_review")
+            session_id is not None
+            and not (joined.end_card or {}).get("awaiting_initial_review")
             and Message.objects.filter(
-                session_id=job.session_id,
+                session_id=session_id,
                 role=Message.Role.USER,
                 seq__lte=read_up_to,
                 created_at__gt=joined.created_at,
