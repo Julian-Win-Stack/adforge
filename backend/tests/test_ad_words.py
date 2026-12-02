@@ -75,17 +75,20 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     producer.told(
         "Put the new line on the video and show it to me.",
         ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 3.5}),
         ("assemble_ad", {"ad": 1}),
         "Here's the new video.",
     )
 
-    answer = results_of("write_words_page")[-1]
+    refused, answer = results_of("write_words_page")
+    assert refused.startswith("Refused:")
+    assert "2.5 to 3.5 seconds" in refused and "set_cut_windows" in refused
     assert answer.startswith("Stored the words page")
     assert "End card starts at 7.55" in answer
-    assert "The ad is 11.55 seconds long" in answer
-    assert ToolCall.objects.get(tool="write_words_page").pictures
+    assert "The ad is 11.05 seconds long" in answer
+    assert ToolCall.objects.get(tool="write_words_page", answer="made").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 11.55
+    assert given == html and options["seconds"] == 11.05
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -93,9 +96,9 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "Old end card" not in captions[0]
     assert "Dialogue:" in captions[0]
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert made.seconds == 11.55
+    assert made.seconds == 11.05
     assert made.end_card is not None
-    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(4)
+    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(3.5)
     assert paid_for() == paid
 
 
@@ -209,7 +212,9 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
     <p data-start=".48" data-end=".96">Second larger</p>
     <p data-start=".96" data-end="cut:1:end">Third</p>
     <div class="panel" data-start=".65" data-end="cut:2:end"></div>
-    <div class="card" data-start="end-card:start">End card</div>
+    <div class="card" data-start="end-card:start">
+      End card <img src="picture-1.png" width="100">
+    </div>
     <p style="visibility:hidden">$600.00 unseen</p>
     """
     end = 3.3
@@ -218,9 +223,13 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
         seconds=end,
         cuts=cuts,
         output=tmp_path / "words.mov",
-        files={},
+        files={"picture-1.png": MUG_FRONT},
     )
     assert drawn.value is not None, drawn.problems
+    assert drawn.value.content is not None
+    assert drawn.value.content.cuts_with_text == {0}
+    assert set(drawn.value.content.card_text) == {"End card"}
+    assert drawn.value.content.card_pictures == {"picture-1.png"}
     assert set(drawn.value.text) == {"First", "Second larger", "Third", "End card"}
     assert len(drawn.value.frames) == 4
     joined = tmp_path / "finished.mp4"
@@ -291,6 +300,8 @@ def test_the_words_page_uses_named_assets_and_reports_its_facts(
 
     written = ToolCall.objects.get(tool="write_words_page")
     assert all(asset in written.result for asset in ("picture-1.png", "shop-logo.png", "#64C480"))
+    assert "The end card has no product photo" in written.result
+    assert "The end card has no price" in written.result
     with PIL.Image.open(BytesIO(file_store.read(written.pictures[0]["key"]))) as frame:
         assert frame.convert("RGB").getpixel((90, 90)) == (100, 196, 128)
     checked = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
@@ -350,7 +361,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
         "Give these ads different words. Show me ad two as it stands, too.",
         ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>", "end_card_seconds": 3}),
         ("assemble_ad", {"ad": 2}),
-        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>", "end_card_seconds": 4}),
+        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>", "end_card_seconds": 3.5}),
         "The ads have separate words.",
     )
 
@@ -362,7 +373,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert second.words_page["layer"] != first.words_page["layer"]
     snapshot = handoffs("produce")[-1]["snapshot"]
     assert "Ad 1's words page: saved, 3-second end card, needs a new join." in snapshot
-    assert "Ad 2's words page: saved, 4-second end card, needs a new join." in snapshot
+    assert "Ad 2's words page: saved, 3.5-second end card, needs a new join." in snapshot
     [legacy] = commands
     assert any(arg.endswith("end-card.png") for arg in legacy)
     assert all("overlay=" not in arg for arg in legacy)
@@ -420,7 +431,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
     fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
     producer.told(
         "Move the cut and check the page which plays there now.",
-        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 4}),
+        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 3.5}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
@@ -459,9 +470,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
         for line in checked_scene.handoff.lines
     )
     assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
-    assert (
-        "Planned length with the end card: 18.5 seconds." in results_of("run_planning_checks")[-1]
-    )
+    assert "Planned length with the end card: 18 seconds." in results_of("run_planning_checks")[-1]
     assert job.scenes.get(number=1).line == original
     assert "rewrite_line" not in paid_for()
 

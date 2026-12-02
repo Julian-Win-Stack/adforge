@@ -6,6 +6,19 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The video model tends to garble a logo it draws, so put the brand name on screen when the logo cannot be read. Check the video model's pronunciation when the dialogue is in a language it handles less reliably.
 - Passed clips end within half a second after the last spoken word, so trim picture and sound together. Without a usable word time, let the clip play to its end.
 
+## Words on screen
+
+- Put one short hook on the first shot within the first three seconds. Use the page's strongest words. Use only claims the page makes.
+- Give every filmed shot at least one text. When a person speaks, the captions are its words. Give each text one idea in 3 to 8 words and hold it for 2.5 to 4 seconds, long enough to read aloud once. Show one thing to read at a time.
+- Follow the ad's reason to buy with one fact from the page per shot. A social proof ad quotes real reviews word for word with each reviewer's name and rating as given. A proof of quality ad uses facts about materials or warranties. An offer ad shows the confirmed price and deadline.
+- Place the words high in the frame, inside the safe area. Keep faces and the product clear. Look at the returned frames, including the finished ad's review frames, and move text that overlaps either. Over busy footage, use a soft dark gradient or a pill for legibility.
+- Give each text a short CSS entry animation, rising or fading in over 0.3 to 0.5 seconds. Bring the lines in one after another.
+- Use wording from the page or the owner word for word. Leave out any unconfirmed fact.
+
+The end card shows the shop logo when available, a library photo showing the product alone when possible, the product name, its price, one or two confirmed trust points, a call to action, and the shop's website. Trust points can include a rating with its count, a guarantee, returns, or shipping. Show the planned option's price. When options have different prices and the ad shows no single option, write “From” with the lowest price.
+
+Cover the entire frame with the card's background from its first frame to its last. Bring in the other parts one by one in the first half second, then hold them. Aim for three seconds. If the ad needs more time, let the shots play longer through `set_cut_windows`.
+
 ## Music and timing
 
 - In the music prompt, give the length in words, a tempo, where the drop goes, the mood and instruments, and "instrumental only".

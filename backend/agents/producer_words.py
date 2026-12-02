@@ -12,12 +12,18 @@ from chat.models import Message
 from gateway.types import Image
 from jobs import ad_words, assembly, notices, words_page, work
 from jobs.models import Job
-from jobs.pace import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS, LONGEST_END_CARD_SECONDS, SHORTEST_END_CARD_SECONDS
 
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool, _a_planned_job
 from .producer_versions import assembly_inputs
+
+_END_CARD_LENGTH = (
+    f"The end card lasts {SHORTEST_END_CARD_SECONDS:g} to {LONGEST_END_CARD_SECONDS:g} seconds. "
+    "If the ad needs more time, use set_cut_windows to let the shots play longer."
+)
+
 
 WORDS_PAGE_RULES = f"""\
 After the scenes are made, set the cuts if needed, write the words page, then join the ad.
@@ -29,6 +35,7 @@ pictures by library number, and the shop logo and CSS brand colours when listed.
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page,
 {END_CARD_SECONDS} seconds by default. Its times can be named end-card:start and end-card:end.
+{_END_CARD_LENGTH}
 Use the page for the words and background of a text-only cut. It plays at its planned length.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
@@ -48,11 +55,15 @@ class WriteWordsPage(AdTool):
     runs_while_paused = True
 
     html: str = Field(description="The ad's HTML and inline CSS, including the end card.")
-    end_card_seconds: StrictFloat = Field(default=END_CARD_SECONDS, gt=0, allow_inf_nan=False)
+    end_card_seconds: StrictFloat = Field(
+        default=END_CARD_SECONDS, description=_END_CARD_LENGTH, allow_inf_nan=False
+    )
 
     def run(self, call: ToolCall) -> ToolResult:
         if call.answer == "made" and call.result:
             return ToolResult(call.result, [Image(**picture) for picture in call.pictures])
+        if not SHORTEST_END_CARD_SECONDS <= self.end_card_seconds <= LONGEST_END_CARD_SECONDS:
+            raise Refused(_END_CARD_LENGTH)
         job = _a_planned_job(call, ad=self.ad)
         clips, music = assembly_inputs(job)
         try:
@@ -91,6 +102,7 @@ class WriteWordsPage(AdTool):
                             "state and try again."
                         )
                     draft = drafted.value
+                    findings = ad_words.findings_of(draft, current, timeline)
                     page: ad_words.Page = {
                         "html": self.html,
                         "end_card_seconds": self.end_card_seconds,
@@ -99,6 +111,7 @@ class WriteWordsPage(AdTool):
                         "brand_colours": assets.colours,
                         "layer": file_store.save_file("words-page.mov", draft.path),
                         "text": list(draft.text),
+                        "findings": findings,
                     }
                     pictures = [
                         Image(
@@ -111,6 +124,9 @@ class WriteWordsPage(AdTool):
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
+                    if findings:
+                        reply.append("Words page findings to fix before joining:")
+                        reply.extend(findings)
                     reply.append(assets.describe())
                     current.words_page = page
                     current.save(update_fields=["words_page"])

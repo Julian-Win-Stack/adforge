@@ -28,11 +28,11 @@ import subprocess
 import time
 from base64 import b64decode
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -136,7 +136,7 @@ _FONT_SIZES = {
     "math",
 }
 
-_READABLE_TEXT = r"""
+_FRAME_CONTENT = r"""
 () => {
     const visible = element => {
         for (let current = element; current; current = current.parentElement) {
@@ -157,6 +157,15 @@ _READABLE_TEXT = r"""
         ).join(""));
     };
     const texts = [];
+    const pictures = new Set();
+    const addPicture = source => {
+        if (!source) return;
+        const url = new URL(source, location.href);
+        if (url.origin === location.origin) pictures.add(decodeURIComponent(url.pathname.slice(1)));
+    };
+    const addCssPictures = value => {
+        for (const [, url] of value.matchAll(/url\("([^"]+)"\)/g)) addPicture(url);
+    };
     const range = document.createRange();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
@@ -166,17 +175,23 @@ _READABLE_TEXT = r"""
         range.selectNodeContents(node);
         if ([...range.getClientRects()].some(onScreen)) texts.push(text);
     }
-    for (const element of document.body.querySelectorAll("*")) {
+    for (const element of document.querySelectorAll("*")) {
         if (!onScreen(element.getBoundingClientRect()) || !visible(element)) continue;
+        if (element instanceof HTMLImageElement && element.naturalWidth) {
+            addPicture(element.currentSrc);
+        }
+        const parent = getComputedStyle(element);
+        addCssPictures(parent.backgroundImage);
         for (const pseudo of ["::before", "::after", "::marker"]) {
             const style = getComputedStyle(element, pseudo);
             if (style.display === "none" || style.visibility === "hidden"
                 || Number(style.opacity) === 0) continue;
-            const parent = getComputedStyle(element);
             if (pseudo === "::marker" && !parent.display.split(" ").includes("list-item"))
                 continue;
             const content = pseudo === "::marker" && style.content === "normal"
                 ? parent.listStyleType : style.content;
+            addCssPictures(style.backgroundImage);
+            addCssPictures(content);
             const text = generated(content);
             if (text) texts.push(text);
         }
@@ -186,7 +201,7 @@ _READABLE_TEXT = r"""
             if (shown && clean(shown)) texts.push(clean(shown));
         }
     }
-    return texts;
+    return {texts, pictures: [...pictures]};
 }
 """
 
@@ -287,6 +302,33 @@ class Draft:
     path: Path
     frames: dict[float, bytes]
     text: tuple[str, ...]
+    content: PageContent | None = None
+
+
+@dataclass
+class PageContent:
+    """Visible content gathered on the same clock as the rendered frames."""
+
+    cuts: Sequence[TimelineCut]
+    text: dict[str, None] = field(default_factory=dict)
+    cuts_with_text: set[int] = field(default_factory=set)
+    card_text: dict[str, None] = field(default_factory=dict)
+    card_pictures: set[str] = field(default_factory=set)
+
+    def add_frame(self, second: float, frame: _FrameContent) -> None:
+        self.text.update(dict.fromkeys(frame["texts"]))
+        if self.cuts and second >= self.cuts[-1].end:
+            self.card_text.update(dict.fromkeys(frame["texts"]))
+            self.card_pictures.update(frame["pictures"])
+        elif frame["texts"]:
+            self.cuts_with_text.update(
+                index for index, cut in enumerate(self.cuts) if cut.start <= second < cut.end
+            )
+
+
+class _FrameContent(TypedDict):
+    texts: list[str]
+    pictures: list[str]
 
 
 @dataclass(frozen=True)
@@ -629,7 +671,7 @@ async def _draw(
     deadline: float,
     byte_limit: int,
     problems: list[str],
-    readable: dict[str, None] | None,
+    content: PageContent | None,
 ) -> bytes | None:
     loaded: dict[str, bytes] = {}
 
@@ -702,6 +744,7 @@ async def _draw(
                 {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
             )
             frame = None
+            frame_content: _FrameContent = {"texts": [], "pictures": []}
             input_bytes = 0
             last_visibility = None
             for number, second in enumerate(seconds):
@@ -715,14 +758,15 @@ async def _draw(
                     )
                     last_visibility = visibility
                 if frame is None or changed:
-                    if readable is not None:
-                        for text in cast(list[str], await page.evaluate(_READABLE_TEXT)):
-                            readable.setdefault(text, None)
+                    if content is not None:
+                        frame_content = cast(_FrameContent, await page.evaluate(_FRAME_CONTENT))
                     picture = await compositor.send(
                         "Page.captureScreenshot",
                         {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
                     )
                     frame = _rgba_png(b64decode(picture["data"]))
+                if content is not None:
+                    content.add_frame(second, frame_content)
                 if folder is None:
                     return frame
                 input_bytes += len(frame)
@@ -759,7 +803,7 @@ def _render[Value](
     byte_limit: int,
     finish: Callable[[bytes | None], Value | None],
     *,
-    readable: dict[str, None] | None = None,
+    content: PageContent | None = None,
 ) -> Drawing[Value]:
     if source.problems:
         return Drawing(None, source.problems)
@@ -767,9 +811,7 @@ def _render[Value](
     value = None
     technical_failure = False
     try:
-        frame = asyncio.run(
-            _draw(source, seconds, folder, deadline, byte_limit, problems, readable)
-        )
+        frame = asyncio.run(_draw(source, seconds, folder, deadline, byte_limit, problems, content))
         if not problems:
             value = finish(frame)
     except TimeoutError, subprocess.TimeoutExpired:
@@ -881,7 +923,7 @@ def _draw_movie(
     except ValueError as problem:
         return Drawing(None, (str(problem),))
     source = _prepare(html, seconds, cuts, files, brand_colours)
-    readable: dict[str, None] | None = {} if inspect else None
+    content = PageContent(cuts) if inspect else None
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             folder = Path(directory)
@@ -895,7 +937,7 @@ def _draw_movie(
                         for index in sorted(indices)
                     }
                 path = _encode(folder, output, frame_rate, deadline, byte_limit)
-                return Draft(path, frames, tuple(readable or {}))
+                return Draft(path, frames, tuple(content.text) if content else (), content)
 
             return _render(
                 source,
@@ -904,7 +946,7 @@ def _draw_movie(
                 deadline,
                 byte_limit,
                 finish,
-                readable=readable,
+                content=content,
             )
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)

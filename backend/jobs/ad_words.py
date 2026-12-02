@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, step_lines, words_page
+from . import library, notices, page_text, step_lines, words_page
 from .models import Job
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ class RenderedPage(TypedDict):
     timings: list[list[float]]
     layer: str
     text: list[str]
+    findings: NotRequired[list[str]]
 
 
 class Page(RenderedPage):
@@ -56,6 +57,12 @@ class Assets:
 
 _PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"}
 _COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
+_AMOUNT = r"\d+(?:[.,\u00a0\u202f]\d+)*"
+_MONEY = re.compile(
+    rf"(?:[$€£¥₹₩₽₺₫₪₱₦₴₲₡₵₸]|\b[A-Z]{{3}}\s+)\s*{_AMOUNT}|"
+    rf"{_AMOUNT}\s*(?:[$€£¥₹₩₽₺₫₪₱₦₴₲₡₵₸]|\b[A-Z]{{3}}\b)"
+)
+_NUMBER = re.compile(_AMOUNT)
 
 
 def assets_for(job: Job) -> Assets:
@@ -94,6 +101,56 @@ def layer_of(page: Page | None) -> str | None:
 def timings_of(timeline: AdTimeline) -> list[list[float]]:
     """Only the ad's clock affects where page elements tied to a cut appear."""
     return [[cut.scene, cut.start, cut.end] for cut in timeline.cuts]
+
+
+def findings_of(draft: words_page.Draft, job: Job, timeline: AdTimeline) -> list[str]:
+    content = draft.content
+    if content is None:
+        return []
+    findings = []
+    product_pictures = {
+        _picture_name(f"picture-{item.number}", item.file)
+        for item in library.library_of(job)
+        if item.kind not in {"chart", "how-to"}
+        and not isinstance(item.source, (library.OwnerPart, library.Made))
+    }
+    if not content.card_pictures.intersection(product_pictures):
+        findings.append("The end card has no product photo. Show a library product photo on it.")
+    if _missing_price(job, " ".join(content.card_text)):
+        findings.append("The end card has no price, though the page gives one.")
+    for index, cut in enumerate(timeline.cuts):
+        if cut.clip is None or cut.start >= cut.end or index in content.cuts_with_text:
+            continue
+        if not any(
+            caption.start < cut.end and cut.start < caption.end for caption in timeline.captions
+        ):
+            findings.append(
+                f"Scene {cut.scene} has no speech or words on screen. Add one short text."
+            )
+    return findings
+
+
+def _missing_price(job: Job, card_text: str) -> bool:
+    page = job.product.page_text
+    product_words, heading, prices = page.partition(page_text.PRICES_HEADING)
+    product_words = product_words.partition(page_text.OFFERS_HEADING)[0]
+    price_rows = prices.partition("\n\n")[0].splitlines()
+    known = {
+        amount.group()
+        for row in [job.end_card_price, *price_rows]
+        if (amount := _NUMBER.search(row.partition(":")[0]))
+    }
+    has_price = bool(job.end_card_price or heading or _MONEY.search(product_words))
+    return has_price and not (
+        _MONEY.search(card_text) or known.intersection(_NUMBER.findall(card_text))
+    )
+
+
+def post_findings(job: Job, timeline: AdTimeline) -> None:
+    page = job.words_page
+    if page is not None and (rendered := _rendered_for(page, timeline)) is not None:
+        for finding in rendered.get("findings", []):
+            notices.post_notice(job, notices.WORDS_PAGE_FINDING, finding, Message.Level.PROBLEM)
 
 
 TIMELINE_MOVED = (
@@ -190,6 +247,7 @@ def _redraw(needed: _RedrawNeeded) -> None:
         "timings": timings_of(timeline),
         "text": list(drawn.value.text),
         "layer": layer,
+        "findings": findings_of(drawn.value, job, timeline),
     }
     updated = page.copy()
     updated["redrawn"] = redrawn
