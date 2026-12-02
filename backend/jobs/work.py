@@ -168,6 +168,7 @@ from .scenes import (
     BrollSceneToDraw,
 )
 from .threads import closing_its_connection as _closing_its_connection
+from .threads import page_photo_answers
 
 if TYPE_CHECKING:
     from agents.models import ToolCall
@@ -998,7 +999,7 @@ def save_photos(
         for had in page_photos:
             if (kept_print := photos.fingerprint_of(file_store.read(had.file))) is not None:
                 prints.append((kept_print, had))
-    this_read: list[ProductPhoto] = []
+    this_read: list[tuple[ProductPhoto, bool, tuple[int, int] | None]] = []
     count = page_photos.count()
     skipped = []
     for url in urls:
@@ -1012,8 +1013,7 @@ def save_photos(
         else:
             group = [link for link in group if link not in seen_small]
         if copies is not None and (copy := _kept_copy(kept_for, [url, *group])) is not None:
-            if copy in this_read:
-                _merge_face(copy, url, faces)
+            _merge_face(copy, url, faces)
             continue
         try:
             photo = _photo_at(url, (as_given or {}).get(url))
@@ -1046,27 +1046,38 @@ def save_photos(
             fingerprint is not None
             and (copy := _alike_kept(prints, fingerprint, any_kept=url in seen_small)) is not None
         ):
-            if copy in this_read:
-                _merge_face(copy, url, faces)
+            _merge_face(copy, url, faces)
             continue
         count += 1
         links.add(url)
         has_face = url in faces if faces is not None and url not in unnoted else None
-        kept = keep_photo(
+        kept = _prepare_photo(
             job,
             None,
             content,
             content_type,
             source_url=url,
-            has_face=has_face,
+            has_face=bool(has_face),
             picked_as=(labels or {}).get(url),
             copy_links=group,
             seen_small=url in seen_small,
         )
-        this_read.append(kept)
+        this_read.append((kept, has_face is None, size))
         _keep_for_its_copies(kept_for, kept, [url, *group])
         if fingerprint is not None:
             prints.append((fingerprint, kept))
+    to_note = [photo for photo, needs_note, _ in this_read if needs_note]
+
+    def face_in(photo: ProductPhoto) -> bool:
+        return note_face(job, photo.source_url, photo.file)
+
+    with page_photo_answers(face_in, to_note) as noted:
+        for prepared, needs_note, size in this_read:
+            if needs_note:
+                found_face = next(noted)
+                prepared.has_face = prepared.has_face or found_face
+            saved = save_prepared_photo(prepared)
+            _note_tiny_page_photo(job, saved, size)
     return skipped
 
 
@@ -1172,10 +1183,9 @@ def _photo_at(url: str, as_given: str | None) -> page.Download:
 
 
 def _merge_face(kept: ProductPhoto, url: str, faces: frozenset[str] | None) -> None:
-    """A copy of a kept photo was marked with a face, so the kept one has one."""
-    if faces is not None and url in faces and not kept.has_face:
+    """Keep a copy's face mark on a photo being saved in this read."""
+    if kept.pk is None and faces is not None and url in faces:
         kept.has_face = True
-        kept.save(update_fields=["has_face"])
 
 
 def keep_photo(
@@ -1218,16 +1228,24 @@ def keep_photo(
         ),
         position,
     )
-    size = photos.size_of(content)
-    if source_url and from_video is None and size is not None and max(size) < photos.TINY_SIDE:
+    _note_tiny_page_photo(job, kept, photos.size_of(content))
+    return kept
+
+
+def _note_tiny_page_photo(job: Job, kept: ProductPhoto, size: tuple[int, int] | None) -> None:
+    if (
+        kept.source_url
+        and kept.from_video_id is None
+        and size is not None
+        and max(size) < photos.TINY_SIDE
+    ):
         notices.post_notice(
             job,
             notices.TINY_PAGE_PHOTO,
             f"Page photo {kept.position} is only {size[0]}x{size[1]} pixels after asking for its "
-            f"full size: {source_url}",
+            f"full size: {kept.source_url}",
             Message.Level.INFO,
         )
-    return kept
 
 
 def _prepare_photo(

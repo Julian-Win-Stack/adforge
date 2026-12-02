@@ -3,12 +3,16 @@ recognise, driven through the chat. The picker gives it for the photos it picks;
 never saw (the page's declared photos, or one the shop owner attaches) gets its own call.
 The models are faked at the gateway, and the shop is served from a real local web server."""
 
+import json
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.db.models import Model
 from django.db.models.signals import post_save
 from django.test import Client
 from pytest_httpserver import HTTPServer
@@ -20,17 +24,20 @@ from agents.tasks import restart_dead_producers
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import UnusableReply
-from jobs.models import Job, Product, ProductPhoto
+from gateway.types import ModelRequest, UnusableReply
+from jobs.library import PagePhoto, library_of
+from jobs.models import Job, LibraryItem, Product, ProductPhoto
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
+    LABELLED,
     MUG_FRONT,
     MUG_SIDE,
     READABLE,
     FakeFirecrawl,
     handoffs,
     paid_for,
+    photo,
     recorded,
     results_of,
     shampoo_picked,
@@ -100,6 +107,109 @@ def test_the_picker_marks_which_picked_photos_have_a_face(
 # --- Photos the picker never saw ------------------------------------------------------------
 
 
+@pytest.mark.parametrize("front_label_fails", [False, True], ids=["all-labels", "one-label-fails"])
+def test_page_face_notes_and_labels_overlap_without_reordering_the_photos(
+    api: APIClient,
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+    front_label_fails: bool,
+) -> None:
+    faces_ready = threading.Barrier(2, timeout=15)
+    labels_ready = threading.Barrier(2, timeout=15)
+    reading(fake_model, product_page_url)
+    fake_model.respond("check_page", READABLE)
+
+    def note_face(request: ModelRequest[Any]) -> dict[str, bool]:
+        faces_ready.wait()
+        return {"has_face": request.handoff.model_dump()["photo"].endswith("/mug-front.png")}
+
+    def label_photo(request: ModelRequest[Any]) -> dict[str, Any]:
+        labels_ready.wait()
+        photo_name = request.handoff.model_dump()["photo"].rsplit("/", 1)[1]
+        if front_label_fails and photo_name == "mug-front.png":
+            raise UnusableReply("The model refused", input_tokens=1_000, output_tokens=10)
+        return {**LABELLED, "label": f"Mug seen in {photo_name}"}
+
+    fake_model.answer_unscripted("note_face", note_face)
+    fake_model.answer_unscripted("label_photo", label_photo)
+    say(f"Make an ad for {product_page_url}")
+
+    job = Job.objects.get()
+    assert [
+        (photo.position, photo.has_face, file_store.read(photo.file))
+        for photo in job.product.photos.all()
+    ] == [
+        (1, True, MUG_FRONT),
+        (2, False, MUG_SIDE),
+    ]
+    ordered_library = [(item.number, item.source, item.label) for item in library_of(job)]
+    if front_label_fails:
+        assert ordered_library == [(1, PagePhoto(photo=2), "Mug seen in mug-side.png")]
+        assert any("mug-front.png shows failed" in text for _, text in recorded(api, session_id))
+    else:
+        assert ordered_library == [
+            (1, PagePhoto(photo=1), "Mug seen in mug-front.png"),
+            (2, PagePhoto(photo=2), "Mug seen in mug-side.png"),
+        ]
+
+
+def test_a_page_uses_at_most_three_workers_for_face_notes_and_for_labels(
+    fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
+) -> None:
+    urls = [f"/cap-photo-{index}.png" for index in range(5)]
+    for index, path in enumerate(urls):
+        httpserver.expect_request(path).respond_with_data(photo(index), content_type="image/png")
+    declared = json.dumps(
+        {
+            "@context": "https://schema.org",
+            "@type": "Product",
+            "name": "Stoneware mug",
+            "image": urls,
+        }
+    )
+    httpserver.expect_request("/products/mug").respond_with_data(
+        f'<h1>Stoneware mug</h1><script type="application/ld+json">{declared}</script>',
+        content_type="text/html",
+    )
+    link = httpserver.url_for("/products/mug")
+    reading(fake_model, link)
+    fake_model.respond("check_page", READABLE)
+    peaks = {"note_face": 0, "label_photo": 0}
+
+    def observe(
+        purpose: str, result: dict[str, Any]
+    ) -> Callable[[ModelRequest[Any]], dict[str, Any]]:
+        lock = threading.Lock()
+        first_three = threading.Barrier(3, timeout=15)
+        started = active = 0
+
+        def answer(_: ModelRequest[Any]) -> dict[str, Any]:
+            nonlocal started, active
+            with lock:
+                started += 1
+                first_batch = started <= 3
+                active += 1
+                peaks[purpose] = max(peaks[purpose], active)
+            if first_batch:
+                first_three.wait()
+                time.sleep(0.1)
+            with lock:
+                active -= 1
+            return result
+
+        return answer
+
+    fake_model.answer_unscripted("note_face", observe("note_face", NO_FACE))
+    fake_model.answer_unscripted("label_photo", observe("label_photo", LABELLED))
+    say(f"Make an ad for {link}")
+
+    assert peaks == {"note_face": 3, "label_photo": 3}
+    assert paid_for().count("note_face") == paid_for().count("label_photo") == len(urls)
+    assert [item.number for item in library_of(Job.objects.get())] == [1, 2, 3, 4, 5]
+
+
 def test_when_picking_fails_each_declared_photo_gets_its_own_face_note(
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
@@ -109,18 +219,21 @@ def test_when_picking_fails_each_declared_photo_gets_its_own_face_note(
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", *[OutsideServiceDown("503 from the provider")] * 3)
-    fake_model.respond("note_face", FACE, NO_FACE)
+    fake_model.answer_unscripted(
+        "note_face",
+        lambda request: {"has_face": request.handoff.model_dump()["photo"].endswith("&width=1920")},
+    )
 
     say(f"Make an ad for {shampoo_page_url}")
 
     assert faces() == [True, False]
     # Each call was shown its own photo, as kept, and named it by its link on the page.
     photos = list(Job.objects.get().product.photos.all())
-    calls = list(ModelCall.objects.filter(purpose="note_face").order_by("created_at"))
-    assert [call.handoff["photo"] for call in calls] == [photo.source_url for photo in photos]
-    assert [[image["key"] for image in call.images] for call in calls] == [
-        [photo.file] for photo in photos
-    ]
+    calls = {
+        call.handoff["photo"]: [image["key"] for image in call.images]
+        for call in ModelCall.objects.filter(purpose="note_face")
+    }
+    assert calls == {photo.source_url: [photo.file] for photo in photos}
     assert paid_for().count("note_face") == 2
 
 
@@ -185,8 +298,15 @@ def test_a_failed_face_note_is_the_safe_side_and_doesnt_stop_the_job(
     # The mug's page is read plainly, so its declared photos are used.
     reading(fake_model, product_page_url)
     fake_model.respond("check_page", READABLE)
-    tries = 3 if isinstance(fails, OutsideServiceDown) else 2 if isinstance(fails, dict) else 1
-    fake_model.respond("note_face", *[fails] * tries, NO_FACE)
+
+    def face_note(request: ModelRequest[Any]) -> dict[str, Any]:
+        if not request.handoff.model_dump()["photo"].endswith("/mug-front.png"):
+            return NO_FACE
+        if isinstance(fails, dict):
+            return fails
+        raise fails
+
+    fake_model.answer_unscripted("note_face", face_note)
 
     say(f"Make an ad for {product_page_url}")
 
@@ -236,23 +356,31 @@ def test_an_attached_photo_whose_face_note_fails_counts_as_having_a_face(
 # --- Paid once ------------------------------------------------------------------------------
 
 
-def test_a_page_read_again_after_a_restart_pays_for_no_face_note_twice(
+@pytest.mark.parametrize("saved_model", [ProductPhoto, LibraryItem], ids=["face-notes", "labels"])
+def test_a_page_read_again_after_a_restart_pays_for_no_photo_note_twice(
     api: APIClient,
     fake_model: FakeModel,
     product_page_url: str,
     session_id: str,
     say: Callable[..., None],
+    saved_model: type[Model],
 ) -> None:
     fake_model.respond(
         "produce", turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})])
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("note_face", FACE, NO_FACE)
-    # Both photos are noted, and the worker stops as the second is kept.
-    second_photo_kept = the_worker_stops(
-        post_save, ProductPhoto, when=lambda photo: photo.position == 2
+    fake_model.answer_unscripted(
+        "note_face",
+        lambda request: {
+            "has_face": request.handoff.model_dump()["photo"].endswith("/mug-front.png")
+        },
     )
-    with second_photo_kept, pytest.raises(WorkerStopped):
+
+    # Both answers for this stage have arrived when the worker stops saving the second.
+    def second_saved(row: ProductPhoto | LibraryItem) -> bool:
+        return (row.position if isinstance(row, ProductPhoto) else row.number) == 2
+
+    with the_worker_stops(post_save, saved_model, when=second_saved), pytest.raises(WorkerStopped):
         say(f"Make an ad for {product_page_url}")
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="I read your mug's page."))
@@ -268,6 +396,11 @@ def test_a_page_read_again_after_a_restart_pays_for_no_face_note_twice(
         (MUG_SIDE, False),
     ]
     assert paid_for().count("note_face") == 2
+    assert paid_for().count("label_photo") == 2
+    assert [item.source for item in library_of(Job.objects.get())] == [
+        PagePhoto(photo=1),
+        PagePhoto(photo=2),
+    ]
 
 
 # --- Shown in the admin -----------------------------------------------------------------------

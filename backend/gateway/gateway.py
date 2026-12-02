@@ -1150,7 +1150,7 @@ def _text_recorded[Result](
         not single_attempt
         and retry_on_safety_filter
         and on_azure
-        and (purpose in routes or _text_already_fell_back(purpose, session))
+        and (purpose in routes or _text_already_fell_back(purpose, session, handoff))
     )
 
     def ask(direct: bool) -> Result:
@@ -1180,7 +1180,7 @@ def _text_recorded[Result](
         return ask(True)
 
 
-def _text_already_fell_back(purpose: str, session: Session | None) -> bool:
+def _text_already_fell_back(purpose: str, session: Session | None, handoff: Handoff) -> bool:
     """Restore the same step's route from its records after a worker restart or turn retry.
 
     A tool's work lasts for its checkpoint. An agent's refused turn lasts until it answers
@@ -1188,6 +1188,9 @@ def _text_already_fell_back(purpose: str, session: Session | None) -> bool:
     """
     tool = _running_tool.get()
     calls = ModelCall.objects.filter(purpose=purpose)
+    # Several page photos can be checked within one tool, each with its own safety route.
+    if purpose in {"note_face", "label_photo"}:
+        calls = calls.filter(handoff=handoff.model_dump(mode="json"))
     # Scene turns have their own checkpoint even though their session and purpose match.
     # One scene's refused turn must not send another scene straight to OpenAI.
     if tool is not None:

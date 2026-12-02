@@ -1,9 +1,17 @@
 """Work run in a thread of its own."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import copy_context
 from typing import Any
 
 from django.db import connection
+
+from gateway.gateway import text_step
+
+# Photo model calls share the vision deployment. Keep each page's burst small.
+PAGE_PHOTO_CONCURRENCY = 3
 
 
 def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
@@ -13,3 +21,26 @@ def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
         return work(*args)
     finally:
         connection.close()
+
+
+@contextmanager
+def page_photo_answers[Photo, Out](
+    work: Callable[[Photo], Out], photos: Sequence[Photo]
+) -> Iterator[Iterator[Out]]:
+    """Ask independently about a page's photos, then give the answers in photo order."""
+
+    def answer(photo: Photo) -> Out:
+        # A safety refusal belongs to this photo, even while the other calls share its tool.
+        with text_step():
+            return work(photo)
+
+    if len(photos) < 2 or connection.in_atomic_block:
+        # A caller holding an open transaction needs its own connection to see its writes.
+        yield map(answer, photos)
+        return
+    with ThreadPoolExecutor(max_workers=PAGE_PHOTO_CONCURRENCY) as pool:
+        asked = [
+            pool.submit(copy_context().run, closing_its_connection, answer, photo)
+            for photo in photos
+        ]
+        yield (each.result() for each in asked)
