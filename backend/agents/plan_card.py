@@ -11,7 +11,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, Field, field_validator
 
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import notices, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
@@ -312,13 +312,19 @@ def answer(
         job = (
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
-        option = _keep_choice(job, chosen(card)) if job is not None else ""
+        more_ideas = len(ideas) - 1 if ideas is not None else 0
+        first_title = chosen(card, idea_index=ideas[0])["idea"]["title"] if ideas else None
+        option = (
+            _keep_choice(session, job, chosen(card), title=first_title, more_ideas=more_ideas)
+            if job is not None
+            else ""
+        )
         if job is not None and modern and not option:
             numbers = [job.number]
             if ideas is not None:
                 for index in picked["plan"][1:]:
                     ad = Job.start(session)
-                    _keep_choice(ad, chosen(card, idea_index=index))
+                    _keep_choice(session, ad, chosen(card, idea_index=index))
                     numbers.append(ad.number)
             if ideas is not None or session.jobs.exclude(pk=job.pk).exists():
                 picked["ads"] = numbers
@@ -360,6 +366,7 @@ def _typed_draft(session: Session, call: ToolCall, number: int | None) -> Job | 
 
 
 def _finish(
+    session: Session,
     card: PlanCard,
     job: Job,
     choices: dict[str, int] | None,
@@ -372,7 +379,7 @@ def _finish(
     picked = _picks(card, choices, idea, option=option)
     card.answer = picked
     selection = _with_direction(chosen(card), direction, option)
-    missing = _keep_choice(job, selection)
+    missing = _keep_choice(session, job, selection)
     if (
         not missing
         and "buy" in card.card
@@ -488,23 +495,35 @@ def _with_direction(
     return selected
 
 
-def _keep_choice(job: Job, selection: dict[str, Any]) -> str:
+def _keep_choice(
+    session: Session,
+    job: Job,
+    selection: dict[str, Any],
+    *,
+    title: str | None = None,
+    more_ideas: int = 0,
+) -> str:
     """Keep the owner's direction and apply known product option references for photo filtering."""
     option = product_options.named(job, selection.get("product_option"))
     if option:
         selection = {**selection, "product_option": option}
     missing = ""
+    idea = selection.get("idea")
     fields = ["chosen_plan"]
     if option and product_options.any_labelled(job) and not product_options.shown_in(job, option):
         missing = option
         selection = {**selection, "idea": None, NO_PHOTO: option}
-    elif idea := selection.get("idea"):
+    elif idea:
         job.target_seconds = idea["seconds"]
         fields.append("target_seconds")
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
     job.chosen_plan = selection
     job.save(update_fields=fields)
+    if not missing and idea:
+        waiting_messages.name_for_idea(
+            session, idea["title"] if title is None else title, more_ideas
+        )
     return missing
 
 
@@ -678,11 +697,13 @@ class TakeOwnersIdea(AdTool):
                 if has_option_answer:
                     option = ""
                 try:
-                    missing = _finish(card, job, choices, words, direction=self.idea, option=option)
+                    missing = _finish(
+                        session, card, job, choices, words, direction=self.idea, option=option
+                    )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
             else:
-                missing = _keep_choice(job, _with_direction(selected, self.idea, option))
+                missing = _keep_choice(session, job, _with_direction(selected, self.idea, option))
             if missing:
                 receipt = _tell_no_photo(job, missing)
                 if receipt is not None and card is not None:

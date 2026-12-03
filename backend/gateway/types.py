@@ -244,6 +244,7 @@ class StepFinished(Handoff):
     text: str
     pictures: list[Shown] = Field(default_factory=list)
     passive: bool = False
+    scene_step_id: int | None = None
 
     @model_serializer(mode="wrap")
     def _omit_empty_pictures(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -252,6 +253,8 @@ class StepFinished(Handoff):
             dumped.pop("pictures", None)
         if not self.passive:
             dumped.pop("passive", None)
+        if self.scene_step_id is None:
+            dumped.pop("scene_step_id", None)
         return dumped
 
 

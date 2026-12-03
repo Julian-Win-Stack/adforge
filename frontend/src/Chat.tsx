@@ -33,11 +33,7 @@ import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon, SparkIcon } from "./ic
 
 const POLL_EVERY_MS = 2000;
 
-const SUGGESTIONS = [
-  "Make a 15-second TikTok ad for a product page",
-  "Show the price and a promo code on screen",
-  "End with “Shop now”",
-];
+const SUGGESTIONS = ["Make a 15-second TikTok ad for a product page"];
 
 /** One session's chat: everything said so far, and the box for saying the next thing. Each poll
  * asks only for messages after the last one on screen, so nothing is skipped or shown

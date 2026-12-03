@@ -669,8 +669,8 @@ function readOpenFolders(): Set<string> {
 
 /** What a session is called on screen. The server names it after the first thing the owner
  * typed, which is usually the product's link, and links all look alike, so a name that
- * starts with one shows the product the link names and the shop. Any other name, as one
- * the owner gave it, shows as it is. */
+ * starts with one shows the product the link names and the shop. The idea can follow either
+ * the link or the product name. Any other name shows as it is. */
 export function sessionTitleParts(session: Session): { main: string; site?: string } {
   if (session.name === "") return { main: "Untitled" };
   const [first] = session.name.split(" ");
@@ -688,7 +688,9 @@ export function sessionTitleParts(session: Session): { main: string; site?: stri
     ? host.slice(0, host.indexOf("]") + 1)
     : host.split(":")[0].replace(/^www\./i, "");
   const product = productIn(link.pathname);
-  return product ? { main: product, site } : { main: site };
+  const ideaStart = session.name.indexOf(" · ", first.length);
+  const idea = ideaStart === -1 ? "" : session.name.slice(ideaStart);
+  return product ? { main: product + idea, site } : { main: site + idea };
 }
 
 export function sessionTitle(session: Session): string {

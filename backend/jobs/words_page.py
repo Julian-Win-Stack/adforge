@@ -27,12 +27,22 @@ import re
 import subprocess
 import time
 from base64 import b64decode
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -57,8 +67,7 @@ DRAW_LIMIT_BYTES = 256 * 1024 * 1024
 SAFE_TOP = 285
 _DRAW_SPACE_PROBLEM = "Drawing the words page would use too much disk space."
 _DRAW_OUTPUT_PROBLEM = "The words page could not be written to its output file."
-# MOV copies the PNG packets and adds metadata and sample tables. Leave room for both
-# the PNG input files and the output, including the per-frame sample table entries.
+# Leave room for the MOV metadata and sample tables when limiting the encoded packets.
 _MOV_HEADER_BYTES = 64 * 1024
 _MOV_SAMPLE_BYTES = 128
 _ORIGIN = "https://words-page.invalid"
@@ -886,6 +895,11 @@ class _PageLoadFailed(Exception):
     pass
 
 
+class _DrawSpaceExceeded(ValueError):
+    def __init__(self) -> None:
+        super().__init__(_DRAW_SPACE_PROBLEM)
+
+
 def _remaining(deadline: float) -> float:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -896,12 +910,12 @@ def _remaining(deadline: float) -> float:
 async def _draw(
     source: _WordsPage,
     seconds: Iterable[float],
-    folder: Path | None,
     deadline: float,
-    byte_limit: int,
     problems: list[str],
-    inspection: _Inspection | None,
-    recoveries: Sequence[RecoveredCut],
+    *,
+    write_frame: Callable[[int, bytes], Awaitable[None]] | None = None,
+    inspection: _Inspection | None = None,
+    recoveries: Sequence[RecoveredCut] = (),
 ) -> bytes | None:
     loaded: dict[str, bytes] = {}
     recovered_words: dict[int, dict[int, str]] = {cut.scene: {} for cut in recoveries}
@@ -975,7 +989,6 @@ async def _draw(
                 {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
             )
             frame = None
-            input_bytes = 0
             last_visibility = None
             last_recovery = None
             content: _Content | None = None
@@ -1006,23 +1019,17 @@ async def _draw(
                         content = cast(_Content, await page.evaluate(_VISIBLE_CONTENT, on_card))
                         inspected_card = on_card
                     inspection.note(second, content)
-                    if folder is None:
+                    if write_frame is None:
                         continue
                 if frame is None or changed:
                     picture = await compositor.send(
                         "Page.captureScreenshot",
                         {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
                     )
-                    frame = _rgba_png(b64decode(picture["data"]))
-                if folder is None:
-                    return frame
-                input_bytes += len(frame)
-                if (
-                    2 * input_bytes + _MOV_HEADER_BYTES + (number + 1) * _MOV_SAMPLE_BYTES
-                    > byte_limit
-                ):
-                    raise ValueError(_DRAW_SPACE_PROBLEM)
-                (folder / f"frame-{number:06d}.png").write_bytes(frame)
+                    frame = b64decode(picture["data"])
+                if write_frame is None:
+                    return _rgba_png(frame)
+                await write_frame(number, frame)
             for cut in recoveries:
                 seen = recovered_words[cut.scene]
                 readable_line = " ".join(seen[position] for position in sorted(seen))
@@ -1040,11 +1047,7 @@ async def _draw(
 
 
 def _rgba_png(frame: bytes) -> bytes:
-    """Keep the same PNG pixel format when the page becomes fully opaque.
-
-    Chromium can switch to RGB for those frames. In a PNG movie that would cause
-    ffmpeg to rebuild its whole filter graph mid-ad, losing the cut and audio clocks.
-    """
+    """Keep the alpha channel in preview PNGs when Chromium returns opaque RGB."""
     with Image.open(io.BytesIO(frame)) as picture:
         if picture.mode == "RGBA":
             return frame
@@ -1055,14 +1058,7 @@ def _rgba_png(frame: bytes) -> bytes:
 
 def _render[Value](
     source: _WordsPage,
-    seconds: Iterable[float],
-    folder: Path | None,
-    deadline: float,
-    byte_limit: int,
-    finish: Callable[[bytes | None], Value | None],
-    *,
-    inspection: _Inspection | None = None,
-    recoveries: Sequence[RecoveredCut] = (),
+    draw: Callable[[list[str]], Awaitable[Value | None]],
 ) -> Drawing[Value]:
     if source.problems:
         return Drawing(None, source.problems)
@@ -1070,11 +1066,7 @@ def _render[Value](
     value = None
     technical_failure = False
     try:
-        frame = asyncio.run(
-            _draw(source, seconds, folder, deadline, byte_limit, problems, inspection, recoveries)
-        )
-        if not problems:
-            value = finish(frame)
+        value = asyncio.run(draw(problems))
     except TimeoutError, subprocess.TimeoutExpired:
         technical_failure = True
         problems.append("Drawing the words page took too long.")
@@ -1089,7 +1081,9 @@ def _render[Value](
     except ValueError as problem:
         technical_failure = str(problem) == _DRAW_OUTPUT_PROBLEM
         problems.append(str(problem))
-    return Drawing(value, tuple(dict.fromkeys(problems)), technical_failure)
+    return Drawing(
+        value if not problems else None, tuple(dict.fromkeys(problems)), technical_failure
+    )
 
 
 def draw_words_frame(
@@ -1105,14 +1099,8 @@ def draw_words_frame(
     if not 0 <= at < seconds or not math.isfinite(seconds):
         return Drawing(None, ("The requested picture must be within the ad.",))
     deadline = time.monotonic() + time_limit
-    return _render(
-        _prepare(html, seconds, cuts, files or {}),
-        (at,),
-        None,
-        deadline,
-        DRAW_LIMIT_BYTES,
-        lambda frame: frame,
-    )
+    source = _prepare(html, seconds, cuts, files or {})
+    return _render(source, lambda problems: _draw(source, (at,), deadline, problems))
 
 
 def draw_words_page(
@@ -1127,7 +1115,7 @@ def draw_words_page(
     byte_limit: int = DRAW_LIMIT_BYTES,
     brand_colours: Sequence[str] = (),
 ) -> Drawing[Path]:
-    """Draw a lossless RGBA PNG stream in a MOV file at output."""
+    """Draw a lossless MOV layer with alpha at output."""
     drawn = _draw_movie(
         html, seconds, output, frame_rate, cuts, files or {}, brand_colours, time_limit, byte_limit
     )
@@ -1178,15 +1166,19 @@ def inspect_words_page(
     deadline = time.monotonic() + DRAW_LIMIT_SECONDS
     count = frame_count(seconds, FRAME_RATE)
     inspection = _inspection_for(cuts, seconds)
-    return _render(
-        _prepare(html, seconds, cuts, files, brand_colours),
-        (index / FRAME_RATE for index in range(count)),
-        None,
-        deadline,
-        DRAW_LIMIT_BYTES,
-        lambda _: inspection.review(),
-        inspection=inspection,
-    )
+    source = _prepare(html, seconds, cuts, files, brand_colours)
+
+    async def review(problems: list[str]) -> Review:
+        await _draw(
+            source,
+            (index / FRAME_RATE for index in range(count)),
+            deadline,
+            problems,
+            inspection=inspection,
+        )
+        return inspection.review()
+
+    return _render(source, review)
 
 
 def _inspection_for(cuts: Sequence[TimelineCut], seconds: float) -> _Inspection:
@@ -1221,20 +1213,66 @@ def _draw_movie(
     except ValueError as problem:
         return Drawing(None, (str(problem),))
     source = _prepare(html, seconds, cuts, files, brand_colours)
-    inspection = _inspection_for(cuts, seconds) if inspect else None
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
-            folder = Path(directory)
+            candidate = Path(directory) / "words.mov"
 
-            def finish(_: bytes | None) -> Draft:
-                frames = {}
-                if sample_frames:
-                    indices = {0, count // 3, 2 * count // 3, count - 1}
-                    frames = {
-                        index / frame_rate: (folder / f"frame-{index:06d}.png").read_bytes()
-                        for index in sorted(indices)
-                    }
-                path = _encode(folder, output, frame_rate, deadline, byte_limit)
+            async def draw_movie(
+                problems: list[str], codec: Literal["qtrle", "copy"]
+            ) -> Draft | None:
+                inspection = _inspection_for(cuts, seconds) if inspect else None
+                frames: dict[float, bytes] = {}
+                sample_indices = (
+                    {0, count // 3, 2 * count // 3, count - 1} if sample_frames else set()
+                )
+                movie_limit = byte_limit - _MOV_HEADER_BYTES - count * _MOV_SAMPLE_BYTES
+                if movie_limit <= 0:
+                    raise _DrawSpaceExceeded()
+
+                input_bytes = 0
+                previous_frame: bytes | None = None
+                rgba = b""
+                async with (
+                    asyncio.timeout(_remaining(deadline)),
+                    _encode(candidate, frame_rate, count, movie_limit, problems, codec) as stdin,
+                ):
+
+                    async def write_frame(number: int, frame: bytes) -> None:
+                        nonlocal input_bytes, previous_frame, rgba
+                        if codec == "copy" or number in sample_indices:
+                            if frame is not previous_frame:
+                                rgba = _rgba_png(frame)
+                                previous_frame = frame
+                            if number in sample_indices:
+                                frames[number / frame_rate] = rgba
+                        if codec == "copy":
+                            frame = rgba
+                            # The fallback accepts everything the previous PNG renderer
+                            # fit, using its allowance for both the frames and their movie.
+                            input_bytes += len(frame)
+                            if 2 * input_bytes > movie_limit:
+                                raise _DrawSpaceExceeded()
+                        stdin.write(frame)
+                        await stdin.drain()
+
+                    await _draw(
+                        source,
+                        (index / frame_rate for index in range(count)),
+                        deadline,
+                        problems,
+                        write_frame=write_frame,
+                        inspection=inspection,
+                        recoveries=recoveries,
+                    )
+
+                if problems:
+                    return None
+                _check_movie(candidate, count, deadline)
+                try:
+                    path = candidate.replace(output)
+                except OSError:
+                    logger.warning("Could not write the words page output file", exc_info=True)
+                    raise ValueError(_DRAW_OUTPUT_PROBLEM) from None
                 return Draft(
                     path,
                     frames,
@@ -1242,50 +1280,97 @@ def _draw_movie(
                     inspection.review() if inspection else None,
                 )
 
-            return _render(
-                source,
-                (index / frame_rate for index in range(count)),
-                folder,
-                deadline,
-                byte_limit,
-                finish,
-                inspection=inspection,
-                recoveries=recoveries,
-            )
+            async def draw(problems: list[str]) -> Draft | None:
+                try:
+                    return await draw_movie(problems, "qtrle")
+                except _DrawSpaceExceeded:
+                    # PNG can compress repeated rows in gradients and other moving
+                    # graphics that do not benefit from reusing pixels between frames.
+                    candidate.unlink(missing_ok=True)
+                    return await draw_movie(problems, "copy")
+
+            return _render(source, draw)
     except OSError:
         logger.warning("Could not create a temporary directory for the words page", exc_info=True)
         return Drawing(None, (*source.problems, _DRAW_OUTPUT_PROBLEM), technical_failure=True)
 
 
-def _encode(folder: Path, output: Path, frame_rate: int, deadline: float, byte_limit: int) -> Path:
-    candidate = folder / "words.mov"
-    input_bytes = sum(frame.stat().st_size for frame in folder.glob("frame-*.png"))
-    output_limit = byte_limit - input_bytes
-    subprocess.run(
+@asynccontextmanager
+async def _encode(
+    candidate: Path,
+    frame_rate: int,
+    count: int,
+    size_limit: int,
+    problems: list[str],
+    codec: Literal["qtrle", "copy"],
+) -> AsyncIterator[asyncio.StreamWriter]:
+    # QuickTime Animation stores only changed pixels after its first frame. Keep the
+    # same lossless alpha layer and frame clock without writing PNGs to disk or storing
+    # an unchanged photo again when the words above it move.
+    command = [
+        settings.FFMPEG,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-f",
+        "image2pipe",
+        "-framerate",
+        str(frame_rate),
+        "-c:v",
+        "png",
+        "-i",
+        "pipe:0",
+        "-c:v",
+        codec,
+        *(("-pix_fmt", "argb", "-g", str(count)) if codec == "qtrle" else ()),
+        "-fs",
+        str(size_limit),
+        str(candidate),
+    ]
+    encoder = await asyncio.create_subprocess_exec(
+        *command,
+        stdin=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert encoder.stdin is not None
+    try:
+        with suppress(BrokenPipeError, ConnectionResetError):
+            yield encoder.stdin
+        if problems:
+            return
+        encoder.stdin.close()
+        _, stderr = await encoder.communicate()
+        if candidate.exists() and candidate.stat().st_size >= size_limit:
+            raise _DrawSpaceExceeded()
+        if encoder.returncode:
+            raise subprocess.CalledProcessError(encoder.returncode, command, stderr=stderr)
+    finally:
+        if encoder.returncode is None:
+            with suppress(ProcessLookupError):
+                encoder.kill()
+            await encoder.communicate()
+
+
+def _check_movie(candidate: Path, frames: int, deadline: float) -> None:
+    # A stopped encoder can return success after writing fewer frames than requested.
+    probed = subprocess.run(
         [
-            settings.FFMPEG,
-            "-hide_banner",
-            "-loglevel",
+            settings.FFPROBE,
+            "-v",
             "error",
-            "-nostdin",
-            "-framerate",
-            str(frame_rate),
-            "-i",
-            str(folder / "frame-%06d.png"),
-            "-c:v",
-            "copy",
-            "-fs",
-            str(output_limit),
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
             str(candidate),
         ],
         check=True,
         capture_output=True,
         timeout=_remaining(deadline),
     )
-    if not input_bytes <= candidate.stat().st_size <= output_limit:
-        raise ValueError(_DRAW_SPACE_PROBLEM)
-    try:
-        return candidate.replace(output)
-    except OSError:
-        logger.warning("Could not write the words page output file", exc_info=True)
-        raise ValueError(_DRAW_OUTPUT_PROBLEM) from None
+    if probed.stderr or probed.stdout.strip() != str(frames).encode():
+        raise ValueError(_DRAW_OUTPUT_PROBLEM)
