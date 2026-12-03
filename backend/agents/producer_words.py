@@ -141,7 +141,10 @@ class WriteWordsPage(AdTool):
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
-                    reply.append(assets.describe())
+                    if call.session.one_agent:
+                        reply.extend(_direct_words_advice(current, assets, draft.review))
+                    else:
+                        reply.append(assets.describe())
                     if findings:
                         reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
@@ -159,6 +162,31 @@ class WriteWordsPage(AdTool):
             detail = "The words page drawing could not be saved."
             notices.post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
             raise Failed(detail) from error
+
+
+def _direct_words_advice(
+    job: Job, assets: ad_words.Assets, review: words_page.Review | None
+) -> list[str]:
+    idea_and_look = " ".join(
+        f"{label}: {' '.join(sentence.splitlines())}"
+        for label, sentence in (("Ad idea", job.idea), ("Ad look", job.look))
+        if sentence.strip()
+    )
+    card_pictures = [
+        assets.pictures[name]
+        for name in (review.product_photo_names if review else ())
+        if name in assets.pictures
+    ]
+    colours = ad_words.product_photo_colours(job, card_pictures=card_pictures)
+    if not colours:
+        notices.post_notice(
+            job,
+            notices.WORDS_PAGE_PRODUCT_COLOURS_UNAVAILABLE,
+            "No product photo colours could be read for the words page. "
+            "Using the shop website's colours when available.",
+            Message.Level.INFO,
+        )
+    return [line for line in (idea_and_look, assets.describe(product_colours=colours)) if line]
 
 
 def _recovered_cuts(

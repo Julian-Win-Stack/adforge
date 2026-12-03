@@ -20,8 +20,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Put one short hook on the first shot within the first 3 seconds. Use the page's strongest words and make only claims the page supports.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
-- Give every filmed shot at least one text. When a person speaks, the app's spoken captions supply its words.
-- Follow the ad's reason to buy with one page fact per shot. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
+- Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
+- Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
 - Place words near the top where they clear faces and the product. Keep every word and end-card part between 285 and 1540 pixels from the top of the 1920-pixel frame and inside the tool's side limits. This clears app controls and captions and fits the 4:5 feed crop. Check the returned frames and move anything that covers a face or the product or sits beyond those limits.
 - Animate each entrance with CSS for about 0.3 to 0.5 seconds. Land on a beat when there is music and stagger the words or lines within a text. Keep the text still after it lands so it is easy to read.
 
@@ -39,13 +39,14 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Let text leave faster than it arrived.
 - Ease the motion as it lands. Avoid bouncing, glowing, particles, shaking, colour-split glitches, spinning, stock lower-thirds and emoji clutter.
 - Use CSS keyframes and delays on the ad clock. The page takes no script. The app draws spoken captions separately.
-- Use the shop's colours and logo, at most two shipped fonts and two or three sizes per ad. Size the opening line at about 6% of the frame height (115 px on a 1920 px frame) and later lines at about 3% (60 px). Keep placement consistent across shots.
+- Use the product-photo colours first and keep the shop's logo. Choose the website's colours only when they show a real brand colour. A white, black and grey website alone gives no brand colour. Use at most two shipped fonts and two or three sizes per ad. Size the opening line at about 6% of the frame height (115 px on a 1920 px frame) and later lines at about 3% (60 px). Keep placement consistent across shots.
 - When cropping a product photo on the words page, keep the full printed design and lettering in view. Cropped lettering can read as a misprint.
 - Use a soft dark gradient or a pill behind text over busy footage.
 - Use wording from the page or the owner verbatim. Leave unconfirmed details such as a sale price or size off.
 
 ### End card
 
+- Choose the words and end card with the ad's saved look in view. A loud price can break the mood of a quiet ad.
 - Show the shop logo when available, a product photo (the product alone when there is such a photo), the product name and price, one or two trust points from the page, a call to action and the shop website. Trust points can include the rating and count, a guarantee, returns or shipping.
 - Use the planned option's price. If options have different prices and the ad shows no single option, use “From” with the lowest price.
 - Cover the entire frame with the background for the entire card. Cut straight to it on a strong beat, without a crossfade.
@@ -54,7 +55,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - When the ad has no bigger moment, ask for the music to lift on the end card and put the cut on that beat.
 - An ad planned at 20 seconds or less has a 2.4-second end card by default and can use 2 to 2.5 seconds. A longer ad defaults to 3 seconds and can use 2 to 4 seconds. If the edit runs short, give the shots more time with `set_cut_windows`.
 
-For a 1080 × 1920 frame, this layout centres each part in the 285-to-1540-pixel band. Use one calm brand colour or a light neutral for the background and use the shipped fonts.
+For a 1080 × 1920 frame, this layout centres each part in the 285-to-1540-pixel band. Choose a background from the product-photo colours that fits the ad's look and use the shipped fonts.
 
 | Part | Top (px) | Size (px) | Look |
 | --- | --- | --- | --- |
@@ -67,7 +68,7 @@ For a 1080 × 1920 frame, this layout centres each part in the 285-to-1540-pixel
 | Call-to-action button | 1362 | 440 × 80 | Dark pill with light bold 36 px sans serif |
 | Website | 1462 | 32 text | Grey sans serif |
 
-Read the words-page findings before joining. Fix a missing end-card product photo or known price, a filmed shot without speech or text, and text without an entrance animation. The join can still go ahead if a finding remains.
+Read the words-page findings before joining. Fix a missing end-card product photo or known price, and text without an entrance animation. The join can still go ahead if a finding remains.
 
 ## Cutting
 

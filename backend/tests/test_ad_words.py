@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from chat.models import Session
 from gateway.fake import FakeModel
 from jobs import assembly, page_text, words_page
 from jobs.checks import FactCheckHandoff
@@ -21,8 +22,9 @@ from jobs.notices import warnings_for_ad
 from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, recorded, results_of
 from .test_assembly import clip, music
 from .test_mixed_assembly import _finished_clip
+from .test_one_agent_film import plan as direct_plan
 from .test_scene_step_lines import _line, _step
-from .test_write_plan import plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -46,9 +48,14 @@ def _sent_captions(arguments: tuple[str, ...]) -> str:
 
 
 def _ready_ad(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    *,
+    ad_plan: dict[str, Any] | None = None,
 ) -> Job:
-    write_through_chat(producer, fake_model, product_page_url, plan())
+    write_through_chat(producer, fake_model, product_page_url, ad_plan or plan())
     job = Job.objects.get()
     source = clip(tmp_path, "saved-scene", seconds=4)
     for scene in job.scenes.order_by("number"):
@@ -337,6 +344,186 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert made.seconds == 10.05
     assert made.end_card is not None
     assert made.end_card["end"] - made.end_card["start"] == pytest.approx(2.5)
+    assert paid_for() == paid
+
+
+@pytest.mark.parametrize("photo", ["readable", "unselected", "unreadable"])
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_direct_words_page_shows_its_saved_idea_look_and_product_photo_colours(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    photo: str,
+) -> None:
+    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
+    look = "Soft side light and unhurried movement."
+    chosen_plan = direct_plan(look=look, product_photos=[2])
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=chosen_plan)
+    assert job.product_photos == [2]
+    website_colour = "#164524"
+    job.product.brand_colours = [website_colour]
+    job.product.save(update_fields=["brand_colours"])
+
+    # The studio background covers most of the chosen photo. A different library photo
+    # has its own strong colour, but the ad chose picture 2.
+    actual = PIL.Image.new("RGB", (120, 120), "#faf9f8")
+    actual.paste("#3463a2", (20, 40, 64, 84))
+    actual.paste("#9f542b", (64, 40, 100, 84))
+    saved = BytesIO()
+    actual.save(saved, format="PNG")
+    other = BytesIO()
+    PIL.Image.new("RGB", (120, 120), "#fc00b0").save(other, format="PNG")
+    job.product.library.filter(number=1).update(file=file_store.save("other.png", other.getvalue()))
+    if photo == "unselected":
+        job.product_photos = []
+        job.save(update_fields=["product_photos"])
+    else:
+        picture = saved.getvalue() if photo == "readable" else b"an unreadable saved photo"
+        job.product.library.filter(number=2).update(file=file_store.save("selected.png", picture))
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        assert options["brand_colours"] == [website_colour]
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("Make room for the moment",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    paid = paid_for()
+    producer.told(
+        "Write the words for this ad.",
+        ("write_words_page", {"ad": 1, "html": "<p>Make room for the moment</p>"}),
+        "The page is ready.",
+    )
+
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert any(chosen_plan["idea"] in line and look in line for line in answer.splitlines())
+    assert "Shop website colours: --brand-1: #164524" in answer
+    assert "#fc00b0" not in answer.lower()
+    assert paid_for() == paid
+    if photo == "readable":
+        assert answer.index("Product photo colours:") < answer.index("Shop website colours:")
+        assert "#3463a2" in answer.lower() and "#9f542b" in answer.lower()
+        assert "#faf9f8" not in answer.lower() and "#ffffff" not in answer.lower()
+        assert not [
+            text for _, text in recorded(api, producer.session_id) if "photo colours" in text
+        ]
+    else:
+        assert "No colours could be read from the product photos" in answer
+        [notice] = [
+            text for _, text in recorded(api, producer.session_id) if "photo colours" in text
+        ]
+        job.refresh_from_db()
+        assert notice in [
+            warning["text"]
+            for warning in warnings_for_ad(job)
+            if warning["kind"] == "words_page_product_colours_unavailable"
+        ]
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.real_words_page
+def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
+    ad_plan = direct_plan(product_photos=[1])
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
+    for number, colour in ((1, "#bc3471"), (2, "#2256a0")):
+        stored = BytesIO()
+        PIL.Image.new("RGB", (100, 100), colour).save(stored, format="PNG")
+        key = file_store.save(f"option-{number}.png", stored.getvalue())
+        job.product.library.filter(number=number).update(file=key)
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        # Use the real visible-content inspection without writing a whole movie for this test.
+        inspected = words_page.inspect_words_page(
+            html, cuts=options["cuts"], seconds=options["seconds"], files=options["files"]
+        )
+        assert inspected.value is not None, inspected.problems
+        assert inspected.value.product_picture
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, (), inspected.value))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    html = """
+    <img style="display:none" src="picture-1.png">
+    <div data-start="end-card:start"
+         style="width:120px;height:120px;background-image:url(picture-2.png)"></div>
+    """
+    producer.told(
+        "Use the other product photo on the end card.",
+        ("write_words_page", {"ad": 1, "html": html}),
+        "Here is the page.",
+    )
+
+    answer = results_of("write_words_page")[-1]
+    assert "Product photo colours: #2256a0" in answer
+    assert "#bc3471" not in answer
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
+    shot = {
+        **MIXED_SCENES[1],
+        "line": None,
+        "sound": "music",
+        "seconds": 5,
+    }
+    ad_plan = direct_plan(
+        person=None,
+        voice=None,
+        scenes=[
+            {**shot, "shows": f"View {number} of the product in the afternoon light."}
+            for number in range(1, 4)
+        ],
+    )
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
+    line = "Make time for the everyday"
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        assert [cut.scene for cut in options["cuts"]] == [1, 2, 3]
+        review = words_page.Review(True, ("$24.00",), (2, 3), ())
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, (line,), review))
+
+    def join(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the joined ad")
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    _stub_join(monkeypatch, join)
+    paid = paid_for()
+    html = (
+        f'<p data-end="cut:1:end">{line}</p><img data-start="end-card:start" src="picture-2.png">'
+    )
+    producer.told(
+        "Make the ad with just the first line.",
+        ("write_words_page", {"ad": 1, "html": html}),
+        ("assemble_ad", {"ad": 1}),
+        "Here is the ad.",
+    )
+
+    assert "has no text over its filmed shot" not in results_of("write_words_page")[-1]
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
+    assert job.produced.filter(kind=ProducedItem.Kind.CLIP).count() == 3
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
+    assert not any(
+        "has no text over its filmed shot" in text for _, text in recorded(api, producer.session_id)
+    )
     assert paid_for() == paid
 
 

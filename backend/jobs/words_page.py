@@ -231,15 +231,19 @@ _VISIBLE_CONTENT = r"""
         }
         appearances.add(key);
     };
-    const namedPicture = address => {
-        if (!address) return false;
+    const productPictures = new Set();
+    const notePicture = address => {
+        if (!address) return;
         const url = new URL(address, location.href);
-        return url.origin === location.origin && /^\/picture-\d+\.[a-z]+$/i.test(url.pathname);
+        if (url.origin === location.origin && /^\/picture-\d+\.[a-z]+$/i.test(url.pathname)) {
+            productPictures.add(url.pathname.slice(1));
+        }
     };
-    const usesPicture = style => [style.backgroundImage, style.content].some(value =>
-        [...value.matchAll(/url\("([^"]+)"\)/g)].some(([, url]) => namedPicture(url))
-    );
-    let productPicture = false;
+    const noteStylePictures = style => {
+        for (const value of [style.backgroundImage, style.content]) {
+            for (const [, url] of value.matchAll(/url\("([^"]+)"\)/g)) notePicture(url);
+        }
+    };
     const range = document.createRange();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
@@ -257,11 +261,11 @@ _VISIBLE_CONTENT = r"""
         if (!visible(element) ||
             !onScreen(element.getBoundingClientRect(), element, element.parentElement)) continue;
         const parent = getComputedStyle(element);
-        if (onCard && !productPicture) {
-            productPicture = usesPicture(parent) ||
-                (element instanceof HTMLImageElement && element.complete &&
-                 element.naturalWidth > 0 && namedPicture(element.currentSrc)) ||
-                (element instanceof SVGImageElement && namedPicture(element.href.baseVal));
+        if (onCard) {
+            noteStylePictures(parent);
+            if (element instanceof HTMLImageElement && element.complete &&
+                element.naturalWidth > 0) notePicture(element.currentSrc);
+            if (element instanceof SVGImageElement) notePicture(element.href.baseVal);
         }
         for (const pseudo of ["::before", "::after", "::marker"]) {
             const style = getComputedStyle(element, pseudo);
@@ -269,8 +273,9 @@ _VISIBLE_CONTENT = r"""
                 || Number(style.opacity) === 0) continue;
             if (pseudo === "::marker" && !parent.display.split(" ").includes("list-item"))
                 continue;
-            if (onCard && !productPicture && style.content !== "none" &&
-                style.content !== "normal") productPicture = usesPicture(style);
+            if (onCard && style.content !== "none" && style.content !== "normal") {
+                noteStylePictures(style);
+            }
             const content = pseudo === "::marker" && style.content === "normal"
                 ? parent.listStyleType : style.content;
             const text = generated(content);
@@ -286,7 +291,7 @@ _VISIBLE_CONTENT = r"""
         if (style === null) element.removeAttribute("style");
         else element.setAttribute("style", style);
     }
-    return {text, withoutEntrance, productPicture};
+    return {text, withoutEntrance, productPictures: [...productPictures]};
 }
 """
 
@@ -504,6 +509,7 @@ class Review:
     card_text: tuple[str, ...]
     scenes_without_text: tuple[int, ...]
     text_without_entrance: tuple[str, ...]
+    product_photo_names: tuple[str, ...] = ()
 
     def record(self) -> ReviewRecord:
         return {
@@ -524,7 +530,7 @@ class ReviewRecord(TypedDict):
 class _Content(TypedDict):
     text: list[str]
     withoutEntrance: list[str]
-    productPicture: bool
+    productPictures: list[str]
 
 
 @dataclass
@@ -534,16 +540,16 @@ class _Inspection:
     text: dict[str, None] = field(default_factory=dict)
     card_text: dict[str, None] = field(default_factory=dict)
     without_entrance: dict[str, None] = field(default_factory=dict)
-    product_picture: bool = False
+    product_pictures: dict[str, None] = field(default_factory=dict)
 
     def note(self, second: float, content: _Content) -> None:
         self.without_entrance.update(dict.fromkeys(content["withoutEntrance"]))
         texts = content["text"]
-        if not texts and not content["productPicture"]:
+        if not texts and not content["productPictures"]:
             return
         self.text.update(dict.fromkeys(texts))
         if second >= self.card_start:
-            self.product_picture |= content["productPicture"]
+            self.product_pictures.update(dict.fromkeys(content["productPictures"]))
             if texts:
                 self.card_text.setdefault(" ".join(texts), None)
         elif texts:
@@ -553,10 +559,11 @@ class _Inspection:
 
     def review(self) -> Review:
         return Review(
-            self.product_picture,
+            bool(self.product_pictures),
             tuple(self.card_text),
             tuple(self.silent_cuts),
             tuple(self.without_entrance),
+            tuple(self.product_pictures),
         )
 
 

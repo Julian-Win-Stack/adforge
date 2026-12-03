@@ -7,15 +7,21 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
+from io import BytesIO
+from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
+from django.db.models import Q
+from PIL import Image
+
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, page_text, step_lines, words_page
+from . import library, notices, page_text, product_options, step_lines, words_page
 from .models import Job
+from .plan_checks import usable_shop_photos
 
 if TYPE_CHECKING:
     from .work import AdTimeline
@@ -46,7 +52,7 @@ class Assets:
     pictures: dict[str, str]
     colours: list[str]
 
-    def describe(self) -> str:
+    def describe(self, *, product_colours: Sequence[str] | None = None) -> str:
         fonts = ", ".join(words_page.FONT_NAMES)
         pictures = ", ".join(self.pictures) or "none"
         colours = (
@@ -55,7 +61,15 @@ class Assets:
             )
             or "none"
         )
-        return f"Fonts: {fonts}. Named pictures: {pictures}. Brand colours: {colours}."
+        resources = f"Fonts: {fonts}. Named pictures: {pictures}."
+        if product_colours is None:
+            return f"{resources} Brand colours: {colours}."
+        product = (
+            f"Product photo colours: {', '.join(product_colours)}."
+            if product_colours
+            else "No colours could be read from the product photos."
+        )
+        return f"{resources} {product} Shop website colours: {colours}."
 
 
 _PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp"}
@@ -80,6 +94,52 @@ def assets_for(job: Job) -> Assets:
         if isinstance(colours, list)
         else [],
     )
+
+
+def product_photo_colours(job: Job, *, card_pictures: Sequence[str] = ()) -> list[str]:
+    """Read colours from the end card's product photos or the ad's saved choices."""
+    candidates = job.product.library.filter(
+        Q(file__in=card_pictures) | Q(number__in=job.product_photos)
+    )
+    by_number = {
+        photo.number: photo.file
+        for photo in usable_shop_photos(
+            [library.entry(row) for row in candidates], product_options.chosen(job)
+        )
+    }
+    eligible = set(by_number.values())
+    planned = (by_number[number] for number in job.product_photos if number in by_number)
+    for key in dict.fromkeys((*card_pictures, *planned)):
+        if key not in eligible:
+            continue
+        try:
+            colours = _photo_colours(file_store.read(key))
+        except OSError, Image.DecompressionBombError:
+            continue
+        if colours:
+            return colours
+    return []
+
+
+def _photo_colours(data: bytes) -> list[str]:
+    with Image.open(BytesIO(data)) as photo:
+        limit = Image.MAX_IMAGE_PIXELS
+        if limit is not None and photo.width * photo.height > limit:
+            return []
+        photo.thumbnail((128, 128), Image.Resampling.BOX)
+        # Exclude transparent pixels and near-white backgrounds before quantizing.
+        foreground = [
+            (r, g, b)
+            for r, g, b, alpha in batched(photo.convert("RGBA").tobytes(), 4, strict=True)
+            if alpha >= 128 and min(r, g, b) < 235
+        ]
+    if not foreground:
+        return []
+    sample = Image.new("RGB", (len(foreground), 1))
+    sample.putdata(foreground)
+    swatches = sample.quantize(colors=3).convert("RGB").getcolors() or []
+    ranked = sorted(((-count, rgb) for count, rgb in swatches if isinstance(rgb, tuple)))
+    return ["#{:02x}{:02x}{:02x}".format(*rgb) for _, rgb in ranked]
 
 
 def _picture_name(named: str, key: str) -> str | None:
@@ -361,11 +421,12 @@ def findings_for(
     known, without_currency = _product_prices(job)
     if known and not _shows_price(review["card_text"], known, without_currency):
         findings.append("The end card has no price matching the product information.")
-    findings.extend(
-        f"Scene {number} has no text over its filmed shot and no speech."
-        for number in review["scenes_without_text"]
-        if not _has_retained_speech(number, timeline)
-    )
+    if job.session is None or not job.session.one_agent:
+        findings.extend(
+            f"Scene {number} has no text over its filmed shot and no speech."
+            for number in review["scenes_without_text"]
+            if not _has_retained_speech(number, timeline)
+        )
     findings.extend(
         f"“{text[:120]}” has no entrance animation." for text in review["text_without_entrance"]
     )
