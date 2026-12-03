@@ -73,25 +73,29 @@ PLACE_NAMES = {
 
 
 MOST_TRIES = 2
+DIRECT_CLIP_TRIES = 4
 CLIP_LIMIT_REACHED = (
     "This run has used both of its clips. Keep any usable clip. If neither can be saved by "
     "a cut, give up and suggest a different way to make the same shot."
 )
 
 
-def tries_used(run: int | None) -> str:
+def tries_used(run: int | None, *, clip_limit: int | None = None) -> str:
     """The line every picture and film result ends on: the tries used of each limit by the
     scene agent's current run, which is `run` unless a note opened a newer one while `run`'s
     work was in flight."""
     made_in = SceneAgentRun.objects.filter(pk=run).first() if run is not None else None
     if made_in is None:
         return ""
+    if clip_limit is None:
+        direct = made_in.agent_fix.step.tool_call.session.one_agent
+        clip_limit = DIRECT_CLIP_TRIES if direct else MOST_TRIES
     window = made_in.agent_fix.scene_runs.latest("created_at", "pk")
     return (
         f"\nUsed in this run: starting pictures {window.starting_pictures} of "
         f"{window.starting_picture_limit}, end pictures {window.end_pictures} of "
         f"{window.end_picture_limit}, "
-        f"clips {window.clips} of {MOST_TRIES}."
+        f"clips {window.clips} of {clip_limit}."
     )
 
 
@@ -288,6 +292,7 @@ def _told(
     window: SceneAgentRun,
     *,
     changed: list[str] | None = None,
+    clip_limit: int = MOST_TRIES,
 ) -> ToolResult:
     """What the agent is told of a filmed try: what changed, what it was sent, its frames,
     and the judge's words."""
@@ -330,7 +335,7 @@ def _told(
         words.append("It fails.")
     else:
         words.append("You may keep this clip.")
-    return ToolResult("\n".join(words) + tries_used(window.pk), pictures)
+    return ToolResult("\n".join(words) + tries_used(window.pk, clip_limit=clip_limit), pictures)
 
 
 def _refuse_a_missing_own_place(scene: Scene, person_shown: str) -> None:
