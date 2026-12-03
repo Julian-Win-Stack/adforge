@@ -5,11 +5,11 @@ from pydantic import Field, StrictInt
 
 from chat import messages
 from chat.models import Attachment, Message
-from jobs import colours, cut_and_send, library, pace, scene_pictures, script_words, work
+from jobs import colours, cut_and_send, library, pace, script_words, work
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
 
-from . import execution_boundary, one_agent_scenes, scene_agent, step_signals
+from . import execution_boundary, one_agent_pictures, one_agent_scenes, scene_agent, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -17,7 +17,7 @@ from .scene_agent import lifecycle
 from .scene_agent.film import judge_picture_references, render_try, submit_try
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
 from .scene_agent.reference import pieces_for
-from .scene_forms import prose_video_prompt
+from .scene_forms import PULL_BACK, SilentMove, prose_video_prompt
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
@@ -51,6 +51,16 @@ class FilmScene(AdTool):
         default=None,
         description="Source clip length, 5 to 15 whole seconds. Null uses the planned length.",
     )
+    end_picture: int | None = Field(
+        default=None, description="End picture number made from this starting picture, if needed."
+    )
+    move: SilentMove = Field(
+        default="action", description="Use a previewed frame for a push in or pull back."
+    )
+    close_frame: int | None = Field(
+        default=None,
+        description="Close frame number from show_close_frame when moving to or from a crop.",
+    )
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
@@ -62,6 +72,7 @@ class FilmScene(AdTool):
                     raise Refused(CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
                 picture = self.starting_picture(scene)
+                self.frames(call, picture)
                 one_agent_scenes.start_making_step(
                     call,
                     scene,
@@ -95,20 +106,44 @@ class FilmScene(AdTool):
         return seconds
 
     def starting_picture(self, scene: Scene) -> ProducedItem:
-        pictures = scene.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
-        ).exclude(file="")
-        if self.picture is not None:
-            picture = pictures.filter(pk=self.picture).first()
-            if picture is None:
-                raise Refused("Name a finished starting picture from this scene.")
-        else:
-            picture = pictures.order_by("-created_at", "-pk").first()
-            if picture is None:
-                raise Refused("Draw a starting picture for this scene before filming.")
-        if not scene_pictures.matches(picture, scene):
-            raise Refused("The starting picture is out of date. Draw a new one before filming.")
-        return picture
+        return one_agent_scenes.starting_picture(scene, self.picture)
+
+    def frames(
+        self, call: ToolCall, picture: ProducedItem
+    ) -> tuple[str, str | None, ProducedItem | None]:
+        if self.move != "action":
+            if self.end_picture is not None:
+                raise Refused(
+                    "Use a camera move with a previewed crop or an end picture, one at a time."
+                )
+            if self.close_frame is None:
+                raise Refused("Use show_close_frame and give its close frame number for this move.")
+            close = one_agent_pictures.previewed_frame(call, picture, self.close_frame)
+            if self.move == PULL_BACK:
+                return close, picture.file, None
+            return picture.file, close, None
+        if self.close_frame is not None:
+            raise Refused("Choose push in or pull back to film with a close frame.")
+        if self.end_picture is None:
+            return picture.file, None, None
+        scene_id = picture.scene_id
+        assert scene_id is not None
+        end = (
+            ProducedItem.objects.filter(
+                pk=self.end_picture,
+                kind=ProducedItem.Kind.END_PICTURE,
+                made_from=picture,
+                scene_id=scene_id,
+                step__status=SceneStep.Status.FINISHED,
+            )
+            .exclude(file="")
+            .first()
+        )
+        if end is None:
+            raise Refused(
+                "Choose an end picture made from this starting picture, or make one first."
+            )
+        return picture.file, end.file, end
 
 
 def film(step: SceneStep) -> ProducedItem:
@@ -121,6 +156,7 @@ def film(step: SceneStep) -> ProducedItem:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
         voice = work.voice_words(scene.job) if scene.line else ""
+        first, last, end = tool.frames(call, picture)
         prompt = prose_video_prompt(
             tool.description,
             tool.sounds,
@@ -128,10 +164,12 @@ def film(step: SceneStep) -> ProducedItem:
             on_camera=scene.sound == "speaking",
             voice_words=voice,
             gender=scene.job.person_gender,
+            has_end=last is not None,
         )
-        execution_boundary.before_film(call, fixing, picture, None)
+        execution_boundary.before_film(call, fixing, picture, end)
         colour = cut_and_send.planned_colour(scene)
-        pieces = pieces_for(scene)
+        # H3's example-video request cannot pin first and last frames.
+        pieces = pieces_for(scene) if last is None else []
         sent = library.SentList(
             colour=colour or colours.NONE,
             pictures=[],
@@ -140,7 +178,12 @@ def film(step: SceneStep) -> ProducedItem:
             recolours=[],
             prompt=prompt,
             mode="reference" if pieces else "start_frame",
-            starting_picture=library.StartingPicture(file=picture.file),
+            starting_picture=library.StartingPicture(file=first),
+            end_picture=library.StartingPicture(file=last) if last else None,
+            keep_final_frame=last is not None,
+            failed_end_picture_id=(
+                end.pk if end and (end.ruling or {}).get("status") == "failed" else None
+            ),
             scene_run=run.pk,
             voice_words=voice,
             seconds=tool.clip_seconds(scene),

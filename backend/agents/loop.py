@@ -1306,10 +1306,15 @@ def unread_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     """The scene steps `agent` started in the session that have ended, but those the shop
-    owner's pause cancelled: the pause's note tells it of them."""
-    return SceneStep.objects.filter(
-        tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
-    ).exclude(status=SceneStep.Status.CANCELLED)
+    owner's pause cancelled. Its note tells the agent which steps stopped. Inline crops
+    come back as the tool's own answer."""
+    return (
+        SceneStep.objects.filter(
+            tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
+        )
+        .exclude(status=SceneStep.Status.CANCELLED)
+        .exclude(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, result="")
+    )
 
 
 def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:

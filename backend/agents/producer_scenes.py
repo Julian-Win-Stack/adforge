@@ -910,6 +910,7 @@ STEP_NAMES = {
     SceneStep.Kind.SCENE_AGENT: "scene agent",
     SceneStep.Kind.STARTING_PICTURE: "starting picture",
     SceneStep.Kind.DRAW_SCENE_PICTURE: "starting picture",
+    SceneStep.Kind.END_SCENE_PICTURE: "end picture",
     SceneStep.Kind.LINE_AUDIO: "line's audio",
     SceneStep.Kind.TRANSCRIPT: "transcript",
     SceneStep.Kind.CLIP: "clip",
@@ -953,6 +954,7 @@ def _start_step(
     owner_note: str = "",
     fix_goal: str = "",
     look_words: str = "",
+    enqueue: bool = True,
 ) -> SceneStep:
     """Start a scene step in the background, from the scene's line, what it shows and its
     B-roll labels as they stand, unless one of its kind is already running for the scene:
@@ -988,9 +990,10 @@ def _start_step(
         # Another started it since the look above.
         raise Refused(busy) from None
     # Import here because the tasks module loads the Producer at startup.
-    from .tasks import run_scene_step
+    if enqueue:
+        from .tasks import run_scene_step
 
-    transaction.on_commit(lambda: run_scene_step.delay(step.pk))
+        transaction.on_commit(lambda: run_scene_step.delay(step.pk))
     return step
 
 

@@ -9,14 +9,14 @@ from pydantic import BaseModel, Field
 from chat import messages
 from chat.models import Attachment
 from gateway.types import Image
-from jobs import library_items, scene_references, work
+from jobs import library_items, scene_pictures, scene_references, work
 from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
 from . import hard_list, scene_agent
 from .loop import Refused
 from .models import ToolCall
-from .producer_common import AdTool, _a_checked_scene
+from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
 from .scene_agent.draw_starting_picture import (
@@ -26,14 +26,19 @@ from .scene_agent.draw_starting_picture import (
     result,
 )
 
-MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
+MAKING_STEPS = (
+    SceneStep.Kind.DRAW_SCENE_PICTURE,
+    SceneStep.Kind.END_SCENE_PICTURE,
+    SceneStep.Kind.FILM_SCENE,
+)
 
 
-def locked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
+def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: bool = True) -> Scene:
     """Read the current scene while holding the ad lock, even across an edit or replan."""
-    scene = _a_checked_scene(call, number, ad=ad)
+    read_scene = _a_checked_scene if needs_clip else _a_planned_scene
+    scene = read_scene(call, number, ad=ad)
     Job.objects.select_for_update().get(pk=scene.job_id)
-    locked = _a_checked_scene(call, number, ad=ad)
+    locked = read_scene(call, number, ad=ad)
     if locked.pk != scene.pk:
         raise Refused("The scene changed. Read the current plan and choose its scene.")
     return locked
@@ -42,6 +47,25 @@ def locked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
 def require_idle_scene(scene: Scene) -> None:
     if scene.steps.filter(kind__in=MAKING_STEPS, status=SceneStep.Status.RUNNING).exists():
         raise Refused(f"Scene {scene.number} already has work in progress. Wait for its result.")
+
+
+def starting_picture(scene: Scene, number: int | None) -> ProducedItem:
+    """Use a finished starting picture from this scene whose saved inputs still match."""
+    pictures = scene.produced.filter(
+        kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
+    ).exclude(file="")
+    picture = (
+        pictures.filter(pk=number).first()
+        if number is not None
+        else pictures.order_by("-created_at", "-pk").first()
+    )
+    if picture is None:
+        if number is not None:
+            raise Refused("Name a finished starting picture from this scene.")
+        raise Refused("Draw or fit a starting picture for this scene first.")
+    if not scene_pictures.matches(picture, scene):
+        raise Refused("The starting picture is out of date. Draw or fit a new one.")
+    return picture
 
 
 def open_run(scene: Scene) -> SceneAgentRun | None:
@@ -82,6 +106,7 @@ def start_making_step(
     run: SceneAgentRun | None,
     note: str,
     picture: ProducedItem | None = None,
+    enqueue: bool = True,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
     require_idle_scene(scene)
@@ -92,6 +117,7 @@ def start_making_step(
         busy=f"Scene {scene.number} already has work in progress.",
         note=note,
         picture=picture,
+        enqueue=enqueue,
     )
     if run is None:
         run = scene_agent.current_run(scene_agent.started(step))
@@ -128,7 +154,7 @@ class DrawScenePicture(AdTool):
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
-                locked = locked_scene(call, self.scene, ad=self.ad)
+                locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 run = open_run(locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
