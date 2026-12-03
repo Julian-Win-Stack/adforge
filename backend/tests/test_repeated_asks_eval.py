@@ -351,5 +351,6 @@ def test_the_player_can_script_a_scene_run_that_breaks_without_a_clip(playing: P
 
     assert not record["error"]
     [run] = record["asks"][0]["runs"]
-    assert run["clips"] == 0
+    assert run["clips"] == 1  # Film reserves an attempt before submitting to the provider.
+    assert not run["filmed"] and not run["passed"]
     assert "The scripted service broke" in run["ended"]

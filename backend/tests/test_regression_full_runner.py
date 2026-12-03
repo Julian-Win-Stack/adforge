@@ -24,7 +24,7 @@ from gateway import fake
 from gateway.fake import FakeModel, turn
 from gateway.gateway import running_tool
 from gateway.models import ModelCall
-from gateway.types import EDITING_FOR, Picture, RefusedForMoney, Turn
+from gateway.types import EDITING_FOR, Picture, PictureQuality, RefusedForMoney, Turn
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -224,7 +224,13 @@ def test_scene_draws_overlap_at_the_paid_service_with_separate_database_connecti
     original = fake_model.edit
 
     def simultaneous(
-        *, model: str, prompt: str, pictures: Sequence[bytes], size: str, on_azure: bool = False
+        *,
+        model: str,
+        prompt: str,
+        pictures: Sequence[bytes],
+        size: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
     ) -> Picture:
         if EDITING_FOR.get() == "draw_scene_picture":
             with lock:
@@ -232,7 +238,14 @@ def test_scene_draws_overlap_at_the_paid_service_with_separate_database_connecti
                 assert connection.connection is not None
                 connections.add(connection.connection.info.backend_pid)
             arrived.wait(timeout=10)
-        return original(model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure)
+        return original(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
 
     monkeypatch.setattr(fake_model, "edit", simultaneous)
     ledger = SpendLedger(store.run_dir("parallel") / "spend.json", Decimal("25"), pacing=False)
