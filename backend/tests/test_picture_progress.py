@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.types import EDITING_FOR, Picture
+from gateway.types import EDITING_FOR, Picture, PictureQuality
 from jobs.models import Job
 
 from .conftest import HeldSteps
@@ -31,7 +31,9 @@ def test_poll_names_the_picture_only_from_drawing_to_landing(
     drawing = fake_model.draw
     captured = []
 
-    def draw(*, model: str, prompt: str, on_azure: bool = False) -> Picture:
+    def draw(
+        *, model: str, prompt: str, quality: PictureQuality = "high", on_azure: bool = False
+    ) -> Picture:
         response = api.get(path, {"picture_progress": "1"})
         [active] = json.loads(response[headers])["active"]
         assert (active["width"], active["height"]) == (720, 1280)
@@ -41,7 +43,8 @@ def test_poll_names_the_picture_only_from_drawing_to_landing(
         assert json.loads(response[headers])["landed"] == []
         assert headers not in api.get(path).headers
         captured.append(active["key"])
-        return drawing(model=model, prompt=prompt, on_azure=on_azure)
+        assert quality == "medium"
+        return drawing(model=model, prompt=prompt, quality=quality, on_azure=on_azure)
 
     monkeypatch.setattr(fake_model, "draw", draw)
     fake_model.respond(
@@ -130,7 +133,10 @@ def test_pause_hides_a_picture_that_was_already_drawing(
     captured = []
     drawing = fake_model.draw
 
-    def pause_while_drawing(*, model: str, prompt: str, on_azure: bool = False) -> Picture:
+    def pause_while_drawing(
+        *, model: str, prompt: str, quality: PictureQuality, on_azure: bool = False
+    ) -> Picture:
+        assert quality == "medium"
         during = api.get(path + "messages/", {"picture_progress": "1"})
         assert len(json.loads(during["X-Picture-Progress"])["active"]) == 1
         stopped = api.post(path + "pause/")
@@ -138,7 +144,7 @@ def test_pause_hides_a_picture_that_was_already_drawing(
         paused = api.get(path + "messages/", {"picture_progress": "1"})
         assert json.loads(paused["X-Picture-Progress"])["active"] == []
         captured.append(True)
-        return drawing(model=model, prompt=prompt, on_azure=on_azure)
+        return drawing(model=model, prompt=prompt, quality=quality, on_azure=on_azure)
 
     monkeypatch.setattr(fake_model, "draw", pause_while_drawing)
     fake_model.respond(
@@ -174,8 +180,10 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
         prompt: str,
         pictures: Sequence[bytes],
         size: str,
+        quality: PictureQuality,
         on_azure: bool = False,
     ) -> Picture:
+        assert quality == "high"
         during = api.get(path, {"picture_progress": "1"})
         named = json.loads(during["X-Picture-Progress"])["active"]
         if EDITING_FOR.get() == "draw_scene_picture":
@@ -187,7 +195,14 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
             keys.append(active["key"])
         else:
             assert named == []
-        return edit(model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure)
+        return edit(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
 
     monkeypatch.setattr(fake_model, "edit", edit_while_polling)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)

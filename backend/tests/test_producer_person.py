@@ -186,6 +186,7 @@ def test_the_person_is_drawn_and_its_voice_is_left_for_the_scene_clips(
     say("Make the person")
 
     assert paid_for()[-1] == "draw_person"
+    assert fake_model.picture_qualities[-1] == "high"
     assert not {"design_voice", "measure_voice", "speak_line"} & set(paid_for())
     (drawn,) = handoffs("draw_person")
     assert "The person: a woman." in drawn["prompt"]
