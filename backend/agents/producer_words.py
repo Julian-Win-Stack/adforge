@@ -98,6 +98,11 @@ class WriteWordsPage(AdTool):
                             job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM
                         )
                         raise Failed(detail)
+                    if any("names a file" in p or "open a resource" in p for p in drafted.problems):
+                        detail += (
+                            '\nUse these exact names, a picture as <img src="its name">. '
+                            + assets.describe()
+                        )
                     raise Refused(detail)
                 with transaction.atomic():
                     current = Job.objects.select_for_update().get(pk=job.pk)
