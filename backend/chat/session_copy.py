@@ -129,6 +129,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
     (ToolCall, "pictures"),
+    (ToolCall, "tip_files"),
     (SceneStep, "pictures"),
     (SystemNote, "pictures"),
     (PageVideoWatch, "players"),
