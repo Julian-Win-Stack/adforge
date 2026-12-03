@@ -19,12 +19,16 @@ from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from .loop import Refused, Tool
 from .models import ToolCall
+from .owner_duration import owner_ad_duration
 from .producer_common import AdTool, _keep_job, _the_ad
 
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
 NO_PHOTO = "option_without_photos"
+LENGTH = "length"
+LENGTH_OPTIONS = (15, 30)
+LENGTH_TARGET = "target_seconds"
 _CARD_SHOWN = "The Ideas card is shown. Wait for the shop owner's go."
 _NO_PHOTO_NEXT = (
     "Show a replacement Ideas card offering options that have usable photos. "
@@ -57,6 +61,13 @@ class Idea(BaseModel):
 
 
 class OneAgentIdea(Idea):
+    length_reason: str | None = Field(
+        default=None,
+        description="In one plain sentence for the owner, say why this length suits the idea. "
+        "Choose 30 seconds only when the feeling depends on a pause, when someone talks, or "
+        "when the story needs more time for its steps to play at real speed. Otherwise choose "
+        "15 seconds. Use the owner's length if they already gave one.",
+    )
     who_is_on_screen: str | None = Field(
         default=None,
         description="Who appears and what they do with the product, or 'no one' for a product-only "
@@ -140,7 +151,7 @@ class ShowPlanCard(Tool):
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
                 )
-            card_data = self._card()
+            card_data = self._card(job)
             if self.reference_video is not None:
                 reference = session.tool_calls.filter(
                     tool="break_down_reference_ad",
@@ -210,7 +221,7 @@ class ShowPlanCard(Tool):
                     )
         return None
 
-    def _card(self) -> dict[str, object]:
+    def _card(self, job: Job) -> dict[str, Any]:
         questions: list[dict[str, object]] = [
             {
                 "key": "plan",
@@ -249,22 +260,65 @@ class OneAgentShowPlanCard(ShowPlanCard):
         description="Why you recommend this idea. If the product isn't part of a real moment "
         "with people in your pick, explain why this idea fits better. The shop owner's ask wins.",
     )
+    questions: list[Question] = Field(
+        description="Your questions, each with your pick. The card asks about length itself."
+    )
 
     def _problem(self, job: Job) -> str | None:
         if problem := super()._problem(job):
             return problem
+        given = _page_length(job)
         for number, idea in enumerate(self.ideas, start=1):
             missing = [
                 name
                 for name, words in (
                     ("who is on screen", idea.who_is_on_screen),
                     ("the feeling", idea.feeling),
+                    ("the length reason", idea.length_reason),
                 )
                 if not words or not words.strip()
             ]
             if missing:
                 return f"idea {number}, {idea.title!r}, needs {' and '.join(missing)}."
+            if given is None and idea.seconds not in LENGTH_OPTIONS:
+                return f"idea {number}, {idea.title!r}, must be 15 or 30 seconds."
         return None
+
+    def _card(self, job: Job) -> dict[str, Any]:
+        card = super()._card(job)
+        questions = card["questions"]
+        given = _page_length(job)
+        if given is not None:
+            for idea in questions[0]["choices"]:
+                idea["seconds"] = given
+            card[LENGTH_TARGET] = given
+        else:
+            questions.insert(
+                1,
+                {
+                    "key": LENGTH,
+                    "asks": "How long should the ad be?",
+                    "choices": [f"{seconds} seconds" for seconds in LENGTH_OPTIONS],
+                    "seconds": list(LENGTH_OPTIONS),
+                    "tradeoffs": [
+                        "More people watch to the end, and the price shows sooner. "
+                        "Best for one clear moment.",
+                        "The moment gets room to breathe. It takes longer to make, "
+                        "and more clips means more chances of a flaw.",
+                    ],
+                    "pick": LENGTH_OPTIONS.index(self.ideas[self.ideas_pick - 1].seconds),
+                },
+            )
+        return card
+
+
+def _page_length(job: Job) -> int | None:
+    """A draft can already carry the length the owner gave when their page was read."""
+    if job.status == Job.Status.PAGE_READ and (
+        job.chosen_plan is None or NO_PHOTO in job.chosen_plan
+    ):
+        return job.target_seconds
+    return None
 
 
 def page_read(job: Job) -> bool:
@@ -374,18 +428,21 @@ def answer(
         if ideas is not None and not modern:
             raise NotAChoice("This plan card takes one plan.")
         picked = _picks(card, choices, owner_idea, ideas=ideas)
+        if ideas and LENGTH in picked and ideas[0] != picked["plan"][0]:
+            picked["length_idea"] = ideas[0]
         card.answer = picked
         job = (
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
         more_ideas = len(ideas) - 1 if ideas is not None else 0
         first_title = chosen(card, idea_index=ideas[0])["idea"]["title"] if ideas else None
+        first_pick = chosen(card)
         explicit_option = _explicit_option(card, choices)
         option = (
             _keep_choice(
                 session,
                 job,
-                chosen(card),
+                first_pick,
                 title=first_title,
                 more_ideas=more_ideas,
                 owner_selected=explicit_option,
@@ -393,6 +450,7 @@ def answer(
             if job is not None
             else ""
         )
+        ads = [job] if job is not None else []
         if job is not None and modern and not option:
             numbers = [job.number]
             if ideas is not None:
@@ -402,10 +460,14 @@ def answer(
                         session, ad, chosen(card, idea_index=index), owner_selected=explicit_option
                     )
                     numbers.append(ad.number)
+                    ads.append(ad)
             if ideas is not None or session.jobs.exclude(pk=job.pk).exists():
                 picked["ads"] = numbers
         _save_answer(card, picked, option)
-        said = "\n".join(_said(question, picked) for question in card.card["questions"])
+        said = "\n".join(
+            _said(question, picked, seconds=first_pick.get(LENGTH_TARGET))
+            for question in card.card["questions"]
+        )
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
         message = messages.add(
@@ -413,6 +475,9 @@ def answer(
         )
         if option and job is not None:
             _tell_no_photo(job, option)
+        elif LENGTH_TARGET in first_pick and not owner_idea:
+            for ad in ads:
+                _acknowledge(session, card, ad, answered_on_card=True)
         return message
 
 
@@ -450,9 +515,12 @@ def _finish(
     *,
     direction: Idea | None = None,
     option: str = "",
+    seconds: int | None = None,
 ) -> str:
     """Keep picks and direction under the session lock. Give an option missing photos."""
-    picked = _picks(card, choices, idea, option=option)
+    picked = _picks(card, choices, idea, option=option, typed=True)
+    if seconds is not None:
+        picked[LENGTH_TARGET] = seconds
     card.answer = picked
     selection = _with_direction(chosen(card), direction, option)
     missing = _keep_choice(
@@ -475,6 +543,7 @@ def _picks(
     *,
     ideas: list[int] | None = None,
     option: str = "",
+    typed: bool = False,
 ) -> dict[str, Any]:
     questions = card.card["questions"]
     unknown = set(choices or {}) - {question["key"] for question in questions}
@@ -503,6 +572,13 @@ def _picks(
             picked[key] = sorted(ideas)
             continue
         index = (choices or {}).get(key, question["pick"])
+        if key == LENGTH and key not in (choices or {}):
+            if typed:
+                continue
+            plan = next(q for q in questions if q["key"] == "plan")
+            first = ideas[0] if ideas else picked.get("plan")
+            first = plan["pick"] if first is None else first
+            index = question["seconds"].index(plan["choices"][first]["seconds"])
         if option and key not in (choices or {}) and (options := question.get("product_options")):
             index = next(
                 (i for i, name in enumerate(options) if name.casefold() == option.casefold()),
@@ -539,8 +615,17 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     answers: list[str] = []
     if card.card.get("option_named"):
         kept["product_option"] = card.card["option_named"]
+    target = card.answer.get(LENGTH_TARGET, card.card.get(LENGTH_TARGET))
     for question in card.card["questions"]:
         key = question["key"]
+        if key == LENGTH:
+            index = card.answer.get(key)
+            if index is not None:
+                target = question["seconds"][index]
+                answers.append(_said(question, card.answer))
+            elif target is None and kept["idea"] is not None:
+                target = kept["idea"]["seconds"]
+            continue
         index = card.answer[key]
         if key == "plan":
             if isinstance(index, list):
@@ -559,7 +644,15 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
         kept["owner_idea"] = card.answer["idea"]
     if answers:
         kept["answers"] = answers
-    return kept
+    if target is not None:
+        kept[LENGTH_TARGET] = target
+    return _at_target_length(kept)
+
+
+def _at_target_length(selection: dict[str, Any]) -> dict[str, Any]:
+    if (seconds := selection.get(LENGTH_TARGET)) is not None and (idea := selection.get("idea")):
+        return {**selection, "idea": {**idea, "seconds": seconds}}
+    return selection
 
 
 def _option(job: Job, said: str) -> str:
@@ -591,6 +684,7 @@ def _keep_choice(
     owner_selected: bool | None = None,
 ) -> str:
     """Keep the owner's direction and apply known product option references for photo filtering."""
+    selection = _at_target_length(selection)
     option = product_options.named(job, selection.get("product_option"))
     if option:
         selection = {**selection, "product_option": option}
@@ -607,8 +701,8 @@ def _keep_choice(
     ):
         missing = option
         selection = {**selection, "idea": None, NO_PHOTO: option}
-    elif idea:
-        job.target_seconds = idea["seconds"]
+    elif (seconds := selection.get(LENGTH_TARGET)) is not None or idea:
+        job.target_seconds = seconds if seconds is not None else idea["seconds"]
         fields.append("target_seconds")
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
@@ -628,6 +722,28 @@ def _tell_no_photo(job: Job, option: str) -> Message | None:
         f"None of the page's photos shows {option}, so I can't make the ad of it yet. "
         "Pick another option on the new card, or send a photo of it.",
         Message.Level.PROBLEM,
+    )
+
+
+def _acknowledge(
+    session: Session, card: PlanCard | None, job: Job, *, answered_on_card: bool = False
+) -> None:
+    plan = job.chosen_plan or {}
+    idea = plan.get("idea")
+    title = f"“{idea['title']}”" if idea else "your idea"
+    option = plan.get("product_option")
+    which = f" for {option}" if option and option != "all" else ""
+    numbered = (
+        (card.answer or {}).get("ads")
+        if card is not None
+        else session.jobs.exclude(pk=job.pk).exists()
+    )
+    ad = f"Ad {job.number}: " if numbered else ""
+    messages.add(
+        session,
+        role=Message.Role.AGENT,
+        text=f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds.",
+        answers_plan_card=card.pk if card is not None and not answered_on_card else None,
     )
 
 
@@ -655,14 +771,14 @@ def _idea_detail(idea: dict[str, Any]) -> str:
     return detail
 
 
-def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:
+def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | None = None) -> str:
     index = picked[question["key"]]
     numbers = picked.get("ads")
     if index is None:
         label = f"Ad {numbers[0]}:" if numbers else question["asks"]
         return f"{label} My own idea: {picked['idea']}"
     if isinstance(index, list):
-        ideas = [_idea_label(question["choices"][i]) for i in index]
+        ideas = [_idea_label(question["choices"][i], seconds) for i in index]
         if numbers:
             return "\n".join(
                 f"Ad {number}: {idea}" for number, idea in zip(numbers, ideas, strict=True)
@@ -671,18 +787,20 @@ def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:
     choice = question["choices"][index]
     if question["key"] == "plan":
         label = f"Ad {numbers[0]}:" if numbers else question["asks"]
-        return f"{label} {_idea_label(choice)}"
+        return f"{label} {_idea_label(choice, seconds)}"
     return f"{question['asks']} {choice}"
 
 
-def _idea_label(idea: dict[str, Any]) -> str:
-    return f"“{idea['title']}” ({_idea_kind(idea)}, {idea['seconds']} s)"
+def _idea_label(idea: dict[str, Any], seconds: int | None = None) -> str:
+    return f"“{idea['title']}” ({_idea_kind(idea)}, {seconds or idea['seconds']} s)"
 
 
 def owner_answer_for_facts(card: PlanCard) -> str:
     """Keep the owner's words and answers to product questions, without generated Idea labels."""
     assert card.answer is not None
-    answers = [_said(q, card.answer) for q in card.card["questions"] if q["key"] != "plan"]
+    answers = [
+        _said(q, card.answer) for q in card.card["questions"] if q["key"] not in ("plan", LENGTH)
+    ]
     if idea := card.answer.get("idea"):
         answers.append(idea)
     return "\n".join(answers)
@@ -700,7 +818,7 @@ def for_producer(card: PlanCard) -> str:
     others = [
         _said(question, card.answer)
         for question in card.card["questions"]
-        if question["key"] != "plan"
+        if question["key"] != "plan" and question["key"] in card.answer
     ]
     also = f" Their other answers: {' '.join(others)}" if others else ""
     numbers = card.answer.get("ads")
@@ -794,12 +912,27 @@ class TakeOwnersIdea(AdTool):
                 ):
                     raise Refused("no reply to this Ideas card was in the chat you read.")
                 words = last.text if self.idea is not None else ""
-                choices, has_option_answer = self._choices(card)
+                length = next((q for q in card.card["questions"] if q["key"] == LENGTH), None)
+                seconds = (
+                    owner_ad_duration(last.text, answering_card=True)
+                    if length is not None or LENGTH_TARGET in card.card
+                    else None
+                )
+                choices, has_option_answer = self._choices(card, length=length, seconds=seconds)
+                if seconds is not None and length is not None and seconds in length["seconds"]:
+                    seconds = None
                 if has_option_answer:
                     option = ""
                 try:
                     missing = _finish(
-                        session, card, job, choices, words, direction=self.idea, option=option
+                        session,
+                        card,
+                        job,
+                        choices,
+                        words,
+                        direction=self.idea,
+                        option=option,
+                        seconds=seconds,
                     )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
@@ -823,17 +956,8 @@ class TakeOwnersIdea(AdTool):
                 idea = saved["idea"]
                 chosen_option = saved.get("product_option")
                 which = f" for {chosen_option}" if chosen_option and chosen_option != "all" else ""
-                if card is not None:
-                    ad = f"Ad {job.number}: " if card.answer and card.answer.get("ads") else ""
-                    messages.add(
-                        session,
-                        role=Message.Role.AGENT,
-                        text=(
-                            f"{ad}I'll make “{idea['title']}”{which}, "
-                            f"about {idea['seconds']} seconds."
-                        ),
-                        answers_plan_card=card.pk,
-                    )
+                if card is not None or LENGTH_TARGET in selected and selected.get("idea") is None:
+                    _acknowledge(session, card, job)
                 target = (
                     f"ad {job.number}" if session.jobs.exclude(pk=job.pk).exists() else "the ad"
                 )
@@ -844,7 +968,9 @@ class TakeOwnersIdea(AdTool):
             call.save(update_fields=["result"])
         return result
 
-    def _choices(self, card: PlanCard) -> tuple[dict[str, int] | None, bool]:
+    def _choices(
+        self, card: PlanCard, *, length: dict[str, Any] | None, seconds: int | None
+    ) -> tuple[dict[str, int] | None, bool]:
         questions = [question for question in card.card["questions"] if question["key"] != "plan"]
         choices: dict[str, int] = {}
         has_option = False
@@ -857,6 +983,11 @@ class TakeOwnersIdea(AdTool):
                 raise Refused(f"question {answer.question} was answered twice.")
             choices[key] = answer.choice - 1
             has_option |= "product_options" in question or key == "product_option"
+        if length is not None and seconds is not None:
+            if seconds in length["seconds"]:
+                choices[LENGTH] = length["seconds"].index(seconds)
+            else:
+                choices.pop(LENGTH, None)
         if self.idea is not None:
             return choices, has_option
         if self.idea_number is not None:

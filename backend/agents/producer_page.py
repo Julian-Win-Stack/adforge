@@ -44,6 +44,7 @@ from . import (
 )
 from .loop import Failed, Refused, Tool, ToolResult
 from .models import AUTOMATIC_PAGE_CALL, COMPARE_PRODUCT_PAGES, ToolCall
+from .owner_duration import owner_ad_duration
 from .producer_common import (
     _owner_photos,
     _page_read,
@@ -216,7 +217,10 @@ def start_owner_link(session: Session) -> ToolCall | None:
             ):
                 return None
             tool = ReadPage.name
-            arguments = {"link": links[0], "target_seconds": None}
+            arguments = {
+                "link": links[0],
+                "target_seconds": owner_ad_duration(_WEB_LINK.sub(" ", message.text)),
+            }
             why = "I’m reading the product link the owner sent."
         else:
             if comparisons.exists() or len({page.site_of(urlsplit(link)) for link in links}) != 1:

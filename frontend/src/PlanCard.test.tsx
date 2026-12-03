@@ -141,6 +141,63 @@ const LINK = said("user", "Make an ad for https://shop.example/mug");
 const back = () => screen.getByRole("button", { name: "Previous question" });
 const next = () => screen.getByRole("button", { name: "Next question" });
 
+test(
+  "the length step follows the first selected idea and keeps an explicit length",
+  { timeout: 15_000 },
+  async () => {
+    const choices = [
+      { ...idea("The first harvest", "Product demo", 15), length_reason: "One moment tells it." },
+      { ...idea("A slow weekend", "Gift", 30), length_reason: "The reaction needs a pause." },
+      idea("A packed lunch", "Daily routine", 15),
+    ];
+    const planCard: PlanCard = {
+      ...IDEAS,
+      questions: [
+        { key: "plan", asks: "Which idea?", choices, pick: 0 },
+        {
+          key: "length",
+          asks: "How long should the ad be?",
+          choices: ["15 seconds", "30 seconds"],
+          seconds: [15, 30],
+          tradeoffs: [
+            "More people watch to the end, and the price shows sooner. Best for one clear moment.",
+            "The moment gets room to breathe. It takes longer to make, and more clips means more chances of a flaw.",
+          ],
+          pick: 0,
+        },
+      ],
+    };
+    const posted = await session([LINK, said("agent", "", { plan_card: planCard })]);
+    const card = within(screen.getByRole("form", { name: "Ideas card" }));
+    const short = () => card.getByRole("radio", { name: "15 seconds" });
+    const long = () => card.getByRole("radio", { name: "30 seconds" });
+    expect(card.queryByText(/· \d+ s/)).toBeNull();
+    await userEvent.click(next());
+    expect(within(short()).getByText("Agent's pick")).toBeTruthy();
+    expect(within(short()).getByText("One moment tells it.")).toBeTruthy();
+    expect(within(short()).getByText(/the price shows sooner/)).toBeTruthy();
+    expect(within(long()).getByText(/more chances of a flaw/)).toBeTruthy();
+
+    await userEvent.click(back());
+    await userEvent.click(card.getByRole("button", { name: "The first harvest" }));
+    await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
+    await userEvent.click(next());
+    expect(within(long()).getByText("Agent's pick")).toBeTruthy();
+    expect(within(long()).getByText("The reaction needs a pause.")).toBeTruthy();
+    expect(long().getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(long());
+
+    await userEvent.click(back());
+    await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
+    await userEvent.click(card.getByRole("button", { name: "A packed lunch" }));
+    await userEvent.click(next());
+    expect(within(short()).getByText("Agent's pick")).toBeTruthy();
+    expect(long().getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+    await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 1 }, ideas: [2] }));
+  },
+);
+
 test.each([1, 2, 3])("the Ideas card shows progress for %i questions", async (steps) => {
   const third: PlanCard["questions"][number] = {
     key: "question_2",
@@ -154,6 +211,7 @@ test.each([1, 2, 3])("the Ideas card shows progress for %i questions", async (st
 
   if (steps === 1) {
     expect(card.queryByTestId("question-progress")).toBeNull();
+    expect(card.getByText(/· 20 s/)).toBeTruthy();
     return;
   }
 

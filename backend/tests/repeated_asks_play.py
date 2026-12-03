@@ -254,11 +254,12 @@ def make_the_ad(
         "ideas": [
             {
                 "kind": kind,
-                "seconds": seconds,
+                "seconds": 15 if seconds < 23 else 30,
                 "title": title,
                 "built_on": shop.page_text,
                 "opens": opening,
                 "why": "It shows what the product does.",
+                "length_reason": "It gives the demonstration time to read clearly.",
                 "who_is_on_screen": "A presenter shows how they use the product.",
                 "feeling": "It feels easier to get a familiar task done.",
             }

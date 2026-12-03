@@ -28,6 +28,7 @@ from jobs.plan_form import (
 from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
+from .plan_card import LENGTH_TARGET
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
 
 
@@ -127,6 +128,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     f"scene {running} is still being made. Plan the ad again when it is ready."
                 )
             target = self.target_seconds if self.target_seconds is not None else job.target_seconds
+            if not old and (picked := (job.chosen_plan or {}).get(LENGTH_TARGET)) is not None:
+                target = picked
             library = library_of(job)
             checked = check_plan(
                 self,

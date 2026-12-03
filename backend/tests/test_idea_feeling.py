@@ -30,6 +30,7 @@ def _directions() -> list[dict[str, Any]]:
             "built_on": reason,
             "opens": opens,
             "why": "It gives the buyer a way to imagine the product in use.",
+            "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
             "feeling": feeling,
         }
@@ -127,14 +128,20 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
     api: APIClient, session_id: str, producer: ScriptedProducer, product_page_url: str
 ) -> None:
     plain_ideas = [
-        {key: value for key, value in idea.items() if key not in {"who_is_on_screen", "feeling"}}
+        {
+            key: value
+            for key, value in idea.items()
+            if key not in {"who_is_on_screen", "feeling", "length_reason"}
+        }
         for idea in _directions()
     ]
     _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
     saved = PlanCard.objects.get(session_id=session_id)
     saved.card["questions"][0]["choices"] = plain_ideas
+    saved.card["questions"] = saved.card["questions"][:1]
     saved.save(update_fields=["card"])
     card = _the_card(api, session_id)
+    assert [question["key"] for question in card["questions"]] == ["plan"]
 
     producer.fake_model.respond("produce", turn(says="I have the choice."))
     answer = _answer(api, session_id, card["id"], choices={"plan": 1})
