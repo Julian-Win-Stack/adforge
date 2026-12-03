@@ -63,10 +63,8 @@ from .types import (
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
-    StepFinished,
     ToolRequest,
     ToolSpec,
-    ToolUse,
     Transcription,
     TranscriptionHandoff,
     TranscriptionProvider,
@@ -350,7 +348,6 @@ def _turn_input(
     return handoff, [
         Image(label=picture.label, key=picture.key)
         for each in handoff.conversation
-        if isinstance(each, (ToolUse, StepFinished))
         for picture in each.pictures
     ]
 

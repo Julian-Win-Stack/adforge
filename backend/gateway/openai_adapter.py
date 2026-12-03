@@ -1,7 +1,7 @@
 import base64
 import io
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import openai
@@ -35,6 +35,7 @@ from .types import (
     PictureQuality,
     RefusedForMoney,
     Said,
+    Shown,
     StepFinished,
     ToolRequest,
     ToolSpec,
@@ -399,6 +400,19 @@ def _data_url(image: LoadedImage) -> str:
     return f"data:{image.media_type};base64,{base64.b64encode(image.data).decode('ascii')}"
 
 
+def _message_content(
+    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage]
+) -> str | ResponseInputMessageContentListParam:
+    if not pictures:
+        return text
+    content: ResponseInputMessageContentListParam = [{"type": "input_text", "text": text}]
+    for picture in pictures:
+        image = next(images)
+        assert (image.label, image.key) == (picture.label, picture.key)
+        content += [{"type": "input_text", "text": image.label}, _image_part(image)]
+    return content
+
+
 def _conversation(request: TurnRequest) -> ResponseInputParam:
     """The agent's conversation as OpenAI takes it: each tool it called is the call, then
     what the tool handed back, paired by the call's id: its words, then each picture after
@@ -409,21 +423,16 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
     for each in request.handoff.conversation:
         if isinstance(each, Said):
             items.append(
-                {"role": "user" if each.by == "user" else "assistant", "content": each.text}
+                {
+                    "role": "user" if each.by == "user" else "assistant",
+                    "content": _message_content(each.text, each.pictures, images),
+                }
             )
             continue
         if isinstance(each, StepFinished):
-            if each.pictures:
-                content: ResponseInputMessageContentListParam = [
-                    {"type": "input_text", "text": each.text}
-                ]
-                for picture in each.pictures:
-                    image = next(images)
-                    assert (image.label, image.key) == (picture.label, picture.key)
-                    content += [{"type": "input_text", "text": image.label}, _image_part(image)]
-                items.append({"role": "developer", "content": content})
-            else:
-                items.append({"role": "developer", "content": each.text})
+            items.append(
+                {"role": "developer", "content": _message_content(each.text, each.pictures, images)}
+            )
             continue
         items.append(
             {

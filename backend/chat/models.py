@@ -400,6 +400,8 @@ class MarkedVideo(models.Model):
     length = models.FloatField()
     newest = models.BooleanField()
     newest_label = models.CharField(max_length=200)
+    # Set with the Producer's reply or tool calls to keep the first turn replayable.
+    producer_read_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
         return f"Marked video {self.label}"

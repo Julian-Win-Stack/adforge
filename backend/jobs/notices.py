@@ -252,6 +252,8 @@ FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
 END_CARD_WITHOUT_PHOTO = _developer("end_card_without_photo")
 FINISHED_AD_FRAMES_UNAVAILABLE = _developer("finished_ad_frames_unavailable")
+MARKED_FIX_PICTURES_UNAVAILABLE = _developer("marked_fix_pictures_unavailable")
+MARKED_FIX_OWNER_PHOTO_UNREADABLE = _developer("marked_fix_owner_photo_unreadable")
 WORDS_PAGE_MISSING = _developer("words_page_missing")
 WORDS_PAGE_LAYER_MISSING = _developer("words_page_layer_missing")
 WORDS_PAGE_DRAW_FAILED = _developer("words_page_draw_failed")
