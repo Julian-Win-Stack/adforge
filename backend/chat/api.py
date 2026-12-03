@@ -4,7 +4,7 @@ import uuid
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import asdict
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
 from django.core.files.uploadedfile import UploadedFile
@@ -30,7 +30,7 @@ from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
-from . import messages, picture_progress, session_copy, waiting_messages
+from . import marked_fixes, messages, picture_progress, session_copy, waiting_messages
 from . import sent as sent_lists
 from .models import Attachment, Folder, Message, Passage, Session
 
@@ -237,6 +237,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             for passage in passages
         ]
         data["text_after_passages"] = messages.text_after_passages(instance.text, passages)
+        data["fixes"] = marked_fixes.shown(instance)
         if instance.first_reply:
             data["first_reply"] = True
         if instance.step_ad is not None:
@@ -413,7 +414,7 @@ def session(request: Request, session_id: str) -> Response:
     found = _session_for_view(session_id)
     history = found.messages.select_related(
         "owner_question__scene", "watch_clip__scene"
-    ).prefetch_related("attachments__clip__job", "passages")
+    ).prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     return Response(
         {**SessionSerializer(found).data, "messages": MessageSerializer(history, many=True).data}
     )
@@ -552,6 +553,13 @@ class SendSerializer(serializers.Serializer[None]):
     )
     # JSONField reads a JSON list in a form field as well as a list in a JSON body.
     passages = serializers.JSONField(required=False)
+    fixes = serializers.JSONField(required=False)
+    photo_fixes = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+        help_text="For each photo in order, its fix's place in the send, starting at 1.",
+    )
     ad = serializers.IntegerField(min_value=1, required=False)
     photo_scenes = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
@@ -636,8 +644,39 @@ class SendSerializer(serializers.Serializer[None]):
             )
         return passages
 
+    def validate_fixes(self, value: object) -> marked_fixes.FixesInput:
+        return marked_fixes.read_input(value)
+
     def validate(self, data: dict[str, object]) -> dict[str, object]:
         text = str(data["text"])
+        if (fixes := data.get("fixes")) is not None:
+            if text or any(
+                data.get(field)
+                for field in (
+                    "passages",
+                    "pasted_page",
+                    "videos",
+                    "photo_scenes",
+                    "photo_ads",
+                    "video_scenes",
+                    "video_ads",
+                    "ad",
+                )
+            ):
+                raise serializers.ValidationError(
+                    {"fixes": "A message with marked fixes carries nothing else."}
+                )
+            assert isinstance(fixes, marked_fixes.FixesInput)
+            marked_fixes.check_photos(
+                fixes,
+                len(cast(list[UploadedFile[bytes]], data["photos"])),
+                cast(list[int], data["photo_fixes"]),
+            )
+            return data
+        if data["photo_fixes"]:
+            raise serializers.ValidationError(
+                {"photo_fixes": "Send marked fixes with these photos."}
+            )
         if data.get("passages") and data["pasted_page"]:
             raise serializers.ValidationError(
                 {"passages": ["Send replies to selected text from the chat box."]}
@@ -763,7 +802,7 @@ def session_messages(request: Request, session_id: str) -> Response:
             "plan_card",
             "answers_plan_card",
         )
-        .prefetch_related("attachments__clip__job", "passages")
+        .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
     shown = MessageSerializer(newer, many=True).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
@@ -823,6 +862,11 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         if message.passages.exists():
             return Response(
                 {"detail": waiting_messages.PASSAGE_NOT_EDITABLE},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if getattr(message, "marked_video", None) is not None:
+            return Response(
+                {"detail": waiting_messages.FIXES_NOT_EDITABLE},
                 status=status.HTTP_409_CONFLICT,
             )
         edited = EditMessageSerializer(data=request.data)
@@ -902,6 +946,12 @@ def _send(session: Session, sending: SendSerializer) -> Response:
                 raise serializers.ValidationError(
                     {"text": [f"Keep the whole message to {MAX_TEXT_CHARACTERS:,} characters."]}
                 )
+            selected = sending.validated_data.get("fixes")
+            checked = (
+                marked_fixes.prepare(session, selected, sending.validated_data["photo_fixes"])
+                if selected is not None
+                else None
+            )
             scenes = _scenes_noted(
                 session,
                 sending.validated_data["photo_scenes"],
@@ -920,6 +970,10 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             )
         except serializers.ValidationError as refused:
             return Response(refused.detail, status=status.HTTP_400_BAD_REQUEST)
+        if checked is not None:
+            text = checked.text()
+            ad = checked.video.ad
+            scenes = [fix.scene_ref for fix in checked.photo_fixes]
         for photo, scene in zip(photos, scenes, strict=True):
             extension = mimetypes.guess_extension(photo.content_type or "") or ""
             key = file_store.save(
@@ -943,6 +997,8 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             ad=ad,
             pasted_page=pasted,
         )
+        if checked is not None:
+            checked.save(message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
         # Only once the message is saved: a producer about to stop either finds it, or has

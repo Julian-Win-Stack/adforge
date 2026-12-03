@@ -96,6 +96,7 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "level": "",
         "text": "Make me a 15 second ad for https://shop.example/products/mug",
         "passages": [],
+        "fixes": None,
         "text_after_passages": "",
         "created_at": sent.json()["message"]["created_at"],
         "attachments": [],
