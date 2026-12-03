@@ -55,6 +55,12 @@ def one_agent(settings: Settings) -> None:
 
 
 @pytest.fixture
+def planned(producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+
+
+@pytest.fixture
 def two_shots(tmp_path: Path) -> Path:
     return video(tmp_path / "silent.mp4", ("black", 2.5), ("white", 2.5))
 
