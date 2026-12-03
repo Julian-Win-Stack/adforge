@@ -51,6 +51,7 @@ def say_started(step: SceneStep) -> None:
     )
     if (
         started.kind == Message.StepKind.STARTING_PICTURE
+        and name == "starting picture"
         and not step.scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
     ):
         picture_progress.start(step.tool_call, EDIT_SIZE, step=step)
