@@ -438,7 +438,7 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
                     {
                         "role": "user",
                         "content": _message_content(
-                            "The pictures from that finished step:", each.pictures, images
+                            "The pictures that go with the system note above:", each.pictures, images
                         ),
                     }
                 )
