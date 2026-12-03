@@ -32,6 +32,7 @@ from jobs.card_parts import (
     rgb_of,
     sale_end_words,
 )
+from jobs.music_audio import MusicTiming, read_music
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 
 # The music rises only in a pause of at least this long: not between words, at a breath, or
@@ -49,6 +50,8 @@ MIX_PEAK = 0.89
 
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
 MUSIC_FADE_SECONDS = 2
+MUSIC_END_FADE_SECONDS = 1.2
+MUSIC_PLAYBACK_RATE = 48000
 
 # How many words a caption shows at once, at most: few enough to read at a glance.
 CAPTION_WORDS = 3
@@ -628,6 +631,13 @@ def closing_silence_end(last_word_end: float | None, clip_seconds: float) -> flo
     return round(min(clip_seconds, last_word_end + AFTER_LAST_WORD_SECONDS), 3)
 
 
+def spoken_clip_bounds(
+    begin: float, seconds: float, opening_cut: float, last_word: float | None
+) -> tuple[float, float]:
+    """The source window after removing the silence before and after a spoken cut."""
+    return begin + opening_cut, closing_silence_end(last_word, begin + seconds)
+
+
 def last_word_end(words: Sequence[Mapping[str, Any]]) -> float | None:
     """When a transcript's last word ends, in seconds from its clip's start: None when it has
     no words or the last has no number for its end."""
@@ -688,11 +698,13 @@ def planned_cuts(
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
         sound = clip is not None and (not sounded or sounded[number])
         begin = clip_starts[number] if clip_starts else 0.0
-        cut_from = begin + opening_cut if sound and number == 0 else begin
         last_word = last_words[number] if number < len(last_words) else None
-        cut_to = (
-            closing_silence_end(last_word, begin + seconds) if sound else round(begin + seconds, 3)
-        )
+        if sound:
+            cut_from, cut_to = spoken_clip_bounds(
+                begin, seconds, opening_cut if number == 0 else 0.0, last_word
+            )
+        else:
+            cut_from, cut_to = begin, round(begin + seconds, 3)
         end = round(start + cut_to - cut_from, 3)
         planned.append(
             Cut(
@@ -1124,17 +1136,34 @@ def music_filters(
     mix: MusicMix = DEFAULT_MUSIC_MIX,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
-    talks, as music_level says, and cut to the ad's length when it is longer, or faded out
-    over its last MUSIC_FADE_SECONDS when it runs out before the ad ends."""
+    talks, as music_level says. A long track fades to the end of the ad. A track that runs
+    out during the ad fades over its own ending."""
     # The level is worked out for each 256 samples, a few milliseconds, so it changes
     # smoothly rather than in steps as long as ffmpeg's usual blocks of sound.
     fitted = ["asetnsamples=n=256", f"volume='{music_level(speech, mix)}':eval=frame"]
     if music_seconds > ad_seconds:
-        fitted.append(f"atrim=end={ad_seconds}")
+        fade = min(ad_seconds, MUSIC_END_FADE_SECONDS)
+        fade_from = round(ad_seconds - fade, 3)
+        fitted.append(f"afade=t=out:st={fade_from}:d={fade}")
     elif music_seconds < ad_seconds:
         fade_from = round(max(0.0, music_seconds - MUSIC_FADE_SECONDS), 3)
         fitted.append(f"afade=t=out:st={fade_from}:d={MUSIC_FADE_SECONDS}")
     return ",".join(fitted)
+
+
+def music_can_repeat(*, has_words_layer: bool, has_speech: bool) -> bool:
+    """Whether this ad loops the track if it runs out."""
+    return has_words_layer or not has_speech
+
+
+def _music_playback(timing: MusicTiming, repeats: int) -> str:
+    """Trim the inaudible lead-in before the mix or any repeats use the track's clock."""
+    start = round(timing.start * MUSIC_PLAYBACK_RATE)
+    playback = f"aresample={MUSIC_PLAYBACK_RATE},atrim=start_sample={start},asetpts=N/SR/TB"
+    if repeats:
+        samples = round(timing.seconds * MUSIC_PLAYBACK_RATE)
+        playback += f",aloop=loop={repeats}:size={samples}"
+    return playback
 
 
 @dataclass(frozen=True)
@@ -1188,6 +1217,7 @@ def join(
     card_picture: Path | None = None,
     words_layer: WordsLayer | None = None,
     music_mix: MusicMix = DEFAULT_MUSIC_MIX,
+    music_timing: MusicTiming | None = None,
     loudness_problem: Callable[[str], None] | None = None,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
@@ -1293,16 +1323,29 @@ def join(
     # The end card's fonts are read from the repo's folder of them, not the machine's.
     filters.append(f"[{video}]subtitles=filename={text}:fontsdir={FONTS}[v]")
     music_input = input_number + (1 if end_card is not None or words_layer is not None else 0)
-    music_seconds = seconds_of(music)
+    if music_timing is None:
+        try:
+            _, music_timing = read_music(music)
+        except subprocess.TimeoutExpired as late:
+            raise AssemblyTimedOut(
+                f"ffmpeg took over {late.timeout:g} seconds reading music"
+            ) from late
+        except subprocess.CalledProcessError as failed:
+            raise AssemblyFailed(failed.stderr.decode(errors="replace").strip()[-2000:]) from failed
+    music_seconds = music_timing.seconds
     repeats = 0
-    repeat_music = words_layer is not None or not any(cut.sounded for cut in cuts)
+    repeat_music = music_can_repeat(
+        has_words_layer=words_layer is not None, has_speech=any(cut.sounded for cut in cuts)
+    )
     if 0 < music_seconds < ad_seconds and repeat_music:
         repeats = math.ceil(ad_seconds / music_seconds) - 1
-        inputs += ["-stream_loop", str(repeats)]
     inputs += ["-i", str(music)]
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech, music_mix)
-    filters.append(f"[{music_input}:a]{music_for_ad}[music]")
+    playback = _music_playback(music_timing, repeats)
+    music_for_ad = music_filters(
+        ad_seconds if repeats else music_seconds, ad_seconds, speech, music_mix
+    )
+    filters.append(f"[{music_input}:a]{playback},{music_for_ad}[music]")
     # A picture that plays on past the last line plays over the music only. The voice is
     # padded without end and the mix cut at the ad's end: amix drops the voice it still holds
     # when the voice, its first input, ends while the longer music lags behind, which cut the
