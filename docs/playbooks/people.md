@@ -15,7 +15,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Problems the viewer cannot see at a glance tend to film as nothing, so show a page-backed visible problem as it already looks before use. In a problem scene nobody touches the product.
 - A hand only holding, placing, setting down, standing up or pointing at the product does not demonstrate its use. For a shot about where the product fits or how it looks, a still shot can work. For contents used on the body, the product held next to its result can work.
 - Always draw a starting picture: the starting picture is an order the clip must follow.
-- The model can draw attention away from the product with an extra face, so frame the hands or other body parts doing the work when they tell the story on their own.
 - One product action per clip, except movements the owner explicitly asks for in their order; every redo keeps every step they asked for. A product action moves the product or changes its shape or state; her face, head and free-hand moves and camera moves don't count.
 - The video model tends to skip the middle of multi-step uses, so pick the step that shows it working. Putting on, taking off, attaching, fitting or adjusting can each be the one move. Finishing steps such as putting it away or wiping up get no clip.
 - The video model tends to freeze an action when told to hold still, so describe the moving hands or product and how what it touches reacts. A camera movement may accompany that action; it does not replace it. Describe the action the way the page words it.
@@ -23,7 +22,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - A two-state claim needs two one-action clips joined by a cut.
 - Before and after pictures of bodies or skin stay banned.
 - A result shows only where the product touches. B-roll may show a result the page states in words, where the product touched. A result is filmed happening, from before to after. A clean or finished thing with the product beside it, with no change filmed, never shows a result, except a result on her body that a page photo shows, where the product touched.
-- The model tends to invent a one-sided brush's unseen back, so use a photo of its back and film bristles into hair, back to camera, face visible, with the brush over the section being done. Without a photo of its back, the finished hair with the brush held as photographed can show the result of using it.
+- The model tends to invent a one-sided brush's unseen back, so use a photo of its back and film bristles into hair, back to camera, with the brush over the section being done. Without a photo of its back, the finished hair with the brush held as photographed can show the result of using it.
 - The model tends to get hair wrapping around a round brush, curler or iron wrong, so show the finished hair and make the difference visible.
 - The picture model tends to draw cleaner from single pictures, so try them first. If a needed reference was left out of a scene, try a combined picture and check it before using it.
 - The picture model tends to get the fit and styling wrong when it guesses, so look for a shop photo showing how the product is worn and use its outfit, styling and fit as reference.
@@ -32,7 +31,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Unclear printed words tend to come out garbled, so show a photographed plain side instead of placing a hand over the words. A natural grip that happens to cover part of a label is fine.
 - The video model starts repeating movements more naturally from a picture taken mid-action. Start a single move at its start.
 - The video model tends to shake the shot when told “handheld,” so for B-roll try “Live-action vertical phone footage, UGC.”
-- A person can look frozen without small natural movements, so give them a blink, breath or shift of weight. In a talking scene, delivery can give them that life.
+- A person can look frozen when given a mood word, so look for a recognisable movement after the task, for example a grip that relaxes or a breath let out. A person in the shot or just off camera can give them someone to react to. In a talking scene, delivery can give them that life.
 - The picture model tends to invent inconsistent places and props, so try one shared reference with a clear angle and the size, count, colour and position of each item or mark the scenes need. Leaving out the person, product, action and added text can make the setting easier to reuse. Use the owner's wishes for its look.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
 - Never show a side or part no photo shows. The model tends to invent what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen.
@@ -62,7 +61,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - For worn products or several looks, make one picture with the looks side by side, with the same person and room. Film each shot from its panel.
 - Alternate product shots with people-only shots, where people move more naturally.
 - Cut people-only shots on the action. Give them two to three seconds and a specific, lively prompt.
-- Show tension with what the body does, such as leaning in, gripping a sleeve or covering her mouth.
 - People filmed between two fixed frames go stiff. Give them a strong action.
 - Match the energy the owner asked for.
 
