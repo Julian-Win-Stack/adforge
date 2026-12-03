@@ -9,7 +9,11 @@ from .library import PagePhoto
 from .models import PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
 
 type PictureKind = Literal["starting_picture", "end_picture"]
-DRAWING_STEPS = (SceneStep.Kind.SCENE_AGENT, SceneStep.Kind.DRAW_SCENE_PICTURE)
+DRAWING_STEPS = (
+    SceneStep.Kind.SCENE_AGENT,
+    SceneStep.Kind.DRAW_SCENE_PICTURE,
+    SceneStep.Kind.END_SCENE_PICTURE,
+)
 
 
 def numbered(scene: Scene, kind: PictureKind, number: int) -> ProducedItem | None:
