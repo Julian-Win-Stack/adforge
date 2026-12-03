@@ -3692,7 +3692,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   }
 
   .mark-fix-frame {
-    height: min(41dvh, 400px);
+    height: min(35dvh, 400px);
   }
 
   .mark-fix-sidebar {
