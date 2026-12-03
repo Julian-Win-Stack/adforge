@@ -1,6 +1,7 @@
 # A producer and a director per scene, instead of one agent
 
-Replaced by 0005: one agent first, and directors only if measured.
+Superseded by [0024](0024-one-agent-makes-the-whole-ad.md). The intervening
+[0005](0005-one-agent-first.md) decision kept one agent first and required evidence for directors.
 
 One agent with a render tool could make the ad: scenes already rendered in parallel as fixed
 background steps. We split it anyway. The producer holds the conversation and the whole script and

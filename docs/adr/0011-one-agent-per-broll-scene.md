@@ -1,5 +1,7 @@
 # One agent per B-roll scene, with eyes, that draws, checks and films it
 
+Superseded by [0024](0024-one-agent-makes-the-whole-ad.md). The Producer now owns scene making.
+
 Extends [0010](0010-one-agent-after-the-first-clip.md): the producer stays the one main agent.
 For B-roll only, it brings back a per-scene agent like
 [0004](0004-a-producer-and-a-director-per-scene.md)'s director, for a different reason than 0004
