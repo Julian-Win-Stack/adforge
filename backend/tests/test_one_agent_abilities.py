@@ -281,7 +281,10 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
     )
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    original = Job.objects.get().product.library.get(number=1).file
+    original = Job.objects.get().product.library.get(number=1)
+    original.alone = "no"
+    original.label = "The shop model with the cup."
+    original.save(update_fields=["alone", "label"])
     fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     producer.told(
         "Use the person in this photo.",
@@ -300,8 +303,8 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
     producer.steps.run_held()
     assert recent_results(fake_model)[-1].pictures
     first, alternate = handoffs("draw_scene_picture")
-    assert original in first["pictures"]
-    assert original not in alternate["pictures"]
+    assert original.file in first["pictures"]
+    assert original.file not in alternate["pictures"]
 
 
 def test_see_opens_a_library_photo_and_a_watched_moment_in_the_same_chat(
