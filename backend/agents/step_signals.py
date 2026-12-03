@@ -21,6 +21,7 @@ FOLLOWED = {
     SceneStep.Kind.STARTING_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
     SceneStep.Kind.DRAW_SCENE_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
     SceneStep.Kind.CLIP: (Message.StepKind.CLIP, "clip"),
+    SceneStep.Kind.FILM_SCENE: (Message.StepKind.CLIP, "clip"),
 }
 
 
@@ -40,8 +41,9 @@ def say_started(step: SceneStep) -> None:
         return
     _, name = FOLLOWED[SceneStep.Kind(step.kind)]
     # One made before was shown, so this one is made again.
+    made_kind = SceneStep.Kind.CLIP if step.kind == SceneStep.Kind.FILM_SCENE else step.kind
     again = step.scene.steps.filter(
-        kind=step.kind, status=SceneStep.Status.FINISHED, produced__isnull=False
+        kind=made_kind, status=SceneStep.Status.FINISHED, produced__isnull=False
     ).exists()
     messages.add(
         step.tool_call.session,

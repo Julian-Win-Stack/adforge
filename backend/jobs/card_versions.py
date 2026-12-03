@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from django.conf import settings
+from django.db.models import Exists, OuterRef
 
 from . import assembly, owner_answers, work
 from .models import AgentFixTry, ProducedItem, Scene, SceneStep
@@ -174,13 +175,22 @@ def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, 
         agent_fix__step__scene=scene,
         agent_fix__is_scene_agent=True,
         step__produced__kind=ProducedItem.Kind.CLIP,
+    ).annotate(
+        filming=Exists(
+            SceneStep.objects.filter(
+                tool_call_id=OuterRef("tool_call_id"),
+                kind=SceneStep.Kind.FILM_SCENE,
+                status=SceneStep.Status.RUNNING,
+            )
+        )
     )
     running_steps: set[int] = set()
     unselected_steps: set[int] = set()
     rulings: dict[int, dict[str, Any] | None] = {}
-    for step, parent_status, clip, first, passed, kept, saved, ruling in tries.values_list(
+    for step, parent_status, filming, clip, first, passed, kept, saved, ruling in tries.values_list(
         "step_id",
         "agent_fix__step__status",
+        "filming",
         "clip_id",
         "agent_fix__first_clip_id",
         "agent_fix__passed_id",
@@ -188,7 +198,7 @@ def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, 
         "step__produced__id",
         "step__produced__ruling",
     ):
-        running = parent_status == SceneStep.Status.RUNNING
+        running = filming or parent_status == SceneStep.Status.RUNNING
         if running:
             running_steps.add(step)
         if clip is None or clip not in (first, passed, kept):

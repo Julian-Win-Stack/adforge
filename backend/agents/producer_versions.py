@@ -542,7 +542,7 @@ def assembly_inputs(
         scene.number
         for scene in scenes
         if scene.steps.filter(
-            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.SCENE_AGENT],
+            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
             status=SceneStep.Status.RUNNING,
         ).exists()
     ]
@@ -722,7 +722,7 @@ def _current_clip_in_use(scene: Scene) -> ProducedItem | None:
         newest is None
         or newest != stale.current_clip(scene)
         or scene.steps.filter(
-            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.SCENE_AGENT],
+            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
             status=SceneStep.Status.RUNNING,
         ).exists()
     ):
