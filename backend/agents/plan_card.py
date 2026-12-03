@@ -314,8 +314,16 @@ def answer(
         )
         more_ideas = len(ideas) - 1 if ideas is not None else 0
         first_title = chosen(card, idea_index=ideas[0])["idea"]["title"] if ideas else None
+        explicit_option = _explicit_option(card, choices)
         option = (
-            _keep_choice(session, job, chosen(card), title=first_title, more_ideas=more_ideas)
+            _keep_choice(
+                session,
+                job,
+                chosen(card),
+                title=first_title,
+                more_ideas=more_ideas,
+                owner_selected=explicit_option,
+            )
             if job is not None
             else ""
         )
@@ -324,7 +332,9 @@ def answer(
             if ideas is not None:
                 for index in picked["plan"][1:]:
                     ad = Job.start(session)
-                    _keep_choice(session, ad, chosen(card, idea_index=index))
+                    _keep_choice(
+                        session, ad, chosen(card, idea_index=index), owner_selected=explicit_option
+                    )
                     numbers.append(ad.number)
             if ideas is not None or session.jobs.exclude(pk=job.pk).exists():
                 picked["ads"] = numbers
@@ -379,7 +389,9 @@ def _finish(
     picked = _picks(card, choices, idea, option=option)
     card.answer = picked
     selection = _with_direction(chosen(card), direction, option)
-    missing = _keep_choice(session, job, selection)
+    missing = _keep_choice(
+        session, job, selection, owner_selected=bool(option) or _explicit_option(card, choices)
+    )
     if (
         not missing
         and "buy" in card.card
@@ -446,6 +458,14 @@ def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
     card.save(update_fields=["answer", "answered_at"])
 
 
+def _explicit_option(card: PlanCard, choices: dict[str, int] | None) -> bool:
+    return any(
+        question["key"] in (choices or {})
+        and (question["key"] == "product_option" or "product_options" in question)
+        for question in card.card["questions"]
+    )
+
+
 def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     """The idea, the owner's own words, and the answer to each of the card's questions."""
     assert card.answer is not None
@@ -502,15 +522,28 @@ def _keep_choice(
     *,
     title: str | None = None,
     more_ideas: int = 0,
+    owner_selected: bool | None = None,
 ) -> str:
     """Keep the owner's direction and apply known product option references for photo filtering."""
     option = product_options.named(job, selection.get("product_option"))
     if option:
         selection = {**selection, "product_option": option}
+    if (
+        owner_selected is not None
+        and job.session is not None
+        and job.session.one_agent
+        and selection.get("product_option")
+    ):
+        selection = {**selection, product_options.OWNER_SELECTED: owner_selected}
     missing = ""
     idea = selection.get("idea")
     fields = ["chosen_plan"]
-    if option and product_options.any_labelled(job) and not product_options.shown_in(job, option):
+    if (
+        option
+        and selection.get(product_options.OWNER_SELECTED) is not False
+        and product_options.any_labelled(job)
+        and not product_options.shown_in(job, option)
+    ):
         missing = option
         selection = {**selection, "idea": None, NO_PHOTO: option}
     elif idea:
@@ -673,7 +706,9 @@ class TakeOwnersIdea(AdTool):
             if card is None and (self.idea is None or not _owner_idea(selected)):
                 raise Refused("there is no open card or shop owner's idea to take.")
             named = (
-                self.option_named if card is not None or not selected.get("product_option") else ""
+                self.option_named
+                if card is not None or not product_options.owner_choice(job)
+                else ""
             )
             option = _option(job, named)
             if named.strip() and not option:
@@ -703,7 +738,12 @@ class TakeOwnersIdea(AdTool):
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
             else:
-                missing = _keep_choice(session, job, _with_direction(selected, self.idea, option))
+                missing = _keep_choice(
+                    session,
+                    job,
+                    _with_direction(selected, self.idea, option),
+                    owner_selected=True if option else None,
+                )
             if missing:
                 receipt = _tell_no_photo(job, missing)
                 if receipt is not None and card is not None:

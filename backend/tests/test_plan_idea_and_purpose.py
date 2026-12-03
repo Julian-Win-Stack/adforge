@@ -11,6 +11,7 @@ from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
+from .test_free_scene_plan import free_from_checked
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = [
@@ -24,6 +25,7 @@ PURPOSES = (
     "Show how the light reveals the finish.",
     "Show what the product feels like to hold.",
 )
+FREE_SCENES = [free_from_checked(scene) for scene in MIXED_SCENES]
 
 
 @pytest.fixture
@@ -36,7 +38,7 @@ def a_plan() -> dict[str, Any]:
         idea=IDEA,
         scenes=[
             dict(scene, purpose=purpose)
-            for scene, purpose in zip(MIXED_SCENES, PURPOSES, strict=True)
+            for scene, purpose in zip(FREE_SCENES, PURPOSES, strict=True)
         ],
     )
 
@@ -81,10 +83,12 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, a_plan())
-    new_scene = {**MIXED_SCENES[2], "shows": "Hands set the mug on a folded cloth."}
+    new_scene = {**FREE_SCENES[2], "shows": "Hands set the mug on a folded cloth."}
+    del new_scene["purpose"]
     new_purpose = "Let the viewer see the scale against a familiar object."
     changed_showing = "The presenter leans towards the light."
-    changed_scene = {**MIXED_SCENES[0], "shows": changed_showing}
+    changed_scene = {**FREE_SCENES[0], "shows": changed_showing}
+    del changed_scene["purpose"]
     changed_purpose = "Make the opening action recognisable before the first word."
 
     producer.told(
@@ -128,7 +132,7 @@ def test_the_purpose_can_change_after_the_recorded_filming_failures(
 
     producer.told(
         "Review the opening.",
-        ("edit_scene", {"scene": 1, "scene_plan": {**MIXED_SCENES[0], "purpose": purpose}}),
+        ("edit_scene", {"scene": 1, "scene_plan": {**FREE_SCENES[0], "purpose": purpose}}),
         ("read_ad", {"scene": 1}),
         "I checked the opening.",
     )
@@ -141,7 +145,9 @@ def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, a_plan())
     new_idea = "Start with the familiar gesture and reveal the lasting detail."
-    kept = [dict(scene, same_as=number) for number, scene in enumerate(MIXED_SCENES, 1)]
+    kept = [
+        dict(scene, same_as=number, purpose=None) for number, scene in enumerate(FREE_SCENES, 1)
+    ]
     producer.told(
         "Keep the same shots and change how they fit together.",
         ("write_plan", plan(idea=new_idea, scenes=kept)),

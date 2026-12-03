@@ -17,12 +17,14 @@ from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_librar
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, chat, handoffs, results_of
+from .test_free_scene_plan import free_scene
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
 
 FIRST_DESCRIPTION = "The product stands on a wooden table in soft morning light."
 SECOND_DESCRIPTION = "Frame the product from the side on a dark shelf."
+SCENE_LINE = "Look at the details."
 PICTURE_FAILS = {
     **PICTURE_PASSES,
     "physics": {"passes": False, "says": "The handle floats beside the product."},
@@ -53,7 +55,15 @@ def saved_plan(session_id: str) -> None:
     job.save(update_fields=["status", "product_photos"])
     for number, shows in enumerate((FIRST_DESCRIPTION, SECOND_DESCRIPTION), 1):
         job.scenes.create(
-            number=number, kind=Scene.Kind.BROLL, shows=shows, line="Look at the details."
+            number=number,
+            kind=Scene.Kind.BROLL,
+            shows=shows,
+            line=SCENE_LINE,
+            on_screen="product",
+            starts_from="drawn",
+            sound="voice_over",
+            seconds=5,
+            saved_person_in_shot=False,
         )
 
 
@@ -335,9 +345,8 @@ def test_changing_the_scene_reports_that_its_draw_is_stale(
     say("Draw the first scene.")
     steps.run_held()
 
-    fake_model.respond(
-        "produce", turn(calls=[("edit_scene", {"scene": 1, "shows": SECOND_DESCRIPTION})])
-    )
+    changed = free_scene(shows=SECOND_DESCRIPTION, line=SCENE_LINE)
+    fake_model.respond("produce", turn(calls=[("edit_scene", {"scene": 1, "scene_plan": changed})]))
     say("Change the first scene so it shows the product from the side.")
 
     assert "starting picture is stale" in results_of("edit_scene")[-1]

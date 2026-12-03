@@ -1,0 +1,266 @@
+"""The one-agent plan accepts free scenes and distinguishes warnings from refusals."""
+
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from gateway.fake import FakeModel, turn
+from jobs.models import Job, ProducedItem, Scene
+from jobs.pace import h3_planned_clip_seconds
+
+from .conftest import READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
+from .test_picker_labels import labelled_page  # noqa: F401
+from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
+from .test_write_plan import plan, write_through_chat
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def free_scene(**changes: Any) -> dict[str, Any]:
+    return {
+        "purpose": "Show how the product fits in a daily routine.",
+        "shows": "The product is used by a window in morning light.",
+        "seconds": 5,
+        "saved_person_in_shot": False,
+        "text_only": False,
+        **changes,
+    }
+
+
+def free_plan(*scenes: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    return plan(
+        **{
+            "idea": "Make a familiar moment easier.",
+            "scenes": list(scenes),
+            "person": None,
+            "voice": None,
+            **changes,
+        }
+    )
+
+
+def free_from_checked(scene: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep existing one-agent chat fixtures on the free plan schema."""
+    return free_scene(
+        shows=scene["shows"],
+        saved_person_in_shot=scene["saved_person_in_shot"],
+        line=scene["line"],
+        seconds=h3_planned_clip_seconds(scene["seconds"]),
+        start_photo=scene["start_photo"],
+        text_only=scene["on_screen"] == "text",
+    )
+
+
+def test_scene_choices_are_derived_from_the_free_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    text = free_scene(text_only=True, seconds=2)
+    wearing = free_scene(
+        shows="The person wears the product and speaks.",
+        line="I reach for it first thing.",
+        saved_person_in_shot=True,
+    )
+    photo = free_scene(start_photo=1, line="It is there every morning.")
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(text, wearing, text, photo, person={"looks": "Dark curls", "gender": "woman"}),
+    )
+
+    [saved] = results_of("write_plan")
+    assert saved.startswith("Saved 4 scenes")
+    assert "advice" in saved.casefold() and "Choose a voice" in saved
+    assert saved.count("?") == 4
+    tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "write_plan")
+    shape = tool.arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]["properties"]
+    assert not {"on_screen", "starts_from", "sound"} & set(shape)
+    assert {"shows", "purpose", "seconds", "text_only", "saved_person_in_shot"} <= set(shape)
+
+    producer.told("Read the current plan.", ("read_ad", {"scene": None}), "Here is the plan.")
+    [read] = results_of("read_ad")
+    assert all(
+        words in read for words in (wearing["line"], photo["line"], "text only", "voice over")
+    )
+    choices = (
+        Job.objects.get()
+        .scenes.order_by("number")
+        .values_list("kind", "on_screen", "starts_from", "sound")
+    )
+    assert list(choices) == [
+        (Scene.Kind.TEXT, "text", "drawn", "music"),
+        (Scene.Kind.TALKING, "talking", "drawn", "speaking"),
+        (Scene.Kind.TEXT, "text", "drawn", "music"),
+        (Scene.Kind.SILENT, "product", "real_photo", "voice_over"),
+    ]
+
+
+def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    no_purpose = free_scene()
+    del no_purpose["purpose"]
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        f"Plan an ad for {product_page_url}.",
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", free_plan(no_purpose)),
+        ("write_plan", free_plan(free_scene(seconds=16))),
+        ("write_plan", free_plan(free_scene(line="Write " * 18))),
+        ("write_plan", free_plan(free_scene(start_photo=999))),
+        "The plan needs a few fixes.",
+    )
+
+    answers = results_of("write_plan")
+    assert all(answer.startswith("Refused:") and answer.count("?") == 0 for answer in answers)
+    assert "give this scene a purpose" in answers[0]
+    assert "Choose a cut above zero and at most 15 seconds" in answers[1]
+    assert "At most 14 words fit" in answers[2] and "Shorten the line" in answers[2]
+    assert "no picture 999" in answers[3] and "Use an existing library number" in answers[3]
+    assert not Job.objects.get().scenes.exists()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owner(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    labelled_page: str,  # noqa: F811
+    api: APIClient,
+    explicit: bool,
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        ("write_plan", free_plan(free_scene(), product_option="Jade", product_photos=[2])),
+        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Page read."})]),
+    )
+    [first] = results_of("write_plan")
+    assert first.startswith("Saved 1 scene")
+    assert 'does not show the chosen option, "Jade"' in first and "findings are advice" in first
+    card = _the_card(api, producer.session_id)
+    fake_model.respond("produce", turn(says="I will use Jade."))
+    choices = {"plan": 0}
+    if explicit:
+        choices["question_1"] = 0
+    picked = _answer(api, producer.session_id, card["id"], choices=choices)
+    assert picked.status_code == 201
+
+    producer.told(
+        "Use the option I picked.",
+        (
+            "write_plan",
+            free_plan(free_scene(), ad=2, product_option="Rose quartz", product_photos=[1]),
+        ),
+        ("write_plan", free_plan(free_scene(), ad=2, product_option="Jade", product_photos=[2])),
+        "Use the Jade option and its photos.",
+    )
+    _, option, photo = results_of("write_plan")
+    if explicit:
+        assert option.startswith("Refused:") and "Use their choice" in option
+        assert photo.startswith("Refused:") and "Choose a photo of the shop owner's option" in photo
+    else:
+        assert option.startswith("Saved 1 scene") and "findings are advice" in option
+        assert photo.startswith("Saved 1 scene") and "findings are advice" in photo
+
+
+def test_scene_edits_return_advice_and_keep_the_changes(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    shot = free_scene()
+    text = free_scene(text_only=True, seconds=2, line="Say this in a text-only scene.")
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(shot, voice="A calm voice", target_seconds=2),
+    )
+    producer.told(
+        "Add a scene and move it to the start.",
+        ("add_scene", {"at": 2, "scene_plan": text}),
+        ("reorder_scenes", {"order": [2, 1]}),
+        ("edit_scene", {"scene": 2, "scene_plan": shot | {"shows": "A hand enters at the edge."}}),
+        ("remove_scene", {"scene": 2}),
+        "The words page scene is first.",
+    )
+    for tool in ("add_scene", "reorder_scenes", "edit_scene", "remove_scene"):
+        [answer] = results_of(tool)
+        assert answer.startswith("Changed the plan:") and "findings are advice" in answer
+    assert "seconds over the 2-second target" in results_of("reorder_scenes")[-1].split("advice")[1]
+    remaining = Job.objects.get().scenes.get()
+    assert remaining.kind == Scene.Kind.TEXT and remaining.purpose == text["purpose"]
+    producer.told(
+        "Replace the last scene.",
+        ("remove_scene", {"scene": 1}),
+        ("add_scene", {"at": 1, "scene_plan": shot}),
+        "The replacement scene is ready.",
+    )
+    assert results_of("add_scene")[-1].startswith("Changed the plan:")
+
+
+@pytest.mark.real_ffmpeg
+def test_a_person_using_the_product_and_speaking_joins_with_captions(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    api: APIClient,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    line = "This is how I start my morning."
+    scene = free_scene(
+        shows="The person speaks while lifting the product and taking a sip.",
+        saved_person_in_shot=True,
+        line=line,
+    )
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(
+            scene,
+            person={"looks": "Dark curls", "gender": "woman"},
+            voice="Warm and conversational",
+        ),
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("transcribe_line", {"text": line})
+    producer.told(
+        "Draw the first picture.",
+        (
+            "draw_scene_picture",
+            {"scene": 1, "description": "Hands hold the product by the window."},
+        ),
+        "I started its picture.",
+    )
+    producer.steps.run_next()
+    producer.told(
+        "Film that shot.",
+        ("film", {"scene": 1, "description": scene["shows"], "sounds": "Quiet room tone."}),
+        "The scene is filming.",
+    )
+    producer.steps.run_next()
+    producer.told(
+        "Show me the ad.",
+        ("keep_clip", {"scene": 1, "try": 1, "still_wrong": "", "clean_seconds": None}),
+        ("create_music", {}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here's the ad.",
+    )
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
+    ad = Job.objects.get().produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert " ".join(caption["text"] for caption in ad.captions) == line
+    messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+    assert any(attachment["finished_ad"] for msg in messages for attachment in msg["attachments"])
