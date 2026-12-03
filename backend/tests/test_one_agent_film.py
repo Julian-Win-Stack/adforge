@@ -18,7 +18,8 @@ from .conftest import REVIEW_FIRST_AD, ScriptedProducer, WorkerStopped, handoffs
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, write_through_chat
+from .test_write_plan import plan as legacy_plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -46,6 +47,15 @@ def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
         "clean_seconds": None,
         **details,
     }
+
+
+def plan(**changes: Any) -> dict[str, Any]:
+    saved = legacy_plan(idea="Make the first task of the morning feel easier.", **changes)
+    saved["scenes"] = [
+        {**scene, "purpose": "Show how the product fits into an everyday routine."}
+        for scene in saved["scenes"]
+    ]
+    return saved
 
 
 def product_plan() -> dict[str, Any]:
