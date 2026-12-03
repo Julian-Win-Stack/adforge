@@ -65,17 +65,21 @@ export function SceneCardView({
   const newest = versions.at(-1);
   const live = card.busy && isLiveClip(newest) ? newest : null;
   const inAd = versions.find((one) => one.in_ad) ?? null;
+  const gaveUp = !card.busy && (!inAd || card.gaveUp?.kept_earlier) ? card.gaveUp : undefined;
   const autoPreview = !requested && picked === null && live !== null && inAd !== null;
   const onShow = requested
     ? (watchedVersion ?? null)
     : ((autoPreview ? live : versionOnShow(versions, previewing)) ??
-      (card.busy ? newest : null) ??
+      (card.busy || work.oneAgent ? newest : null) ??
       null);
   const preview = onShow !== null && !onShow.in_ad && onShow.number === previewing ? onShow : null;
   const latest = waitingForClip ? null : (card.clips.at(-1) ?? null);
   const inFlight = isLiveClip(onShow);
   const justKept = onShow?.status === "kept" && !card.beingRemade;
-  const showClipStrip = versions.length > 1 || isLiveClip(newest);
+  const showClipStrip =
+    versions.length > 1 ||
+    isLiveClip(newest) ||
+    (work.oneAgent && newest !== undefined && !newest.in_ad);
   const onlyClipLabel =
     !showClipStrip && newest?.status !== undefined
       ? `Clip ${newest.number}${newest.status === "kept" ? " · Kept" : ""}`
@@ -117,7 +121,7 @@ export function SceneCardView({
   }
 
   const progressBelowClip = Boolean(clip && card.busy);
-  const badge = status && !preview && !autoPreview && !inFlight && !justKept && (
+  const badge = status && !gaveUp && !preview && !autoPreview && !inFlight && !justKept && (
     <span
       className={`scene-status${card.busy ? " in-progress" : tone}${progressBelowClip ? " below-clip" : ""}`}
     >
@@ -159,7 +163,7 @@ export function SceneCardView({
         // "being remade", which the row itself already says.
         <RowStatus
           name={name}
-          status={card.busy ? null : status}
+          status={card.busy || gaveUp ? null : status}
           tone={tone}
           newPicture={card.clipOutOfDate ? (card.picture?.url ?? null) : null}
         />
@@ -326,12 +330,27 @@ export function SceneCardView({
           )}
         </p>
       ) : (
+        !gaveUp &&
         noVersionPassed(versions) &&
         !card.busy && (
           <p className="scene-none-passed" role="note">
             No version passed the check. Pick the best one.
           </p>
         )
+      )}
+      {gaveUp && (
+        <div className="scene-give-up" role="note">
+          <strong>
+            {gaveUp.kept_earlier ? "Kept the earlier clip" : "Scene couldn't be made"}
+          </strong>
+          <p>{gaveUp.reason}</p>
+          <p>{gaveUp.alternative}</p>
+        </div>
+      )}
+      {onShow?.in_ad && onShow.still_wrong && (
+        <p className="scene-owner-check" role="note">
+          Kept with findings. {onShow.still_wrong}
+        </p>
       )}
       {onShow?.owner_check ? (
         <p className="scene-owner-check" role="status">

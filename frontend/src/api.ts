@@ -339,6 +339,8 @@ export type Polled = {
   messages: Message[];
   sessionName: string | null;
   paused: boolean;
+  producerWorking: boolean | null;
+  sceneCardVersion: number;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: StepLine | null;
@@ -411,6 +413,7 @@ export async function getMessagesSince(
   );
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
+  const working = response.headers.get("X-Producer-Working");
   const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as
     StepLine | string | null;
   const change = response.headers.get("X-Message-Change");
@@ -419,6 +422,8 @@ export async function getMessagesSince(
     messages,
     sessionName: name === null ? null : decodeURIComponent(name),
     paused: response.headers.get("X-Session-Paused") === "true",
+    producerWorking: working === null ? null : working === "true",
+    sceneCardVersion: Number(response.headers.get("X-Scene-Card-Version") ?? 0),
     producerReadUpTo: readUpTo === null ? null : Number(readUpTo),
     pendingPastedPages: numbersIn(response, "X-Pending-Pasted-Pages"),
     change: change === null ? null : Number(change),
@@ -584,6 +589,7 @@ export type CardVersion = {
   status?: "checking" | "redoing" | "kept" | null;
   /** What the judge saw wrong, when it failed the clip; blank otherwise. */
   problem: string;
+  still_wrong?: string;
   in_ad: boolean;
   free: boolean;
   line?: string;
@@ -594,6 +600,7 @@ export type CardVersion = {
 
 export type CardPicture = { number: number; url: string; clips: number[] };
 export type CardStartingPicture = CardPicture & { ends: CardPicture[] };
+export type SceneGiveUp = { reason: string; alternative: string; kept_earlier?: boolean };
 
 /** A scene's clips and saved pictures, as its card shows them. */
 export type SceneVersions = {
@@ -602,6 +609,7 @@ export type SceneVersions = {
   picture?: string;
   versions: CardVersion[];
   pictures?: CardStartingPicture[];
+  gave_up?: SceneGiveUp;
 };
 
 /** Each scene's clips as they stand now, for its card. */

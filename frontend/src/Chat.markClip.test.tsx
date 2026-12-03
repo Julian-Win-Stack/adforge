@@ -50,7 +50,7 @@ function version(number: number, changes: Partial<CardVersion> = {}): CardVersio
   };
 }
 
-function showChat(messages: Message[], scenes: SceneVersions[] = []) {
+function showChat(messages: Message[], scenes: SceneVersions[] = [], producerWorking?: boolean) {
   const sent: { text?: string; fixes?: object }[] = [];
   vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
     const path = new URL(url, "http://chat.test");
@@ -62,7 +62,13 @@ function showChat(messages: Message[], scenes: SceneVersions[] = []) {
       return Response.json({ session: { id: "bags", name: "Bag ad" }, message: next });
     }
     const after = Number(path.searchParams.get("after") ?? 0);
-    return Response.json(messages.filter((row) => row.seq > after));
+    return Response.json(
+      messages.filter((row) => row.seq > after),
+      {
+        headers:
+          producerWorking === undefined ? {} : { "X-Producer-Working": String(producerWorking) },
+      },
+    );
   });
   render(
     <Chat sessionId="bags" title="Bag ad" sidebarOpen onShowSidebar={() => {}} onSent={() => {}} />,
@@ -294,4 +300,39 @@ test("marks the saved failed version while the scene is being filmed again", asy
     "/second.mp4",
   );
   expect(sent[0].fixes).toMatchObject({ video: { clip: 42 } });
+});
+
+test("marks an earlier take and restores its button on a live one-agent card before delivery", async () => {
+  const { sent, user } = showChat(
+    [
+      message(1, "Making another clip", {
+        role: "notice",
+        level: "info",
+        step: { kind: "clip", scene: 3, state: "started" },
+      }),
+    ],
+    [
+      {
+        scene: 3,
+        versions: [
+          version(2, { status: "redoing", verdict: "fail", problem: "The strap moved." }),
+          version(3, { status: "checking", url: "/third.mp4" }),
+        ],
+      },
+    ],
+    false,
+  );
+  await user.click(await screen.findByRole("button", { name: /^Your ads/ }));
+  const ads = within(await screen.findByRole("region", { name: "Your ads" }));
+  await user.click(ads.getByRole("button", { name: "Scene 3" }));
+  const card = within(await screen.findByRole("article", { name: "Scene 3" }));
+  const previous = await card.findByRole("button", { name: /^Clip 2,/ });
+  expect(card.queryByRole("button", { name: /^Mark a fix on/ })).toBeNull();
+  await user.click(previous);
+
+  const trigger = await card.findByRole("button", { name: "Mark a fix on Scene 3 clip · v2" });
+  await mark(user, trigger, "Scene 3 clip · v2", "/second.mp4");
+
+  expect(sent[0].fixes).toMatchObject({ video: { clip: 42 } });
+  expect(document.activeElement).toBe(trigger);
 });
