@@ -30,7 +30,22 @@ from .scene_agent.draw_starting_picture import (
     result,
 )
 
-MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE,)
+MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
+
+
+def locked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
+    """Read the current scene while holding the ad lock, even across an edit or replan."""
+    scene = _a_checked_scene(call, number, ad=ad)
+    Job.objects.select_for_update().get(pk=scene.job_id)
+    locked = _a_checked_scene(call, number, ad=ad)
+    if locked.pk != scene.pk:
+        raise Refused("The scene changed. Read the current plan and choose its scene.")
+    return locked
+
+
+def require_idle_scene(scene: Scene) -> None:
+    if scene.steps.filter(kind__in=MAKING_STEPS, status=SceneStep.Status.RUNNING).exists():
+        raise Refused(f"Scene {scene.number} already has work in progress. Wait for its result.")
 
 
 def open_run(scene: Scene) -> SceneAgentRun | None:
@@ -54,12 +69,17 @@ def start_making_step(
     *,
     run: SceneAgentRun | None,
     note: str,
+    picture: ProducedItem | None = None,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
-    if scene.steps.filter(kind__in=MAKING_STEPS, status=SceneStep.Status.RUNNING).exists():
-        raise Refused(f"Scene {scene.number} already has work in progress. Wait for its result.")
+    require_idle_scene(scene)
     step = _start_step(
-        call, scene, kind, busy=f"Scene {scene.number} already has work in progress.", note=note
+        call,
+        scene,
+        kind,
+        busy=f"Scene {scene.number} already has work in progress.",
+        note=note,
+        picture=picture,
     )
     if run is None:
         run = scene_agent.current_run(scene_agent.started(step))
@@ -96,11 +116,7 @@ class DrawScenePicture(AdTool):
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
-                scene = _a_checked_scene(call, self.scene, ad=self.ad)
-                Job.objects.select_for_update().get(pk=scene.job_id)
-                locked = _a_checked_scene(call, self.scene, ad=self.ad)
-                if locked.pk != scene.pk:
-                    raise Refused("The scene changed. Read the current plan and choose its scene.")
+                locked = locked_scene(call, self.scene, ad=self.ad)
                 run = open_run(locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))

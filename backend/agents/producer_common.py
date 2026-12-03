@@ -50,7 +50,8 @@ def _no_clip_being_made(scene: Scene, then: str = "make its starting picture aga
     the scene once the change had un-finished it (#133). `then` says what to do once it's
     ready."""
     if scene.steps.filter(
-        kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.SCENE_AGENT], status=SceneStep.Status.RUNNING
+        kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
+        status=SceneStep.Status.RUNNING,
     ).exists():
         raise Refused(
             f"scene {scene.number}'s clip is still being made. You'll be told when it's "

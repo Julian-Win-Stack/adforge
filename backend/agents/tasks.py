@@ -47,6 +47,7 @@ from jobs.work import (
 from . import (
     card_picks,
     loop,
+    one_agent_filming,
     one_agent_scenes,
     page_panel,
     page_video_watch,
@@ -880,7 +881,7 @@ class StepWork:
 
     # Gives what it made.
     make: Callable[[SceneStep], ProducedItem | None]
-    finished: Callable[[SceneStep, ProducedItem | None], str]
+    finished: Callable[[SceneStep, ProducedItem | None], str | loop.ToolResult]
     shown: Callable[[SceneStep, ProducedItem | None], list[messages.AttachedFile]]
     pictures: Callable[[SceneStep, ProducedItem | None], Sequence[Image | Shown]] | None = None
 
@@ -905,6 +906,11 @@ STEP_WORK = {
         finished=one_agent_scenes.finished,
         shown=one_agent_scenes.shown,
         pictures=one_agent_scenes.pictures,
+    ),
+    SceneStep.Kind.FILM_SCENE: StepWork(
+        make=one_agent_filming.film,
+        finished=one_agent_filming.finished,
+        shown=lambda _step, _clip: [],
     ),
     SceneStep.Kind.SCENE_AGENT: StepWork(
         make=scene_agent.run,
@@ -933,19 +939,20 @@ def _step_name(step: SceneStep, *, numbered_ads: bool = False) -> str:
 
 
 def _scene_agent_children() -> QuerySet[SceneStep]:
-    """Render and Scribe checkpoints run inside their scene-agent parent.
+    """Render and Scribe checkpoints run inside their scene agent or film step.
 
     Early H3 workers could leave these children marked running. Their parent resumes
     the paid work; dispatching a child as a producer step would retire it by mistake.
     """
     return SceneStep.objects.filter(
+        Q(tool_call__agent_fix__step__kind=SceneStep.Kind.SCENE_AGENT)
+        | Q(tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE),
         kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.TRANSCRIPT],
-        tool_call__agent_fix__step__kind=SceneStep.Kind.SCENE_AGENT,
     )
 
 
 @shared_task
-def run_scene_step(step_id: int) -> None:
+def run_scene_step(step_id: int, *, resume_from: str | None = None) -> None:
     """Do a scene step's work in the background, then have the producer told: it reads the
     result on its next turn. See `_finish` for how the chat's Producer is woken."""
     step = SceneStep.objects.select_related("scene__job", "tool_call__session").get(pk=step_id)
@@ -969,8 +976,11 @@ def run_scene_step(step_id: int) -> None:
     # everything again beside the first (fix triage DW1). Every step sent again on purpose
     # is untaken first; one whose copy stopped beating died with its worker.
     now = timezone.now()
+    available = Q(taken_at__isnull=True) | Q(seen_at__lt=_step_dead_since())
+    if resume_from is not None:
+        available |= Q(taken_at=resume_from, kind=SceneStep.Kind.FILM_SCENE)
     if not SceneStep.objects.filter(
-        Q(taken_at__isnull=True) | Q(seen_at__lt=_step_dead_since()),
+        available,
         pk=step_id,
         status=SceneStep.Status.RUNNING,
     ).update(taken_at=now, seen_at=now):
@@ -1121,8 +1131,15 @@ def _finish(
             )
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
-        step.result = work.finished(step, made)
-        if work.pictures is not None:
+        result = work.finished(step, made)
+        if isinstance(result, loop.ToolResult):
+            step.result = result.text
+            step.pictures = [
+                {"label": picture.label, "key": picture.key} for picture in result.pictures
+            ]
+        else:
+            step.result = result
+        if work.pictures is not None and isinstance(result, str):
             step.pictures = [
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)
@@ -1251,6 +1268,11 @@ def _ended_partway_ways_on(step: SceneStep) -> str:
     number = step.scene.number
     if step.kind == SceneStep.Kind.DRAW_SCENE_PICTURE:
         return f"Call draw_scene_picture again for scene {number} if it still needs a picture. "
+    if step.kind == SceneStep.Kind.FILM_SCENE:
+        return (
+            f"Scene {number} has no completed clip from this attempt. Use film for another try "
+            "only if you can make a new clip without repeating a possibly billed request. "
+        )
     # Only a clip made for the scene as it stands can be kept: a stale one can't be assembled.
     current = stale.current_clip(Scene.objects.get(pk=step.scene_id))
     skip = (
@@ -1389,6 +1411,21 @@ def fail_dead_steps() -> None:
         .exclude(pk__in=_scene_agent_children().values("pk"))
         .select_related("scene", "tool_call")
     )
+    # A saved provider receipt lets a replacement worker recover this exact try. Claim it
+    # using the prior worker's token. Keep taken_at set while queued so pausing cannot
+    # cancel already paid work.
+    paid_films = dead.filter(
+        kind=SceneStep.Kind.FILM_SCENE,
+    ).filter(
+        Exists(one_agent_filming.submitted_films().filter(tool_call_id=OuterRef("tool_call_id")))
+    )
+    for pk, taken_at in paid_films.values_list("pk", "taken_at"):
+        assert taken_at is not None
+        with transaction.atomic():
+            if dead.filter(pk=pk, taken_at=taken_at).update(seen_at=timezone.now()):
+                transaction.on_commit(
+                    partial(run_scene_step.delay, pk, resume_from=taken_at.isoformat())
+                )
     _end_stopped(
         dead, "Its work stopped partway, and it was never heard from again.", _told_it_ended
     )
