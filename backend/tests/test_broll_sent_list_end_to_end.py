@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.scene_prompts import REFERENCE_START
+from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 from jobs.library import LookFrame, PagePhoto, ProductOnly, Recoloured, library_of, sent_list_of
@@ -209,6 +210,7 @@ def make_the_ad(
             )
         )
     else:
+        as_owner_videos()
         chatting(
             "Use the watched movement for scene 2.",
             turn(calls=[("set_references", {"scene": 2, "piece": moment})]),
@@ -234,6 +236,16 @@ def make_the_ad(
         turn(calls=[REVIEW_FIRST_AD]),
         turn(says="Here's your ad!"),
     )
+
+
+def as_owner_videos() -> None:
+    """Treat the chat's watched videos as videos the owner sent, the only videos a scene may
+    film its movement from."""
+    job = Job.objects.get()
+    assert job.session_id is not None
+    sent = Message.objects.filter(session_id=job.session_id, role=Message.Role.USER).earliest("seq")
+    for position, video in enumerate(job.product.videos.exclude(file=""), 1):
+        sent.attachments.create(position=position, kind=Attachment.Kind.VIDEO, file=video.file)
 
 
 def item_of(job: Job, mark: str) -> int:
@@ -278,7 +290,7 @@ def shown_sent(api: APIClient, session_id: str) -> dict[str, Any]:
 
 
 @pytest.mark.without_end_card_rules
-def test_page_video_clip_sends_example_photos_and_its_watched_movement(
+def test_an_owner_video_clip_sends_example_photos_and_its_watched_movement(
     fake_model: FakeModel,
     ad_from_its_sent_lists: None,
     api: APIClient,

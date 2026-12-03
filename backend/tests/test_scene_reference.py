@@ -1,4 +1,5 @@
-"""Page-video scenes draw in the video's colour and film with its movement reference."""
+"""A video the owner sent gives a scene its movement; the shop's own page videos never reach
+filming."""
 
 from collections.abc import Callable
 from typing import Any
@@ -7,6 +8,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.scene_prompts import REFERENCE_START
+from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
 from jobs.models import Job, Scene
@@ -26,6 +28,7 @@ from .test_broll_sent_list_end_to_end import (
     PICKED,
     PRESSED,
     a_plan,
+    as_owner_videos,
     item_of,
     page_with_a_video,  # noqa: F401
     watched,
@@ -87,6 +90,58 @@ def video_scene_ready(
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("produce", lambda _: turn())
+    if scenario != "page":
+        as_owner_videos()
+
+
+@pytest.mark.parametrize("video_scene_ready", ["page"], indirect=True)
+@pytest.mark.without_end_card_rules
+def test_a_page_video_moment_is_never_sent_to_filming(
+    fake_model: FakeModel,
+    video_scene_ready: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    # The archived plan gave scene 2 a page-video moment before page videos were barred.
+    _make(fake_model, steps, say, draw(2))
+    calling(fake_model, say, _film(2, examples=[_example()]))
+    assert results_of("film")[-1].startswith("Refused:")
+    assert not steps.held
+
+    calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
+    assert results_of("set_references")[-1].startswith("Refused:")
+    assert Scene.objects.get(number=3).piece is None
+
+    calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
+    _make(fake_model, steps, say, draw(2))
+    _make(fake_model, steps, say, _film(2))
+    (sent,) = handoffs("make_broll_clip")
+    assert (
+        sent["starting_picture"]
+        == Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk").file
+    )
+    assert not sent.get("reference_videos")
+
+
+@pytest.mark.without_end_card_rules
+def test_a_film_queued_with_a_page_video_moment_leaves_the_moment_out_with_a_notice(
+    fake_model: FakeModel,
+    video_scene_ready: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    calling(fake_model, say, _film(2, examples=[_example()]))
+    assert results_of("film")[-1].startswith("Started")
+    # The film was queued before page videos were barred: the video counts as the shop's now.
+    Attachment.objects.filter(kind=Attachment.Kind.VIDEO).delete()
+    steps.run_held()
+
+    (sent,) = handoffs("make_broll_clip")
+    assert len(sent["example_pictures"]) == 1
+    assert not sent.get("reference_videos")
+    assert any("page video 1" in text for _, text in recorded(api, session_id))
 
 
 REFERENCE_MOVE = "Copy the pump pressing movement."
@@ -163,7 +218,7 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
 
 @pytest.mark.parametrize("refused", [False, True])
 @pytest.mark.without_end_card_rules
-def test_page_video_scene_uses_an_example_with_its_watched_moment(
+def test_an_owner_video_scene_uses_an_example_with_its_watched_moment(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,
@@ -248,7 +303,7 @@ def test_a_piece_too_short_to_send_is_left_out_of_reference_filming_with_a_notic
 
 
 @pytest.mark.without_end_card_rules
-def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
+def test_an_owner_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,

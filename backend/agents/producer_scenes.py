@@ -63,6 +63,7 @@ from .producer_common import (
     listed_numbers,
     whole_ad_reminder,
 )
+from .scene_agent.reference import refuse_page_video
 
 
 class RunPlanningChecks(AdTool):
@@ -432,7 +433,8 @@ class SetReferences(AdTool):
     )
     piece: ScenePiece | None = Field(
         default=None,
-        description="The watched page-video moment for the scene; null keeps its current moment.",
+        description="A watched moment of a video the owner sent; null keeps its current "
+        "moment. The shop's page videos are for watching only and are refused.",
     )
     no_piece: bool = Field(
         default=False, description="True removes the video moment; otherwise piece can replace it."
@@ -467,6 +469,8 @@ class SetReferences(AdTool):
         )
         exclude = list(scene.excluded) if self.exclude is None else self.exclude
         _refuse_unknown_references(scene, pictures, piece, exclude)
+        if self.piece is not None:
+            refuse_page_video(scene, self.piece)
         hard_list.refuse_part_picture_elsewhere(scene, [picture.number for picture in pictures])
         wanted = {
             "scene_pictures": [picture.model_dump(by_alias=True) for picture in pictures],
@@ -502,8 +506,9 @@ class SetReferences(AdTool):
 
 
 class SetOneAgentReferences(SetReferences):
-    """Choose a scene's drawing references and watched video moment. Keep the owner's
-    exclusions in exclude. Film a video moment with example library pictures, or remove it
+    """Choose a scene's drawing references and a watched moment of a video the owner sent;
+    the shop's page videos are for watching only. Keep the owner's exclusions in exclude.
+    Film a video moment with example library pictures, or remove it
     with no_piece to return to an exact starting picture. Changes make dependent
     work stale. For a change the owner requested, use file_scene_change before drawing or
     filming for it."""

@@ -145,17 +145,11 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
     producer.told(
         "Consider the page video.",
         ("set_references", {"scene": 1, "piece": {"video": 1, "moment": 1}}),
-        film(end_picture=end_number),
-        "I can use the video with example pictures.",
+        "The shop's own video is only for watching.",
     )
-    assert "remove the video reference" in results_of("film")[-1]
-    assert not producer.steps.held
-    producer.told(
-        "Film that exact end.",
-        ("set_references", {"scene": 1, "no_piece": True}),
-        film(end_picture=end_number),
-        "The clip is filming.",
-    )
+    assert results_of("set_references")[-1].startswith("Refused:")
+    assert Job.objects.get().scenes.get(number=1).piece is None
+    producer.told("Film that exact end.", film(end_picture=end_number), "The clip is filming.")
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (edited.key, last.key)

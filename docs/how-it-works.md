@@ -35,7 +35,7 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
-   ending or crop, or with example pictures. Watched video moments go with the examples.
+   ending or crop, or with example pictures. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
    Code adds product, reference, look and speech lines using the planned speaker's voice.
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
