@@ -6,6 +6,7 @@ from enum import Enum, auto
 from django.db.models import Q
 
 from jobs import auto_fix, product_card, script_words, stale, work
+from jobs import cast as ad_cast
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
@@ -37,7 +38,10 @@ def for_ad(
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
     if job.idea:
         lines.append(f"IDEA: {job.idea}")
-    if job.person_looks:
+    if job.cast is not None:
+        if cast := cast_words(job):
+            lines.append(cast)
+    elif job.person_looks:
         person = f"People: {_short(job.person_looks, words=10)}"
         portrait = work.latest(job, ProducedItem.Kind.PORTRAIT)
         if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:
@@ -72,10 +76,41 @@ def for_ad(
     return "\n".join(lines)
 
 
+def cast_words(job: Job) -> str:
+    lines = []
+    for member in ad_cast.members(job):
+        portrait = ad_cast.portrait(job, member.name)
+        number = (
+            job.product.library.filter(
+                file=portrait.file, label=f"Portrait of cast member {member.name}."
+            )
+            .values_list("number", flat=True)
+            .first()
+            if portrait is not None
+            else None
+        )
+        state = (
+            f"library portrait {number}"
+            if number is not None
+            else ("portrait made" if portrait is not None else "portrait to make")
+        )
+        lines.append(
+            f"{member.name} ({member.gender}, {state}): {member.looks} "
+            f"Voice: {member.voice or 'silent'}."
+        )
+    return "Cast:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
+
+
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    return f"{scene.number}{purpose}{shown} {' '.join(states)}"
+    roles = []
+    if scene.people:
+        roles.append(f"On screen: {', '.join(scene.people)}.")
+    if scene.speaker:
+        position = "on camera" if scene.speaker in (scene.people or ()) else "off camera"
+        roles.append(f"Speaker: {scene.speaker} ({position}).")
+    return f"{scene.number}{purpose}{shown} {' '.join([*roles, *states])}"
 
 
 def latest_run(scene: Scene) -> SceneAgentRun | None:
