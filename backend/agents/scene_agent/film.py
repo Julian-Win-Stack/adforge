@@ -197,7 +197,7 @@ def submit_try(
     fixing: AgentFix,
     call: ToolCall,
     window: SceneAgentRun,
-    picture: ProducedItem,
+    picture: ProducedItem | None,
     prompt: str,
     sent: library.SentList,
     *,

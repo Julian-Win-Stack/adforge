@@ -686,7 +686,7 @@ def _asked_against_sent(
         "check_clip_references",
         check_words(
             REFERENCES_QUESTION,
-            scene=sent.mode is not None,
+            scene=sent.starting_picture is not None,
             talking=talking,
             gender=job.person_gender,
         ),
@@ -747,7 +747,7 @@ def _asked_against_sent(
             "check_clip_product",
             check_words(
                 PRODUCT_CHECK,
-                scene=sent.mode is not None,
+                scene=sent.starting_picture is not None,
                 talking=talking,
                 gender=job.person_gender,
             )
@@ -823,7 +823,7 @@ def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
     sent = sent_list_of(clip)
     return {
         "wording": wording_version(
-            scene=sent is not None and sent.mode is not None,
+            scene=sent is not None and sent.starting_picture is not None,
             talking=(step.scene.kind == Scene.Kind.TALKING),
             gender=step.scene.job.person_gender,
         ),
@@ -1175,8 +1175,7 @@ def sent_references(sent: SentList) -> list[dict[str, Any]]:
     by the pieces and thinned evenly in each (the judge build brief: "the piece at most 10
     frames"). Scene-agent clips instead show the starting picture then its real-product
     photos with the agent's lines (spec #303 section 4b). Each has its "label" and "key"."""
-    if sent.mode is not None:
-        assert sent.starting_picture is not None, "a scene clip keeps its starting picture"
+    if sent.starting_picture is not None:
         return [
             {"label": STARTING_PICTURE_LABEL, "key": sent.starting_picture.file},
             *(
@@ -1208,7 +1207,7 @@ def sent_said(sent: SentList) -> list[str]:
     """A line for each picture and piece of the clip's sent list, in its order, as the judge
     is handed them beside what it is shown: "Image N: <the prompt's sentence>" (the judge
     build brief's handoff)."""
-    if sent.mode is not None:
+    if sent.starting_picture is not None:
         return [each["label"] for each in sent_references(sent)]
     pictures, pieces = _labels_sent(sent)
     return [
@@ -1220,7 +1219,7 @@ def sent_said(sent: SentList) -> list[str]:
 def references_shown(sent: SentList, label: str) -> list[Image]:
     """What a clip was sent, as pictures: each picture in its order with its label, then the
     frames of each piece, every one labelled starting with `label`."""
-    if sent.mode is not None:
+    if sent.starting_picture is not None:
         return [
             Image(label=f"{label}, {each['label']}", key=each["key"])
             for each in sent_references(sent)
@@ -1249,7 +1248,7 @@ TRIMMED = {
 def references_said(sent: SentList) -> str:
     """What a clip was sent, in words, for whoever is shown `references_shown`: how many
     pictures, where each piece was cut from, what was left out and which recolour fell back."""
-    if sent.mode is not None:
+    if sent.starting_picture is not None:
         return (
             "The video model was sent the starting picture"
             + (" and a page-video piece." if sent.pieces else " alone.")

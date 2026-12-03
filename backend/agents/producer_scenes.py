@@ -776,11 +776,23 @@ class SetReferences(AdTool):
         else:
             told.append("Nothing changed: the scene had these references already.")
         told.append(
-            "The video model receives only the scene's starting picture"
+            (
+                "For a video moment, call film with example library pictures. "
+                "For an exact starting picture, remove the video moment first. "
+                "Drawing references are used for the picture."
+            )
+            if call.session.one_agent
+            else "The video model receives only the scene's starting picture"
             + (" as Image 1 plus the chosen video piece." if piece else ".")
             + " Drawing references are used for the picture."
         )
         return " ".join(told)
+
+
+class SetOneAgentReferences(SetReferences):
+    """Choose drawing references and a watched video moment for a scene. Film a video
+    moment with example library pictures. Use no_piece to go back to an exact starting
+    frame. Keep the owner's photo exclusions in exclude."""
 
 
 def _refuse_unknown_references(
