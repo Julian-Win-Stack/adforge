@@ -1,5 +1,6 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
+from typing import Literal
 from uuid import UUID
 
 from django.db import transaction
@@ -25,6 +26,7 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
+from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import post_notice
 from jobs.work import (
     NoSuchVersion,
@@ -56,6 +58,8 @@ from .models import ToolCall
 from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
+
+type MusicMixChoice = MusicMix | Literal["reset"] | None
 
 
 class CreateMusic(AdTool):
@@ -133,11 +137,19 @@ class AssembleAd(AdTool):
     name = "assemble_ad"
     runs_while_paused = True
 
+    music_mix: MusicMixChoice = Field(
+        default=None,
+        description="Choose how loud the music plays under speech, on its own, or at specific "
+        "moments. Leave out to keep this ad's mix. Use 'reset' to restore the starting levels.",
+    )
+
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
-        ad, again = assemble_the_ad(call.session, job, defer_first_delivery=True)
+        ad, again = assemble_the_ad(
+            call.session, job, defer_first_delivery=True, music_mix=self.music_mix
+        )
         shown = _last_shown_file(call.session, job) == ad.file
         review = ""
         if (
@@ -149,6 +161,7 @@ class AssembleAd(AdTool):
         ):
             review = _first_review(job)
         words = (ad.end_card or {}).get("words_page")
+        levels = _music_levels(ad)
         if again:
             parts = (
                 "clips, music and words page"
@@ -159,7 +172,7 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                "so nothing was made again." + review
+                f"so nothing was made again. {levels}" + review
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -193,7 +206,7 @@ class AssembleAd(AdTool):
         )
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
-            f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}."
+            f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}. {levels}"
             + (" Tell the shop owner." if shown else "")
             + review
         )
@@ -226,6 +239,22 @@ def _first_review(job: Job) -> str:
         "Tell them what you changed and what you could not fix."
     )
     return "\n\n" + "\n".join(filter(None, review))
+
+
+def _music_levels(ad: ProducedItem) -> str:
+    mix = MusicMix.saved(ad.music_mix)
+
+    def exact(value: float) -> str:
+        return str(value).removesuffix(".0")
+
+    levels = f"Music at {exact(mix.under_voice)} while someone talks and {exact(mix.alone)} alone"
+    if mix.moments:
+        moments = [
+            f"{exact(moment.level)} from second {exact(moment.start)} to {exact(moment.end)}"
+            for moment in mix.moments
+        ]
+        levels += f", and {_listed(moments)}"
+    return levels + "."
 
 
 class UseVersion(AdTool):
@@ -428,12 +457,17 @@ def assembled_again(session: Session, job: Job | None) -> str:
         return f" The ad couldn't be assembled again with it: {failed}"
     return (
         f" The ad was assembled again with it (version {ad.version}, {ad.seconds:g} seconds) "
-        "and shown to the shop owner. Tell them in one line what changed."
+        f"and shown to the shop owner. {_music_levels(ad)} Tell them in one line what changed."
     )
 
 
 def assemble_the_ad(
-    session: Session, job: Job, made_for: str = "", *, defer_first_delivery: bool = False
+    session: Session,
+    job: Job,
+    made_for: str = "",
+    *,
+    defer_first_delivery: bool = False,
+    music_mix: MusicMixChoice = None,
 ) -> tuple[ProducedItem, bool]:
     """Assemble the finished ad and show it unless the Producer is reviewing the first delivery.
     An earlier matching render can be kept as the ad again without rendering it again.
@@ -443,7 +477,7 @@ def assemble_the_ad(
     try:
         with step_lines.showing(job, step_lines.JOINING_AD):
             return ad_words.with_current_drawing(
-                lambda: _assemble_current(session, job, made_for, defer_first_delivery)
+                lambda: _assemble_current(session, job, made_for, defer_first_delivery, music_mix)
             )
     except ad_words.DrawingFailed as failed:
         post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
@@ -453,7 +487,11 @@ def assemble_the_ad(
 
 
 def _assemble_current(
-    session: Session, job: Job, made_for: str, defer_first_delivery: bool
+    session: Session,
+    job: Job,
+    made_for: str,
+    defer_first_delivery: bool,
+    music_mix: MusicMixChoice,
 ) -> tuple[ProducedItem, bool]:
     from .tasks import fallback_scenes, fallback_signatures
 
@@ -466,6 +504,8 @@ def _assemble_current(
             scenes, music = assembly_inputs(job)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
+            mix = _mix_for_join(job, timeline.seconds, music_mix)
+            mix_record = mix.record()
             if (fallbacks := fallback_scenes(job)) and (
                 job.words_page is None
                 or job.words_page.get("recovered_scenes") != fallback_signatures(fallbacks)
@@ -478,9 +518,13 @@ def _assemble_current(
             card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
             for ad in job.produced.filter(
-                kind=ProducedItem.Kind.FINISHED_AD, made_from=music
+                kind=ProducedItem.Kind.FINISHED_AD, made_from=music, audio_mastering_attempted=True
             ).order_by("-version"):
-                if timeline.matches(ad.cuts) and (ad.end_card or {}).get(card_key) == card:
+                if (
+                    ad.music_mix == mix_record
+                    and timeline.matches(ad.cuts)
+                    and (ad.end_card or {}).get(card_key) == card
+                ):
                     if current is not None and ad != current:
                         ad = job.produced.create(
                             kind=ProducedItem.Kind.FINISHED_AD,
@@ -491,11 +535,13 @@ def _assemble_current(
                             cuts=ad.cuts,
                             captions=ad.captions,
                             end_card=ad.end_card,
+                            music_mix=ad.music_mix,
+                            audio_mastering_attempted=True,
                         )
                     if show_now:
                         _show(session, ad, made_for)
                     return ad, True
-            ad = assemble_ad(job, scenes, music, timeline)
+            ad = assemble_ad(job, scenes, music, timeline, music_mix=mix)
             if show_now:
                 _show(session, ad, made_for)
             return ad, False
@@ -517,6 +563,20 @@ def _assemble_current(
                 else " Assembling the same clips again fails the same way."
             )
         ) from failed
+
+
+def _mix_for_join(job: Job, seconds: float, choice: MusicMixChoice) -> MusicMix:
+    if choice is None:
+        return MusicMix.saved(job.music_mix).through(seconds)
+    if choice == "reset":
+        choice = DEFAULT_MUSIC_MIX
+    if problem := choice.timing_problem(seconds):
+        raise Refused(problem)
+    record = choice.record()
+    if record != job.music_mix:
+        job.music_mix = record
+        job.save(update_fields=["music_mix"])
+    return choice.through(seconds)
 
 
 def assembly_inputs(

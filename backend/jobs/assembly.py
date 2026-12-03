@@ -7,7 +7,8 @@ import io
 import json
 import math
 import subprocess
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
@@ -19,6 +20,7 @@ import PIL.ImageDraw
 import PIL.ImageFont
 from django.conf import settings
 
+from jobs import audio_loudness
 from jobs.card_parts import (
     PICTURES,
     CardParts,
@@ -30,14 +32,7 @@ from jobs.card_parts import (
     rgb_of,
     sale_end_words,
 )
-
-# How loud the music plays under the voice: a fifth of its own volume, about 14 dB down, so
-# the voice is clearly heard over it. Fixed, the same for every ad.
-MUSIC_VOLUME = 0.2
-
-# How loud the music plays where no one talks, as edited ads raise it between lines and on
-# the end card (#795): near full, about 1 dB down, the level of music playing alone.
-MUSIC_ALONE_VOLUME = 0.9
+from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 
 # The music rises only in a pause of at least this long: not between words, at a breath, or
 # in a quick gap between two lines, where it would pump up and down.
@@ -48,10 +43,8 @@ MUSIC_RISES_AFTER_SECONDS = 0.5
 MUSIC_DIP_SECONDS = 0.2
 MUSIC_SWELL_SECONDS = 0.5
 
-# The finished mix is held under this peak, as music swelling while the voice ends could
-# otherwise sum past full scale and clip. Only such peaks are touched. 1 dB below full
-# scale, the usual room left for the AAC encoder, whose output overshoots its input's peaks
-# a little (a mix held at 0.98 came out 0.4 dB over full scale).
+# Hold the mix under this sample peak before loudness normalization and for the fallback
+# when it cannot be measured. The AAC encoder can overshoot its input's peaks slightly.
 MIX_PEAK = 0.89
 
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
@@ -75,19 +68,14 @@ SAFE_RIGHT = FRAME_WIDTH // 10
 # Assembly re-encodes the whole ad, which takes a while for a long one at full size.
 TIMEOUT_SECONDS = 600
 
-# How every video made here is encoded.
-ENCODED = (
+# Encode the pictures once, before the mix is measured. The final mux copies them.
+VIDEO_ENCODING = (
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-pix_fmt",
     "yuv420p",
-    "-c:a",
-    "aac",
-    # So the browser can start playing it before all of it has arrived.
-    "-movflags",
-    "+faststart",
 )
 
 
@@ -1107,35 +1095,40 @@ def speech_times(
     return joined
 
 
-def music_level(speech: Sequence[tuple[float, float]]) -> str:
+def music_level(speech: Sequence[tuple[float, float]], mix: MusicMix = DEFAULT_MUSIC_MIX) -> str:
     """How loud the music plays at each moment `t` of the ad, as an ffmpeg expression:
-    MUSIC_VOLUME while someone talks (`speech`), MUSIC_ALONE_VOLUME where no one does, dipping
-    over MUSIC_DIP_SECONDS before the voice starts and swelling over MUSIC_SWELL_SECONDS after
-    it stops."""
-    if not speech:
-        return str(MUSIC_ALONE_VOLUME)
-    # How far down the music is at `t` for each time someone talks: 1 while they do, 0 well
-    # before and after, in between on the way down and up.
-    down = [
-        f"clip(min((t-{start:.3f})/{MUSIC_DIP_SECONDS}+1,"
-        f"({end:.3f}-t)/{MUSIC_SWELL_SECONDS}+1),0,1)"
-        for start, end in speech
-    ]
-    deepest = down[0]
-    for more in down[1:]:
-        deepest = f"max({deepest},{more})"
-    return f"{MUSIC_ALONE_VOLUME}-{round(MUSIC_ALONE_VOLUME - MUSIC_VOLUME, 3)}*{deepest}"
+    the chosen levels during and between speech, with the same ramps at the edges. A
+    moment overrides the speech mix from its start until its end."""
+    level = str(mix.alone)
+    if speech and mix.under_voice != mix.alone:
+        # The amount of speech at `t`: 1 during speech, 0 well outside it, with ramps.
+        down = [
+            f"clip(min((t-{start:.3f})/{MUSIC_DIP_SECONDS}+1,"
+            f"({end:.3f}-t)/{MUSIC_SWELL_SECONDS}+1),0,1)"
+            for start, end in speech
+        ]
+        deepest = down[0]
+        for more in down[1:]:
+            deepest = f"max({deepest},{more})"
+        change = Decimal(str(mix.under_voice)) - Decimal(str(mix.alone))
+        level = f"{mix.alone}{change:+}*{deepest}"
+    for moment in mix.moments:
+        level = f"if(gte(t,{moment.start})*lt(t,{moment.end}),{moment.level},{level})"
+    return level
 
 
 def music_filters(
-    music_seconds: float, ad_seconds: float, speech: Sequence[tuple[float, float]]
+    music_seconds: float,
+    ad_seconds: float,
+    speech: Sequence[tuple[float, float]],
+    mix: MusicMix = DEFAULT_MUSIC_MIX,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
     talks, as music_level says, and cut to the ad's length when it is longer, or faded out
     over its last MUSIC_FADE_SECONDS when it runs out before the ad ends."""
     # The level is worked out for each 256 samples, a few milliseconds, so it changes
     # smoothly rather than in steps as long as ffmpeg's usual blocks of sound.
-    fitted = ["asetnsamples=n=256", f"volume='{music_level(speech)}':eval=frame"]
+    fitted = ["asetnsamples=n=256", f"volume='{music_level(speech, mix)}':eval=frame"]
     if music_seconds > ad_seconds:
         fitted.append(f"atrim=end={ad_seconds}")
     elif music_seconds < ad_seconds:
@@ -1150,6 +1143,40 @@ class WordsLayer:
     end: float
 
 
+def _voice_window(cut: Cut) -> str:
+    return f"atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end}"
+
+
+def _voice_gains(
+    parts: Sequence[tuple[Path | None, Cut]],
+    sounded: Sequence[bool],
+    loudness_problem: Callable[[str], None] | None,
+) -> list[float]:
+    if sum(sounded) < 2:
+        return [0.0] * len(parts)
+    levels: list[float | None] = []
+    for (clip, cut), sound in zip(parts, sounded, strict=True):
+        if clip is None or not sound:
+            levels.append(None)
+            continue
+        try:
+            measured = audio_loudness.measure(clip, audio_filter=_voice_window(cut))
+        except audio_loudness.MeasurementFailed as failed:
+            if loudness_problem is not None:
+                loudness_problem(
+                    f"Kept the clips' original voice levels: scene {cut.scene} could not be "
+                    f"measured. {failed}."
+                )
+            return [0.0] * len(parts)
+        if not measured.audible and not measured.silent and loudness_problem is not None:
+            loudness_problem(
+                f"Kept scene {cut.scene}'s original voice level because its audio fell below "
+                "the loudness meter's gate."
+            )
+        levels.append(measured.integrated if measured.audible else None)
+    return audio_loudness.matching_voice_gains(levels)
+
+
 def join(
     parts: Sequence[tuple[Path | None, Cut]],
     into: Path,
@@ -1160,6 +1187,8 @@ def join(
     end_card: EndCard | None = None,
     card_picture: Path | None = None,
     words_layer: WordsLayer | None = None,
+    music_mix: MusicMix = DEFAULT_MUSIC_MIX,
+    loudness_problem: Callable[[str], None] | None = None,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
     the voices, in order, apart, as each plays at its own time, and put them together with
@@ -1177,9 +1206,10 @@ def join(
     filters: list[str] = []
     pictures: list[str] = []
     voices: list[str] = []
-    sounded: list[bool] = []
+    sounded = [clip is not None and cut.sounded and has_sound(clip) for clip, cut in parts]
+    gains = _voice_gains(parts, sounded, loudness_problem)
     input_number = 0
-    for number, (clip, cut) in enumerate(parts):
+    for number, ((clip, cut), sound, gain) in enumerate(zip(parts, sounded, gains, strict=True)):
         if clip is not None:
             inputs += ["-i", str(clip)]
         # Each part's clock starts again from 0, so the parts play one after another, at the
@@ -1211,12 +1241,11 @@ def join(
         # after it still start on time; a clip with no sound at all plays silence for its
         # voice's time.
         voice_seconds = round(cut.voice_end - cut.voice_start, 3)
-        sounded.append(clip is not None and cut.sounded and has_sound(clip))
-        if sounded[-1]:
+        if sound:
+            volume = f"volume={gain:.3f}dB," if gain else ""
             filters.append(
-                f"[{input_number}:a]atrim=start={cut.voice_clip_start}:end={cut.voice_clip_end},"
-                f"asetpts=PTS-STARTPTS,"
-                f"apad=whole_dur={voice_seconds}[a{number}]"
+                f"[{input_number}:a]{_voice_window(cut)},asetpts=PTS-STARTPTS,"
+                f"{volume}apad=whole_dur={voice_seconds}[a{number}]"
             )
         else:
             filters.append(
@@ -1272,31 +1301,112 @@ def join(
         inputs += ["-stream_loop", str(repeats)]
     inputs += ["-i", str(music)]
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech)
+    music_for_ad = music_filters(music_seconds * (repeats + 1), ad_seconds, speech, music_mix)
     filters.append(f"[{music_input}:a]{music_for_ad}[music]")
     # A picture that plays on past the last line plays over the music only. The voice is
     # padded without end and the mix cut at the ad's end: amix drops the voice it still holds
     # when the voice, its first input, ends while the longer music lags behind, which cut the
     # last line off about 1.2 s early in every graded test ad (08 Oct).
     filters.append("[said]apad[voice]")
-    # The ad lasts as long as its picture; the levels set above are kept, not evened out, but
-    # for any peak over MIX_PEAK, held under it with no delay added and no level raised.
+    # Keep the relative mix and hold peaks under MIX_PEAK before the loudness measurement.
     filters.append(
         f"[voice][music]amix=inputs=2:duration=first:normalize=0,"
         f"alimiter=limit={MIX_PEAK}:level=0:latency=1,atrim=end={ad_seconds}[a]"
     )
+    with tempfile.TemporaryDirectory(dir=into.parent) as folder:
+        raw = Path(folder) / "mix.mov"
+        _ffmpeg(
+            *inputs,
+            "-filter_complex",
+            ";".join(filters),
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            *VIDEO_ENCODING,
+            "-c:a",
+            "pcm_f32le",
+            str(raw),
+        )
+        _finish_sound(raw, into, loudness_problem)
+    return music_seconds if repeats else None
+
+
+def _finish_sound(raw: Path, into: Path, loudness_problem: Callable[[str], None] | None) -> None:
+    mastered = None
+    try:
+        levels = audio_loudness.measure(raw)
+    except audio_loudness.MeasurementFailed as failed:
+        problem = str(failed)
+    else:
+        if levels.audible:
+            mastered, problem = _verified_master(raw, levels.normalization())
+        else:
+            problem = "" if levels.silent else "its audio fell below the loudness meter's gate"
+    if mastered is None:
+        _mux(raw, into, "")
+        kept = "Kept the ad's mix at its original level"
+    else:
+        mastered.replace(into)
+        kept = "Kept the closest measured mix within the peak ceiling"
+    if problem and loudness_problem is not None:
+        loudness_problem(f"{kept}: {problem.rstrip('.')}.")
+
+
+def _verified_master(raw: Path, normalization: str) -> tuple[Path | None, str]:
+    """Encode from the original PCM each time, and measure what a player will hear."""
+    best, best_error = None, math.inf
+    gain = 0.0
+    ceiling = float(audio_loudness.ENCODING_PEAK_DBTP)
+    filters = normalization
+    # Allow three corrections after the first encode. Lowering the peak ceiling can
+    # pull loudness down, and the AAC encoder can overshoot after either correction.
+    for attempt in range(4):
+        candidate = raw.with_name(f"master-{attempt}.mp4")
+        try:
+            _mux(raw, candidate, filters)
+            measured = audio_loudness.measure(candidate)
+        except (AssemblyFailed, audio_loudness.MeasurementFailed) as failed:
+            return best, f"FFmpeg could not verify a mastered audio encode. {failed}"
+        if not measured.audible:
+            return best, "the encoded audio fell below the loudness meter's gate"
+        difference = audio_loudness.TARGET_LUFS - measured.integrated
+        peak_excess = measured.true_peak - audio_loudness.FINAL_PEAK_DBTP
+        if peak_excess <= 0:
+            if abs(difference) <= audio_loudness.LOUDNESS_TOLERANCE_LU:
+                return candidate, ""
+            if abs(difference) < best_error:
+                best, best_error = candidate, abs(difference)
+        gain += difference
+        if peak_excess > 0:
+            ceiling -= peak_excess + audio_loudness.AAC_HEADROOM_DB
+        limits = audio_loudness.peak_limited_gain(gain, ceiling)
+        filters = f"{normalization},{limits}"
+    return (
+        best,
+        f"the encoded mix missed the loudness or peak target after correction "
+        f"({measured.integrated:g} LUFS, {measured.true_peak:g} dBTP)",
+    )
+
+
+def _mux(raw: Path, into: Path, normalization: str) -> None:
     _ffmpeg(
-        *inputs,
-        "-filter_complex",
-        ";".join(filters),
+        "-i",
+        str(raw),
         "-map",
-        "[v]",
+        "0:v:0",
         "-map",
-        "[a]",
-        *ENCODED,
+        "0:a:0",
+        "-c:v",
+        "copy",
+        *(["-af", normalization] if normalization else []),
+        "-c:a",
+        "aac",
+        # Let the browser start playing before the whole ad has arrived.
+        "-movflags",
+        "+faststart",
         str(into),
     )
-    return music_seconds if repeats else None
 
 
 def frames_before(seconds: float, frame_rate: int = FRAME_RATE) -> int:

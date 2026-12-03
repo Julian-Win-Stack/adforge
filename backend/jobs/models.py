@@ -285,6 +285,11 @@ class Job(models.Model):
         db_default="",
         help_text="The ad's light, colour and camera feel in the Producer's own words.",
     )
+    music_mix = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Chosen music levels (jobs.music_mix.MusicMix). Blank uses the starting levels.",
+    )
     end_card_line = models.TextField(
         blank=True,
         help_text="The end card's line in the page's own words, from the plan (spec #401).",
@@ -1574,6 +1579,17 @@ class ProducedItem(models.Model):
         blank=True,
         help_text="For a finished ad, the words drawn along its bottom as they were spoken, "
         'a few at a time, and when each shows, in seconds: [{"text", "start", "end"}, ...].',
+    )
+    music_mix = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For a finished ad, the music levels used in this version. Blank uses the "
+        "starting levels.",
+    )
+    audio_mastering_attempted = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="This finished ad went through audio mastering, including any reported fallback.",
     )
     end_card = models.JSONField(
         null=True,
