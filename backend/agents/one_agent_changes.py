@@ -178,11 +178,11 @@ def run_for_work(
         raise Refused("File the owner's change with file_scene_change before filming for it.")
     if filing is not None and (run is None or run.asked_filing_id != filing.pk):
         require_open(filing)
-        if run is not None:
+        if run is not None and run.finished_at is None:
             run.finished_at = timezone.now()
             run.reason = SceneAgentRun.SUPERSEDED
             run.save(update_fields=["finished_at", "reason"])
-            run = None
+        run = None
     return run, filing
 
 

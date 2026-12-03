@@ -52,6 +52,7 @@ from jobs.work import (
     versions,
 )
 
+from . import one_agent_scenes
 from .ad_approvals import VERSION_RESTORED
 from .loop import Failed, Refused
 from .models import ToolCall
@@ -158,6 +159,15 @@ class AssembleAd(AdTool):
             call.session, job, defer_first_delivery=True, music_mix=self.music_mix
         )
         shown = _last_shown_file(call.session, job) == ad.file
+        review = ""
+        if (
+            call.session.one_agent
+            and not shown
+            and not job.produced.filter(
+                kind=ProducedItem.Kind.FINISHED_AD, version__lt=ad.version
+            ).exists()
+        ):
+            review = _first_review(job)
         words = (ad.end_card or {}).get("words_page")
         levels = _music_levels(ad)
         if again:
@@ -170,7 +180,7 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                f"so nothing was made again. {levels}"
+                f"so nothing was made again. {levels}" + review
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -206,6 +216,7 @@ class AssembleAd(AdTool):
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
             f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}. {levels}"
             + (" Tell the shop owner." if shown else "")
+            + review
         )
 
 
@@ -223,6 +234,35 @@ def _music_levels(ad: ProducedItem) -> str:
         ]
         levels += f", and {_listed(moments)}"
     return levels + "."
+
+
+def _first_review(job: Job) -> str:
+    """Give the Producer the checks and the scene runs it can still use on its first look."""
+    review = [
+        "Use see with what finished_ad and the ad number to look at the first join once.",
+        f"Ad idea: {job.idea}" if job.idea else "",
+        "Look for words over a face or the product, cut off, outside the safe area, or blinking "
+        "off for a frame or two. Look for a product's printed design or lettering cut off by a "
+        "photo crop on the words page. Check for black or frozen frames and a length more than "
+        "half a second off the target.",
+        "You can fix the words page or the cuts, or re-make a scene with tries left in its run. "
+        "Keep the chosen footage and join again if you changed the ad.",
+    ]
+    exhausted = []
+    for scene in job.scenes.exclude(kind=Scene.Kind.TEXT).order_by("number"):
+        left = one_agent_scenes.review_tries_left(scene)
+        if left:
+            tries = "try" if left == 1 else "tries"
+            review.append(f"Scene {scene.number} has {left} {tries} left.")
+        else:
+            exhausted.append(scene.number)
+    if exhausted:
+        review.append(f"{_scenes(exhausted).capitalize()} cannot be re-made in this review.")
+    review.append(
+        "The owner gets the revised join if it worked, or the first join if there is no revision. "
+        "Tell them what you changed and what you could not fix."
+    )
+    return "\n\n" + "\n".join(filter(None, review))
 
 
 class UseVersion(AdTool):
@@ -550,7 +590,11 @@ def assembly_inputs(
         scene.number
         for scene in scenes
         if scene.steps.filter(
-            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
+            kind__in=(
+                SceneStep.Kind.CLIP,
+                SceneStep.Kind.SCENE_AGENT,
+                *one_agent_scenes.MAKING_STEPS,
+            ),
             status=SceneStep.Status.RUNNING,
         ).exists()
     ]
@@ -570,7 +614,13 @@ def assembly_inputs(
                 f"{problem} Film {them} again or remove {them} with remove_scene"
                 f"{'.' if being_made else ', then assemble the ad.'}"
             )
-    if being_made:
+    if being_made and job.session and job.session.one_agent:
+        verb = "has" if len(being_made) == 1 else "have"
+        blockers.append(
+            f"{_scenes(being_made).capitalize()} still {verb} work in progress. "
+            "You'll be told when it finishes; assemble the ad then."
+        )
+    elif being_made:
         is_, it = ("clip is", "it's") if len(being_made) == 1 else ("clips are", "they're")
         blockers.append(
             f"{_scenes(being_made)}'s {is_} still being made. You'll be told when {it} "
@@ -669,12 +719,28 @@ def publish_first_joins(
             )
             if look is None and not review_interrupted:
                 continue
+            if session.one_agent and _review_work_waiting(first):
+                continue
             revised = (
                 latest(job, ProducedItem.Kind.FINISHED_AD)
                 if look is not None and look.answer == "made"
                 else None
             )
             _post_ad(session, revised or first, "")
+
+
+def _review_work_waiting(first: ProducedItem) -> bool:
+    """Hold the first delivery while review work is running or its answer is unread."""
+    return SceneStep.objects.filter(
+        Q(status=SceneStep.Status.RUNNING)
+        | Q(
+            status__in=[SceneStep.Status.FINISHED, SceneStep.Status.FAILED],
+            producer_read_at__isnull=True,
+        ),
+        scene__job=first.job,
+        kind__in=one_agent_scenes.MAKING_STEPS,
+        started_at__gte=first.created_at,
+    ).exists()
 
 
 def awaits_first_review(session: Session, job: Job) -> bool:
