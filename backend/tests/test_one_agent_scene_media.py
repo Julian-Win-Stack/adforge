@@ -12,7 +12,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
 from jobs import library
-from jobs.models import Job, ProducedItem, ProductVideo, Scene, SceneAgentRun
+from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
 from .conftest import ScriptedProducer, a_video, handoffs, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
@@ -142,8 +142,20 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
             transcript="",
         ),
     )
-    Scene.objects.filter(job=job, number=1).update(piece={"video": 1, "moment": 1})
-    producer.told("Film that exact end.", film(end_picture=end_number), "The clip is filming.")
+    producer.told(
+        "Consider the page video.",
+        ("set_references", {"scene": 1, "piece": {"video": 1, "moment": 1}}),
+        film(end_picture=end_number),
+        "I can use the video with example pictures.",
+    )
+    assert "remove the video reference" in results_of("film")[-1]
+    assert not producer.steps.held
+    producer.told(
+        "Film that exact end.",
+        ("set_references", {"scene": 1, "no_piece": True}),
+        film(end_picture=end_number),
+        "The clip is filming.",
+    )
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (edited.key, last.key)
