@@ -282,6 +282,12 @@ def check_handoff(ask: int, part: OwnerPart | None) -> StartingPictureCheckHando
     )
 
 
+def assign_part(scene: Scene, part: OwnerPart) -> None:
+    """Save the part a direct scene will show, preserving a matching drawing on retry."""
+    if owner_part(scene) != part:
+        _give(scene, part.model_dump(), [], part.what)
+
+
 def words_correction(scene: Scene, words: str) -> None:
     """The shop owner said how their owner part should look: their words are its sentence from
     now on, and, when a photo of it is in use, what to change in the photo. The part is one
@@ -454,7 +460,7 @@ def changed_as_said(part: OwnerPart, words: str) -> str:
     )
 
 
-def draw_part_picture(scene: Scene) -> LibraryEntry:
+def draw_part_picture(scene: Scene, *, skip_how_to: bool = False) -> LibraryEntry:
     """The picture of the scene's owner part as it stands, in the job's library, drawn when
     it isn't there yet: the shop owner's newest photo of the part cleaned (changed as their
     words with it say, when they said anything), else drawn from the part's sentence beside a
@@ -478,7 +484,7 @@ def draw_part_picture(scene: Scene) -> LibraryEntry:
         # One part, one sentence: every scene holding it with no clip yet takes this one's.
         _one_sentence(scene, part)
         try:
-            file, drawn_from = _drawn(scene, part)
+            file, drawn_from = _drawn(scene, part, skip_how_to=skip_how_to)
         except PartPictureFailed as failed:
             _say_it_failed(scene, name, str(failed))
             raise
@@ -524,7 +530,7 @@ def draw_part_picture(scene: Scene) -> LibraryEntry:
         return entry(item)
 
 
-def _drawn(scene: Scene, part: OwnerPart) -> tuple[str, str]:
+def _drawn(scene: Scene, part: OwnerPart, *, skip_how_to: bool) -> tuple[str, str]:
     """The part's picture, drawn, and what it was drawn from, in words for the shop owner."""
     job = scene.job
     photos = [
@@ -546,7 +552,13 @@ def _drawn(scene: Scene, part: OwnerPart) -> tuple[str, str]:
             "from your photo of it, changed as you said",
         )
     return (
-        _redrawn(job, part, drawn_from_its_sentence(part), _product_photo(job), part.looks),
+        _redrawn(
+            job,
+            part,
+            drawn_from_its_sentence(part),
+            _product_photo(job, skip_how_to=skip_how_to),
+            part.looks,
+        ),
         f"drawn {drawn_by(part)}",
     )
 
@@ -609,7 +621,7 @@ def check_part_picture(
     return verdict.problem
 
 
-def _product_photo(job: Job) -> str:
+def _product_photo(job: Job, *, skip_how_to: bool) -> str:
     """The product photo the part's picture is drawn beside: the library's front look photo,
     else its first look photo, else its first photo, as it is sent (its product-only version
     when it has one); for an ad kept before it had a library, its first product photo.
@@ -618,6 +630,7 @@ def _product_photo(job: Job) -> str:
         item
         for item in library_items.originals(job)
         if isinstance(item.source, PagePhoto | OwnerPhoto)
+        and (not skip_how_to or item.kind != "how-to")
     ]
     looks = [item for item in photos if item.kind in library_items.LOOK_KINDS]
     fronts = [item for item in looks if item.side == "front"]
@@ -626,7 +639,12 @@ def _product_photo(job: Job) -> str:
         # Only the photo chosen is cut out, when it needs it (#273 point 5).
         return product_only.to_send(job, chosen[0]).file
     # An ad whose photos were kept before it had a library.
-    first = job.product.photos.filter(from_video=None).order_by("position").first()
+    saved = job.product.photos.filter(from_video=None)
+    if skip_how_to:
+        saved = saved.exclude(kind="how-to").exclude(
+            file__in=job.product.library.filter(kind="how-to").values("file")
+        )
+    first = saved.order_by("position").first()
     if first is None:
         raise PartPictureFailed("the ad has no product photo to draw it beside")
     return first.file

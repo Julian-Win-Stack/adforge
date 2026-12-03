@@ -210,7 +210,7 @@ class PlansBoundary:
         self,
         call: ToolCall,
         fixing: AgentFix,
-        picture: ProducedItem,
+        picture: ProducedItem | None,
         end_picture: ProducedItem | None,
     ) -> None:
         raise ScenarioStopped("A plans-only run cannot start a scene's filming work")
@@ -268,11 +268,15 @@ class RenderBoundary(PlansBoundary):
         self,
         call: ToolCall,
         fixing: AgentFix,
-        picture: ProducedItem,
+        picture: ProducedItem | None,
         end_picture: ProducedItem | None,
     ) -> None:
         from jobs.models import Scene
 
+        if picture is None:
+            if self.pictures_only:
+                raise PictureReached()
+            return
         scene = Scene.objects.get(pk=fixing.step.scene_id)
         selection = {
             "job_id": str(scene.job_id),

@@ -3,11 +3,13 @@
 import logging
 import subprocess
 
+from django.db import transaction
 from pydantic import Field
 
 from chat import messages
 from chat.models import Message
-from jobs import notices, reference_ads
+from jobs import colours, library, notices, product_videos, reference_ads
+from jobs.models import Job, ProductVideo, ReferenceAdBreakdown
 from jobs.reference_shots import VideoUnreadable
 
 from .loop import Failed, Refused, Tool
@@ -53,4 +55,51 @@ class BreakDownReferenceAd(Tool):
             raise Failed(
                 "the owner was told the video couldn't be watched. Use your own ideas."
             ) from error
-        return reference_ads.written(breakdown)
+        written = reference_ads.written(breakdown)
+        if call.session.one_agent and (position := _movement_reference(job, breakdown)) is not None:
+            written += (
+                f"\nThe reference ad's movement is available as video {position}. "
+                "Choose a moment with set_references and give film example pictures of this ad."
+            )
+        return written
+
+
+def _movement_reference(job: Job, breakdown: ReferenceAdBreakdown) -> int | None:
+    """Give the measured reference-ad shots the same video and moment addresses as page videos."""
+    try:
+        video = product_videos.keep_owner_video(job, breakdown.file)
+    except OSError, subprocess.SubprocessError:
+        logger.exception("Could not register reference ad %s for filming", breakdown.pk)
+        video = None
+    if video is None:
+        notices.post_notice(
+            job,
+            notices.REFERENCE_AD_FAILED,
+            "The reference ad could not be saved for filming. Its written breakdown is available.",
+            Message.Level.PROBLEM,
+            shown_as=Message.Level.INFO,
+        )
+        return None
+    with transaction.atomic():
+        video = ProductVideo.objects.select_for_update().get(pk=video.pk)
+        if library.watch_of(video) is not None:
+            return video.position
+        moments = [
+            library.WatchedMoment(
+                start=shot["start"],
+                end=shot["end"],
+                happens=shot["camera"],
+                on_screen=shot["shows"],
+            )
+            for shot in breakdown.shots
+        ]
+        library.keep_watch(
+            video,
+            library.VideoWatch(
+                moments=library.number_moments(moments),
+                look_frames=[],
+                colour=colours.NONE,
+                transcript="",
+            ),
+        )
+    return video.position

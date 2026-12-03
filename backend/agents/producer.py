@@ -138,7 +138,7 @@ from .one_agent_pictures import (
     ShowSceneCloseFrame,
     UseShopPhoto,
 )
-from .one_agent_scenes import DrawScenePicture
+from .one_agent_scenes import DrawScenePicture, SetOwnerPart
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan, WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
@@ -191,7 +191,7 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
-from .producer_scenes import OneAgentAddScene, OneAgentEditScene
+from .producer_scenes import OneAgentAddScene, OneAgentEditScene, SetOneAgentReferences
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -233,7 +233,7 @@ from .producer_versions import assembled_again as assembled_again
 from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
-from .see import See
+from .see import OneAgentSee, See
 
 LEGACY_FIXING_AGENT = "fixing_agent"
 
@@ -295,8 +295,14 @@ presenter pictures as needed.
 DIRECT_SCENE_WORK_ORDER = """\
 Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
 words and say what to take from each reference. Start the independent draws in one turn.
-Each answer arrives with the picture and its check as soon as it is ready.
-Film it with film, giving the action and the sounds. Film independent scenes in one turn.
+When no photo shows a product part, save it with set_owner_part for all scenes that show it.
+Each answer arrives with the picture and its check as soon as it is ready. To redraw a shop
+model in a planned drawing, choose its original photo with whole_shop_model. If the safety
+filter refuses it, redraw the same action with a hand or faceless person and other photos.
+Film it with film, giving the action and the sounds. To use a watched video moment for movement,
+choose it with set_references and film with example library pictures. Film independent scenes
+in one turn. If a scene needs an answer from the owner, ask in the chat and keep the other
+scenes moving while you wait.
 Read each clip's frames and findings and choose a try with keep_clip. If you cannot make
 it, end the run with give_up and say what you will do instead.
 """
@@ -693,8 +699,11 @@ ONE_AGENT_PRODUCER = replace(
         *(
             _ONE_AGENT_PLAN_TOOLS.get(tool.name, tool)
             for tool in PRODUCER.tools
-            if tool not in (StartSceneAgent, PassNote)
+            if tool not in (StartSceneAgent, PassNote, See, SetReferences)
         ),
+        OneAgentSee,
+        SetOneAgentReferences,
+        SetOwnerPart,
         FileSceneChange,
         DrawScenePicture,
         UseShopPhoto,
