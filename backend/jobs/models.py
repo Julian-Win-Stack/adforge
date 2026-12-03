@@ -1119,6 +1119,7 @@ class SceneStep(models.Model):
     class Kind(models.TextChoices):
         STARTING_PICTURE = "starting_picture"
         DRAW_SCENE_PICTURE = "draw_scene_picture"
+        END_SCENE_PICTURE = "end_scene_picture"
         LINE_AUDIO = "line_audio"
         TRANSCRIPT = "transcript"
         CLIP = "clip"

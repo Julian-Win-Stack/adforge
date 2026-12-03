@@ -5,9 +5,10 @@ The usual scene try (film.py) makes, judges and settles the clip.
 """
 
 from dataclasses import replace
+from functools import partial
 from typing import ClassVar, Literal
 
-from pydantic import Field, create_model
+from pydantic import BaseModel, Field, create_model
 
 from agents import execution_boundary
 from agents.loop import Refused, Tool, ToolResult
@@ -35,7 +36,7 @@ from jobs import (
     work,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, Scene, SceneAgentRun
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 from jobs.scene_look import with_ad_look
 
@@ -44,6 +45,7 @@ from .close_frame import shown_close_frame
 from .draw_starting_picture import Pick, current_picture, keep_picture, make_picture, result
 from .film import render_try, starting_picture, submit_try
 from .instructions import END_PICTURE_GUIDANCE, KEEP_CLIP, SECOND_CLIP
+from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto, evidence_photos
 from .picture_check import check
 
@@ -175,12 +177,9 @@ class DrawSilentPicture(Tool):
         return make_picture(call, self.form, self.picks)
 
 
-class UseRealPhoto(Tool):
-    """Start this real-photo scene on the planned product photo itself: code fits it to the
-    tall frame and keeps its pixels, cropped around focus_x, focus_y or with its background
-    extended above and below. The picture check answers; you see the picture."""
+class PhotoFit(BaseModel):
+    """How a shop photo is fitted and checked for a scene."""
 
-    name: ClassVar[str] = "use_real_photo"
     method: real_photo.FitChoice | None = Field(
         default=None,
         description="Choose crop if it preserves the product and everything the shot needs. "
@@ -199,58 +198,31 @@ class UseRealPhoto(Tool):
         default=None, description="For extend, one short line on what continues below the photo."
     )
 
-    @classmethod
-    def spec(cls, *, asks_why: bool = False) -> ToolSpec:
-        # The agent must choose. Older saved calls still settle with their original arguments.
-        offered = super().spec(asks_why=asks_why)
-        arguments = create_model(
-            cls.__name__,
-            __base__=offered.arguments,
-            method=(
-                real_photo.FitChoice,
-                Field(description=cls.model_fields["method"].description),
-            ),
-        )
-        return replace(offered, arguments=arguments)
-
-    def run(self, call: ToolCall) -> ToolResult:
-        from . import current_run
-
+    def fit_photo(
+        self,
+        call: ToolCall,
+        window: SceneAgentRun,
+        original: library.LibraryEntry,
+        *,
+        step: SceneStep | None = None,
+    ) -> ProducedItem:
+        """Fit and check the selected photo, preserving its inputs and crop metadata."""
         assert call.agent_fix is not None
-        scene = call.agent_fix.step.scene
-        window = call.scene_run or current_run(call.agent_fix)
-        old = scene.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
-        ).first()
-        if old is not None:
-            return self._result(call, window, old)
-        if self.method is None and "method" in call.arguments:
-            raise Refused("choose crop or extend for this photo.")
-        if starts_on(scene) != REAL_PHOTO:
-            raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
-        if window.starting_pictures >= window.starting_picture_limit:
-            raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
-        planned_photo = scene.start_photo if scene.on_screen else (scene.silent or {}).get("photo")
-        if planned_photo is None:
-            raise Refused("the scene's plan does not name a starting photo.")
-        number = int(planned_photo)
-        original = next(
-            (each for each in library_items.originals(scene.job) if each.number == number), None
-        )
-        if original is None:
-            raise Refused(f"library item {number} is no longer in the library.")
+        active_step = step or call.agent_fix.step
+        scene = active_step.scene
+        number = original.number
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())
-        if self.method == "extend" and not (above and below):
+        if step is None and self.method == "extend" and not (above and below):
             raise Refused("Describe what continues above and below the photo in two short lines.")
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
-            scene_step=call.agent_fix.step,
+            scene_step=active_step,
             detail=call.why,
         ):
             try:
-                item = face_swap.for_scene(scene, original)
+                item = face_swap.for_scene(scene, original) if step is None else original
             except face_swap.SavedPersonUnavailable as error:
                 raise _saved_person_unavailable(scene, str(error)) from error
             portrait_key = (
@@ -258,11 +230,17 @@ class UseRealPhoto(Tool):
             )
             # A try that drew the bands before failing after is answered from its record.
             drawn = (
-                ModelCall.objects.filter(
-                    tool_call=call, purpose="extend_real_photo", outcome=ModelCall.Outcome.SUCCEEDED
+                recover_picture(step, "extend_real_photo")
+                if step is not None
+                else (
+                    ModelCall.objects.filter(
+                        tool_call=call,
+                        purpose="extend_real_photo",
+                        outcome=ModelCall.Outcome.SUCCEEDED,
+                    )
+                    .order_by("created_at", "pk")
+                    .first()
                 )
-                .order_by("created_at", "pk")
-                .first()
             )
             try:
                 visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
@@ -277,11 +255,13 @@ class UseRealPhoto(Tool):
                     continues_below=below,
                     on_drawing=(
                         lambda: picture_progress.start(
-                            call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=window.agent_fix.step
+                            call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=active_step
                         )
                     )
                     if visible
                     else None,
+                    before_extension=partial(mark_picture_request, step) if step else None,
+                    checkpoint_key=f"real-photo-step-{step.pk}.png" if step else None,
                 )
             except real_photo.PhotoNotFitted as error:
                 reason = f"Library item {number} can't start the scene because {error}."
@@ -337,12 +317,12 @@ class UseRealPhoto(Tool):
             scene.job,
             fitted.file,
             photos,
-            scene_step=call.agent_fix.step,
+            scene_step=active_step,
             colour=colour,
             starting=scene,
             making="starting picture",
         )
-        made = keep_picture(
+        return keep_picture(
             call,
             fitted.file,
             prompt=fitted.prompt,
@@ -355,12 +335,66 @@ class UseRealPhoto(Tool):
                 "focus_x": self.focus_x,
                 "focus_y": self.focus_y,
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
-                **({"saved_person_portrait": portrait_key} if scene.saved_person_in_shot else {}),
+                **(
+                    {"saved_person_portrait": portrait_key}
+                    if step is None and scene.saved_person_in_shot
+                    else {}
+                ),
             },
             previous_picture=current_picture(call),
             window=window,
+            step=step,
         )
-        return self._result(call, window, made)
+
+
+class UseRealPhoto(PhotoFit, Tool):
+    """Start this real-photo scene on the planned product photo itself: code fits it to the
+    tall frame and keeps its pixels, cropped around focus_x, focus_y or with its background
+    extended above and below. The picture check answers; you see the picture."""
+
+    name: ClassVar[str] = "use_real_photo"
+
+    @classmethod
+    def spec(cls, *, asks_why: bool = False) -> ToolSpec:
+        # The agent must choose. Older saved calls still settle with their original arguments.
+        offered = super().spec(asks_why=asks_why)
+        arguments = create_model(
+            cls.__name__,
+            __base__=offered.arguments,
+            method=(
+                real_photo.FitChoice,
+                Field(description=cls.model_fields["method"].description),
+            ),
+        )
+        return replace(offered, arguments=arguments)
+
+    def run(self, call: ToolCall) -> ToolResult:
+        from . import current_run
+
+        assert call.agent_fix is not None
+        scene = call.agent_fix.step.scene
+        window = call.scene_run or current_run(call.agent_fix)
+        old = scene.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, sent__call=str(call.pk)
+        ).first()
+        if old is not None:
+            return self._result(call, window, old)
+        if self.method is None and "method" in call.arguments:
+            raise Refused("choose crop or extend for this photo.")
+        if starts_on(scene) != REAL_PHOTO:
+            raise Refused("this scene is an AI scene: draw it with draw_silent_picture.")
+        if window.starting_pictures >= window.starting_picture_limit:
+            raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
+        planned_photo = scene.start_photo if scene.on_screen else (scene.silent or {}).get("photo")
+        if planned_photo is None:
+            raise Refused("the scene's plan does not name a starting photo.")
+        number = int(planned_photo)
+        original = next(
+            (each for each in library_items.originals(scene.job) if each.number == number), None
+        )
+        if original is None:
+            raise Refused(f"library item {number} is no longer in the library.")
+        return self._result(call, window, self.fit_photo(call, window, original))
 
     @staticmethod
     def _result(call: ToolCall, window: SceneAgentRun, made: ProducedItem) -> ToolResult:

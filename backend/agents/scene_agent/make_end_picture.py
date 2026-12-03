@@ -14,12 +14,13 @@ from gateway.gateway import edit_picture
 from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import cut_and_send
-from jobs.models import ProducedItem, SceneAgentRun
+from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views
 from .draw_starting_picture import SHOP_MODEL_FALLBACK, current_picture
+from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
 from .picture_check import check
 
@@ -84,67 +85,93 @@ class MakeEndPicture(EditForm, Tool):
         recovering = silent and previous is not None and bool(previous.output)
         if not recovering and window.end_pictures >= window.end_picture_limit:
             raise Refused(lifecycle.picture_tries_used_up(window, "end"))
-        photos = evidence_photos(picture)
-        sent = edit_photos(picture, photos, making="end picture")
-        # Code adds every page view the picks leave out, to the image model and the check.
-        views = page_views.added(
-            scene,
-            (photo.library_number for photo in photos),
-            room=page_views.MOST_PICTURES - 1 - len(sent),
-            first=len(sent) + 2,
-            making="end picture",
-            refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
+        return result(
+            make_end_picture(call, self, picture, window, previous=previous, silent=silent)
         )
-        sent = [*sent, *views]
-        photos = [*photos, *views]
-        # A failed edit is recorded for the developer by the loop, with the scene.
-        if previous is not None and previous.output:
-            key = str(previous.output["file"])
-            prompt = str(previous.handoff["prompt"])
-        else:
-            prompt = with_ad_look(scene.job, edit_prompt(self, [photo.line for photo in sent]))
-            key = edit_picture(
-                job=scene.job,
-                purpose=self.name,
-                prompt=prompt,
-                pictures=[picture.file, *(photo.file for photo in sent)],
-                details={"silent_starting_picture": picture.pk} if silent else None,
-            )
-        ruling = check(
-            scene.job,
-            key,
-            photos,
-            scene_step=call.agent_fix.step,
-            colour=cut_and_send.planned_colour(scene),
-            for_owner=False,
-            passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+
+
+def make_end_picture(
+    call: ToolCall,
+    form: EditForm,
+    picture: ProducedItem,
+    window: SceneAgentRun,
+    *,
+    previous: ModelCall | None = None,
+    silent: bool = False,
+    step: SceneStep | None = None,
+) -> ProducedItem:
+    """Make and check the last frame from the exact first frame and its product references."""
+    assert call.agent_fix is not None
+    active_step = step or call.agent_fix.step
+    scene = active_step.scene
+    purpose = MakeEndPicture.name
+    if step is not None:
+        old = step.produced.filter(kind=ProducedItem.Kind.END_PICTURE).first()
+        if old is not None:
+            return old
+        previous = recover_picture(step, purpose)
+    photos = evidence_photos(picture)
+    sent = edit_photos(picture, photos, making="end picture")
+    # Code adds every page view the picks leave out, to the image model and the check.
+    views = page_views.added(
+        scene,
+        (photo.library_number for photo in photos),
+        room=page_views.MOST_PICTURES - 1 - len(sent),
+        first=len(sent) + 2,
+        making="end picture",
+        refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
+    )
+    sent = [*sent, *views]
+    photos = [*photos, *views]
+    if previous is not None and previous.output:
+        key = str(previous.output["file"])
+        prompt = str(previous.handoff["prompt"])
+    else:
+        prompt = with_ad_look(scene.job, edit_prompt(form, [photo.line for photo in sent]))
+        if step is not None:
+            mark_picture_request(step, prompt)
+        key = edit_picture(
+            job=scene.job,
+            purpose=purpose,
+            prompt=prompt,
+            pictures=[picture.file, *(photo.file for photo in sent)],
+            details={"silent_starting_picture": picture.pk} if silent else None,
         )
-        with transaction.atomic():
-            version = (
-                scene.produced.filter(kind=ProducedItem.Kind.END_PICTURE).aggregate(
-                    last=Max("version")
-                )["last"]
-                or 0
-            ) + 1
-            made = ProducedItem.objects.create(
-                job=scene.job,
-                scene=scene,
-                step=call.agent_fix.step,
-                kind=ProducedItem.Kind.END_PICTURE,
-                made_from=picture,
-                file=key,
-                version=version,
-                text=prompt,
-                ruling=ruling,
-                sent={
-                    "call": str(call.pk),
-                    "run": window.pk,
-                    "form": self.model_dump(),
-                    "photos": [photo.model_dump(exclude_none=True) for photo in sent],
-                },
-            )
-            SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)
-        return result(made)
+    ruling = check(
+        scene.job,
+        key,
+        photos,
+        scene_step=active_step,
+        colour=cut_and_send.planned_colour(scene),
+        for_owner=False,
+        passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+    )
+    with transaction.atomic():
+        version = (
+            scene.produced.filter(kind=ProducedItem.Kind.END_PICTURE).aggregate(
+                last=Max("version")
+            )["last"]
+            or 0
+        ) + 1
+        made = ProducedItem.objects.create(
+            job=scene.job,
+            scene=scene,
+            step=active_step,
+            kind=ProducedItem.Kind.END_PICTURE,
+            made_from=picture,
+            file=key,
+            version=version,
+            text=prompt,
+            ruling=ruling,
+            sent={
+                "call": str(call.pk),
+                "run": window.pk,
+                "form": form.model_dump(),
+                "photos": [photo.model_dump(exclude_none=True) for photo in sent],
+            },
+        )
+        SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)
+    return made
 
 
 def newest_for(picture: ProducedItem) -> ProducedItem | None:

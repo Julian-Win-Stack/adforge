@@ -37,18 +37,24 @@ class ShowCloseFrame(Tool):
         assert call.agent_fix is not None
         picture = starting_picture(call, self.picture)
         scene = call.agent_fix.step.scene
-        source = _detail_source(
-            scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture)
+        [whole, close] = close_frame_images(
+            scene, picture, self.crop_x, self.crop_y, self.closeness
         )
-        cut = crop(picture.file, self.crop_x, self.crop_y, closeness=self.closeness, source=source)
-        label = _label(picture, self.crop_x, self.crop_y, self.closeness)
         return ToolResult(
-            f"Look at the whole picture and this close frame before filming. {label}.",
-            [
-                Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
-                Image(label=label, key=cut),
-            ],
+            f"Look at the whole picture and this close frame before filming. {close.label}.",
+            [whole, close],
         )
+
+
+def close_frame_images(
+    scene: Scene, picture: ProducedItem, x: int, y: int, closeness: float
+) -> list[Image]:
+    source = _detail_source(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
+    cut = crop(picture.file, x, y, closeness=closeness, source=source)
+    return [
+        Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
+        Image(label=_label(picture, x, y, closeness), key=cut),
+    ]
 
 
 def _label(picture: ProducedItem, x: int, y: int, closeness: float) -> str:
