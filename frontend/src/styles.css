@@ -757,11 +757,34 @@ button:disabled {
 
 .chat {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  background: var(--bg);
+}
+
+/* These layers belong to the column, beneath its scrolling thread and the ads panel. */
+.chat::before,
+.chat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.chat::before {
+  z-index: -2;
+  background: var(--glow);
+}
+
+.chat::after {
+  z-index: -1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
+  opacity: 0.07;
+  mix-blend-mode: overlay;
 }
 
 .chat-top {
@@ -784,7 +807,7 @@ button:disabled {
 }
 
 .chat-title-site {
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 400;
 }
 
@@ -829,6 +852,10 @@ button:disabled {
   width: min(680px, 100% - 40px);
   margin: 0 auto;
   padding: 12px 0 32px;
+}
+
+.thread-inner:has(.plan-card-form:not([hidden])) {
+  padding-bottom: 64px;
 }
 
 .messages {
@@ -957,10 +984,11 @@ button:disabled {
   margin-left: 6px;
 }
 
-/* The owner's message: a soft filled shape, no border, on the right. */
+/* The owner's message: a soft filled shape on the right. */
 .bubble {
   max-width: 80%;
-  padding: 9px 14px;
+  padding: 8px 13px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-18);
   background: var(--surface-2);
   white-space: pre-wrap;
@@ -1255,8 +1283,10 @@ button:disabled {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-18);
-  background: var(--surface);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
 }
 
 .plan-card-head {
@@ -1486,7 +1516,8 @@ button.plan-card-row:not(:disabled):hover,
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
@@ -1582,7 +1613,8 @@ button.plan-card-row:not(:disabled):hover,
   gap: 12px;
   width: 300px;
   max-width: 100%;
-  padding: 8px 14px 8px 8px;
+  padding: 7px 13px 7px 7px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--surface);
   text-align: left;
@@ -1737,6 +1769,11 @@ button.plan-card-row:not(:disabled):hover,
 }
 
 @media (forced-colors: active) {
+  .chat::before,
+  .chat::after {
+    background-image: none;
+  }
+
   .working-action {
     color: CanvasText;
     animation: none;
@@ -1827,7 +1864,6 @@ button.plan-card-row:not(:disabled):hover,
   position: relative;
   flex-shrink: 0;
   padding: 0 24px 18px;
-  background: var(--bg);
 }
 
 /* The down arrow that takes a reader who scrolled up back to the newest message. It floats
@@ -2381,19 +2417,19 @@ button.plan-card-row:not(:disabled):hover,
   cursor: default;
 }
 
-/* The message box: one soft filled shape in the thread's column. Focused, a thin strong line
-   and nothing brighter. */
+/* The message box lifts above the chat ground, with a stronger edge when focused. */
 .composer {
   width: min(680px, 100%);
   margin: 0 auto;
   border-radius: var(--radius-18);
-  border: 1px solid transparent;
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
   transition: border-color 120ms;
 }
 
 .composer:focus-within {
-  border-color: var(--border-strong);
+  border-color: var(--border-focus);
 }
 
 .composer textarea {
@@ -3792,6 +3828,12 @@ button.plan-card-row:not(:disabled):hover,
 
   .thread-inner {
     width: min(680px, 100% - 32px);
+  }
+
+  .plan-card-form:not([hidden]) {
+    /* Give the shadow more room without narrowing its fields. */
+    margin-inline: 12px;
+    padding-inline: 8px;
   }
 
   .composer-wrap {

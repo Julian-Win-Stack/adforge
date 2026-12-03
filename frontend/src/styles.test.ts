@@ -156,6 +156,20 @@ test("the app stylesheet keeps to the style rules' sizes, corners, shadows and b
   expect(violations(css)).toEqual([]);
 });
 
+test("forced colors disable both decorative layers behind the chat", () => {
+  const css = parse(readFileSync(resolve("src/styles.css"), "utf8"));
+  const layers = new Set([".chat::before", ".chat::after"]);
+  css.walkAtRules("media", (media) => {
+    if (media.params !== "(forced-colors: active)") return;
+    media.walkRules((rule) => {
+      rule.walkDecls("background-image", ({ value }) => {
+        if (value === "none") rule.selectors.forEach((selector) => layers.delete(selector));
+      });
+    });
+  });
+  expect([...layers]).toEqual([]);
+});
+
 test("checks browser aliases and the actual size in a font shorthand", () => {
   expect(
     violations(`
