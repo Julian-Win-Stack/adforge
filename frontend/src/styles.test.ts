@@ -6,7 +6,7 @@ import { parse } from "postcss";
 import { expect, test } from "vitest";
 
 const fontSizes = new Map(
-  [12, 13, 14, 15, 17, 20].map((size) => [`--font-size-${size}`, `${size}px`]),
+  [12, 13, 14, 15, 17, 20, 32, 52].map((size) => [`--font-size-${size}`, `${size}px`]),
 );
 const corners = new Map([
   ["--radius-6", "6px"],
@@ -15,7 +15,7 @@ const corners = new Map([
   ["--radius-18", "18px"],
   ["--radius-pill", "999px"],
 ]);
-const fontSizeToken = /var\(--font-size-(?:12|13|14|15|17|20)\)/;
+const fontSizeToken = /var\(--font-size-(?:12|13|14|15|17|20|32|52)\)/;
 const fontShorthand = new RegExp(
   String.raw`^(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d{1,4})\s+)*` +
     fontSizeToken.source +
@@ -33,9 +33,10 @@ const circles = new Set([
   ".scene-status-ring", // clip progress
   ".scene-thumb-badge", // mark over a shot thumbnail
   ".notice-list-item::before", // list bullet
+  ".session-item.active .session-open::before", // the open chat
 ]);
 
-// The only places the brand colour may show (rule 5): never a button's ground or an outline.
+// Ember marks (rule 5). The round send button is the sole button with an Ember ground.
 const brandMarks = new Set([
   ".brand-mark", // the logo
   ".hero-mark", // the logo on the first screen
@@ -43,7 +44,19 @@ const brandMarks = new Set([
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
   ".menu-check", // a picked menu item
-  ".plan-card-pick", // the words "Agent's pick"
+  ".send",
+  '.send[data-look="send"]:not(:disabled)',
+  '.send[data-look="queue"]:not(:disabled)',
+  ".session-item.active .session-open::before",
+  ".new-session svg",
+  '.plan-card-row[data-picked="true"]',
+  '.plan-card-row[data-picked="true"] .plan-card-tick',
+  ".plan-card-pick",
+  ".plan-card-progress-bar.filled",
+  ".link-chip",
+  ".prose a",
+  ".prose a:hover",
+  ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.ad-bar-part[aria-pressed="true"]', // the open scene
   ".ad-bar-part.noted::after", // a scene's note mark
@@ -57,9 +70,11 @@ const brandMarks = new Set([
   ".passage-row-mark", // a reply's number in the message box's list
 ]);
 const brandProperties =
-  /^(?:color|background(?:-color)?|border-(?:left|inline-start|top-color|bottom-color|left-color|color))$/;
-const brandColour = /var\(--accent(?:-soft)?\)/;
-const limeColours = /#c8f04a|#d8f76f|rgba?\(\s*200,\s*240,\s*74\b|--accent-2\b|--on-accent\b/i;
+  /^(?:color|background(?:-color)?|border(?:-(?:left|inline-start|top-color|bottom-color|left-color|color))?)$/;
+const brandColour =
+  /var\(\s*--accent(?:-[\w-]+)?(?=[\s,)])|#(?:ff7a45|ff9a5c|ff5f3a|ffa27a)\b|rgba?\(\s*255[\s,]+(?:122[\s,]+69|110[\s,]+60)\b/i;
+const limeColours =
+  /#c8f04a|#d8f76f|rgba?\(\s*(?:200[\s,]+240[\s,]+74|216[\s,]+247[\s,]+111)\b|--accent-2\b|--on-accent\b/i;
 
 const raisedOverlays = new Set([
   ".menu", // chat and folder menus sit over the sidebar
@@ -67,9 +82,19 @@ const raisedOverlays = new Set([
   ".passage-pop", // the reply popup floats over the chat
 ]);
 
+const raisedBoxes = new Set([".composer", ".plan-card-form", ".plan-card-form:not([hidden])"]);
+const emberShadows = new Map([
+  [".brand-mark", "var(--shadow-ember-small)"],
+  ['.send[data-look="send"]:not(:disabled)', "var(--shadow-ember)"],
+  ['.send[data-look="queue"]:not(:disabled)', "var(--shadow-ember)"],
+]);
+const emberShadow = /var\(\s*--shadow-ember(?:-small)?(?=[\s,)])/;
+const chatGlow = new Set([".chat", ".chat::before", ".chat-main", ".chat-main::before"]);
+
 function violations(css: string): string[] {
   const found: string[] = [];
-  parse(css).walkDecls(({ prop: sourceProperty, value, parent }) => {
+  parse(css).walkDecls(({ prop: sourceProperty, value: sourceValue, parent }) => {
+    const value = sourceValue.trim();
     const prop = sourceProperty.startsWith("--")
       ? sourceProperty
       : sourceProperty.toLowerCase().replace(/^-(?:webkit|moz)-/, "");
@@ -104,12 +129,22 @@ function violations(css: string): string[] {
     } else if (isShadow) {
       valid =
         value.toLowerCase() === "none" ||
-        selectors.every((selector) => raisedOverlays.has(selector));
+        selectors.every((selector) => {
+          if (prop === "box-shadow" && value === "var(--shadow-box)") {
+            return raisedBoxes.has(selector);
+          }
+          if (emberShadow.test(value)) {
+            return prop === "box-shadow" && emberShadows.get(selector) === value;
+          }
+          return raisedOverlays.has(selector);
+        });
     }
     if (valid && limeColours.test(`${sourceProperty}: ${value}`)) {
       valid = false;
-    } else if (valid && !prop.startsWith("--") && brandColour.test(value)) {
+    } else if (valid && brandColour.test(value) && !(prop.startsWith("--") && rule === ":root")) {
       valid = brandProperties.test(prop) && selectors.every((selector) => brandMarks.has(selector));
+    } else if (valid && /var\(\s*--glow(?=[\s,)])/.test(value)) {
+      valid = prop === "background" && selectors.every((selector) => chatGlow.has(selector));
     }
     if (!valid) found.push(`${rule} { ${sourceProperty}: ${value} }`);
   });
@@ -195,7 +230,7 @@ test("keeps the brand colour to its marks, never a button's ground, an outline o
       .brand-mark { background: var(--accent); }
       .notice.needs-you { border-left: 3px solid var(--accent); }
       .spinner { border-top-color: var(--accent); }
-      .send { background: var(--accent); }
+      .send { background: var(--accent-ground); }
       .composer:focus-within { outline: 2px solid var(--accent); }
       .plan-card-pick { color: var(--accent); }
       .brand-mark { outline: 1px solid var(--accent); }
@@ -204,11 +239,49 @@ test("keeps the brand colour to its marks, never a button's ground, an outline o
       .old { --accent: #c8f04a; }
     `),
   ).toEqual([
-    ".send { background: var(--accent) }",
     ".composer:focus-within { outline: 2px solid var(--accent) }",
     ".brand-mark { outline: 1px solid var(--accent) }",
     ".working-ring { border: 2px solid rgba(200, 240, 74, 0.22) }",
     ".yes-button { color: var(--on-accent) }",
     ".old { --accent: #c8f04a }",
   ]);
+});
+
+test("allows the large headlines and the named shadows on the lifted pieces", () => {
+  expect(
+    violations(`
+    :root { --font-size-32: 32px; --font-size-52: 52px; }
+    .hero h1 { font-size: var(--font-size-52); }
+    @media (max-width: 720px) { .hero h1 { font-size: var(--font-size-32); } }
+    .composer, .plan-card-form:not([hidden]) { box-shadow: var(--shadow-box); }
+    .brand-mark { box-shadow: var(--shadow-ember-small); }
+    .send[data-look="send"]:not(:disabled) { box-shadow: var(--shadow-ember); }
+  `),
+  ).toEqual([]);
+});
+
+test("checks every Ember value, including literals and shadows", () => {
+  const rejected = [
+    [".plan-card-go", "background: var(--accent-ground)"],
+    [".text-button.primary", "background: var(--accent-pill)"],
+    [".ads-panel-download", "background: #ff5f3a"],
+    [".page-panel-send", "background: rgb(255 122 69 / 90%)"],
+    [".composer:focus-within", "outline: 2px solid var(--accent-tint-edge)"],
+    [".card", "box-shadow: var(--shadow-box)"],
+    [".menu", "box-shadow: var(--shadow-ember)"],
+    [".send", "box-shadow: var(--shadow-ember)"],
+    [".brand-mark", "box-shadow: var(--shadow-ember)"],
+    [".card", "color: var(--accent-ink)"],
+    [".card", "color: var(--accent-text)"],
+    [".card", "color: #FFA27A"],
+    [".card", "color: #ff9a5c"],
+    [".card", "color: rgba(255,110,60,.4)"],
+    [".card", "color: var(--accent-tint)"],
+    [".card", "--tone: var(--accent-ground)"],
+    [".card", "color: rgb(200 240 74 / .22)"],
+    [".card", "color: rgb(216, 247, 111)"],
+  ];
+  expect(
+    violations(rejected.map(([selector, rule]) => `${selector} { ${rule} }`).join("\n")),
+  ).toEqual(rejected.map(([selector, rule]) => `${selector} { ${rule} }`));
 });
