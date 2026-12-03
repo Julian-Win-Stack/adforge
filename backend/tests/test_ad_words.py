@@ -21,8 +21,8 @@ from jobs.notices import warnings_for_ad
 
 from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, recorded, results_of
 from .test_assembly import clip, music
+from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
-from .test_one_agent_film import plan as direct_plan
 from .test_scene_step_lines import _line, _step
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
@@ -45,6 +45,14 @@ def _sent_captions(arguments: tuple[str, ...]) -> str:
     assert marker
     path, _, _ = input_file.partition(":fontsdir=")
     return Path(path).read_text()
+
+
+def _direct_plan(**changes: Any) -> dict[str, Any]:
+    checked = plan(**changes)
+    return checked | {
+        "idea": "Show the product in a familiar moment.",
+        "scenes": [free_from_checked(scene) for scene in checked["scenes"]],
+    }
 
 
 def _ready_ad(
@@ -360,7 +368,7 @@ def test_the_direct_words_page_shows_its_saved_idea_look_and_product_photo_colou
 ) -> None:
     Session.objects.filter(pk=producer.session_id).update(one_agent=True)
     look = "Soft side light and unhurried movement."
-    chosen_plan = direct_plan(look=look, product_photos=[2])
+    chosen_plan = _direct_plan(look=look, product_photos=[2])
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=chosen_plan)
     assert job.product_photos == [2]
     website_colour = "#164524"
@@ -433,7 +441,7 @@ def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     Session.objects.filter(pk=producer.session_id).update(one_agent=True)
-    ad_plan = direct_plan(product_photos=[1])
+    ad_plan = _direct_plan(product_photos=[1])
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
     for number, colour in ((1, "#bc3471"), (2, "#2256a0")):
         stored = BytesIO()
@@ -484,7 +492,7 @@ def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
         "sound": "music",
         "seconds": 5,
     }
-    ad_plan = direct_plan(
+    ad_plan = _direct_plan(
         person=None,
         voice=None,
         scenes=[
