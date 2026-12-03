@@ -38,6 +38,7 @@ from jobs.models import ProducedItem, Scene, SceneAgentRun
 from jobs.presenter_words import presenter_words
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
+from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model, is_silent
 
 from . import lifecycle, page_views, product_logo
@@ -266,7 +267,7 @@ def make_picture(
                     first=2 if editing else 1,
                     picture_count=len(keys),
                 )
-                prompt = logo.add_to(prompt, keys)
+                prompt = with_ad_look(scene.job, logo.add_to(prompt, keys))
                 logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
                 if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
                     picture_progress.start(call, EDIT_SIZE, step=call.agent_fix.step)
