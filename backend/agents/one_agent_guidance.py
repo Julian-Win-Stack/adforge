@@ -68,6 +68,8 @@ TOOLS = {
         "the selected option and price, and the planned length. If the plan is refused, "
         "fix the reported problem and submit it again in the same turn. If something still "
         "cannot be made, tell the owner why and offer what can be done before paid work.\n\n"
+        "When several ideas were approved on the card or in chat, give each ad a different "
+        "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
         "For a shorter or longer ad, give the new target and whole plan. Use same_as only "
         "for unchanged scenes. Show the plan and wait for go. Once approved, make only "
         "what is still needed, then join."
@@ -115,8 +117,9 @@ TOOLS = {
     "file_scene_change": (
         "Use the owner's exact words for the affected scenes, including words that apply to "
         "several. A passage reply quotes your own words, so use the owner's comment as their "
-        "request. Keep earlier corrections and use the result for any action that must wait "
-        "for the clip in progress."
+        "request. Keep earlier corrections. A thanks, file or answer without a new desired "
+        "result is not a separate change. If a clip is already being filmed, inspect it when it "
+        "finishes. Draw or film for the filed change only if the clip still needs a remake."
     ),
     "film": "Clips play at real-time speed. A slower playback speed isn't available.",
     "set_references": (

@@ -148,7 +148,7 @@ from .producer_common import _scenes as _scenes
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
-from .producer_comparison import CompareProductPages
+from .producer_comparison import CompareProductPages, OneAgentCompareProductPages
 from .producer_cuts import SetCutWindows
 from .producer_page import FEWEST_SURE_PHOTOS as FEWEST_SURE_PHOTOS
 from .producer_page import PAGE_NOT_OPENED as PAGE_NOT_OPENED
@@ -184,7 +184,7 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
-from .producer_scenes import OneAgentAddScene, OneAgentEditScene
+from .producer_scenes import OneAgentAddScene, OneAgentEditScene, OneAgentSetReferences
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -676,10 +676,12 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-_ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
+_ONE_AGENT_TOOLS: dict[str, type[Tool]] = {
+    CompareProductPages.name: OneAgentCompareProductPages,
     WritePlan.name: OneAgentWritePlan,
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
+    SetReferences.name: OneAgentSetReferences,
 }
 
 
@@ -704,7 +706,7 @@ ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
         *(
-            _ONE_AGENT_PLAN_TOOLS.get(tool.name, tool)
+            _ONE_AGENT_TOOLS.get(tool.name, tool)
             for tool in PRODUCER.tools
             if tool not in (StartSceneAgent, PassNote)
         ),

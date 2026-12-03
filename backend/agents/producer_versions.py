@@ -236,6 +236,14 @@ class UseVersion(AdTool):
                 go_back(scene, self.version)
             except SceneBusy as busy:
                 raise Refused(str(busy)) from busy
+            if call.session.one_agent:
+                return (
+                    f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
+                    "It hasn't been filmed again yet. File the approved change with "
+                    "file_scene_change. Use draw_scene_picture if a current starting picture "
+                    "is needed. Use film with the current cast and voice, keep the clip, "
+                    "then assemble the ad."
+                )
             return (
                 f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
                 "It hasn't been filmed again yet. Start its scene agent to draw a current picture "
