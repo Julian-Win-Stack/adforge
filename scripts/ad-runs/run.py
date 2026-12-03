@@ -78,12 +78,38 @@ def start_session(one_agent):
     return session_id, "one_agent" if enabled == "True" else "legacy"
 
 
+def restore_agent_paths(run, ads):
+    paths = run.setdefault("agent_paths", {})
+    missing = {key: sid for key, sid in ads.items() if key not in paths}
+    if not missing:
+        return
+    code = (
+        "from chat.models import Session\n"
+        f"sessions = Session.objects.filter(pk__in={list(missing.values())!r})\n"
+        "for sid, enabled in sessions.values_list('pk', 'one_agent'): print('AGENT_PATH', sid, enabled)"
+    )
+    recorded = {
+        sid: "one_agent" if enabled == "True" else "legacy"
+        for _, sid, enabled in (
+            line.split() for line in shell(code).splitlines() if line.startswith("AGENT_PATH ")
+        )
+    }
+    paths.update({key: recorded[sid] for key, sid in missing.items() if sid in recorded})
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def load(p, d):
     return json.load(open(p)) if os.path.exists(p) else d
+
+
+def save_json(path, data):
+    temporary = f"{path}.tmp"
+    with open(temporary, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=1)
+    os.replace(temporary, path)
 
 
 def spent(since):
@@ -176,8 +202,9 @@ for p in problems:
 if problems:
     raise SystemExit(1)
 run = load(run_p, {"name": a.name, "started": now(), "ended": None, "paused_at": None})
+restore_agent_paths(run, ads)
 run["stopped"], run["watch_from"] = [], now()  # a rerun after the fix starts ads again
-json.dump(run, open(run_p, "w"), indent=1)
+save_json(run_p, run)
 paused = run["paused_at"] is not None
 hidden_seen = set()
 while True:
@@ -193,7 +220,7 @@ while True:
         todo = [] if paused else [l for l in links if l["key"] not in ads]
         cost = spent(run["started"])
         if cost >= PAUSE_AT and not paused:
-            paused = True; run["paused_at"] = now(); json.dump(run, open(run_p, "w"), indent=1)
+            paused = True; run["paused_at"] = now(); save_json(run_p, run)
             for k in live:
                 req("POST", f"/sessions/{ads[k]}/pause/", {})
             print(f"{now()} CEILING: ${cost:.2f} spent >= ${PAUSE_AT:.0f}; paused {len(live)} ads, starting no more. Tell Julian.", flush=True)
@@ -202,7 +229,7 @@ while True:
         for sid, why in refusals(run["watch_from"]):
             k = keys.get(sid)
             if k and k not in stopped:
-                stopped.add(k); run["stopped"] = sorted(stopped); json.dump(run, open(run_p, "w"), indent=1)
+                stopped.add(k); run["stopped"] = sorted(stopped); save_json(run_p, run)
                 line = f"STOP: {k}: {why}"
                 with open(os.path.join(R, "STOP"), "a") as f:
                     f.write(line + "\n")
@@ -214,7 +241,7 @@ while True:
         for k in live:
             if k not in held and costs.get(ads[k], 0) > AD_HOLD:
                 req("POST", f"/sessions/{ads[k]}/pause/", {}); held.add(k); run["held"] = sorted(held)
-                json.dump(run, open(run_p, "w"), indent=1)
+                save_json(run_p, run)
                 print(f"{now()} HELD {k}: ${costs[ads[k]]:.2f} on this ad > ${AD_HOLD:.0f}; paused. Tell Julian.", flush=True)
         live = [k for k in live if k not in held]
         cards, starts = run.setdefault("cards", {}), run.setdefault("started_at", {})
@@ -227,14 +254,14 @@ while True:
             if got and len(cards[k]) >= MOST_CARDS:
                 why = f"plan card shown {len(cards[k]) + 1} times"
                 no_card_notice(ads[k], f"The ad-run script got a {why}, so it stopped answering.")
-                stopped.add(k); run["stopped"] = sorted(stopped); json.dump(run, open(run_p, "w"), indent=1)
+                stopped.add(k); run["stopped"] = sorted(stopped); save_json(run_p, run)
                 with open(os.path.join(R, "STOP"), "a") as f:
                     f.write(f"STOP: {k}: {why}\n")
                 print(f"{now()} STOP: {k}: {why} (no new ad starts). Tell Julian.", flush=True)
                 todo = []
                 continue
             if got:
-                cards[k].append(got[0]); json.dump(run, open(run_p, "w"), indent=1)
+                cards[k].append(got[0]); save_json(run_p, run)
                 print(f"{now()} {got[1]}", flush=True)
                 continue
             if cards[k]:
@@ -244,7 +271,7 @@ while True:
             if waited > a.card_wait and not planned_or_carded(ads[k]):
                 why = f"no plan card {waited:.0f} minutes after the link was sent"
                 no_card_notice(ads[k], f"The ad-run script got {why}, so it stopped waiting.")
-                stopped.add(k); run["stopped"] = sorted(stopped); json.dump(run, open(run_p, "w"), indent=1)
+                stopped.add(k); run["stopped"] = sorted(stopped); save_json(run_p, run)
                 with open(os.path.join(R, "STOP"), "a") as f:
                     f.write(f"STOP: {k}: no plan card\n")
                 print(f"{now()} STOP: {k}: {why} (no new ad starts). Tell Julian.", flush=True)
@@ -254,7 +281,7 @@ while True:
             if not (s.get("name") or "").startswith(f"{a.name} "):
                 req("PATCH", f"/sessions/{ads[k]}/", {"name": f"{a.name} {k}"})
         if not todo and not live:
-            run["ended"] = now(); json.dump(run, open(run_p, "w"), indent=1)
+            run["ended"] = now(); save_json(run_p, run)
             unstarted = len([l for l in links if l["key"] not in ads])
             if stopped:
                 print(f"{now()} STOPPED, {unstarted} ads not started (see STOP), ${cost:.2f} spent", flush=True); break
@@ -266,10 +293,10 @@ while True:
             if first is None:
                 first = l["url"] if a.style is None else f"{l['url']} {STYLE_PIN[a.style]}"
             req("POST", f"/sessions/{sid}/messages/", {"text": first})
-            ads[l["key"]] = sid; json.dump(ads, open(ads_p, "w"), indent=1)
+            ads[l["key"]] = sid; save_json(ads_p, ads)
             run.setdefault("started_at", {})[l["key"]] = now()
             run.setdefault("agent_paths", {})[l["key"]] = path
-            json.dump(run, open(run_p, "w"), indent=1)
+            save_json(run_p, run)
             print(f"{now()} STARTED {l['key']} {sid} via {path} (live {len(live)+1}, left {len(todo)-1}, spent ${cost:.2f})", flush=True)
             time.sleep(a.stagger); continue
         print(f"{now()} live {len(live)}, done {len(done & set(ads.values()))}, spent ${cost:.2f}", flush=True)

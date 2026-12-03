@@ -74,6 +74,9 @@ def test_the_run_records_which_agent_received_each_first_message(
             output = f"STARTED_SESSION {ident} {one_agent}\n"
         elif "DONEID" in code:
             output = "".join(f"DONEID {ident}\n" for ident in approved)
+        elif "AGENT_PATH" in code:
+            assert "['2']" in code
+            output = f"AGENT_PATH 2 {one_agent}\n"
         elif "SPENT" in code:
             output = "SPENT 0\n"
         else:
@@ -102,7 +105,11 @@ def test_the_run_records_which_agent_received_each_first_message(
         "two": path,
     }
 
-    # Resuming under the other choice still reports the paths the existing chats used.
+    # An interruption after recording ads.json can leave a session's path missing.
+    run_path = tmp_path / "run.json"
+    run = json.loads(run_path.read_text())
+    del run["agent_paths"]["two"]
+    run_path.write_text(json.dumps(run))
     read_calls = 0
     if one_agent:
         sys.argv.remove("--one-agent")
@@ -110,6 +117,7 @@ def test_the_run_records_which_agent_received_each_first_message(
         sys.argv.append("--one-agent")
     runpy.run_path(str(SCRIPT), run_name="__main__")
     assert sessions == ["1", "2"]
+    assert sent == {"1": links[0]["message"], "2": links[1]["url"]}
     assert json.loads((tmp_path / "run.json").read_text())["agent_paths"] == {
         "one": path,
         "two": path,
