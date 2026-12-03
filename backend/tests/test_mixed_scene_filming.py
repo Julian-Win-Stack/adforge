@@ -352,10 +352,13 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
         "starts_from": "drawn",
         "start_photo": None,
     }
-    fake_model.respond(
+    fake_model.answer_unscripted(
         "label_photo",
-        {**LABELLED, "alone": "no", "label": "The shop model with the mug."},
-        LABELLED,
+        lambda request: (
+            {**LABELLED, "alone": "no", "label": "The shop model with the mug."}
+            if request.handoff.model_dump()["photo"].endswith("/mug-front.png")
+            else LABELLED
+        ),
     )
     fake_model.respond(
         "pick_side_photos",

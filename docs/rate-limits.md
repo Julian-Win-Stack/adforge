@@ -18,6 +18,7 @@ Sources: **API** = returned by the service itself (rate-limit headers on one che
 ## What this means for parallel runs (2026-10-20)
 - Pictures: 20/min on OpenAI. An ad needs ~6 pictures (inferred), so 22 ads need ~130 pictures, ~7 min of picture time if spread evenly. Bursts wait in the shared app-side line before reaching OpenAI.
 - Creatify: no known cap; everything fires at once.
+- Page photos: up to three face-note calls at once for one page, then up to three label calls at once (`backend/jobs/threads.py:page_photo_answers`).
 
 `scripts/ad-runs/run.py` still starts ads 20 s apart; that spacing is no longer needed for Firecrawl. The app uses Postgres for shared limits across every ad and worker. A durable row keeps the next allowed start for paced services. Connection-held advisory locks cap concurrency and return a dead worker's slots automatically.
 

@@ -524,7 +524,7 @@ def test_the_photos_of_a_pasted_page_join_the_library_as_the_pages_labelled(
         (number, PagePhoto(photo=number), file) for number, file in enumerate(attached, 1)
     ]
     labelled = handoffs("label_photo")
-    assert [each["photo"] for each in labelled] == attached
+    assert sorted(each["photo"] for each in labelled) == sorted(attached)
     assert {each["product_text"] for each in labelled} == {PASTE}
     told = (
         "info",
