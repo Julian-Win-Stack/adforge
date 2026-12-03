@@ -24,7 +24,7 @@ from .conftest import (
     results_of,
 )
 from .test_broll_sent_list_end_to_end import page_with_a_video  # noqa: F401
-from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_film import film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_owner_video_purpose import send_video
 from .test_picker_labels import labelled_page  # noqa: F401
@@ -41,7 +41,7 @@ from .test_reference_ads import (
 from .test_reference_shots import video
 from .test_scene_pictures import PICTURE_PASSES
 from .test_scene_reference import video_scene_ready  # noqa: F401
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
