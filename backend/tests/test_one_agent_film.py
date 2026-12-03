@@ -64,6 +64,7 @@ def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
 
 def product_plan() -> dict[str, Any]:
     return plan(
+        key_moment=1,
         person=None,
         voice=None,
         scenes=[

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from django.db import transaction
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_validator
 
 from chat.models import Message
 from jobs import colours, notices, plan_edits, product_options, work
@@ -95,7 +95,9 @@ class WritePlan(_PlanTarget, PlanForm):
     def run(self, call: ToolCall) -> str:
         return self.save_plan(call)
 
-    def save_plan(self, call: ToolCall, *, idea: str | None = None) -> str:
+    def save_plan(
+        self, call: ToolCall, *, idea: str | None = None, key_moment: int | None = None
+    ) -> str:
         free_scenes = idea is not None
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
@@ -129,16 +131,39 @@ class WritePlan(_PlanTarget, PlanForm):
                 free_scenes=free_scenes,
             )
             kept = self._scenes_to_keep(job, old, checked, {item.number: item for item in library})
-            if free_scenes and needs_watch:
-                checked.warnings.append(page_video_watch.READ_THE_WATCH)
+            if free_scenes:
+                key_moment = self._key_moment(job, kept, checked, key_moment)
+                if needs_watch:
+                    checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
-                return self._save(call, job, checked, old, kept, target, idea=idea)
+                return self._save(
+                    call, job, checked, old, kept, target, idea=idea, key_moment=key_moment
+                )
         if checked.needs_product_photo and not free_scenes:
             _ask_for_product_photo(call, job)
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
             report += "\n" + checked.length_finding
         raise Refused(report)
+
+    def _key_moment(
+        self, job: Job, kept: dict[int, Scene], checked: CheckedPlan, proposed: int | None
+    ) -> int | None:
+        if proposed is not None:
+            if 1 <= proposed <= len(self.scenes):
+                return proposed
+            choices = (
+                "scene 1" if len(self.scenes) == 1 else f"a scene from 1 to {len(self.scenes)}"
+            )
+            checked.problems.append(f"Key moment: Choose {choices} in this plan.")
+        else:
+            for number, scene in kept.items():
+                if scene.pk == job.key_moment_id:
+                    return number
+            checked.problems.append(
+                "Choose the key moment. Give the number of the scene where the ad's feeling lands."
+            )
+        return None
 
     def _scenes_to_keep(
         self,
@@ -244,6 +269,7 @@ class WritePlan(_PlanTarget, PlanForm):
         target: int | None,
         *,
         idea: str | None,
+        key_moment: int | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -256,8 +282,8 @@ class WritePlan(_PlanTarget, PlanForm):
             for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
             if number not in kept
         )
+        by_position = kept | dict(zip(new_numbers, new, strict=True))
         if old:
-            by_position = kept | dict(zip(new_numbers, new, strict=True))
             plan_edits.renumber(
                 job,
                 [by_position[number] for number in range(1, len(self.scenes) + 1)],
@@ -304,9 +330,13 @@ class WritePlan(_PlanTarget, PlanForm):
             "target_seconds",
             "status",
         ]
+        key_scene = None
         if idea is not None:
+            assert key_moment is not None
+            key_scene = by_position[key_moment]
             job.idea = idea
-            updated.append("idea")
+            job.key_moment = key_scene
+            updated.extend(("idea", "key_moment"))
         job.save(update_fields=updated)
         total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
         count = len(self.scenes)
@@ -323,8 +353,13 @@ class WritePlan(_PlanTarget, PlanForm):
                 f"\n{checked.length_finding} Adjust the plan or tell the owner its length "
                 "before making the ad."
             )
-        if idea is not None:
+        if key_scene is not None:
+            assert key_moment is not None
             result += advice(checked.warnings) + PLAN_QUESTIONS
+            result += (
+                f"\nKey moment: scene {key_moment}, {key_scene.purpose} "
+                "Keep it on screen long enough for the feeling to land."
+            )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result
@@ -348,14 +383,21 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
 
     name = "write_plan"
     idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
+    key_moment: StrictInt | None = Field(
+        default=None,
+        description="The number in this plan of the scene where the feeling lands. With people, "
+        "show someone visibly feeling it through their face or body. Otherwise choose the scene "
+        "the ad is about. Give it in a first plan or when replacing the previous key moment. "
+        "On a replan, leave it null to keep the same scene using same_as.",
+    )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
 
     def run(self, call: ToolCall) -> str:
         normalized = WritePlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes"})
+            self.model_dump(exclude={"idea", "key_moment", "scenes"})
             | {"scenes": [scene.for_storage() for scene in self.scenes]}
         )
-        return normalized.save_plan(call, idea=self.idea)
+        return normalized.save_plan(call, idea=self.idea, key_moment=self.key_moment)
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:
