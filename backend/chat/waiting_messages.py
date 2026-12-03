@@ -10,10 +10,11 @@ from jobs import notices
 from jobs.models import OwnerQuestion, SceneAgentRun
 
 from .messages import name_from
-from .models import Attachment, Message, Session
+from .models import Attachment, MarkedVideo, Message, Session
 
 ALREADY_READ = "The agent has already read this message. Send a new message."
 PASSAGE_NOT_EDITABLE = "A reply to selected text can't be edited. Remove it and send it again."
+FIXES_NOT_EDITABLE = "Marked fixes can't be edited. Remove the message and send them again."
 
 
 def can_change(message: Message, locked: Session) -> bool:
@@ -114,6 +115,7 @@ def withdraw(message: Message, locked: Session) -> None:
     )
     message.attachments.all().delete()
     message.passages.all().delete()
+    MarkedVideo.objects.filter(message=message).delete()
     _refresh_automatic_name(locked, message.seq, old_text)
     if files:
         transaction.on_commit(lambda: _remove_files(locked, [file.file for file in files]))

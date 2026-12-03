@@ -379,6 +379,64 @@ class Passage(models.Model):
         return f"Reply to #{self.source_number}: {self.comment[:60]}"
 
 
+class MarkedVideo(models.Model):
+    """The exact video an owner marked, with how it was shown when they sent the fixes."""
+
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name="marked_video")
+    source_attachment = models.ForeignKey(
+        "Attachment", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    source_video = models.ForeignKey(
+        "jobs.ProducedItem", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    job = models.ForeignKey(
+        "jobs.Job", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    video_file = models.CharField(max_length=500)
+    label = models.CharField(max_length=200)
+    finished_ad = models.BooleanField()
+    ad = models.PositiveSmallIntegerField()
+    scene = models.PositiveSmallIntegerField(null=True, blank=True)
+    length = models.FloatField()
+    newest = models.BooleanField()
+    newest_label = models.CharField(max_length=200)
+
+    def __str__(self) -> str:
+        return f"Marked video {self.label}"
+
+
+class MarkedFix(models.Model):
+    """One moment, boxes, and the owner's exact words from a fixes message."""
+
+    video = models.ForeignKey(MarkedVideo, on_delete=models.CASCADE, related_name="fixes")
+    number = models.PositiveSmallIntegerField()
+    at = models.FloatField()
+    words = models.TextField()
+    boxes = models.JSONField(default=list, blank=True)
+    scene = models.PositiveSmallIntegerField(null=True, blank=True)
+    scene_ref = models.ForeignKey(
+        "jobs.Scene", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    scene_seconds = models.FloatField(null=True, blank=True)
+    clip_seconds = models.FloatField(null=True, blank=True)
+    cut_start = models.FloatField(null=True, blank=True)
+    cut_end = models.FloatField(null=True, blank=True)
+    picture = models.CharField(max_length=500, blank=True)
+    close_ups = models.JSONField(default=list, blank=True)
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    frames_failed = models.BooleanField(default=False, db_default=False)
+
+    class Meta:
+        ordering = ["video", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["video", "number"], name="one_marked_fix_per_number")
+        ]
+
+    def __str__(self) -> str:
+        return f"Fix {self.number} at {self.at:g}s"
+
+
 class Attachment(models.Model):
     """A file a message carries: a photo the user attached, or something the agent made,
     such as the portrait, the person's voice, a scene's starting picture or clip, or the
@@ -432,6 +490,9 @@ class Attachment(models.Model):
         related_name="+",
         help_text="The scene `note_scene` named when the file was sent, followed through later "
         "plan edits that move or remove it. Null for any other file.",
+    )
+    marked_fix = models.ForeignKey(
+        MarkedFix, on_delete=models.SET_NULL, null=True, blank=True, related_name="photos"
     )
     settled_at = models.DateTimeField(
         null=True,
