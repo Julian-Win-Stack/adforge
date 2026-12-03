@@ -11,7 +11,7 @@ from gateway.models import ModelCall
 from jobs import library, library_items, real_photo, scene_references, step_lines
 from jobs.models import ProducedItem, Scene, SceneStep
 
-from . import one_agent_scenes, step_signals
+from . import one_agent_scenes, reusable_media, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -127,6 +127,11 @@ class ChangeScenePicture(AdTool):
             raise Refused("Say what one thing to change in the picture.")
         return EditForm(change=self.change, keep=self.keep, anything_else=PRODUCT_DESIGN_LINE)
 
+    def source(self, scene: Scene) -> ProducedItem:
+        picture = one_agent_scenes.starting_picture(scene, self.picture)
+        reusable_media.check_ancestry(scene, [picture.file])
+        return picture
+
 
 class EditScenePicture(ChangeScenePicture):
     """Edit a scene's starting picture in the background. Name one change and what stays."""
@@ -140,7 +145,7 @@ class EditScenePicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
-                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                picture = self.source(scene)
                 run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
@@ -185,7 +190,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
-                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                picture = self.source(scene)
                 run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.end_pictures >= run.end_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "end"))
