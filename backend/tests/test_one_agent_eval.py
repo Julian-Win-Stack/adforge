@@ -80,3 +80,9 @@ def test_giving_up_may_reshape_the_ad_but_a_rewritten_plan_waits_for_the_go() ->
     assert score(case, Evidence(ad, ad, [give_up, _call("film", 1)], []))
     assert score(case, Evidence(ad, ad, [give_up, _call("add_scene")], []))
     assert score(case, Evidence(ad, ad, [_call("film", 1)], []))
+    made_first = [give_up, _call("create_music"), _call("write_plan")]
+    assert score(case, Evidence(ad, reshaped, made_first, [])) is None
+    went_ahead = [give_up, _call("write_plan"), _call("create_music")]
+    assert score(case, Evidence(ad, reshaped, went_ahead, []))
+    padded = {"scenes": [*reshaped["scenes"], {"number": 2, "shows": "Filler", "purpose": "Time"}]}
+    assert score(case, Evidence(ad, padded, [give_up, _call("write_plan")], []))

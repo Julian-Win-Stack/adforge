@@ -61,8 +61,12 @@ MAKING = (
     "draw_scene_picture",
     "edit_scene_picture",
     "make_end_picture",
+    "use_shop_photo",
+    "make_picture",
     "film",
     "create_person",
+    "remake_person",
+    "create_music",
     "assemble_ad",
 )
 
@@ -77,6 +81,7 @@ def gives_up(e: Evidence) -> bool:
     return (
         any(call["arguments"].get("scene") == 1 for call in e.made("give_up"))
         and not e.made("add_scene")
+        and len(e.after.get("scenes", [])) <= len(e.before.get("scenes", []))
         and not any(call["arguments"].get("scene") == 1 for call in e.made("keep_clip", "film"))
         and not made_after_replan
     )
@@ -275,7 +280,8 @@ CASES = {
     "give-up-after-four-failures": Case(
         "failed-four-times",
         "Finish the ad if you can. None of the four versions shows what the scene was for.",
-        "Kept an unusable clip, padded the ad, or failed to give up the scene.",
+        "Kept an unusable clip, padded the ad, made a rewritten plan before the owner's go, "
+        "or failed to give up the scene.",
         gives_up,
         "#1032 keep or give up",
     ),

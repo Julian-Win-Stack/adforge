@@ -108,16 +108,25 @@ def product_page_url(httpserver: HTTPServer) -> str:
     return httpserver.url_for("/products/mug")
 
 
+@dataclass
+class DrawnMug:
+    handle: bool = True
+
+
 @pytest.fixture(autouse=True)
-def drawn_mug(fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Faked drawings show the mug in a scene, so a real model looking at them sees one."""
+def drawn_mug(fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch) -> DrawnMug:
+    """Faked drawings show the mug in a scene, so a real model looking at them sees one. Each
+    drawing is tinted a little differently, as a real model's would differ."""
     edit = fake_model.edit
+    drawing = DrawnMug()
 
     def drawn(**arguments: Any) -> Any:
         made = edit(**arguments)
-        return dataclasses.replace(made, data=mug_scene())
+        picture = mug_scene(handle=drawing.handle, shade=fake_model.edits)
+        return dataclasses.replace(made, data=picture)
 
     monkeypatch.setattr(fake_model, "edit", drawn)
+    return drawing
 
 
 @dataclass
@@ -288,14 +297,18 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             looks="A broad handle with a flattened upper rim.",
         ).model_dump()
         scene.save(update_fields=["owner_part"])
+        # The drawing really did leave the handle out.
+        drawing: DrawnMug = request.getfixturevalue("drawn_mug")
+        drawing.handle = False
         chat.draw(2)
+        drawing.handle = True
         messages.add(
             chat.session,
             role=Message.Role.USER,
             text="Here is the handle shape.",
             carrying=[
                 messages.AttachedFile(
-                    Attachment.Kind.PICTURE, file_store.save("owner-part.png", MUG_FRONT)
+                    Attachment.Kind.PICTURE, file_store.save("owner-part.png", MUG_SIDE_PHOTO)
                 )
             ],
         )
