@@ -2,8 +2,10 @@
 
 **The word-check decisions below are superseded by [0014](0014-script-captions-without-word-check.md) (Nov 14 2026).**
 
+**[0024](0024-one-agent-makes-the-whole-ad.md) supersedes per-scene ownership. H3 still makes the spoken line with the clip on both paths.**
+
 Extends [0011](0011-one-agent-per-broll-scene.md), rather than replacing it: one scene agent
-now owns every scene. **Approved Nov 3 2026; switched on in #339.** This records the live path. Spec and build graph:
+owns every scene. **Approved Nov 3 2026; switched on in #339.** During rollout, this workflow runs in chats with the one-agent switch off. Spec and build graph:
 [#327](https://github.com/Julian-Win-Stack/adforge/issues/327), tickets #328–#341. Julian
 approved the design Nov 3, 20:21–21:37, and all eleven build choices at 22:04 ("yes. i am ok
 with all of your picks"). The design record is `handoffs/h3-talking-scenes/spec.md` in the

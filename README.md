@@ -1,6 +1,6 @@
 # AdForge
 
-A chat agent that turns a product page into a short video ad. You just send the product link and it makes the whole ad: a presenter talks about the product, and product shots show it being used. If a scene comes out wrong, you write a note in the chat and the agent fixes it.
+A chat agent that turns a product page into a short video ad. Send the product link and choose an idea. The Producer makes and edits the ad. If you want a scene changed, write a note in the chat.
 
 - **The ads, a month ago and now:** [julian-win-stack.github.io/adforge-gallery/now.html](https://julian-win-stack.github.io/adforge-gallery/now.html)
 - **Loom walkthrough:** [_link ](https://www.loom.com/share/e71fc00b292e4eda901238046fbb9be5)
@@ -20,16 +20,23 @@ A chat agent that turns a product page into a short video ad. You just send the 
 
 The main agent is the only one you chat with. Send one product link to start the page read. Once the page checks out, the agent says what the product is and asks any questions it can identify from the page. You can answer while it looks at the photos and writes three ideas. Pick an idea or tell the agent to use its recommendations to start the ad.
 
-The agent plans the scenes, then starts one scene agent per scene at the same time. Each scene agent films and fixes its clip until the clip judge passes it. When every scene is done, the main agent puts the ad together. Your notes go through it to the right scene agent.
+In a one-agent chat, the same Producer writes the idea and each scene's purpose. It starts
+independent picture and clip work together, checks the results and chooses the takes that
+serve the idea. Then it adds the captions, words on screen and music, and reviews the joined
+ad before showing it to you. You can send notes while scenes are being made. An older saved
+clip can return without filming it again.
 
-If you keep asking for the same change, the main agent sees what it already tried and stops filming that change on a scene after three tries.
+```mermaid
+flowchart LR
+    O[Shop owner] <--> P[Producer]
+    P --> A[Read the page and save the plan]
+    P --> B[Queue picture and clip work]
+    B --> C[Picture checks and clip judge]
+    C -->|Results and pictures| P
+    P --> J[Edit, join and review]
+```
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/how-it-works-dark.png">
-  <img alt="The user talks to the main agent, one for the whole chat. The main agent reads the page and plans, makes the presenter, music and pictures, changes scenes, and looks at pictures and clips. It also starts the scene agents, one per scene, all at once, and each sends back its result: passed or gave up. Each scene agent draws the starting pic, films the clip and fixes it. Its pictures and clips go through checks, a picture check and the clip judge: a fail goes back to the scene agent. Once every scene is done, the main agent assembles the ad: clips, captions, overlays, music and the end card. The two agents are drawn as rounded boxes; their tools are square." src="docs/readme/how-it-works-light.png">
-</picture>
-
-<!-- The diagram is a picture so its labels show whole on every screen. Source: docs/readme/how-it-works.mmd; render it with mermaid-cli in light (-t default -b white) and dark (-t dark -b '#0d1117'), at -s 4 with the Inter font installed, and replace both PNGs. -->
+[Code walkthrough](docs/how-it-works.md#one-agent-from-product-link-to-finished-ad) · [Old path during rollout](docs/how-it-works.md#old-path-until-it-is-removed)
 
 Why each part is like this:
 
@@ -37,7 +44,7 @@ Why each part is like this:
 |---|---|
 | Main agent | An agent, not a pipeline. For today's scope, making an ad and fixing it with a note, a pipeline would work too. I picked an agent because later I want the user to steer and customize the ads fully, and in a pipeline every new kind of ask needs its own case coded first. |
 | Read and plan | [Reading the page](docs/why/read-the-page.md): an ad once said another product's facts |
-| Scene agent | [Working around the video model](docs/why/video-model.md): starting pics, end pics, one movement per clip |
+| Making and filming | [Working around the video model](docs/why/video-model.md): starting pics, end pics, one movement per clip |
 | Checks | [Getting the clip judge to agree with me](docs/why/clip-judge.md): what it should fail |
 
 ## The hard parts
@@ -46,7 +53,7 @@ Why each part is like this:
 
 Every clip is filmed by Boreal-H3, through its API. One of the hardest things was learning what it needs and where it breaks, then building the agent so it gives it the right inputs and works around the limits. I found 21 quirks so far, each with a workaround.
 
-The biggest one: whatever is in the starting pic leaks into the clip. So the agent draws a starting pic for every clip, and a check looks at it before filming. Product shots went from about half working to 26 of 27.
+The biggest one: whatever is in the starting pic leaks into the clip. The Producer can draw a checked start, fit a shop photo, or use example pictures when the clip needs a watched movement reference. Product shots went from about half working to 26 of 27.
 
 All of them: [docs/why/video-model.md](docs/why/video-model.md) and [docs/h3-limits.md](docs/h3-limits.md).
 
@@ -62,13 +69,12 @@ Since I started building, I kept trying to build an eval judge that grades every
 
 However, it still didn't pay off. It misses what matters, even when it's taught and I'm still finding new kinds of faults on new products, so a judge built from my old ones is always a step behind my eyes. For now, my eyes plus my saved grades are the eval. More: [docs/why/evals.md](docs/why/evals.md).
 
-### 4. Each clip needs an agent that can see its pictures
+### 4. Making each clip serve the idea
 
-Before, there was one main agent, and it handed specific jobs to separate AI calls. One call wrote each clip’s first prompt for Boreal-H3, but it never saw a picture, only a short label for each photo and one sentence. Only the retries were written by an agent that could see pictures, after the first clip failed. So the first try was always the least informed one.
-
-I could have given the main agent eyes, with context compaction to keep its memory small. But at that time, changing the main agent was more work than giving each scene its own agent, built from the one that already did the retries. So now each scene gets its own agent. It picks its photos, draws the starting pic, films the clip and fixes it. The main agent only gets a short result back.
-
-The catch: scene agents can’t see each other, so scenes can drift, like a 2 oz bottle in one scene and the 8 oz in the next. This mostly happens when a scene agent changes its scene’s action, which I let it do when the clip judge (the AI that watches each clip and fails broken ones) keeps failing the clip. So before it changes the action, a quick check compares it with the other scenes: same product, same size, same shared objects. It can still drift in rare cases, when two scenes change at the same time.
+The Producer sees the pictures, clip frames and check findings while it still has the whole ad in
+view. If it needs another take, it can change the action and keep the scene's purpose. Earlier
+pictures and kept clips from the same chat can fill a new role without paying to make them again.
+[Architecture decision](docs/adr/0024-one-agent-makes-the-whole-ad.md)
 
 ## Numbers
 

@@ -9,15 +9,15 @@ so you can follow how the design changed.
 | [0001](0001-agent-loop-with-safety-in-the-tools.md) | Oct 19 or earlier | An agent loop instead of a fixed pipeline, with the safety rules inside the tools | |
 | [0002](0002-facts-come-only-from-the-page-and-the-user.md) | Oct 19 or earlier | Facts come only from the product page and the shop owner | |
 | [0003](0003-checkpoints-not-conversation-replay.md) | Oct 19 or earlier | Resume from checkpoints, not by replaying the conversation | |
-| [0004](0004-a-producer-and-a-director-per-scene.md) | Oct 19 or earlier | A producer and a director per scene, following Creatify's published producer, director and critic design | 0005 |
+| [0004](0004-a-producer-and-a-director-per-scene.md) | Oct 19 or earlier | A producer and a director per scene, following Creatify's published producer, director and critic design | 0005, [0024](0024-one-agent-makes-the-whole-ad.md) |
 | [0005](0005-one-agent-first.md) | Oct 19 or earlier | One agent first; directors only if measured | (extended by 0010) |
 | [0006](0006-owner-pasted-page-text-is-the-page.md) | Oct 20 | Text the shop owner pastes counts as the page | |
 | [0007](0007-videos-read-with-the-planners-own-prompt.md) | Oct 20 | Page videos are read by a separate call with the planner's own prompt | 0009 |
 | [0008](0008-clip-judge-asks-once.md) | Oct 22 | The clip judge asks each check once | |
 | [0009](0009-videos-watched-whole-by-the-watcher.md) | Oct 29 | Page videos are watched whole, not read as thinned frames | 0020 |
-| [0010](0010-one-agent-after-the-first-clip.md) | Oct 29 | One agent after the first clip too; looking at pictures is a sub-call that answers in words. It replaced the Oct 16 decider, which had no page of its own | 0021 (sub-call) |
-| [0011](0011-one-agent-per-broll-scene.md) | Nov 3 | One agent per B-roll scene, with eyes, that picks its photos, draws the starting picture, gets it checked and films it; the owner's words reach it as the producer's instruction plus quotes code has checked | (extended by 0012) |
-| [0012](0012-every-scene-made-with-h3.md) | Nov 3 | Every scene made by its scene agent with H3 speaking the line; HeyGen and Inworld retired | 0014 (word-check decisions only) |
+| [0010](0010-one-agent-after-the-first-clip.md) | Oct 29 | One agent after the first clip too; looking at pictures is a sub-call that answers in words. It replaced the Oct 16 decider, which had no page of its own | 0021 (sub-call), [0024](0024-one-agent-makes-the-whole-ad.md) (split) |
+| [0011](0011-one-agent-per-broll-scene.md) | Nov 3 | One agent per B-roll scene, with eyes, that picks its photos, draws the starting picture, gets it checked and films it; the owner's words reach it as the producer's instruction plus quotes code has checked | [0024](0024-one-agent-makes-the-whole-ad.md) |
+| [0012](0012-every-scene-made-with-h3.md) | Nov 3 | Every scene made by its scene agent with H3 speaking the line; HeyGen and Inworld retired | 0014 (word-check decisions only), [0024](0024-one-agent-makes-the-whole-ad.md) (scene ownership) |
 | [0013](0013-more-broll-whole-clips.md) | Nov 6 | Middle scenes B-roll by default, at least one B-roll scene per ad, talking scenes in different styles and product states, the lens only first or last; silent B-roll shots over her voice turned down | 0022 (scene order) |
 | [0014](0014-script-captions-without-word-check.md) | Nov 14 | Remove the clip word check; captions always show the script, timed from the transcript | |
 | [0015](0015-code-counts-tries-for-asked-changes.md) | Nov 24 | The producer identifies asked changes and code counts tries per scene | |
@@ -27,6 +27,7 @@ so you can follow how the design changed.
 | [0021](0021-producer-sees-media-directly.md) | Nov 30 | The Producer sees requested pictures and time-labelled clip frames in its own conversation | |
 | [0022](0022-one-checked-plan-form.md) | Dec 1 | The Producer writes one checked plan form for mixed scenes | |
 | [0023](0023-read-one-link-before-the-producer-turn.md) | Dec 1 | Read one product link directly and give the owner a fast first reply before the Ideas card | |
+| [0024](0024-one-agent-makes-the-whole-ad.md) | Dec 2 | The Producer plans, makes and edits the whole ad through background scene steps | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".
