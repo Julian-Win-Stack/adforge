@@ -11,6 +11,7 @@ from jobs import plan_edits
 from jobs.models import Job, Scene
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, recorded, results_of
+from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
@@ -33,7 +34,7 @@ def _approved_plan() -> dict[str, object]:
     return {
         **plan,
         "idea": IDEA,
-        "scenes": [{**scene, "purpose": PURPOSE} for scene in plan["scenes"]],
+        "scenes": [free_from_checked(scene) | {"purpose": PURPOSE} for scene in plan["scenes"]],
     }
 
 
@@ -57,8 +58,10 @@ def test_four_tries_keep_the_same_scene_run_and_its_purpose(
 
     for number in range(1, 5):
         if number == 3 and change_scene:
-            changed = plan_edits.scene_plan(scene).model_dump()
-            changed["shows"] = "The product is seen from a closer side angle."
+            changed = free_from_checked(plan_edits.scene_plan(scene).model_dump()) | {
+                "purpose": PURPOSE,
+                "shows": "The product is seen from a closer side angle.",
+            }
             producer.told(
                 "Try a closer angle.",
                 ("edit_scene", {"scene": scene.number, "scene_plan": changed}),
@@ -94,6 +97,7 @@ def test_four_tries_keep_the_same_scene_run_and_its_purpose(
         "I kept the usable part of the take.",
     )
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
+    assert Scene.objects.get(pk=scene.pk).shows == scene.shows
 
 
 @pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
@@ -199,8 +203,8 @@ def test_a_failed_third_try_still_warns_when_the_scene_did_not_change(
 def test_a_text_only_scene_can_be_changed_back_to_footage(
     planned: None, producer: ScriptedProducer
 ) -> None:
-    footage = product_plan()["scenes"][1]
-    words_only = {**footage, "on_screen": "text", "shows": "The offer appears on plain text."}
+    footage = free_from_checked(product_plan()["scenes"][1]) | {"purpose": PURPOSE}
+    words_only = {**footage, "text_only": True, "shows": "The offer appears on plain text."}
     producer.told(
         "Use words in the second scene first.",
         ("edit_scene", {"scene": 2, "scene_plan": words_only}),
