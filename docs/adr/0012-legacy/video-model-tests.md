@@ -64,6 +64,6 @@ These files are not in git (about 50 MB together). They are on the machine that 
 | Music | fal `sonilo/v1.1/text-to-music` | 15.06 s for 15 s asked, no singing, voice still clear over it | $0.04 |
 | Stitching | ffmpeg, the full Homebrew build `ffmpeg-full` | 2 scenes with text, captions and music in 5.4 s. The plain `ffmpeg` build can't draw text | $0 |
 
-Not tested: ElevenLabs music needs a paid plan, so Sonilo was tested instead. P-Video-Avatar at 720p (about half the 1080p price).
+Not tested: ElevenLabs music needs a paid plan, so Sonilo was tested instead. P-Video-Avatar at 720p (about half the 1080p price). The current music service is [Lyria 3 Pro](../../rate-limits.md).
 
 **Total spent on all tests: $2.90.** fal $2.20, Replicate $0.27, OpenAI $0.23, HeyGen $0.20.

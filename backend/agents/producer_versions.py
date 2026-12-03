@@ -9,6 +9,7 @@ from pydantic import AliasChoices, Field
 
 from chat import messages
 from chat.models import Attachment, Message, Session
+from gateway.types import MusicRefused
 from jobs import (
     ad_words,
     assembly,
@@ -42,8 +43,8 @@ from jobs.work import (
     kept_before_it_failed,
     latest,
     music_mood,
-    music_prompts_for,
     music_seconds,
+    saved_music,
     stale_clip_reason,
     tries_shown,
     try_name,
@@ -86,10 +87,7 @@ class CreateMusic(AdTool):
         if not mood:
             raise Refused("describe how the music should sound for this plan.")
         seconds = music_seconds(job)
-        made = job.produced.filter(
-            kind=ProducedItem.Kind.MUSIC, text__in=music_prompts_for(mood), seconds__gte=seconds
-        )
-        music = made.order_by("version").last()
+        music = saved_music(job, mood, seconds)
         if music is not None:
             assert music.seconds is not None
             if music == latest(job, ProducedItem.Kind.MUSIC):
@@ -103,7 +101,14 @@ class CreateMusic(AdTool):
                 f"{music.version}), so it is the ad's music again as version {again.version}, "
                 "and nothing was made again."
             )
-        music = create_music(job, mood, seconds)
+        try:
+            music = create_music(job, mood, seconds)
+        except MusicRefused as error:
+            post_notice(job, notices.MUSIC_REFUSED, str(error), Message.Level.PROBLEM)
+            raise Refused(
+                "The music service refused this request. Try different instruments or "
+                "a different mood."
+            ) from error
         assert music.seconds is not None
         return (
             f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}. "

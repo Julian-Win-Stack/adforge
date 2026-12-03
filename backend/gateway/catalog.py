@@ -132,7 +132,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_broll_clip": "creatify/boreal-h3",
     "make_end_picture": "gpt-image-2.5-sunburst",
     "collect_broll_clip": "creatify/boreal-h3",
-    "make_music": "sonilo/v1.1/text-to-music",
+    "make_music": "fal-ai/lyria3/pro",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
@@ -230,10 +230,9 @@ PRICE_PER_EXAMPLE_PICTURE: dict[str, Decimal] = {
 }
 
 
-# US dollars per second of music made. From fal's model page on 2026-09-17
-# (docs/adr/0012-legacy/video-model-tests.md).
-PRICE_PER_SECOND_OF_MUSIC: dict[str, Decimal] = {
-    "sonilo/v1.1/text-to-music": Decimal("0.0025"),
+# US dollars per music track, from fal's Lyria 3 Pro model page.
+PRICE_PER_MUSIC_TRACK: dict[str, Decimal] = {
+    "fal-ai/lyria3/pro": Decimal("0.08"),
 }
 
 
@@ -272,8 +271,8 @@ def example_pictures_cost_usd(model: str, pictures: int, free: int) -> Decimal:
     return max(pictures - free, 0) * PRICE_PER_EXAMPLE_PICTURE[model]
 
 
-def music_cost_usd(model: str, seconds: int) -> Decimal:
-    return seconds * PRICE_PER_SECOND_OF_MUSIC[model]
+def music_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_MUSIC_TRACK[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than

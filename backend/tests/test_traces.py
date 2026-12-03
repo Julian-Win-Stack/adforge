@@ -801,7 +801,7 @@ def test_a_clip_and_the_music_made_are_shown_in_the_trace(
     assert kinds_of_file(calls["make_broll_clip"].value("input")["shown"]) == ["image/png"]
     assert kinds_of_file(calls["collect_broll_clip"].value("output")["made"]) == ["video/mp4"]
     assert kinds_of_file(calls["transcribe_line"].value("input")["shown"]) == ["audio/wav"]
-    assert kinds_of_file(calls["make_music"].value("output")["made"]) == ["audio/mp4"]
+    assert kinds_of_file(calls["make_music"].value("output")["made"]) == ["audio/wav"]
 
 
 def test_a_piece_of_video_a_b_roll_clip_is_sent_is_shown_in_the_trace(

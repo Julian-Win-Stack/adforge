@@ -3,17 +3,23 @@
 import io
 import subprocess
 import wave
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
 import pytest
 from django.conf import settings
 from django.utils import timezone
+from pytest_django import Settings
+from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
+from gateway.fal_adapter import FalProvider
+from gateway.models import ModelCall
+from jobs.assembly import seconds_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import BEATS_NOT_FOUND, warnings_for_ad
 from jobs.work import music_prompt
@@ -27,7 +33,7 @@ from .conftest import (
     results_of,
     video,
 )
-from .test_assembly import clip, music
+from .test_assembly import clip, generate, music
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -279,6 +285,54 @@ def test_music_only_plan_requests_enough_music_to_cut_on_beats(
     # The nearest beats can put the cut past the planned total of 8 seconds.
     (asked,) = handoffs("make_music")
     assert asked["seconds"] >= 12
+
+
+@pytest.mark.real_ffmpeg
+@pytest.mark.parametrize(("returned_seconds", "saved_seconds"), [(130, 14), (4, 4)])
+def test_lyria_music_is_kept_at_its_actual_length_and_joins(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    httpserver: HTTPServer,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    returned_seconds: int,
+    saved_seconds: int,
+) -> None:
+    job = _music_only_plan(producer, fake_model, product_page_url)
+    for scene in job.scenes.all():
+        source = clip(tmp_path, f"made-{scene.number}", seconds=5)
+        _finished_clip(scene, source, 5, last_word=0.9)
+    brief = "A lively hand-drum rhythm for the short cuts. The low strings enter at 3 seconds"
+    original = generate(tmp_path / "answer.mp3", "sine=frequency=110", seconds=returned_seconds)
+    settings.FAL_KEY = "fal-test-key"
+    settings.FAL_BASE_URL = httpserver.url_for("")
+    monkeypatch.setattr(fake_model, "compose", FalProvider().compose)
+    httpserver.expect_oneshot_request(
+        "/fal-ai/lyria3/pro", method="POST", json={"prompt": brief}
+    ).respond_with_json({"audio": {"url": httpserver.url_for("/track.mp3")}, "lyrics": ""})
+    httpserver.expect_oneshot_request("/track.mp3", method="GET").respond_with_data(
+        original.read_bytes(), content_type="audio/mpeg"
+    )
+
+    producer.told("Make the music", ("create_music", {"mood": brief}), "The music is ready.")
+    producer.told("Use that brief again", ("create_music", {"mood": brief}), "Still ready.")
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
+
+    (paid,) = ModelCall.objects.filter(purpose="make_music")
+    assert (paid.model, paid.cost_usd) == ("fal-ai/lyria3/pro", Decimal("0.08"))
+    made = job.produced.get(kind=ProducedItem.Kind.MUSIC)
+    assert made.file.endswith(".mp3")
+    kept = tmp_path / "kept.mp3"
+    file_store.copy_to(made.file, kept)
+    assert made.seconds == seconds_of(kept) == pytest.approx(saved_seconds, abs=0.08)
+    if returned_seconds == saved_seconds:
+        assert kept.read_bytes() == original.read_bytes()
+    else:
+        assert kept.stat().st_size < original.stat().st_size
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+    httpserver.check_assertions()
 
 
 @pytest.mark.real_ffmpeg

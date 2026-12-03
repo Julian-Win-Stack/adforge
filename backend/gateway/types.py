@@ -635,10 +635,14 @@ class BrollClipProvider(ClipCollector, Protocol):
 
 
 class MusicHandoff(Handoff):
-    """Background music to make: what it should sound like, and how many seconds of it."""
+    """The brief for the provider and the app's target length for the saved music."""
 
     prompt: str = Field(min_length=1)
     seconds: int = Field(ge=1, le=600)
+
+
+class MusicRefused(Exception):
+    """The music service rejected the prompt under its content policy."""
 
 
 class MusicProvider(Protocol):
@@ -648,5 +652,5 @@ class MusicProvider(Protocol):
     name: str
 
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
-        """Make `seconds` of music as `prompt` describes. Returns the audio file."""
+        """Return audio made from `prompt`. `seconds` is the app's target for the track."""
         ...

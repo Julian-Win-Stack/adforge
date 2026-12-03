@@ -122,7 +122,7 @@ Run for real through `backend/gateway/heygen_adapter.py` on 2026-09-24: one 5.70
 
 Run for real through `backend/gateway/fal_adapter.py` on 2026-09-25: 5 seconds of music asked for, in the prompt `music_prompt("light upbeat lo-fi")` builds. fal answered in 11 seconds. The file was 190 KB, AAC-LC, 44.1 kHz stereo, in an MP4 file (`ftypiso5`), lasting 5.06 seconds.
 
-- **Make music**: `POST https://fal.run/sonilo/v1.1/text-to-music` with `Authorization: Key <FAL_KEY>` and `{"prompt", "duration", "num_samples": 1}`. `duration` is whole seconds, at most 600. It answers once the music is made. The music is fetched from `audio.url`, without the key. The shape is from fal's model page; only `audio.url` is read.
+- **Make music (historical Sonilo API)**: `POST https://fal.run/sonilo/v1.1/text-to-music` with `Authorization: Key <FAL_KEY>` and `{"prompt", "duration", "num_samples": 1}`. `duration` is whole seconds, at most 600. It answers once the music is made. The music is fetched from `audio.url`, without the key. The shape is from fal's model page; only `audio.url` is read. The current service is [Lyria 3 Pro](../../rate-limits.md).
 - **Billed** at $0.0025 a second of music, as fal's model page said on 2026-09-17. The adapter bills the seconds asked for, not the few hundredths more that come back. Whether fal bills its own retries is still unknown.
 
 ## fal (Boreal)

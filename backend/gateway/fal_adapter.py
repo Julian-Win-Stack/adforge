@@ -8,6 +8,7 @@ from django.conf import settings
 from adforge.retry import OutsideServiceDown, retry_after
 
 from .money import refuse_if_out_of_money
+from .types import MusicRefused
 
 
 class FalProvider:
@@ -23,8 +24,9 @@ class FalProvider:
 
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         # fal.run answers once the music is made, with a link to it.
-        made = self._post(f"/{model}", {"prompt": prompt, "duration": seconds, "num_samples": 1})
-        return _download(made["audio"]["url"])
+        made = self._post(f"/{model}", {"prompt": prompt})
+        audio = made["audio"]
+        return _download(audio if isinstance(audio, str) else audio["url"])
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -36,9 +38,25 @@ class FalProvider:
             raise OutsideServiceDown(
                 f"fal answered {response.status_code}", retry_after=retry_after(response.headers)
             )
+        if response.status_code == 422 and _content_policy_refusal(response):
+            raise MusicRefused("fal rejected the music request under its content policy")
         response.raise_for_status()
         reply: dict[str, Any] = response.json()
         return reply
+
+
+def _content_policy_refusal(response: httpx.Response) -> bool:
+    # fal documents typed errors, including content flagged by a partner model. Its message
+    # is for display and is not the machine-readable reason.
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, list) and any(
+        isinstance(error, dict) and error.get("type") == "content_policy_violation"
+        for error in detail
+    )
 
 
 def _download(url: str) -> bytes:

@@ -17,10 +17,12 @@ from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.types import MusicRefused
 from jobs.models import Job, ProducedItem
+from jobs.notices import MUSIC_REFUSED
 from jobs.work import music_prompt
 
-from .conftest import handoffs, paid_for, results_of
+from .conftest import handoffs, paid_for, recorded, results_of
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -74,8 +76,11 @@ def test_the_music_covers_every_whole_scene_clip(
     with wave.open(io.BytesIO(fake_model.music[0])) as audio:
         assert audio.getnframes() / audio.getframerate() == MUSIC_SECONDS
     (paid,) = ModelCall.objects.filter(purpose="make_music")
-    # Sonilo is billed by the second of music made, at $0.0025 a second.
-    assert (paid.audio_seconds, paid.cost_usd) == (MUSIC_SECONDS, Decimal("0.045"))
+    assert (paid.model, paid.audio_seconds, paid.cost_usd) == (
+        "fal-ai/lyria3/pro",
+        MUSIC_SECONDS,
+        Decimal("0.08"),
+    )
     assert results_of("create_music") == [
         "Made the music (version 1, 18 seconds): Light upbeat lo-fi. It isn't "
         "shown to the shop owner: they hear it in the finished ad."
@@ -110,7 +115,8 @@ def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_ag
     # The kept track and its paid call can both predate the current music prompt.
     ProducedItem.objects.filter(kind="music").update(text=saved_prompt)
     ModelCall.objects.filter(purpose="make_music").update(
-        handoff={"prompt": saved_prompt, "seconds": MUSIC_SECONDS}
+        model="sonilo/v1.1/text-to-music",
+        handoff={"prompt": saved_prompt, "seconds": MUSIC_SECONDS},
     )
 
     make_music(fake_model, say, "Light upbeat lo-fi")
@@ -210,6 +216,31 @@ def test_music_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_k
     assert result.startswith("Failed: ")
     assert "still down after 3 tries" in result
     assert not Job.objects.get().produced.filter(kind="music").exists()
+
+
+def test_a_music_refusal_suggests_a_new_brief_and_does_not_retry(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("make_music", MusicRefused("fal rejected the request under policy"))
+
+    make_music(fake_model, say, "Light upbeat lo-fi")
+
+    (attempt,) = ModelCall.objects.filter(purpose="make_music")
+    assert (attempt.attempt, attempt.outcome, attempt.cost_usd) == (1, "failed", None)
+    (answer,) = results_of("create_music")
+    assert answer.startswith("Refused: The music service refused this request.")
+    assert "different instruments" in answer and "different mood" in answer
+    assert len(recorded(api, session_id, kind=MUSIC_REFUSED.name)) == 1
+    assert not Job.objects.get().produced.filter(kind="music").exists()
+
+    make_music(fake_model, say, "Slow wooden flute")
+
+    assert paid_for().count("make_music") == 1
+    assert Job.objects.get().produced.get(kind="music").text == "Slow wooden flute"
 
 
 @pytest.mark.parametrize(
