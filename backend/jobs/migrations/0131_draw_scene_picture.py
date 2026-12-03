@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0132_merge_plan_idea_and_music"),
+        ("jobs", "0133_merge_ad_look_and_main"),
     ]
 
     operations = [
