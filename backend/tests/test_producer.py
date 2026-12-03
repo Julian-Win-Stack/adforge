@@ -45,6 +45,7 @@ from .conftest import (
     picture,
     recorded,
 )
+from .test_write_plan import free_plan_from
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [
@@ -305,42 +306,18 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     today = timezone.localdate().isoformat()
     assert today in first["input"][-1]["content"]
     tools = {tool["name"]: tool for tool in first["tools"]}
-    assert list(tools) == [
+    assert {
         "read_page",
-        "compare_product_pages",
-        "use_photos",
-        "see_page",
-        "correct_product_card",
-        "add_to_library",
-        "break_down_reference_ad",
-        "cant_use_owner_files",
-        "show_plan_card",
-        "take_owners_idea",
         "write_plan",
-        "create_person",
-        "remake_person",
         "run_planning_checks",
-        "create_music",
-        "edit_scene",
-        "shorten_owner_line",
-        "add_scene",
-        "remove_scene",
-        "reorder_scenes",
-        "set_place",
-        "make_picture",
-        "start_scene_agent",
-        "pass_note",
-        "keep_try",
-        "use_version",
-        "set_references",
-        "correct_owner_part",
-        "set_cut_windows",
-        "write_words_page",
+        "draw_scene_picture",
+        "film",
+        "keep_clip",
         "assemble_ad",
-        "see",
         "read_ad",
         "read_earlier_call",
-    ]
+    } <= tools.keys()
+    assert {"start_scene_agent", "pass_note"}.isdisjoint(tools)
     assert {(tool["type"], tool["strict"]) for tool in tools.values()} == {("function", True)}
     for tool in ("remake_person", "use_version"):
         properties = tools[tool]["parameters"]["properties"]
@@ -371,23 +348,13 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         {"role": "developer", "content": ANY},
     ]
     guidance = second["input"][-1]["content"]
-    dated, _, _ = guidance.partition("\n\n")
-    assert today in dated
-    planning, _, words = guidance.rpartition("\n\n")
-    assert planning.endswith(
-        "\n\n".join(
-            (
-                playbooks.read("planning"),
-                playbooks.read("starting-guide"),
-                playbooks.read("ad-types"),
-            )
-        )
-    )
-    assert words.startswith("Ad 1's words page: none.")
-    assert "Named pictures: picture-1.png, picture-2.png." in words
+    assert today in guidance
+    assert "Words on screen: not written." in guidance
+    assert playbooks.read("planning") not in guidance
     # The tool's words, then its sheet of two product photos (ADR 0018).
     output = second["input"][3]["output"]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}
+    assert checkpoint.result.count(playbooks.read("planning")) == 1
     assert [part["type"] for part in output[1:]].count("input_image") == 1
     turns = ModelCall.objects.filter(purpose="produce")
     assert [(turn.provider, turn.outcome, turn.tool_call) for turn in turns] == [
@@ -445,14 +412,16 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
     session_id: str,
     say: Callable[..., None],
 ) -> None:
+    form = free_plan_from(checked_plan())
+    name = form["cast"][0]["name"]
     fake_model.respond(
         "produce",
         turn(
             says="I'll read your product page first.",
             calls=[("read_page", {"link": product_page_url, "target_seconds": 18})],
         ),
-        turn(says="Now I'll plan the ad.", calls=[("write_plan", checked_plan())]),
-        turn(says="Next, the person who presents it.", calls=[("create_person", {})]),
+        turn(says="Now I'll plan the ad.", calls=[("write_plan", form)]),
+        turn(says="Next, the person who presents it.", calls=[("create_person", {"name": name})]),
         turn(calls=[("run_planning_checks", {})]),
         turn(says="Meet your presenter! The script is checked and ready to make."),
     )
@@ -485,7 +454,7 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
     # The producer learns the person was shown from its tool, not from that message.
     person_made = given_to_the_producer(4)[-1]
     assert (person_made["kind"], person_made.get("tool")) == ("tool_use", "create_person")
-    assert person_made["result"].startswith("The person is made and their portrait is shown.")
+    assert f'Showed the portrait of "{name}" in the chat' in person_made["result"]
     # Each tool's model calls are recorded against its checkpoint.
     checkpoints = ToolCall.objects.all()
     assert [

@@ -11,7 +11,7 @@ from gateway.fake import FakeModel
 from jobs.models import Job
 
 from .conftest import READABLE, ScriptedProducer, chat, handoffs, results_of
-from .test_write_plan import plan
+from .test_write_plan import free_plan_from, plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -32,7 +32,7 @@ def test_the_plan_choice_still_tells_the_shop_owner_the_selected_product_price(
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", plan()),
+        ("write_plan", free_plan_from(plan())),
         choice,
     )
 

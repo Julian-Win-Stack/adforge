@@ -19,7 +19,7 @@ from gateway.types import BlockedBySafetyFilter, Said
 from jobs import notices, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import READABLE, handoffs, photo
+from .conftest import READABLE, handoffs, photo, results_of
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -101,25 +101,34 @@ def test_the_producer_sees_the_shared_page_and_each_ads_own_plan_and_versions(
     second = Job.start(session)
     first.product.page_text = "The shop lists a twelve-ounce stoneware mug."
     first.product.save(update_fields=["page_text"])
-    for job, title, line in [
+    plans = [
         (first, "Coffee at home", "Meet the mug for your morning coffee."),
         (second, "An afternoon break", "Pour yourself a warm cup of tea."),
-    ]:
-        job.chosen_plan = {"idea": {"title": title}}
-        job.save(update_fields=["chosen_plan"])
-        _clips(job, line)
-    fake_model.respond("produce", turn(says="Both ads have two versions of scene one."))
+    ]
+    current = []
+    for job, idea, line in plans:
+        job.idea = idea
+        job.save(update_fields=["idea"])
+        _, latest = _clips(job, line)
+        current.append(latest.pk)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_ad", {"ad": ad, "scene": 1}) for ad in (1, 2)]),
+        turn(says="Both ads have two versions of scene one."),
+    )
 
     say("What have we made for the two ads?")
 
     snapshot = handoffs("produce")[-1]["snapshot"]
     assert snapshot.count(first.product.page_text) == 1
-    first_ad, second_ad = snapshot.split("Ad 2 (An afternoon break)", 1)
-    assert "Ad 1 (Coffee at home)" in first_ad
-    assert "Meet the mug for your morning coffee." in first_ad
-    assert "Pour yourself a warm cup of tea." in second_ad
-    for ad in (first_ad, second_ad):
-        assert "v1" in ad and "v2" in ad
+    first_ad, second_ad = snapshot.split("\nAd 2\n", 1)
+    assert "\nAd 1\n" in first_ad
+    for note, clip, (_, idea, _) in zip((first_ad, second_ad), current, plans, strict=True):
+        assert idea in note
+        assert f"Clip {clip}." in note
+    for read, (_, _, line) in zip(results_of("read_ad"), plans, strict=True):
+        assert line in read
+        assert "v1" in read and "v2" in read
 
 
 def _step(job: Job, session: Session) -> SceneStep:

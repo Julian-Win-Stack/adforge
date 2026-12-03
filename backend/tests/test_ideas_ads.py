@@ -132,16 +132,21 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     if already_made:
         # The movement library can separately hold the very same file, including its words.
         stored = ReferenceAdBreakdown.objects.get(session_id=session_id)
-        for position, (file, words, visible) in enumerate(
-            [
-                (stored.file, claim, claim),
-                ("page-product-video.mp4", page_video_words, page_video_shows),
-            ],
-            start=1,
+        for file, words, visible in (
+            (stored.file, claim, claim),
+            ("page-product-video.mp4", page_video_words, page_video_shows),
         ):
-            video = first.product.videos.create(
-                kind=ProductVideo.Kind.VIDEO, position=position, file=file, transcript=words
+            latest = first.product.videos.order_by("position").last()
+            video, _ = first.product.videos.get_or_create(
+                file=file,
+                defaults={
+                    "kind": ProductVideo.Kind.VIDEO,
+                    "position": 1 if latest is None else latest.position + 1,
+                    "transcript": words,
+                },
             )
+            video.transcript = words
+            video.save(update_fields=["transcript"])
             keep_watch(
                 video,
                 VideoWatch(
