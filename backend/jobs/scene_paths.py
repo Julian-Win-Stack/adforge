@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .models import Job, Scene
-from .plan_form import OnScreen, Sound, StartsFrom
+from .plan_form import OnScreen, ScenePlan, Sound, StartsFrom
 
 type SilentStart = Literal["real photo", "ai scene"]
 
@@ -51,6 +51,17 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
     return "This combination of shot, starting picture and sound cannot be filmed yet."
 
 
+def free_scene_path(scene: ScenePlan) -> ScenePath:
+    """Select the saved clip kind from a free scene's derived choices."""
+    if scene.on_screen == "text":
+        return ScenePath(Scene.Kind.TEXT)
+    if scene.sound == "speaking":
+        return ScenePath(Scene.Kind.TALKING)
+    if scene.on_screen == "using" and scene.starts_from == "drawn":
+        return ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE)
+    return _SILENT_REAL if scene.starts_from == "real_photo" else _SILENT_DRAWN
+
+
 def describe_choices(scene: Scene) -> str:
     """The plan form's choices, in the words the agents read."""
     starts = scene.starts_from.replace("_", " ")
@@ -79,11 +90,19 @@ def is_silent(scene: Scene) -> bool:
 
 
 def can_redraw_shop_model(scene: Scene) -> bool:
-    """A shop model redraw uses the shop photo instead of the ad's saved person."""
+    """Free plans store a drawn shot with no saved person as a product shot."""
     return (
-        scene.on_screen == "using"
-        and scene.starts_from == "drawn"
+        scene.starts_from == "drawn"
         and scene.saved_person_in_shot is False
+        and (
+            scene.on_screen == "using"
+            or (
+                scene.on_screen == "product"
+                and bool(scene.purpose)
+                and (session := scene.job.session) is not None
+                and session.one_agent
+            )
+        )
     )
 
 
