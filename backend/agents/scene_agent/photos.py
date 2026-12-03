@@ -34,7 +34,10 @@ class SelectedPhoto(BaseModel):
 
 
 def evidence_photos(
-    picture: ProducedItem, *, adding: list[SelectedPhoto] | None = None
+    picture: ProducedItem,
+    *,
+    adding: list[SelectedPhoto] | None = None,
+    include_page_views: bool = False,
 ) -> list[SelectedPhoto]:
     """Oldest first, with each library item's newest file and line in its first position.
 
@@ -49,12 +52,12 @@ def evidence_photos(
     while True:
         seen.add(current.pk)
         record = current.sent or {}
-        # The page views code added are left out: each call adds them afresh (page_views).
+        # A new draw chooses views afresh. An ancestry check needs the ones actually sent.
         chain.append(
             [
                 photo
                 for photo in map(SelectedPhoto.model_validate, record.get("photos", []))
-                if not photo.page_view
+                if include_page_views or not photo.page_view
             ]
         )
         source = record.get("edited_from")
