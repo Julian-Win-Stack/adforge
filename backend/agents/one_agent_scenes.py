@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from django.db import transaction
+from django.db.models import QuerySet
 from pydantic import BaseModel, Field
 
 from chat import messages
@@ -35,6 +36,10 @@ MAKING_STEPS = (
     SceneStep.Kind.DRAW_SCENE_PICTURE,
     SceneStep.Kind.END_SCENE_PICTURE,
     SceneStep.Kind.FILM_SCENE,
+)
+CLIP_LIMIT_REACHED = (
+    "All four clip tries of this run have been used. Keep the best take that shows the "
+    "scene's purpose, or give up the scene."
 )
 
 
@@ -75,15 +80,16 @@ def starting_picture(scene: Scene, number: int | None) -> ProducedItem:
 
 def open_run(scene: Scene) -> SceneAgentRun | None:
     """The unfinished run of scene work that the Producer itself started."""
+    return _runs(scene).filter(finished_at__isnull=True).first()
+
+
+def _runs(scene: Scene) -> QuerySet[SceneAgentRun]:
     return (
         SceneAgentRun.objects.filter(
-            agent_fix__step__scene=scene,
-            agent_fix__step__kind__in=MAKING_STEPS,
-            finished_at__isnull=True,
+            agent_fix__step__scene=scene, agent_fix__step__kind__in=MAKING_STEPS
         )
         .select_related("agent_fix")
         .order_by("-created_at", "-pk")
-        .first()
     )
 
 
@@ -103,6 +109,34 @@ def record_run_edit(
         original, last = work.scene_edits.get(name, (before[name], before[name]))
         work.scene_edits[name] = [original if before[name] == last else before[name], value]
     work.save(update_fields=["scene_edits"])
+
+
+def _tries_left(run: SceneAgentRun | None) -> int:
+    return max(0, lifecycle.DIRECT_CLIP_TRIES - run.clips) if run is not None else 0
+
+
+def review_tries_left(scene: Scene) -> int:
+    return _tries_left(_runs(scene).first())
+
+
+def run_for_making(
+    call: ToolCall, scene: Scene, *, filming: bool = False, owner_asked: bool = False
+) -> tuple[SceneAgentRun | None, AskedChangeFiling | None]:
+    """Follow an owner's filing or continue the existing run during the first review."""
+    from .producer_versions import awaits_first_review
+
+    reviewing = awaits_first_review(call.session, scene.job)
+    current = _runs(scene).first() if reviewing else open_run(scene)
+    run, filing = one_agent_changes.run_for_work(
+        call, scene, current, filming=filming, owner_asked=owner_asked
+    )
+    if not reviewing or (filing is not None and run is None):
+        return run, filing
+    if run is None:
+        raise Refused(f"Scene {scene.number} has no filming run to continue at this review.")
+    if not _tries_left(run):
+        raise Refused(CLIP_LIMIT_REACHED)
+    return run, filing
 
 
 def start_making_step(
@@ -131,6 +165,14 @@ def start_making_step(
         run = scene_agent.current_run(scene_agent.started(step))
         if filing is not None:
             one_agent_changes.attach_filing(run, filing)
+    elif run.finished_at is not None:
+        # The earlier choice stays saved while the Producer makes another try in this run.
+        fixing = run.agent_fix
+        fixing.finished_at = None
+        fixing.gave_up = ""
+        fixing.save(update_fields=["finished_at", "gave_up"])
+        run.finished_at = None
+        run.save(update_fields=["finished_at"])
     call.agent_fix = run.agent_fix
     call.scene_run = run
     call.save(update_fields=["agent_fix", "scene_run"])
@@ -166,7 +208,7 @@ class DrawScenePicture(AdTool):
             if started is None:
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 require_idle_scene(locked)
-                run, filing = one_agent_changes.run_for_work(call, locked, open_run(locked))
+                run, filing = run_for_making(call, locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 self.references(locked)
