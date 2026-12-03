@@ -430,9 +430,18 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
             )
             continue
         if isinstance(each, StepFinished):
-            items.append(
-                {"role": "developer", "content": _message_content(each.text, each.pictures, images)}
-            )
+            # The model takes no picture from the developer (gpt-6.2-sol: "Supported values
+            # are: 'input_text' and 'encrypted_content'"), so the pictures follow as the user's.
+            items.append({"role": "developer", "content": each.text})
+            if each.pictures:
+                items.append(
+                    {
+                        "role": "user",
+                        "content": _message_content(
+                            "The pictures from that finished step:", each.pictures, images
+                        ),
+                    }
+                )
             continue
         items.append(
             {
