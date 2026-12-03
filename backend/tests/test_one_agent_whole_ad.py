@@ -134,7 +134,15 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": ""}),
         (
             "write_plan",
-            plan(idea=idea, scenes=scenes, person=None, voice=None, cast=cast, look=look),
+            plan(
+                idea=idea,
+                key_moment=2,
+                scenes=scenes,
+                person=None,
+                voice=None,
+                cast=cast,
+                look=look,
+            ),
         ),
         [("create_person", {"name": person["name"]}) for person in cast],
         "The two people are ready.",
@@ -144,6 +152,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     job = Job.objects.filter(scenes__isnull=False).distinct().get()
     assert job.chosen_plan and job.chosen_plan["idea"] == chosen
     assert job.idea == idea
+    assert job.key_moment_id == job.scenes.get(number=2).pk
     assert list(job.scenes.order_by("number").values_list("purpose", flat=True)) == purposes
     portraits = dict(
         job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")

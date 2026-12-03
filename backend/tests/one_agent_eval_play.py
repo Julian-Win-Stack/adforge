@@ -125,12 +125,18 @@ class Chat:
             (
                 "write_plan",
                 plan(
-                    idea=IDEA, scenes=scenes, person=None, voice=None, cast=CAST if speaking else []
+                    idea=IDEA,
+                    key_moment=1,
+                    scenes=scenes,
+                    person=None,
+                    voice=None,
+                    cast=CAST if speaking else [],
                 ),
             ),
             "The two scenes are planned.",
         )
         assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+        assert self.job.key_moment_id == self.job.scenes.get(number=1).pk
 
     def draw(self, *numbers: int, speaking: bool = False) -> None:
         if speaking:
