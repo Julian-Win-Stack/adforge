@@ -927,6 +927,10 @@ def test_a_drawn_product_scene_can_keep_the_shops_model_without_a_presenter(
 ) -> None:
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
     planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES[:1])
+    original = Job.objects.get().product.library.get(number=1)
+    original.alone = "no"
+    original.label = "The shop model with the mug."
+    original.save(update_fields=["alone", "label"])
     Scene.objects.filter(number=1).update(
         on_screen="using", starts_from="drawn", saved_person_in_shot=False, people=[]
     )
@@ -937,6 +941,9 @@ def test_a_drawn_product_scene_can_keep_the_shops_model_without_a_presenter(
         ),
         turn(),
     )
+    assert results_of("draw_scene_picture")[-1].startswith("Started"), results_of(
+        "draw_scene_picture"
+    )[-1]
     producer.steps.run_next()
     producer.told("Film the drawn shot.", film_shot(), turn())
     producer.steps.run_next()

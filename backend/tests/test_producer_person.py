@@ -15,6 +15,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import work
+from jobs.library import library_of
 from jobs.models import Job, ProducedItem
 
 from .conftest import MUG_FRONT, MUG_SIDE, handoffs, paid_for, results_of
@@ -192,11 +193,12 @@ def test_the_person_is_drawn_and_its_voice_is_left_for_the_scene_clips(
     assert "The person: a woman." in drawn["prompt"]
     job = Job.objects.get()
     portrait = job.produced.get(kind="portrait")
-    assert (portrait.version, portrait.scene) == (1, None)
+    assert (portrait.version, portrait.scene, portrait.cast_name) == (1, None, "presenter")
     assert not job.produced.filter(kind="voice").exists()
-    assert results_of("create_person") == [
-        "The person is made and their portrait is shown. Their voice will be heard in the clips."
-    ]
+    [saved] = [item for item in library_of(job) if item.file == portrait.file]
+    assert saved.label == "Portrait of cast member presenter."
+    [answer] = results_of("create_person")
+    assert f"saved as library item {saved.number}" in answer
 
 
 def test_a_person_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_kept(
