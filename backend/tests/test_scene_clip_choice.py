@@ -267,21 +267,31 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
     assert selected["number"] == original["number"]
 
 
+@pytest.mark.parametrize("owner_asked", [False, True], ids=["producer-remake", "owner-remake"])
 def test_giving_up_a_replacement_film_keeps_the_owners_previous_clip(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
     api: APIClient,
+    owner_asked: bool,
 ) -> None:
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
     keep_direct_clip(producer, 2, 1)
     original = versions(api, producer)[0]
 
-    queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
-    producer.told("Stop filming the wider view. Keep the original.", turn())
+    finding = "The handle disappears while the camera moves."
+    fake_model.respond("check_clip_product", failing(finding))
+    if owner_asked:
+        ask = "Show the mug closer in the second scene."
+        producer.told(ask, file_change(ask), film(2, owner_asked=True), turn())
+        assert "Asked change #1" in results_of("file_scene_change")[-1]
+    else:
+        queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
+    producer.told("Stop filming the new view. Keep the original.", turn())
     assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE, status="running").exists()
     producer.steps.run_next()
+    assert finding in recent_results(fake_model)[-1].text
     producer.told(
         "Keep the original instead.",
         (

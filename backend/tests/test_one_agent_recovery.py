@@ -216,13 +216,14 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
-    producer.told("Show the ideas.", ("show_plan_card", {**CARD, "ideas": _directions()}), turn())
+    producer.told(
+        "Show the ideas.", turn(calls=[("show_plan_card", {**CARD, "ideas": _directions()})])
+    )
     producer.told(
         "Go ahead with your pick.",
         ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
-        ("write_plan", _approved_plan()),
-        turn(),
     )
+    producer.told("Plan that ad.", ("write_plan", _approved_plan()))
     assert "Key moment" in results_of("write_plan")[-1]
     producer.told("Draw a starting picture for the next scene.", draw(2), turn())
     producer.steps.run_held()
@@ -285,7 +286,7 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
         assert not any(warning["kind"] == "scene_without_clip" for warning in warnings)
     else:
         assert "run ended without a new clip" in answer
-        assert "Look at the whole ad against its idea" in answer
+        assert IDEA in answer
         assert any(warning["kind"] == "scene_without_clip" for warning in warnings)
 
 
