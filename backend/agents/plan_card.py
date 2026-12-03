@@ -4,6 +4,7 @@ The Session owns the card and the owner can answer it once. Stored Plan cards st
 this endpoint and can be shown or answered using their original choices.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from django.db import transaction
@@ -55,6 +56,20 @@ class Idea(BaseModel):
         return value
 
 
+class OneAgentIdea(Idea):
+    who_is_on_screen: str | None = Field(
+        default=None,
+        description="Who appears and what they do with the product, or 'no one' for a product-only "
+        "idea. Say how many spoken lines there are, including when there are none.",
+    )
+    feeling: str | None = Field(
+        default=None,
+        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
+        "full sentence. A mood word gives later steps little to follow. "
+        "Leave out what doesn't serve it.",
+    )
+
+
 class Question(BaseModel):
     """One thing the page and the shop owner's messages do not answer."""
 
@@ -88,7 +103,7 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
-    ideas: list[Idea] = Field(description="Three ideas, each a different reason to buy.")
+    ideas: Sequence[Idea] = Field(description="Three ideas, each a different reason to buy.")
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     reference_video: int | None = Field(
@@ -223,6 +238,35 @@ class ShowPlanCard(Tool):
         }
 
 
+class OneAgentShowPlanCard(ShowPlanCard):
+    """Show the Ideas card after reading the product page. The card carries all your questions.
+    End your turn here and wait for the shop owner's go. A new card replaces an open one."""
+
+    ideas: Sequence[OneAgentIdea] = Field(
+        description="Three ideas, each a different reason to buy."
+    )
+    pick_why: str = Field(
+        description="Why you recommend this idea. If the product isn't part of a real moment "
+        "with people in your pick, explain why this idea fits better. The shop owner's ask wins.",
+    )
+
+    def _problem(self, job: Job) -> str | None:
+        if problem := super()._problem(job):
+            return problem
+        for number, idea in enumerate(self.ideas, start=1):
+            missing = [
+                name
+                for name, words in (
+                    ("who is on screen", idea.who_is_on_screen),
+                    ("the feeling", idea.feeling),
+                )
+                if not words or not words.strip()
+            ]
+            if missing:
+                return f"idea {number}, {idea.title!r}, needs {' and '.join(missing)}."
+        return None
+
+
 def page_read(job: Job) -> bool:
     """Whether the job has a read product page with a product photo."""
     return bool(job.product.page_html_key) and job.product.photos.filter(from_video=None).exists()
@@ -250,7 +294,17 @@ def shown(card: PlanCard) -> dict[str, object]:
         elif question["key"] == "plan":
             question = {
                 **question,
-                "choices": [{"different_from_video": "", **idea} for idea in question["choices"]],
+                "choices": [
+                    {
+                        "different_from_video": "",
+                        **{
+                            key: value
+                            for key, value in idea.items()
+                            if key not in {"who_is_on_screen", "feeling"}
+                        },
+                    }
+                    for idea in question["choices"]
+                ],
             }
         questions.append(
             {key: value for key, value in question.items() if key != "product_options"}
@@ -594,11 +648,16 @@ def _idea_kind(idea: dict[str, Any]) -> str:
 def _idea_detail(idea: dict[str, Any]) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
-    return (
+    detail = (
         f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
         f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if people := idea.get("who_is_on_screen"):
+        detail += f" Who is on screen: {people}"
+    if feeling := idea.get("feeling"):
+        detail += f" Feeling: {feeling}"
+    return detail
 
 
 def _said(question: dict[str, Any], picked: dict[str, Any]) -> str:

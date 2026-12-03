@@ -139,12 +139,13 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
     api: APIClient,
     explicit: bool,
 ) -> None:
+    directions = _option_card(WHICH_STONE, one_agent=True)
     _read_with_options(
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
         ("write_plan", free_plan(free_scene(), product_option="Jade", product_photos=[2])),
-        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Page read."})]),
+        turn(calls=[("show_plan_card", {**directions, "why": "Page read."})]),
     )
     [first] = results_of("write_plan")
     assert first.startswith("Saved 1 scene")
@@ -255,7 +256,7 @@ def test_old_photo_tags_give_a_way_forward_when_the_page_changes(
 
     producer.told(
         "Use the set of two.",
-        ("show_plan_card", _option_card(None, "Set of two")),
+        ("show_plan_card", _option_card(None, "Set of two", one_agent=True)),
         ("write_plan", free_plan(free_scene(), product_option="Set of two", product_photos=[3])),
         "I checked the photos.",
     )

@@ -747,8 +747,20 @@ def _with_options(options: list[str]) -> dict[str, Any]:
     }
 
 
-def _option_card(option: dict[str, Any] | None, named: str = "") -> dict[str, Any]:
-    return {**CARD, "questions": [option] if option else [], "option_named": named}
+def _option_card(
+    option: dict[str, Any] | None, named: str = "", *, one_agent: bool = False
+) -> dict[str, Any]:
+    card = {**CARD, "questions": [option] if option else [], "option_named": named}
+    if one_agent:
+        card["ideas"] = [
+            {
+                **idea,
+                "who_is_on_screen": "No one. No spoken lines.",
+                "feeling": "It feels easy to choose what fits.",
+            }
+            for idea in card["ideas"]
+        ]
+    return card
 
 
 WHICH_STONE = {
@@ -941,7 +953,14 @@ def test_all_of_the_options_narrows_nothing(
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
-        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Read."})]),
+        turn(
+            calls=[
+                (
+                    "show_plan_card",
+                    {**_option_card(WHICH_STONE, one_agent=one_agent), "why": "Read."},
+                )
+            ]
+        ),
     )
     card = _the_card(api, session_id)
     producer.fake_model.respond("produce", turn(says="On it."))
@@ -1039,11 +1058,17 @@ def test_the_ideas_card_checks_which_versions_are_in_the_photos(
         "product_options": ["Set of two", "Rose quartz"],
         "pick": 1,
     }
-    wrong = _option_card(None, "Set of two") if named else _option_card(choices)
-    corrected = (
-        _option_card(None, "jade")
+    wrong = (
+        _option_card(None, "Set of two", one_agent=one_agent)
         if named
-        else _option_card({**choices, "product_options": ["jade", "Rose quartz"]})
+        else _option_card(choices, one_agent=one_agent)
+    )
+    corrected = (
+        _option_card(None, "jade", one_agent=one_agent)
+        if named
+        else _option_card(
+            {**choices, "product_options": ["jade", "Rose quartz"]}, one_agent=one_agent
+        )
     )
 
     def check_refusal() -> None:
@@ -1080,16 +1105,17 @@ def test_a_typed_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing
     one_agent: bool,
 ) -> None:
     Session.objects.filter(pk=session_id).update(one_agent=one_agent)
+    card = _option_card(WHICH_STONE, one_agent=one_agent)
     _read_with_options(
         producer,
         labelled_page,
         ["Jade", "Rose quartz", "Onyx"],
-        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
+        turn(calls=[("show_plan_card", card)]),
     )
     producer.told(
         "Go with the first idea in Onyx.",
         ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": "Onyx"}),
-        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
+        turn(calls=[("show_plan_card", card)]),
     )
 
     [result] = results_of("take_owners_idea")
@@ -1190,7 +1216,9 @@ def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     producer.told(
         f"Make an ad for {labelled_page}",
         ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
-        turn(calls=[("show_plan_card", {**_option_card(which), "why": "Read."})]),
+        turn(
+            calls=[("show_plan_card", {**_option_card(which, one_agent=one_agent), "why": "Read."})]
+        ),
     )
     card = _the_card(api, session_id)
     producer.fake_model.respond("produce", turn(says="On it."))

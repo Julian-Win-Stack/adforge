@@ -13,6 +13,7 @@ from jobs.models import Job, ProducedItem
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, ScriptStep, handoffs, results_of
 from .test_free_scene_plan import free_scene
+from .test_idea_feeling import _directions
 from .test_one_agent_asked_changes import file_change
 from .test_one_agent_film import film, keep
 from .test_one_agent_recovery import IDEA, PURPOSE, _approved_plan
@@ -37,7 +38,10 @@ def test_scene_changes_only_get_the_whole_ad_reminder_after_go(
     producer.told("Put a line on the opening.", ("edit_scene", {"scene": 1, "overlay": "Morning"}))
     assert IDEA not in results_of("edit_scene")[-1]
 
-    producer.told("Show me the ideas.", turn(calls=[("show_plan_card", CARD)]))
+    producer.told(
+        "Show me the ideas.",
+        turn(calls=[("show_plan_card", {**CARD, "ideas": _directions()})]),
+    )
     producer.told(
         "Go ahead with your pick.",
         ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
