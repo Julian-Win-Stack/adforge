@@ -8,9 +8,9 @@ replaced by one that runs the loop again and carries on where the checkpoints sa
 
 import inspect
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
 from typing import Any, ClassVar, Literal
@@ -268,6 +268,8 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
+    # Additional descriptions for tools this agent shares with another agent.
+    tool_guidance: Mapping[str, str] | None = None
 
     @property
     def turn_enders(self) -> set[str]:
@@ -275,7 +277,15 @@ class Agent:
         return {tool.name for tool in self.tools if tool.ends_the_turn}
 
     def tool_specs(self) -> list[ToolSpec]:
-        return [tool.spec(asks_why=self.asks_why) for tool in self.tools]
+        specs = [tool.spec(asks_why=self.asks_why) for tool in self.tools]
+        if self.tool_guidance is None:
+            return specs
+        return [
+            replace(spec, description=f"{spec.description}\n\n{guidance}")
+            if (guidance := self.tool_guidance.get(spec.name))
+            else spec
+            for spec in specs
+        ]
 
 
 # What a trace shows for the page panel's message, rather than the whole page pasted.

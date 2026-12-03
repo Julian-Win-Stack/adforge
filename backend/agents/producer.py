@@ -115,7 +115,7 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, playbooks, snapshot
+from . import note_photos, one_agent_guidance, playbooks, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
@@ -155,7 +155,7 @@ from .producer_common import _scenes as _scenes
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
-from .producer_comparison import CompareProductPages
+from .producer_comparison import CompareProductPages, OneAgentCompareProductPages
 from .producer_cuts import SetCutWindows
 from .producer_page import FEWEST_SURE_PHOTOS as FEWEST_SURE_PHOTOS
 from .producer_page import PAGE_NOT_OPENED as PAGE_NOT_OPENED
@@ -291,22 +291,6 @@ quotes from the owner's messages. When planning to redraw the shop's model, name
 library photo in the scene description and that instruction. The scene agent draws the
 starting picture when needed, films and checks the clip. Code makes shared room and
 presenter pictures as needed.
-"""
-
-DIRECT_SCENE_WORK_ORDER = """\
-Make each visible cast member's portrait with create_person before drawing their scenes.
-Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
-words and say what to take from each reference. Start the independent draws in one turn.
-When no photo shows a product part, save it with set_owner_part for all scenes that show it.
-Each answer arrives with the picture and its check as soon as it is ready. To redraw a shop
-model in a planned drawing, choose its original photo with whole_shop_model. If the safety
-filter refuses it, redraw the same action with a hand or faceless person and other photos.
-Film it with film, giving the action and the sounds. To use a watched video moment for movement,
-choose it with set_references and film with example library pictures. Film independent scenes
-in one turn. If a scene needs an answer from the owner, ask in the chat and keep the other
-scenes moving while you wait.
-Read each clip's frames and findings and choose a try with keep_clip. If you cannot make
-it, end the run with give_up and say what you will do instead.
 """
 
 CHECKS_RULES = """\
@@ -635,6 +619,28 @@ INSTRUCTIONS = (
 )
 
 
+ONE_AGENT_RULES = (
+    "You are the Producer at AdForge. Make short vertical video ads for a shop owner's "
+    "product in one chat. Make a creative ad that sells, so they don't have to think "
+    "through the work themselves.\n\n"
+    + OWNER_WORDS_RULE
+    + "\n"
+    + OWNER_CHANGE_QUESTION
+    + "\nEvery product fact comes from the page or the shop owner. Leave out anything "
+    "neither gives.\n\n"
+    "Make nothing for the ad before the owner gives the go. After that, decide the rest "
+    "yourself. Ask again only if the work cannot continue at all. Report remaining problems "
+    "with the finished videos.\n\n"
+    "Start work that does not depend on other work at the same time. Making tools start in "
+    "the background and answer at once. The app hands you each result, so never call a tool "
+    "again to see whether the work finished.\n\n"
+    "Answer the owner's questions right away while work continues. During work, tell them "
+    "only what they can act on.\n\n"
+    "With several ads, give the ad number in every call about an ad. Give the ad and scene "
+    "numbers in every call about a scene.\n\n" + PRODUCTION_AMOUNTS_RULE
+)
+
+
 PRODUCER = Agent(
     name="producer",
     purpose="produce",
@@ -689,7 +695,8 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-_ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
+_ONE_AGENT_TOOLS: dict[str, type[Tool]] = {
+    CompareProductPages.name: OneAgentCompareProductPages,
     ShowPlanCard.name: OneAgentShowPlanCard,
     WritePlan.name: OneAgentWritePlan,
     CreateMusic.name: OneAgentCreateMusic,
@@ -721,7 +728,7 @@ ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
         *(
-            _ONE_AGENT_PLAN_TOOLS.get(tool.name, tool)
+            _ONE_AGENT_TOOLS.get(tool.name, tool)
             for tool in PRODUCER.tools
             if tool not in (StartSceneAgent, PassNote, See, SetReferences)
         ),
@@ -739,45 +746,8 @@ ONE_AGENT_PRODUCER = replace(
         GiveUpScene,
         ReadTips,
     ],
-    instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
-    .replace(ASSEMBLY_RULES, DIRECT_ASSEMBLY_RULES)
-    .replace("For a shot with no usable clip, use the replacement steps in Assembly. ", "")
-    .replace("Use the replacement steps in Assembly if an approved shot has no usable clip. ", "")
-    .replace(
-        FINISHED_AD_REVIEW_RULES,
-        "The first join is held for your review. Follow the join's answer before replying.\n",
-    )
-    .replace(
-        "pass the quoted passage to a scene agent as an owner quote.",
-        "treat the quoted passage as the owner's own words.",
-    )
-    .replace(
-        "when a step fails, and once no step is still running, of every step that "
-        "finished meanwhile.",
-        "as soon as each step finishes or fails.",
-    )
-    .replace(
-        "Wait until every scene agent has reported how its latest run ended before joining.",
-        "Wait for each scene's background steps to finish before joining.",
-    )
-    .replace("edit_scene and start its agent", "edit_scene and draw its new starting picture")
-    .replace(
-        "When a scene agent returns hand_back, read its reason and keep on-screen words "
-        "for the edit.\n",
-        "",
-    )
-    .replace(SCENE_NOTE_RULES, "")
-    .replace(ASKED_CHANGE_RULES, "")
-    .replace(
-        "Use remake_person for a changed look or voice.",
-        "Name the cast member in create_person and remake_person. Use remake_person "
-        "for a changed look or voice.",
-    )
-    .replace(
-        IN_FLIGHT_MESSAGE_RULES,
-        "Answer owner questions as soon as they come in. File each owner-requested scene change "
-        "before drawing or filming for it. If the scene is still working, wait for its result.\n",
-    ),
+    instructions=f"{ONE_AGENT_RULES}\n{hard_limits()}\n{current_limits()}",
+    tool_guidance=one_agent_guidance.TOOLS,
 )
 
 
