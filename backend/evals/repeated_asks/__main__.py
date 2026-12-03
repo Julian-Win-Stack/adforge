@@ -28,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         "--repeats", type=int, help="defaults to 1 for scored cases or 3 for legacy cases"
     )
     playing.add_argument("--parallel", type=int, default=4)
+    playing.add_argument("--one-agent", action="store_true", help="use direct scene tools")
     playing.add_argument("--yes", action="store_true", help="spend the estimate printed")
     playing.add_argument("--cases-file", type=Path, default=CASES_FILE)
     reporting = commands.add_parser("report", help="report on saved sessions")
@@ -83,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         repeats=args.repeats if args.repeats is not None else (1 if scored else 3),
         parallel=args.parallel,
         yes=args.yes,
+        one_agent=args.one_agent,
         say=sys.stdout,
     )
 
