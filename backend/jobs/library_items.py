@@ -259,16 +259,19 @@ def _relabelled(job: Job, photo: ProductPhoto, product_text: str | None) -> Pict
 LOOK_KINDS = ("side", "state")
 
 
+def is_original_shop_photo(item: LibraryEntry) -> bool:
+    return isinstance(item.source, PagePhoto) or (
+        isinstance(item.source, OwnerPhoto) and item.file == item.source.original
+    )
+
+
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
     (kind side or state) that isn't the product alone, or any line-up. Only photos do: a page
     photo or a photo the shop owner sent as it was sent. A clean picture of an owner's photo
     is a cut-out already, and a look frame (a still of a page video), an owner part's picture
     and an item's versions are none of them a photo."""
-    photo = isinstance(item.source, PagePhoto) or (
-        isinstance(item.source, OwnerPhoto) and item.file == item.source.original
-    )
-    if not photo:
+    if not is_original_shop_photo(item):
         return False
     return item.kind == "line-up" or (item.kind in LOOK_KINDS and item.alone == "no")
 

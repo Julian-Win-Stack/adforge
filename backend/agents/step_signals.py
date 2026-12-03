@@ -19,6 +19,7 @@ FOLLOWED = {
     SceneStep.Kind.SCENE_AGENT: (Message.StepKind.CLIP, "clip"),
     SceneStep.Kind.STARTING_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
     SceneStep.Kind.DRAW_SCENE_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
+    SceneStep.Kind.END_SCENE_PICTURE: (Message.StepKind.STARTING_PICTURE, "end picture"),
     SceneStep.Kind.CLIP: (Message.StepKind.CLIP, "clip"),
     SceneStep.Kind.FILM_SCENE: (Message.StepKind.CLIP, "clip"),
 }
