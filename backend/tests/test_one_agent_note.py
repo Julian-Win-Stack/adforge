@@ -234,10 +234,23 @@ def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) ->
 
     run.kept = clip
     run.save(update_fields=["kept"])
+    ad.produced.create(
+        kind=ProducedItem.Kind.CLIP,
+        file=clip.file,
+        version=2,
+        scene=scene,
+        step=step,
+        ruling=clip.ruling,
+    )
     scene.status = Scene.Status.FINISHED
     scene.save(update_fields=["status"])
 
     assert "Kept try 2. Check: failed: The lid moves past the handle." in _note(ad)
+    scene.shows = "The mug tilts against the light."
+    scene.save(update_fields=["shows"])
+    rewritten = _note(ad)
+    assert "Kept try 2" not in rewritten and fault not in rewritten
+    assert "NOW: making a product shot" in rewritten
 
 
 @pytest.mark.django_db
@@ -258,16 +271,43 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
 
     assert "Given up: Show the detail in the opening." in note
     assert "keep the best take or give up" not in note
+    assert "NOW:" not in note
     assert one_agent_note.scene_settled(scene)
-
-    scene.shows = "The mug opens in a different place."
-    scene.save(update_fields=["shows"])
-    assert not one_agent_note.scene_settled(scene)
-    assert "Given up:" not in _note(ad)
 
     scene.kind = Scene.Kind.TEXT
     scene.save(update_fields=["kind"])
     assert "Words only. Given up: Show the detail in the opening." in _note(ad)
+    scene.kind = Scene.Kind.BROLL
+    scene.save(update_fields=["kind"])
+
+    scene.shows = "A completely different shot."
+    scene.save(update_fields=["shows"])
+    assert not one_agent_note.scene_settled(scene)
+    rewritten = _note(ad)
+    assert "Given up" not in rewritten
+    assert "Tries: 0/4" in rewritten
+    assert "NOW: making a product shot" in rewritten
+
+
+@pytest.mark.django_db
+def test_an_alternate_keeps_the_open_run_budget_without_repeating_the_old_check(ad: Job) -> None:
+    scene = _plan(ad)
+    run = _run(scene, 2)
+    call = _call(ad, "film", number=2, scene_run=run)
+    step = _stage(scene, SceneStep.Kind.CLIP, call)
+    clip = _media(
+        ad, ProducedItem.Kind.CLIP, "old.mp4", scene=scene, step=step, ruling={"verdict": "pass"}
+    )
+    run.agent_fix.tries.create(
+        number=2, tool_call=call, clip=clip, step=step, sent={"scene_run": run.pk}
+    )
+    assert "Try 2: clean" in _note(ad)
+
+    scene.shows = "A closer view of the same action."
+    scene.save(update_fields=["shows"])
+    note = _note(ad)
+    assert "Try 2: clean" not in note
+    assert "Tries: 2/4. Next: a different scene with the same purpose, try 1 of 2." in note
 
 
 @pytest.mark.django_db
