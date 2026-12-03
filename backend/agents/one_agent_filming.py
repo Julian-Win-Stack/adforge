@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from pydantic import Field, StrictInt
 
+from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message
 from gateway.call_observer import NOT_SUBMITTED
@@ -175,15 +176,16 @@ def film(step: SceneStep) -> ProducedItem:
             picture_photos=judge_picture_references(scene, picture, colour),
         )
         row = submit_try(fixing, call, run, picture, prompt, sent, background_step=step)
-    elif (
-        row.clip_id is None
-        and not submitted_films().filter(tool_call_id=call.pk).exists()
-        and not _claim_unbilled_film_retry(call)
-    ):
-        raise Refused(
-            "The video request was interrupted before its receipt was saved. It may have been "
-            "billed. Repeat the request only if the owner asks for a new clip."
-        )
+    elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
+        assert row.step is not None
+        collected = work.collected_clip_file(row.step)
+        if (not collected or not file_store.exists(collected)) and not _claim_unbilled_film_retry(
+            call
+        ):
+            raise Refused(
+                "The video request was interrupted before its receipt was saved. "
+                "It may have been billed. Repeat the request only if the owner asks for a new clip."
+            )
     render_try(fixing, row, transcribe=bool(step.line), background_step=step)
     assert row.clip is not None
     return row.clip

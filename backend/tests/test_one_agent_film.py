@@ -8,6 +8,8 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from agents import tasks
 from agents.scene_forms import LIP_SYNC_LINE, NO_SILENT_VOCALS, PRODUCT_DESIGN_LINE, REFERENCE_START
 from gateway import call_observer
@@ -211,6 +213,81 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     [version] = card["versions"]
     assert version["in_ad"] and version["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("stopped_after", ["receipt", "clip", "receipt with missing file"])
+def test_a_later_film_recovers_its_collected_copy_of_an_earlier_paid_video(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    stopped_after: Literal["receipt", "clip", "receipt with missing file"],
+) -> None:
+    settings.RETRY_DELAYS_SECONDS = []
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw the opening.", draw(), "The drawing is underway.")
+    producer.steps.run_next()
+
+    fake_model.respond("collect_clip", OutsideServiceDown("The video service is unreachable."))
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    producer.steps.run_next()
+    previous = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    assert previous.status == SceneStep.Status.FAILED
+    accepted = previous.tool_call.model_calls.get(
+        purpose="make_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED
+    )
+    assert accepted.output is not None
+    video_id = accepted.output["video_id"]
+    assert fake_model.clips_submitted == [video_id]
+
+    def stop_after_collection(call: ModelCall) -> None:
+        assert call.purpose == "collect_broll_clip" and call.outcome == ModelCall.Outcome.SUCCEEDED
+        raise WorkerStopped
+
+    producer.told("Get the same clip when the service is back.", film(), "I started the clip.")
+    with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+        if stopped_after == "clip":
+            fake_model.respond("check_clip_product", WorkerStopped())
+        else:
+            worker.setattr(call_observer, "recorded", stop_after_collection)
+        producer.steps.run_next()
+    current = SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exclude(pk=previous.pk).get()
+    assert current.tool_call.scene_run is not None
+    tried = current.tool_call.scene_run.agent_fix.tries.get(tool_call=current.tool_call)
+    assert tried.step is not None and tried.clip is None
+    attached = tried.step.produced.filter(kind=ProducedItem.Kind.CLIP).first()
+    assert (attached is not None) == (stopped_after == "clip")
+    calls = current.tool_call.model_calls
+    assert not calls.filter(purpose="make_broll_clip").exists()
+    collected = calls.get(purpose="collect_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED)
+    assert collected.handoff == {"video_id": video_id}
+    assert collected.output is not None
+    file = collected.output["file"]
+    assert file_store.exists(file)
+    if stopped_after == "receipt with missing file":
+        file_store.delete(file)
+    fake_model.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    current.refresh_from_db()
+    tried.refresh_from_db()
+    assert fake_model.clips_submitted == [video_id]
+    assert fake_model.clips_downloaded == [video_id]
+    assert not calls.filter(purpose="make_broll_clip").exists()
+    if stopped_after == "receipt with missing file":
+        assert current.status == SceneStep.Status.FAILED
+        assert "before its receipt was saved" in current.reason
+        assert tried.clip is None
+    else:
+        assert current.status == SceneStep.Status.FINISHED, current.reason
+        assert tried.clip is not None and tried.clip.file == file
+        if attached is not None:
+            assert tried.clip_id == attached.pk
 
 
 @pytest.mark.parametrize(
