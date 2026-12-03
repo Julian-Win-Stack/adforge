@@ -188,9 +188,15 @@ def kept_before(step: SceneStep) -> ProducedItem | None:
     )
 
 
-def restore_earlier(fixing: AgentFix, window: SceneAgentRun, scene: Scene) -> bool:
+def restore_earlier(
+    fixing: AgentFix,
+    window: SceneAgentRun,
+    scene: Scene,
+    *,
+    fallback_clip: ProducedItem | None = None,
+) -> bool:
     """Undo tentative work and restore the earlier take when this was a remake."""
-    earlier = fixing.first_clip
+    earlier = fallback_clip or fixing.first_clip
     windows = fixing.scene_runs.filter(number__lte=window.number)
     discarded = Q(pk=window.pk)
     if earlier is not None:

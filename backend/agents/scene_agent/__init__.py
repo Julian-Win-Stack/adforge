@@ -218,7 +218,9 @@ def finish(
         return True
 
 
-def abandon_run(fixing: AgentFix, run: SceneAgentRun, reason: str) -> bool:
+def abandon_run(
+    fixing: AgentFix, run: SceneAgentRun, reason: str, *, fallback_clip: ProducedItem | None = None
+) -> bool:
     """Close a run without a new choice while the caller holds the ad lock."""
     fixing.gave_up = reason
     fixing.finished_at = timezone.now()
@@ -227,7 +229,7 @@ def abandon_run(fixing: AgentFix, run: SceneAgentRun, reason: str) -> bool:
     run.reason = reason
     run.finished_at = fixing.finished_at
     run.save(update_fields=["reason", "finished_at"])
-    kept = restore_earlier(fixing, run, scene)
+    kept = restore_earlier(fixing, run, scene, fallback_clip=fallback_clip)
     if not kept:
         _leave_planned(scene)
     return kept
