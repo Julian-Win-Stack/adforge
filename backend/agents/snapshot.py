@@ -69,13 +69,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         for job, scenes in plans:
             pending = (
                 bool(scenes)
-                and all(one_agent_note.scene_settled(scene) for scene in scenes)
-                and (
-                    any(scene.status != Scene.Status.FINISHED for scene in scenes)
-                    or _edit_pending(
-                        session, job, [(scene, work.versions(scene)) for scene in scenes]
-                    )
-                )
+                and all(scene.status == Scene.Status.FINISHED for scene in scenes)
+                and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
             )
             note = one_agent_note.for_ad(
                 job, scenes, date=date, chat_pictures=numbers, editing=pending

@@ -753,17 +753,22 @@ def settle(
         ]
         call.finished_at = timezone.now()
         fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
-        gives_tips = (
+        owns_tip_checkpoint = (
             agent.name == "producer"
             and call.session.one_agent
-            and call.answer == "made"
             and call.tool in producer_tips.TIP_TOOLS
         )
-        with transaction.atomic() if gives_tips else nullcontext():
-            if gives_tips:
+        with transaction.atomic() if owns_tip_checkpoint else nullcontext():
+            if owns_tip_checkpoint:
                 Session.objects.select_for_update().get(pk=call.session_id)
-                producer_tips.append_to(call)
-                fields.append("tip_files")
+                checkpoint = (
+                    ToolCall.objects.select_for_update().only("finished_at").get(pk=call.pk)
+                )
+                if checkpoint.finished_at is not None:
+                    return
+                if call.answer == "made":
+                    producer_tips.append_to(call)
+                    fields.append("tip_files")
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
     if blocked is not None:

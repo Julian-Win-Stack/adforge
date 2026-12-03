@@ -2,9 +2,13 @@
 
 from collections.abc import Mapping, Sequence
 
+from django.db.models import Q
+
 from jobs import auto_fix, product_card, script_words, stale, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+
+from . import playbooks
 
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
 
@@ -47,6 +51,10 @@ def for_ad(
     steps = _current_steps(job, scenes, editing=editing)
     if steps:
         lines.extend(("", f"NOW: {', '.join(steps)}"))
+        for step, book in steps.items():
+            if len(steps) > 1:
+                lines.append(f"{step.capitalize()}:")
+            lines.extend(f"- {line}" for line in playbooks.reminders(book))
     return "\n".join(lines)
 
 
@@ -74,16 +82,12 @@ def scene_settled(scene: Scene) -> bool:
     if scene.status == Scene.Status.FINISHED and stale.current_clip(scene) is not None:
         return True
     run = latest_run(scene)
-    return bool(
-        run is not None
-        and run.finished_at is not None
-        and run.charged_tools.filter(tool="give_up", answer="made").exists()
-    )
+    return bool(run is not None and run.finished_at is not None and _give_up(scene, run))
 
 
 def _scene_state(scene: Scene) -> list[str]:
     run = latest_run(scene)
-    given_up = _give_up(run) if run is not None and run.finished_at is not None else ""
+    given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
         return ["Words only.", *([given_up] if given_up else [])]
     if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
@@ -134,7 +138,7 @@ def _scene_state(scene: Scene) -> list[str]:
     return states
 
 
-def _give_up(run: SceneAgentRun) -> str:
+def _give_up(scene: Scene, run: SceneAgentRun) -> str:
     saved = (
         run.charged_tools.filter(tool="give_up", answer="made")
         .values_list("arguments", flat=True)
@@ -142,6 +146,19 @@ def _give_up(run: SceneAgentRun) -> str:
     )
     if saved is None:
         return ""
+    if scene.kind != Scene.Kind.TEXT:
+        latest = (
+            scene.steps.filter(
+                Q(pk=run.agent_fix.step_id) | Q(tool_call__scene_run=run), kind__in=_MAKING
+            )
+            .order_by("-pk")
+            .first()
+        )
+        if (
+            latest is None
+            or not scene.steps.filter(pk=latest.pk, **SceneStep.made_for(scene)).exists()
+        ):
+            return ""
     alternative = saved.get("alternative")
     if isinstance(alternative, str) and alternative.strip():
         return f"Given up: {_short(alternative, words=14)}."
@@ -207,22 +224,34 @@ def _price(job: Job) -> str:
     )
 
 
-def _current_steps(job: Job, scenes: Sequence[Scene], *, editing: bool) -> list[str]:
+def _current_steps(
+    job: Job, scenes: Sequence[Scene], *, editing: bool
+) -> dict[str, playbooks.Playbook]:
     if not scenes:
-        return ["planning"] if job.product.page_html_key else []
-    steps = []
+        return {"planning": "planning"} if job.product.page_html_key else {}
+    steps: dict[str, playbooks.Playbook] = {}
     for scene in scenes:
         if scene_settled(scene):
             continue
         if scene.line:
-            steps.append("making a speaking scene")
-        elif scene.saved_person_in_shot or scene.on_screen in ("talking", "using"):
-            steps.append("making a scene with a person")
+            steps["making a speaking scene"] = "talking-scene"
+        elif shows_person(scene):
+            steps["making a scene with a person"] = "people"
         else:
-            steps.append("making a product shot")
+            steps["making a product shot"] = "product-shot"
     if not steps and editing:
-        return ["editing"]
-    return list(dict.fromkeys(steps))
+        steps["editing"] = "edit"
+    return steps
+
+
+def shows_person(scene: Scene) -> bool:
+    """Whether the saved shot shows someone, including a shop model outside the cast."""
+    return (
+        bool(scene.saved_person_in_shot)
+        or scene.on_screen in ("talking", "using")
+        or scene.person_shown == Scene.PersonShown.HAS_FACE
+        or scene.kind == Scene.Kind.TALKING
+    )
 
 
 def _short(value: str, *, words: int) -> str:

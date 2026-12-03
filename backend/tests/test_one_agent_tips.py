@@ -4,12 +4,16 @@ import pytest
 from pytest_django import Settings
 
 from agents import fold, playbooks
+from agents.loop import settle
 from agents.models import ToolCall
+from agents.page_for_producer import PAGE_HEADING
+from agents.plan_tools import PLAN_QUESTIONS
+from agents.producer import producer_for
 from chat import messages
-from chat.models import Attachment, Message
+from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import ScriptedProducer, results_of
 from .test_free_scene_plan import free_plan, free_scene
@@ -57,9 +61,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     assert_ends_with_books(page.result, *PAGE)
     [plan] = results_of("write_plan")
     assert_ends_with_books(plan, *PRODUCT)
-    assert plan.index("Would the buyer see themselves in it?") < plan.index(
-        playbooks.read("setting-the-scene")
-    )
+    assert plan.index(PLAN_QUESTIONS) < plan.index(playbooks.read("setting-the-scene"))
 
     job = Job.objects.get()
     assert job.session is not None
@@ -178,3 +180,69 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     delivered.refresh_from_db()
     assert delivered.fold_line
     assert books_in(delivered.result) == EDIT
+
+
+def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
+    session = Session.objects.create(one_agent=True)
+    call = session.tool_calls.create(
+        agent="producer",
+        tool="see_page",
+        call_id="page-view",
+        arguments={},
+        answer="made",
+        result=f"Here is the page.\n\n{PAGE_HEADING}\nThe shop's words.",
+    )
+    stale_call = ToolCall.objects.get(pk=call.pk)
+    agent = producer_for(session)
+    settle(agent, call, restarted=True, counted=False)
+    call.refresh_from_db()
+    assert_ends_with_books(call.result, *PAGE)
+    settle(agent, stale_call, restarted=True, counted=False)
+    stale_call.refresh_from_db()
+    assert stale_call.result == call.result
+    assert stale_call.tip_files == list(PAGE)
+    assert stale_call.finished_at == call.finished_at
+
+
+def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
+    session = Session.objects.create(one_agent=True)
+    job = Job.start(session)
+    job.scenes.create(
+        number=1,
+        kind=Scene.Kind.BROLL,
+        on_screen="using",
+        shows="The shop model wears the product.",
+        saved_person_in_shot=False,
+        line="",
+    )
+    call = session.tool_calls.create(
+        job=job,
+        agent="producer",
+        tool="write_plan",
+        call_id="saved-plan",
+        arguments={},
+        answer="made",
+        result="Saved 1 scene.",
+    )
+    settle(producer_for(session), call, restarted=True, counted=False)
+    call.refresh_from_db()
+    assert_ends_with_books(call.result, "setting-the-scene", "checking", "people")
+
+
+@pytest.mark.parametrize("change", ["edit_scene", "remove_scene"])
+def test_the_last_needed_scene_is_resolved_by_a_plan_change(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, change: str
+) -> None:
+    words = free_scene(text_only=True)
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(free_scene(), words),
+    )
+    assert books_in(results_of("write_plan")[-1]) == PRODUCT
+    args = {"scene": 1, "scene_plan": words} if change == "edit_scene" else {"scene": 1}
+    producer.told(
+        "Finish the remaining shot as words.", (change, args), "The plan is ready to edit."
+    )
+    assert_ends_with_books(results_of(change)[-1], *EDIT)

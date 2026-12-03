@@ -6,7 +6,7 @@ import pytest
 from django.utils import timezone
 from pytest_django import Settings
 
-from agents import playbooks, snapshot
+from agents import one_agent_note, playbooks, snapshot
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -116,7 +116,8 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     assert f"Today: {timezone.localdate().isoformat()}. Product: Travel mug, Large, $25." in note
     assert "No scenes saved." in note
     assert "NOW: planning" in note
-    assert all(word not in note for word in playbooks.reminders("planning"))
+    assert all(word in note for word in playbooks.reminders("planning"))
+    assert playbooks.read("planning") not in note
 
 
 @pytest.mark.django_db
@@ -153,7 +154,8 @@ def test_unmade_scene_names_its_step(
     assert "1 (purpose: Show the real size against a familiar thing.): The mug rests" in note
     assert "Not made." in note
     assert f"NOW: {step}" in note
-    assert all(word not in note for word in playbooks.reminders(book))
+    assert all(word in note for word in playbooks.reminders(book))
+    assert playbooks.read(book) not in note
 
 
 @pytest.mark.django_db
@@ -256,6 +258,12 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
 
     assert "Given up: Show the detail in the opening." in note
     assert "keep the best take or give up" not in note
+    assert one_agent_note.scene_settled(scene)
+
+    scene.shows = "The mug opens in a different place."
+    scene.save(update_fields=["shows"])
+    assert not one_agent_note.scene_settled(scene)
+    assert "Given up:" not in _note(ad)
 
     scene.kind = Scene.Kind.TEXT
     scene.save(update_fields=["kind"])
@@ -270,7 +278,8 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
     assert "Words only." in editing
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
     assert "NOW: editing" in editing
-    assert all(word not in editing for word in playbooks.reminders("edit"))
+    assert all(word in editing for word in playbooks.reminders("edit"))
+    assert playbooks.read("edit") not in editing
 
     finished = _media(
         ad,

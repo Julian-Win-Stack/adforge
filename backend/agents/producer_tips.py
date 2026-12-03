@@ -13,8 +13,8 @@ from . import one_agent_note, playbooks
 from .models import ToolCall
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
-PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene"))
-SCENE_END_TOOLS = frozenset(("keep_clip", "give_up"))
+PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene", "remove_scene"))
+SCENE_END_TOOLS = frozenset(("keep_clip", "give_up", "reuse_clip"))
 TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS
 
 PAGE: tuple[playbooks.Playbook, ...] = (
@@ -30,7 +30,7 @@ EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
 
 def _plan_tips(scenes: list[Scene]) -> list[playbooks.Playbook]:
     filmed = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
-    people = [scene for scene in filmed if scene.saved_person_in_shot]
+    people = [scene for scene in filmed if one_agent_note.shows_person(scene)]
     names: list[playbooks.Playbook] = []
     if len(people) < len(filmed):
         names.append("product-shot")
@@ -50,10 +50,9 @@ def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
         return ()
     scenes = list(call.job.scenes.order_by("number"))
     ready = bool(scenes) and all(one_agent_note.scene_settled(scene) for scene in scenes)
-    if call.tool == "write_plan":
-        return (*PLANNED, *_plan_tips(scenes), *(EDITING if ready else ()))
     if call.tool in PLAN_TOOLS:
-        return tuple(_plan_tips(scenes))
+        starting = PLANNED if call.tool == "write_plan" else ()
+        return (*starting, *_plan_tips(scenes), *(EDITING if ready else ()))
     return EDITING if call.tool in SCENE_END_TOOLS and ready else ()
 
 
