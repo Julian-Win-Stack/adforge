@@ -342,9 +342,9 @@ def recorded_case(
                 current_cost = model_calls.aggregate(total=Sum("cost_usd"))["total"] or Decimal(0)
                 if earlier_cost + current_cost >= ceiling:
                     stop = "The run reached the text budget."
-                    return turn()
+                    return TurnReply(turn(), input_tokens=0, output_tokens=0)
             if allowed == 0:
-                return turn()
+                return TurnReply(turn(), input_tokens=0, output_tokens=0)
             allowed -= 1
         return selected(request, on_openai=on_openai)
 
