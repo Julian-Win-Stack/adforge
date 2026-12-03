@@ -1,9 +1,10 @@
 """The Producer's tool for saving a checked plan."""
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from django.db import transaction
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from chat.models import Message
 from jobs import colours, notices, plan_edits, work
@@ -12,7 +13,7 @@ from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
-from jobs.plan_form import PlanForm, ScenePlan
+from jobs.plan_form import PlanForm, PlanWords, ScenePlan, SceneWithPurpose
 
 from . import page_video_watch
 from .loop import Refused
@@ -27,6 +28,14 @@ class ReplannedScene(ScenePlan):
         description="Its earlier scene number if its plan is unchanged. Null for a new or "
         "changed scene. Give all the scene's choices and words either way.",
     )
+
+
+class OneAgentReplannedScene(ReplannedScene, SceneWithPurpose):
+    @model_validator(mode="after")
+    def _purpose_for_new_scene(self) -> OneAgentReplannedScene:
+        if self.same_as is None and self.purpose is None:
+            raise ValueError("give this scene a purpose")
+        return self
 
 
 _SAME_FIELDS = (
@@ -48,7 +57,7 @@ class WritePlan(AdTool, PlanForm):
 
     name = "write_plan"
 
-    scenes: list[ReplannedScene] = Field(description="The scenes, in the order they play.")
+    scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     target_seconds: int | None = Field(
         default=None,
         description="The new target length in seconds, including the end card. Null keeps "
@@ -133,6 +142,13 @@ class WritePlan(AdTool, PlanForm):
                 )
                 continue
             used.add(same_as)
+            if (
+                isinstance(requested, OneAgentReplannedScene)
+                and not previous.purpose
+                and requested.purpose is None
+            ):
+                checked.problems.append(f"Scene {number}: Give the earlier scene a purpose.")
+                continue
             existing = (
                 plan_edits.scene_plan(previous)
                 if previous.on_screen
@@ -199,11 +215,21 @@ class WritePlan(AdTool, PlanForm):
             # The old rows keep their filming snapshots. The verified length can be saved
             # on its own, so the legacy length rewrite won't run on the checked new plan.
             legacy = []
+            new_purposes = []
             for number, scene in kept.items():
+                planned = self.scenes[number - 1]
                 if scene.seconds is None:
-                    scene.seconds = self.scenes[number - 1].seconds
+                    scene.seconds = planned.seconds
                     legacy.append(scene)
+                if (
+                    isinstance(planned, OneAgentReplannedScene)
+                    and not scene.purpose
+                    and planned.purpose is not None
+                ):
+                    scene.purpose = planned.purpose
+                    new_purposes.append(scene)
             Scene.objects.bulk_update(legacy, ["seconds"])
+            Scene.objects.bulk_update(new_purposes, ["purpose"])
         job.person_gender = self.person.gender if self.person else ""
         job.person_looks = self.person.looks if self.person else ""
         job.person_voice = self.voice or ""
@@ -213,19 +239,21 @@ class WritePlan(AdTool, PlanForm):
         job.product_photos = list(dict.fromkeys(self.product_photos))
         job.target_seconds = target
         job.status = Job.Status.PLANNED
-        job.save(
-            update_fields=[
-                "person_gender",
-                "person_looks",
-                "person_voice",
-                "music_mood",
-                "product_option",
-                "product_colour",
-                "product_photos",
-                "target_seconds",
-                "status",
-            ]
-        )
+        updated = [
+            "person_gender",
+            "person_looks",
+            "person_voice",
+            "music_mood",
+            "product_option",
+            "product_colour",
+            "product_photos",
+            "target_seconds",
+            "status",
+        ]
+        if isinstance(self, OneAgentWritePlan):
+            job.idea = self.idea
+            updated.append("idea")
+        job.save(update_fields=updated)
         total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"
@@ -247,6 +275,15 @@ class WritePlan(AdTool, PlanForm):
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
         return result
+
+
+class OneAgentWritePlan(WritePlan):
+    """Save a new plan or replan the ad. Give the ad's idea and each new scene's purpose.
+    Use same_as for a scene whose plan is unchanged to keep its purpose, clips and versions.
+    Saving a plan does not make anything."""
+
+    idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
+    scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:
