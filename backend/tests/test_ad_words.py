@@ -23,6 +23,7 @@ from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, recorded,
 from .test_assembly import clip, music
 from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
+from .test_one_agent_film import product_plan
 from .test_scene_step_lines import _line, _step
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
@@ -48,7 +49,8 @@ def _sent_captions(arguments: tuple[str, ...]) -> str:
 
 
 def _direct_plan(**changes: Any) -> dict[str, Any]:
-    checked = plan(**changes)
+    # The words-page cases use silent product shots, with no speaker snapshot to seed.
+    checked = product_plan() | changes
     return checked | {
         "idea": "Show the product in a familiar moment.",
         "scenes": [free_from_checked(scene) for scene in checked["scenes"]],

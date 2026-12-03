@@ -7,6 +7,7 @@ from typing import Any
 
 from . import colours, product_options
 from .assembly import FRAME_RATE
+from .cast import plan_findings
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
 from .models import Job, Scene
 from .pace import (
@@ -19,7 +20,7 @@ from .pace import (
     h3_planned_clip_seconds,
     target_length_finding,
 )
-from .plan_form import PlanForm, ScenePlan
+from .plan_form import CastMember, PlanForm, ScenePlan
 from .scene_paths import ScenePath, free_scene_path, path_for
 
 
@@ -98,12 +99,13 @@ def check_plan(
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
     free_scenes: bool = False,
+    cast: Sequence[CastMember] | None = None,
     require_photographed_option: bool = False,
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
     by_number = {item.number: item for item in library}
     paths: list[ScenePath] = []
-    findings = [_Finding(problem) for problem in _ad_problems(plan)]
+    findings = [_Finding(problem) for problem in _ad_problems(plan, named_cast=cast is not None)]
     chosen = _option_name(owner_option, listed_options)
     requested = _option_name(plan.product_option, listed_options)
     if plan.product_option and not requested:
@@ -193,6 +195,7 @@ def check_plan(
             ad_colour,
             free_scenes=free_scenes,
             owner_chose=bool(chosen),
+            named_cast=cast is not None,
         )
         if isinstance(path, str):
             scene_findings.append(_Finding(path))
@@ -213,13 +216,17 @@ def check_plan(
         duration = sum(seconds for seconds in cuts if seconds is not None) + END_CARD_SECONDS
     if length_finding := target_length_finding(duration, target_seconds):
         findings.append(_Finding(length_finding))
+    cast_problems, cast_warnings = (
+        plan_findings(cast, plan.scenes) if cast is not None else ([], [])
+    )
     return CheckedPlan(
         paths,
-        [f"{finding.text} {finding.fix}" for finding in findings if finding.refuses_free_plan],
+        [f"{finding.text} {finding.fix}" for finding in findings if finding.refuses_free_plan]
+        + cast_problems,
         selected,
         needs_product_photo,
         "",
-        [finding.text for finding in findings if not finding.refuses_free_plan],
+        [finding.text for finding in findings if not finding.refuses_free_plan] + cast_warnings,
     )
 
 
@@ -234,7 +241,7 @@ def _option_name(said: object, listed_options: Sequence[str]) -> str:
     return product_options.named_in(listed_options, said) if listed_options else said
 
 
-def _ad_problems(plan: PlanForm) -> list[str]:
+def _ad_problems(plan: PlanForm, *, named_cast: bool) -> list[str]:
     problems: list[str] = []
     if not plan.scenes:
         problems.append("The ad has no scenes.")
@@ -243,7 +250,7 @@ def _ad_problems(plan: PlanForm) -> list[str]:
     if plan.person is not None and not any(scene.saved_person_in_shot for scene in plan.scenes):
         problems.append("The plan names a saved person, but no scene shows them.")
     speaks = any(scene.sound != "music" for scene in plan.scenes)
-    if speaks and not plan.voice:
+    if speaks and not plan.voice and not named_cast:
         problems.append("Choose a voice for the scenes that have speech.")
     if not speaks and plan.voice:
         problems.append("The plan names a voice, but no scene has speech.")
@@ -261,6 +268,7 @@ def _scene_problems(
     *,
     free_scenes: bool,
     owner_chose: bool,
+    named_cast: bool,
 ) -> list[_Finding]:
     problems: list[_Finding] = []
     if free_scenes:
@@ -281,7 +289,7 @@ def _scene_problems(
         )
     if not scene.shows:
         problems.append(_Finding("Say who is in the shot and what happens."))
-    if scene.saved_person_in_shot and plan.person is None:
+    if scene.saved_person_in_shot and plan.person is None and not named_cast:
         problems.append(
             _Finding("This shot shows the saved person, but the plan has no saved person.")
         )

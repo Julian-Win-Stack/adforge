@@ -9,10 +9,13 @@ import json
 from datetime import datetime
 from typing import Any
 
+from django.db.models import Q
+
 from chat import messages
 from chat.models import Message
 from jobs.models import Job, Scene
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .ad_approvals import VOICE_CHANGED as _APPLIED
 from .ad_approvals import VOICE_OFFER as _QUOTE
@@ -48,17 +51,32 @@ def _fingerprint(job: Job, proposal: dict[str, Any], scenes: list[Scene]) -> str
                 seconds=scene.seconds,
                 saved_person_in_shot=scene.saved_person_in_shot,
             )
+        if scene.people is not None:
+            kept.update(people=scene.people, speaker=scene.speaker)
         scene_state.append(kept)
     state = {
         "proposal": proposal,
-        "person": [job.person_gender, job.person_looks, job.person_voice],
+        "person": (
+            next(
+                (member for member in job.cast or [] if member["name"] == proposal["name"]),
+                None,
+            )
+            if "name" in proposal
+            else [job.person_gender, job.person_looks, job.person_voice]
+        ),
         "scenes": scene_state,
     }
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _request(
-    job: Job, call: ToolCall, scenes: list[Scene], fingerprint: str, *, reason: str = ""
+    job: Job,
+    call: ToolCall,
+    scenes: list[Scene],
+    fingerprint: str,
+    *,
+    reason: str = "",
+    description: str = "",
 ) -> str:
     try:
         for scene in scenes:
@@ -74,7 +92,7 @@ def _request(
     change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
     question = named_offer(
         job,
-        reason + f"Changing the {change} means filming {scope} again. "
+        reason + (description or f"Changing the {change}") + f" means filming {scope} again. "
         "Would you like me to go ahead?",
     )
     if not call.session.messages.filter(
@@ -97,6 +115,7 @@ def consent(
     *,
     request_id: int | None,
     confirmation: str | None,
+    description: str = "",
 ) -> str | None:
     """Request approval, or allow precisely the proposed change after full-message consent.
 
@@ -105,7 +124,7 @@ def consent(
     """
     fingerprint = _fingerprint(job, proposal, scenes)
     if request_id is None:
-        return _request(job, call, scenes, fingerprint)
+        return _request(job, call, scenes, fingerprint, description=description)
     quoted = ToolCall.objects.filter(
         pk=request_id,
         session=call.session,
@@ -124,7 +143,12 @@ def consent(
             call,
             scenes,
             fingerprint,
-            reason="The proposed voice change or the scenes being filmed have changed. ",
+            reason=(
+                "The proposed change or the scenes being filmed have changed. "
+                if description
+                else "The proposed voice change or the scenes being filmed have changed. "
+            ),
+            description=description,
         )
     replies = call.session.messages.filter(
         role=Message.Role.USER,
@@ -140,7 +164,12 @@ def consent(
             "the owner has not confirmed this voice change. Wait for their agreement and pass "
             "their full reply exactly as written."
         )
-    if not confirms_offer(job, call, quoted, reply):
+    if not confirms_offer(job, call, quoted, reply, latest_only=bool(description)):
+        if description:
+            raise Refused(
+                "that reply does not clearly agree to this cast member's proposed change. "
+                "Wait for the shop owner's clear agreement to that change."
+            )
         raise Refused("that reply does not confirm this voice change. Say which ad you mean.")
     return None
 
@@ -164,6 +193,7 @@ def checkpoint(call: ToolCall, *, voice_changed: bool, text: str) -> str:
 def changed_after(job: Job, started: datetime) -> bool:
     """Whether an approved voice change supersedes work that started before it."""
     return ToolCall.objects.filter(
+        Q(arguments__name__isnull=True) | Q(arguments__name=EARLIER_PRESENTER),
         job=job,
         tool="remake_person",
         arguments__remake__in=["voice", "both"],

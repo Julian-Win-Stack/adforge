@@ -7,14 +7,18 @@ from pydantic import AliasChoices, Field
 
 from chat import messages
 from chat.models import Attachment, Message, Session
+from jobs import cast as ad_cast
 from jobs import (
+    library,
     stale,
 )
 from jobs.models import (
     Job,
     ProducedItem,
     Scene,
+    SceneStep,
 )
+from jobs.plan_form import EARLIER_PRESENTER, CastMember, CastName
 from jobs.scene_details import PersonGender
 from jobs.scene_paths import legacy_silent_plan
 from jobs.work import (
@@ -23,9 +27,11 @@ from jobs.work import (
     create_person,
     drawn_for,
     edit_scene_place,
+    keep_cast_portrait,
     latest,
     new_scene_place,
     person_shown_in,
+    remade_portrait_file,
     remake_person,
     show_once,
 )
@@ -274,6 +280,186 @@ class RemakePerson(AdTool):
         return call.result
 
 
+def _cast_member(job: Job, name: str | None) -> CastMember:
+    cast = ad_cast.members(job)
+    if name is None and len(cast) == 1:
+        return cast[0]
+    for member in cast:
+        if member.name == name:
+            return member
+    names = ", ".join(member.name for member in cast)
+    if not names:
+        raise Refused("the plan has no named cast. Save the cast with write_plan first.")
+    raise Refused(f"choose a cast member from the plan: {names}.")
+
+
+def _show_cast_portrait(call: ToolCall, job: Job, member: CastMember, picture: ProducedItem) -> int:
+    label = f"Portrait of cast member {member.name}."
+    number = (
+        job.product.library.filter(file=picture.file, label=label)
+        .values_list("number", flat=True)
+        .first()
+    )
+    if number is None:
+        number = library.add_to_library(
+            job,
+            picture.file,
+            library.PictureLabel(kind="side", side="none", alone="no", colour="none", label=label),
+            library.Made(references=[]),
+        ).number
+    if not _shown_before(call.session, picture.file):
+        messages.add(
+            call.session,
+            role=Message.Role.AGENT,
+            ad=job.number,
+            carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, picture.file)],
+        )
+    return number
+
+
+class CreateCastPerson(CreatePerson):
+    """Draw the named cast member's portrait from the plan, or use an owner photo.
+    The portrait is shown in the chat and saved in the library."""
+
+    person_name: CastName | None = Field(default=None, alias="name")
+
+    def run(self, call: ToolCall) -> str:
+        job = _the_ad(call, self.ad)
+        if job is None:
+            raise Refused("save the cast in the ad's plan before making its portraits.")
+        if job.cast is None and self.person_name in (None, EARLIER_PRESENTER):
+            return super().run(call)
+        member = _cast_member(job, self.person_name)
+        photo = _presenter_photo(call, self.photo) if self.photo is not None else None
+        portrait = ad_cast.portrait(job, member.name)
+        if portrait is not None and photo is not None and portrait.file != photo:
+            raise Refused(
+                f'"{member.name}" already has a portrait. Use remake_person to replace it.'
+            )
+        if portrait is None and not member.looks and photo is None:
+            raise Refused(f'Describe how "{member.name}" looks in the plan or give a photo.')
+        file = (
+            portrait.file
+            if portrait is not None
+            else remade_portrait_file(
+                job,
+                call,
+                instruction="",
+                photo=photo,
+                who=f"a {member.gender}. {member.looks}",
+            )
+        )
+        with transaction.atomic():
+            locked = Job.objects.select_for_update().get(pk=job.pk)
+            portrait = ad_cast.portrait(locked, member.name)
+            if portrait is None:
+                portrait = keep_cast_portrait(locked, member.name, file)
+            number = _show_cast_portrait(call, locked, member, portrait)
+        return (
+            f'Showed the portrait of "{member.name}" in the chat and saved library item {number}.'
+        )
+
+
+class RemakeCastPerson(RemakePerson):
+    """Change one named cast member's look, voice or both. If their existing clips need
+    refilming, get the owner's clear approval using the named proposal and exact reply."""
+
+    person_name: CastName | None = Field(default=None, alias="name")
+
+    def run(self, call: ToolCall) -> str:
+        if completed := voice_changes.completed(call):
+            return completed
+        job = _the_ad(call, self.ad)
+        if job is None:
+            raise Refused("save the cast in the ad's plan first.")
+        if job.cast is None and self.person_name in (None, EARLIER_PRESENTER):
+            return super().run(call)
+        member = _cast_member(job, self.person_name)
+        look = self.remake in ("look", "both")
+        voice = self.remake in ("voice", "both")
+        if look and ad_cast.portrait(job, member.name) is None:
+            raise Refused(f'Use create_person to make the portrait of "{member.name}" first.')
+        if not look and (self.looks is not None or self.photo is not None):
+            raise Refused('Change the portrait with remake "look" or "both".')
+        if not voice and self.voice is not None:
+            raise Refused('Change the voice with remake "voice" or "both".')
+        if self.gender and member.gender != self.gender and self.remake != "both":
+            raise Refused('Change the gender with remake "both", so the portrait and voice match.')
+        proposed_voice = member.voice if self.voice is None else self.voice.strip()
+        if voice and self.instruction:
+            proposed_voice = " ".join(
+                words for words in (proposed_voice, self.instruction.strip()) if words
+            )
+        updated = CastMember(
+            name=member.name,
+            gender=self.gender or member.gender,
+            looks=self.looks if self.looks is not None else member.looks,
+            voice=proposed_voice,
+        )
+        if voice and not look and updated == member:
+            raise Refused("Describe the new voice or give an instruction that changes it.")
+        affected = ad_cast.affected_scenes(job, member.name, look=look, voice=voice)
+        refilm = []
+        for scene in affected:
+            if scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
+                raise Refused(f"Wait for scene {scene.number} to finish before changing its cast.")
+            if scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
+                refilm.append(scene)
+        photo = _presenter_photo(call, self.photo) if self.photo is not None else None
+        if refilm:
+            change = "look and voice" if self.remake == "both" else self.remake
+            proposal = self.model_dump(exclude={"ad", "approval", "confirmation", "person_name"})
+            quote = voice_changes.consent(
+                job,
+                call,
+                proposal | {"name": member.name, "photo_file": photo},
+                refilm,
+                request_id=self.approval,
+                confirmation=self.confirmation,
+                description=f'Changing the {change} of "{member.name}"',
+            )
+            if quote is not None:
+                return quote
+        file = (
+            remade_portrait_file(
+                job,
+                call,
+                instruction=self.instruction or "",
+                photo=photo,
+                who=f"a {updated.gender}. {updated.looks}",
+            )
+            if look
+            else None
+        )
+        with transaction.atomic():
+            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked.cast = [
+                (updated if earlier.name == member.name else earlier).model_dump()
+                for earlier in ad_cast.members(locked)
+            ]
+            fields = ["cast"]
+            if (
+                member.name == EARLIER_PRESENTER
+                and locked.scenes.filter(people__isnull=True).exists()
+            ):
+                locked.person_gender = updated.gender
+                locked.person_looks = updated.looks
+                locked.person_voice = updated.voice
+                fields.extend(("person_gender", "person_looks", "person_voice"))
+            locked.save(update_fields=fields)
+            result = f'Updated "{member.name}" in the cast.'
+            if file is not None:
+                portrait = keep_cast_portrait(locked, member.name, file)
+                number = _show_cast_portrait(call, locked, updated, portrait)
+                result += f" The new portrait is in library item {number}."
+            if refilm:
+                Scene.objects.filter(pk__in=[scene.pk for scene in refilm]).update(
+                    status=Scene.Status.PLANNED
+                )
+                result += " Refilm " + _scenes([scene.number for scene in refilm]) + "."
+            return voice_changes.checkpoint(call, voice_changed=voice, text=result)
+
+
 def _shown_before(session: Session, file: str) -> bool:
     """Whether the chat already shows `file`, as after a restart."""
     return Attachment.objects.filter(message__session=session, file=file).exists()
@@ -342,7 +528,7 @@ class SetPlace(AdTool):
             raise Refused("give a new place or an edit, one of the two.")
         if not words[0].strip():
             raise Refused("the words are blank: write the new place or the edit.")
-        drawn = drawn_for(person_shown_in(scene))
+        drawn = "room" if call.session.one_agent else drawn_for(person_shown_in(scene))
         try:
             made = (
                 new_scene_place(scene, drawn, words[0])
@@ -362,6 +548,12 @@ class SetPlace(AdTool):
         picture = made[-1]
         show_once(scene.job, made)
         stale_line = stale.after_edit(scene)
+        if call.session.one_agent:
+            return (
+                f"Made and showed scene {scene.number}'s own place (version {picture.version}). "
+                f"Choose reference picture {picture.pk} to use this place in a new draw. "
+                + (stale_line or "")
+            )
         from .scene_tools import forward_change
 
         forwarded = forward_change(

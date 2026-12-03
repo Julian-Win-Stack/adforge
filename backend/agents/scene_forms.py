@@ -214,6 +214,7 @@ def prose_video_prompt(
     gender: str,
     has_end: bool = False,
     has_start: bool = True,
+    speaker_description: str = "",
 ) -> str:
     """Keep the agent's prose and add the video model's reference, product and speech lines."""
     words = presenter_words(gender)
@@ -221,10 +222,14 @@ def prose_video_prompt(
         speech = NO_SILENT_VOCALS
     elif on_camera:
         voice = voice_words.strip().rstrip(".")
+        subject = words.subject.capitalize()
+        if speaker_description:
+            subject = speaker_description
         speech = (
-            f"{words.subject.capitalize()} says with {voice}: <d>[English] {line}</d> "
-            + words.render(LIP_SYNC_LINE)
-        )
+            f"{subject} is the only person speaking and says with {voice}: <d>[English] {line}</d> "
+            if speaker_description
+            else f"{subject} says with {voice}: <d>[English] {line}</d> "
+        ) + words.render(LIP_SYNC_LINE)
     else:
         speech = _off_camera_voice(line, voice_words)
     sound = _box(sounds) or "Quiet room tone."

@@ -14,6 +14,16 @@ VOICE_OFFER = "voice-change-quote:v1 "
 REFILM_OFFER = "version-refilm-quote:v1 "
 VOICE_CHANGED = "voice-change-applied:v1 "
 VERSION_RESTORED = "is restored for the agreed refilm."
+_AGREES = re.compile(
+    r"^(?:for ad #?[0-9]+[, ]+)?"
+    r"(?:yes|yep|yeah|sure|absolutely|ok(?:ay)?|approved|go ahead|please go ahead|"
+    r"please do|please proceed|"
+    r"i (?:agree|approve|consent))\b",
+    re.IGNORECASE,
+)
+_QUALIFIES = re.compile(
+    r"\b(?:no|not|don['’]t|wait|unless|but|maybe|later|instead)\b", re.IGNORECASE
+)
 
 
 def _several_ads(job: Job) -> bool:
@@ -25,10 +35,16 @@ def named_offer(job: Job, question: str) -> str:
     return f"For ad {job.number}. {question}" if _several_ads(job) else question
 
 
-def confirms_offer(job: Job, call: ToolCall, quoted: ToolCall, reply: Message) -> bool:
+def confirms_offer(
+    job: Job, call: ToolCall, quoted: ToolCall, reply: Message, *, latest_only: bool = False
+) -> bool:
     """An exact reply can accept the latest outstanding offer for just one ad."""
-    if not _several_ads(job):
+    if not latest_only and not _several_ads(job):
         return True
+    if latest_only and (
+        not _AGREES.match(reply.text.strip()) or _QUALIFIES.search(reply.text) or "?" in reply.text
+    ):
+        return False
     if call.read_up_to is not None and reply.seq > call.read_up_to:
         return False
 
@@ -62,6 +78,7 @@ def _outstanding_at(reply: Message) -> dict[UUID, int]:
             arguments__remake__in=("voice", "both"),
             result__startswith=VOICE_CHANGED,
         )
+        | Q(tool="remake_person", arguments__has_key="name", result__startswith=VOICE_CHANGED)
         | Q(tool="use_version", result__contains=VERSION_RESTORED)
     )
     for job, arguments in applied.values_list("job_id", "arguments"):

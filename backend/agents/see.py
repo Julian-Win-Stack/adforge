@@ -554,8 +554,14 @@ _PLACE_DRAWN = {"person_in_room": "the presenter in it", "room": "the room alone
 
 
 def _place_shown(scene: Scene) -> tuple[str, str, list[Image]]:
-    """The picture of the scene's place its next clip is sent (work.scene_place)."""
+    """Show the scene's saved place, including a room selected for a direct draw."""
     drawn, place = work.scene_place(scene, scene.person_shown)
+    if place is None and scene.place_id is not None:
+        place = scene.produced.filter(
+            pk=scene.place_id, job_id=scene.job_id, kind=ProducedItem.Kind.SCENE_ROOM
+        ).first()
+        if place is not None:
+            drawn = "room"
     whose = "its own" if scene.place_id is not None else "the ad's"
     named = f"Scene {scene.number}'s picture of {whose} place ({_PLACE_DRAWN[drawn]})"
     if place is None:
