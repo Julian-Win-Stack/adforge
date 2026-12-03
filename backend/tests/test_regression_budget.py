@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from agents.models import ToolCall
 from evals.regression.budget import PaidCalls, SpendLedger, SpendLimitReached, below_limit
 from evals.regression.runner import estimate, run
 from evals.regression.scenarios import load_scenarios
 from evals.regression.store import Store
-from gateway.call_observer import use_call_observer
+from gateway.call_observer import NOT_SUBMITTED, use_call_observer
 from gateway.fake import FakeModel
-from gateway.gateway import call_model
+from gateway.gateway import call_model, charged_to, submit_broll_clip
 from gateway.models import ModelCall
 from gateway.types import Handoff, UnusableReply
 
@@ -87,6 +88,37 @@ def test_a_recorded_paid_attempt_stops_the_next_payment_but_the_default_gateway_
     assert read().text == "default"
     assert ModelCall.objects.count() == 2
     assert ledger.spend_usd == call.cost_usd
+
+
+@pytest.mark.django_db
+def test_a_capped_film_saves_no_submission_proof_without_charging_the_ledger(
+    tmp_path: Path, fake_model: FakeModel, session_id: str
+) -> None:
+    ledger = SpendLedger(tmp_path / "spend.json", Decimal(0), pacing=False)
+    film = ToolCall.objects.create(
+        session_id=session_id, agent="producer", tool="film", call_id="capped-film", arguments={}
+    )
+
+    with (
+        charged_to(film),
+        use_call_observer(PaidCalls(ledger, "mug", "one-database")),
+        pytest.raises(SpendLimitReached),
+    ):
+        submit_broll_clip(
+            job=None,
+            purpose="make_broll_clip",
+            starting_picture_key="unused-start.png",
+            example_picture_keys=[],
+            seconds=5,
+            prompt="The camera moves toward the product.",
+            prompt_enhancement=False,
+        )
+
+    refused = ModelCall.objects.get(tool_call=film, purpose="make_broll_clip")
+    assert refused.outcome == ModelCall.Outcome.FAILED and refused.error.startswith(NOT_SUBMITTED)
+    assert refused.cost_usd is None and refused.video_seconds is None
+    assert ledger.spend_usd == 0 and not ledger.call_ids("one-database")
+    assert not fake_model.clips_submitted
 
 
 def test_estimate_uses_the_latest_matching_real_cost_not_the_run_name(tmp_path: Path) -> None:
