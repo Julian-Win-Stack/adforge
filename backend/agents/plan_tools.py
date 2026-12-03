@@ -129,6 +129,7 @@ class WritePlan(_PlanTarget, PlanForm):
                 listed_colours=job.product.colours,
                 target_seconds=target,
                 free_scenes=free_scenes,
+                require_photographed_option=free_scenes,
             )
             kept = self._scenes_to_keep(job, old, checked, {item.number: item for item in library})
             if free_scenes and needs_watch:

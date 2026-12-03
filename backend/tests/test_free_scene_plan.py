@@ -175,6 +175,100 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
         assert photo.startswith("Saved 1 scene") and "findings are advice" in photo
 
 
+def test_a_free_plan_can_only_save_an_option_a_usable_shop_photo_shows(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz", "Set of two"],
+        # The third photo is usable for any option, but shows no single option itself.
+        ("write_plan", free_plan(free_scene(), product_option="Set of two", product_photos=[3])),
+        "I checked the plan.",
+    )
+
+    [answer] = results_of("write_plan")
+    assert answer.startswith("Refused:")
+    assert all(option in answer for option in ("Set of two", "Jade", "Rose quartz"))
+    job = Job.objects.get()
+    assert job.status == Job.Status.PAGE_READ
+    assert not job.idea and not job.product_option and not job.product_photos
+    assert not job.scenes.exists()
+
+    producer.told(
+        "Please use one of the photographed options.",
+        ("write_plan", free_plan(free_scene(), product_option="Jade", product_photos=[2, 3])),
+        "Here is the plan.",
+    )
+
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene")
+    assert 'does not show the chosen option, "Jade"' in saved and "findings are advice" in saved
+    assert saved.count("?") == 4
+    saved_job = Job.objects.get(pk=job.pk)
+    assert saved_job.product_option == "Jade" and saved_job.product_photos == [2, 3]
+    assert saved_job.scenes.count() == 1
+
+
+def test_a_scene_edit_can_keep_an_earlier_plan_with_an_unphotographed_option(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    scene = free_scene()
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz", "Set of two"],
+        ("write_plan", free_plan(scene, product_option="Jade", product_photos=[1])),
+        "Here is the plan.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    job = Job.objects.get()
+    # An earlier free plan could save this option while its photos showed other versions.
+    job.product_option = "Set of two"
+    job.save(update_fields=["product_option"])
+
+    shows = "A hand turns the product towards the window."
+    producer.told(
+        "Change what happens in the first scene.",
+        ("edit_scene", {"scene": 1, "scene_plan": {**scene, "shows": shows}}),
+        "I changed the shot.",
+    )
+
+    [answer] = results_of("edit_scene")
+    assert answer.startswith("Changed the plan:") and "findings are advice" in answer
+    job.refresh_from_db()
+    assert job.scenes.get().shows == shows
+    assert job.product_option == "Set of two"
+
+
+def test_old_photo_tags_give_a_way_forward_when_the_page_changes(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    _read_with_options(producer, labelled_page, ["Jade", "Rose quartz"], "I read the page.")
+    product = Job.objects.get().product
+    # Reading a changed page can update the available options before the old tags are replaced.
+    product.product_options = ["Onyx", "Set of two"]
+    product.save(update_fields=["product_options"])
+
+    producer.told(
+        "Use the set of two.",
+        ("show_plan_card", _option_card(None, "Set of two")),
+        ("write_plan", free_plan(free_scene(), product_option="Set of two", product_photos=[3])),
+        "I checked the photos.",
+    )
+
+    [card] = results_of("show_plan_card")
+    [plan] = results_of("write_plan")
+    for answer in (card, plan):
+        assert answer.startswith("Refused:")
+        assert all(option in answer for option in ("Set of two", "Jade", "Rose quartz"))
+    assert "'all'" in card
+    assert "ask" in plan.casefold() and "current option" in plan
+
+
 def test_scene_edits_return_advice_and_keep_the_changes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:

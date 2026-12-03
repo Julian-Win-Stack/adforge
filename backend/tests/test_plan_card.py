@@ -926,14 +926,17 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert end_photo is not None and end_photo.option in ("", "Jade")
 
 
+@pytest.mark.parametrize("one_agent", [False, True])
 def test_all_of_the_options_narrows_nothing(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,  # noqa: F811
+    one_agent: bool,
 ) -> None:
     from jobs import library_items
 
+    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     _read_with_options(
         producer,
         labelled_page,
@@ -1019,42 +1022,81 @@ def test_adapting_the_owners_idea_preserves_the_option_they_answered_on_the_card
     )
 
 
-def test_an_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made(
+@pytest.mark.parametrize("one_agent", [False, True])
+@pytest.mark.parametrize("named", [False, True], ids=["question choice", "decided option"])
+def test_the_ideas_card_checks_which_versions_are_in_the_photos(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
-    session_id: str,  # noqa: F811
+    session_id: str,  # noqa: F811 (the fixture)
+    one_agent: bool,
+    named: bool,
 ) -> None:
-    three = {
-        **WHICH_STONE,
-        "choices": ["Jade", "Rose quartz", "Onyx"],
-        "product_options": ["Jade", "Rose quartz", "Onyx"],
+    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
+    choices = {
+        "asks": "Which version should we feature?",
+        "choices": ["Set of two in jade", "One in rose quartz"],
+        "product_options": ["Set of two", "Rose quartz"],
+        "pick": 1,
     }
+    wrong = _option_card(None, "Set of two") if named else _option_card(choices)
+    corrected = (
+        _option_card(None, "jade")
+        if named
+        else _option_card({**choices, "product_options": ["jade", "Rose quartz"]})
+    )
+
+    def check_refusal() -> None:
+        [refusal] = results_of("show_plan_card")
+        assert refusal.startswith("Refused:")
+        assert all(option in refusal for option in ("Set of two", "Jade", "Rose quartz"))
+        assert "pack" in refusal and "choice" in refusal
+        assert not PlanCard.objects.filter(session_id=session_id).exists()
+        assert not _cards(api, session_id)
+
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz", "Set of two"],
+        ("show_plan_card", wrong),
+        meanwhile(check_refusal, turn(calls=[("show_plan_card", corrected)])),
+    )
+
+    assert results_of("show_plan_card")[-1].startswith("The Ideas card is shown")
+    stored = PlanCard.objects.get(session_id=session_id).card
+    if named:
+        assert stored["option_named"].casefold() == "jade"
+    else:
+        assert _the_card(api, session_id)["questions"][1]["choices"] == choices["choices"]
+        assert stored["questions"][1]["product_options"][0].casefold() == "jade"
+
+
+@pytest.mark.parametrize("one_agent", [False, True])
+def test_a_typed_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+    one_agent: bool,
+) -> None:
+    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     _read_with_options(
         producer,
         labelled_page,
         ["Jade", "Rose quartz", "Onyx"],
-        turn(calls=[("show_plan_card", {**_option_card(three), "why": "Read."})]),
+        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
     )
-    card = _the_card(api, session_id)
-    producer.fake_model.respond(
-        "produce",
-        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "No onyx photo."})]),
+    producer.told(
+        "Go with the first idea in Onyx.",
+        ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": "Onyx"}),
+        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
     )
 
-    answered = _answer(api, session_id, card["id"], choices={"question_1": 2, "plan": 0})
-
-    assert answered.status_code == 201, answered.json()
-    assert "none of the product's photos shows it" in str(given_to_the_producer(3))
-    # The shop owner is told, after their answer.
-    assert chat(api, session_id)[2:4] == [
-        ("user", "Which idea? “Hot all morning” (Product in use, 20 s)\nWhich stone? Onyx"),
-        (
-            "notice",
-            "None of the page's photos shows Onyx, so I can't make the ad of it yet. Pick "
-            "another option on the new card, or send a photo of it.",
-        ),
-    ]
+    [result] = results_of("take_owners_idea")
+    assert "No product photo shows Onyx" in result
+    assert any(
+        role == "notice" and "photos shows Onyx" in said for role, said in chat(api, session_id)
+    )
     job = Job.objects.get()
     assert job.model_calls.filter(purpose="plan_ad").count() == 0
     assert not job.scenes.exists()
@@ -1070,16 +1112,11 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
     session_id: str,  # noqa: F811
     typed: bool,
 ) -> None:
-    three = {
-        **WHICH_STONE,
-        "choices": ["Jade", "Rose quartz", "Onyx"],
-        "product_options": ["Jade", "Rose quartz", "Onyx"],
-    }
     _read_with_options(
         producer,
         labelled_page,
         ["Jade", "Rose quartz", "Onyx"],
-        turn(calls=[("show_plan_card", _option_card(three))]),
+        turn(calls=[("show_plan_card", _option_card(WHICH_STONE))]),
     )
     producer.fake_model.respond("produce", turn(says="On it."))
     initial = _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
@@ -1087,13 +1124,17 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
     first = Job.objects.get(session_id=session_id)
     before = first.chosen_plan
     producer.told(
-        "Show another set of ideas.", turn(calls=[("show_plan_card", _option_card(three))])
+        "Show another set of ideas.", turn(calls=[("show_plan_card", _option_card(WHICH_STONE))])
     )
+    # An open card saved before the photo check may already offer an unsupported option.
+    old_card = PlanCard.objects.filter(session_id=session_id).latest("pk")
+    old_card.card["questions"][1]["choices"][2] = "Onyx"
+    old_card.card["questions"][1]["product_options"][2] = "Onyx"
+    old_card.save(update_fields=["card"])
     producer.fake_model.respond(
         "produce", turn(calls=[("show_plan_card", _option_card(WHICH_STONE))])
     )
-    card_id = PlanCard.objects.filter(session_id=session_id).latest("pk").pk
-    rejected = _answer(api, session_id, card_id, choices={"plan": 1, "question_1": 2})
+    rejected = _answer(api, session_id, old_card.pk, choices={"plan": 1, "question_1": 2})
     assert rejected.status_code == 201
     draft = Job.objects.get(session_id=session_id, number=2)
 
@@ -1124,14 +1165,17 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
     assert draft.chosen_plan and draft.chosen_plan["product_option"] == "Rose quartz"
 
 
+@pytest.mark.parametrize("one_agent", [False, True])
 def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,
+    one_agent: bool,
 ) -> None:
     from jobs import library_items
 
+    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     # Sizes that look alike: the picker labels every photo as all of them.
     sizes = _with_options(["Small", "Large"])
     sizes["pictures"] = [{**picture, "option": "all"} for picture in sizes["pictures"]]

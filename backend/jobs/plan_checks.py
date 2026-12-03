@@ -98,6 +98,7 @@ def check_plan(
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
     free_scenes: bool = False,
+    require_photographed_option: bool = False,
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
     by_number = {item.number: item for item in library}
@@ -135,11 +136,23 @@ def check_plan(
             selected = _option_name(suggested_option, listed_options)
     option = product_options.named_in(listed_options, selected)
     shop_photos = usable_shop_photos(library)
+    shown_options = list(dict.fromkeys(photo.option for photo in shop_photos if photo.option))
     missing = any(scene.on_screen != "text" for scene in plan.scenes) and not any(
         not option or item.option in ("", option) for item in shop_photos
     )
     needs_product_photo = missing and (not shop_photos or bool(chosen))
-    if needs_product_photo:
+    if require_photographed_option and option and shown_options and option not in shown_options:
+        findings.append(
+            _refusal(
+                f'No usable shop photo shows "{option}".',
+                product_options.photographed_options_help(
+                    shown_options,
+                    listed_options,
+                    when_none_listed="Ask the shop owner for a clear photo of a current option.",
+                ),
+            )
+        )
+    elif needs_product_photo:
         findings.append(
             _Finding(
                 "The library has no usable shop photo of this product. "
