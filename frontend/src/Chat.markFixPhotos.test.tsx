@@ -177,7 +177,7 @@ test("send puts pictures beside their chronologically sorted fixes, dropping any
   const { panel, video, field, add, requests, releasePreview } = await openPanel();
   mark(video, 9);
   pick(panel, photo("front.png"), photo("side.png"));
-  fireEvent.change(field, { target: { value: "Match the real mug." } });
+  fireEvent.change(field, { target: { value: "  Match the real mug.  " } });
   fireEvent.click(add);
 
   mark(video, 3);
@@ -208,7 +208,7 @@ test("send puts pictures beside their chronologically sorted fixes, dropping any
     video: { message: 41, position: 5 },
     fixes: [
       { at: 5, words: "Use a steadier shot.", boxes: [] },
-      { at: 9, words: "Match the real mug.", boxes: [] },
+      { at: 9, words: "  Match the real mug.  ", boxes: [] },
     ],
   });
   expect(screen.queryByRole("dialog", { name: "Your ad" })).toBeNull();
