@@ -239,7 +239,9 @@ def test_a_music_refusal_suggests_a_new_brief_and_does_not_retry(
 
     make_music(fake_model, say, "Slow wooden flute")
 
-    assert paid_for().count("make_music") == 1
+    assert list(
+        ModelCall.objects.filter(purpose="make_music").values_list("outcome", "attempt", "cost_usd")
+    ) == [(ModelCall.Outcome.FAILED, 1, None), (ModelCall.Outcome.SUCCEEDED, 1, Decimal("0.08"))]
     assert Job.objects.get().produced.get(kind="music").text == "Slow wooden flute"
 
 
