@@ -1151,6 +1151,11 @@ def music_filters(
     return ",".join(fitted)
 
 
+def music_can_repeat(*, has_words_layer: bool, has_speech: bool) -> bool:
+    """Whether this ad loops the track if it runs out."""
+    return has_words_layer or not has_speech
+
+
 def _music_playback(timing: MusicTiming, repeats: int) -> str:
     """Trim the inaudible lead-in before the mix or any repeats use the track's clock."""
     start = round(timing.start * MUSIC_PLAYBACK_RATE)
@@ -1329,7 +1334,9 @@ def join(
             raise AssemblyFailed(failed.stderr.decode(errors="replace").strip()[-2000:]) from failed
     music_seconds = music_timing.seconds
     repeats = 0
-    repeat_music = words_layer is not None or not any(cut.sounded for cut in cuts)
+    repeat_music = music_can_repeat(
+        has_words_layer=words_layer is not None, has_speech=any(cut.sounded for cut in cuts)
+    )
     if 0 < music_seconds < ad_seconds and repeat_music:
         repeats = math.ceil(ad_seconds / music_seconds) - 1
     inputs += ["-i", str(music)]

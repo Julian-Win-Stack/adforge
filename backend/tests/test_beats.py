@@ -8,6 +8,7 @@ import math
 import statistics
 import wave
 
+import numpy as np
 import pytest
 
 from gateway.fake import _tone_frames, _with_knocks
@@ -71,6 +72,17 @@ def test_loud_offbeat_hits_do_not_pull_the_tracker_to_two_thirds_of_the_tempo() 
 
 def test_a_held_tone_has_no_beat() -> None:
     assert find_beats(track(10, None)) is None
+
+
+def test_continuous_noise_has_no_beat() -> None:
+    rate = 22050
+    samples = np.random.default_rng(1136).uniform(-6553, 6553, rate * 9).astype("<i2")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as file:
+        file.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        file.writeframes(samples.tobytes())
+
+    assert find_beats(out.getvalue()) is None
 
 
 GRID = [round(0.3 + 0.6 * n, 3) for n in range(22)]

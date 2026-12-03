@@ -905,12 +905,16 @@ def chat(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     ]
 
 
-def recorded(api: APIClient, session_id: str) -> list[tuple[str, str]]:
+def recorded(api: APIClient, session_id: str, *, kind: str | None = None) -> list[tuple[str, str]]:
     """Every warning recorded for the session's ad, as (level, text), in order, as the run
     scripts read them (spec #272): the shop owner's chat shows only the ones they can act on,
     but every fallback and failure is here."""
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
-    return [(warning["level"], warning["text"]) for warning in warnings]
+    return [
+        (warning["level"], warning["text"])
+        for warning in warnings
+        if kind is None or warning["kind"] == kind
+    ]
 
 
 def given_to_the_producer(number: int) -> list[dict[str, Any]]:

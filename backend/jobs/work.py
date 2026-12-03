@@ -4898,7 +4898,7 @@ def ad_timeline(
     fixed = [text_only or sound for text_only, sound in zip(no_footage, sounded, strict=True)]
     opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
-    repeat_music = bool(page) or not any(sounded)
+    repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]

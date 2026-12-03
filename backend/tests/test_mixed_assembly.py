@@ -12,7 +12,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.notices import warnings_for_ad
+from jobs.notices import BEATS_NOT_FOUND, warnings_for_ad
 from jobs.work import music_prompt
 
 from .conftest import (
@@ -139,9 +139,10 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
         assert loudness(rendered, "voice", between=span) > -40
         assert loudness(rendered, "music", between=span) == pytest.approx(alone - 13, abs=1)
     assert loudness(rendered, "voice", between=(4.8, 5.8)) < -45
-    assert any("No clear beat" in text for _, text in recorded(api, producer.session_id))
-    job.refresh_from_db()
-    assert any(warning["kind"] == "beats_not_found" for warning in warnings_for_ad(job))
+    assert any(
+        "No clear beat" in text
+        for _, text in recorded(api, producer.session_id, kind=BEATS_NOT_FOUND.name)
+    )
 
 
 @pytest.mark.real_ffmpeg
