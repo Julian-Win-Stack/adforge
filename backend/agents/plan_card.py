@@ -64,6 +64,7 @@ class Question(BaseModel):
     product_options: list[str] | None = Field(
         description="For a question choosing a product option, the page's exact option name "
         "for each choice in the same order, or 'all' for a choice that uses every option. "
+        "When the photos show single options, name only an option some photo shows. "
         "Null for every other question."
     )
 
@@ -181,7 +182,7 @@ class ShowPlanCard(Tool):
                         "or all for each choice."
                     )
                 has_option = True
-        return None
+        return _unseen_option(job, self.option_named, self.questions)
 
     def _card(self) -> dict[str, object]:
         questions: list[dict[str, object]] = [
@@ -209,6 +210,27 @@ class ShowPlanCard(Tool):
             "questions": questions,
             "option_named": self.option_named,
         }
+
+
+def _unseen_option(job: Job, option_named: str, questions: list[Question]) -> str | None:
+    """Why the card can't offer an option no photo shows, while photos show others: the ad
+    of that option would have no shop photo, and the owner would be stopped by the card's own
+    choice."""
+    if not product_options.any_labelled(job):
+        return None
+    named = [option_named] if option_named.strip() else []
+    named += [said for question in questions for said in question.product_options or []]
+    for said in named:
+        option = _option(job, said)
+        if option != product_options.ALL and not product_options.shown_in(job, option):
+            return (
+                f"no product photo shows {option!r}. The photos show only these product "
+                f"options: {'; '.join(product_options.shown(job))}. Name one of them, or all, "
+                "behind each choice. An option that doesn't change how the product looks, such "
+                "as a pack size or a clothing size, may stay in the choice's words, but it is "
+                "not the ad's product option."
+            )
+    return None
 
 
 def page_read(job: Job) -> bool:

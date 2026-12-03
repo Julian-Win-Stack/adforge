@@ -118,3 +118,10 @@ def any_labelled(job: Job) -> bool:
         job.product.library.exclude(option="").exists()
         or job.product.photos.exclude(option="").exists()
     )
+
+
+def shown(job: Job) -> list[str]:
+    """The options of `job` some product photo shows by itself, in the page's order."""
+    labelled = set(job.product.library.exclude(option="").values_list("option", flat=True))
+    labelled |= set(job.product.photos.exclude(option="").values_list("option", flat=True))
+    return [option for option in job.product.product_options if option in labelled]

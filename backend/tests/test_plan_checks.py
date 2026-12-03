@@ -147,7 +147,8 @@ def test_an_option_without_pictures_only_needs_the_owner_when_they_chose_it() ->
 
     unapproved = check_plan(form, library, listed_options=listed)
     assert unapproved.problems == [
-        'No usable shop photo shows "Large". Choose an option with a clear product photo.'
+        'No usable shop photo shows "Large". '
+        "The shop photos show only these product options: Small."
     ]
     assert not unapproved.needs_product_photo
     owner_pick = check_plan(form, library, listed_options=listed, owner_option="Large")
