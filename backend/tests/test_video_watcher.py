@@ -533,8 +533,10 @@ def test_a_first_plan_waits_for_the_page_video(
         assert len(results_of("write_plan")) == 1
     else:
         assert scene.shows == "The presenter takes the lid off and shows the pump."
-        assert results_of("write_plan")[0].startswith("Refused:")
-        assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+        initial, revised = results_of("write_plan")
+        assert initial.startswith("Saved 1 scene")
+        assert page_video_watch.READ_THE_WATCH in initial
+        assert revised.startswith("Saved 1 scene")
 
 
 @pytest.mark.parametrize("worker_restarts", [False, True])
