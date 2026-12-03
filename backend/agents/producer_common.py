@@ -29,10 +29,12 @@ _NO_VIDEO = rf"(?:with no|without(?: a| any)?|instead of) (?:the )?{_VIDEO}"
 _SCENE_WITHOUT_FOOTAGE = re.compile(
     rf"\b(?:{_STILLS}[- ]only {_SCENE}|{_SCENE}\b[^.!?]*\b(?:{_TEXT_ONLY}|{_NO_VIDEO}))\b"
 )
-_ASK_TO_EDIT = re.compile(
+_REQUEST_START = (
     r"^(?:(?:yes|ok(?:ay)?),? )?(?:(?:for|in) [^,.!?]+, )?"
     r"(?:please )?(?:(?:can|could|would) you )?"
-    r"(?:add|change|create|give|include|keep|make|replace|show|switch|use|write|"
+)
+_ASK_TO_EDIT = re.compile(
+    _REQUEST_START + r"(?:add|change|create|give|include|keep|make|replace|show|switch|use|write|"
     r"(?:i|we) (?:want|need|would like)|(?:i|we)'d like)\b"
 )
 _SHORT_TEXT_ONLY_ASK = re.compile(
@@ -40,11 +42,19 @@ _SHORT_TEXT_ONLY_ASK = re.compile(
     rf"(?: (?:for|in|on) [^.?!]*\b{_SCENE}\b[^.?!]*)?(?:,? please)?[.!?]?$"
 )
 _NEGATED_ASK = re.compile(r"\b(?:not|never|avoid|don't|doesn't|shouldn't)\b")
+_DECLINED_TEXT_ONLY = re.compile(rf"\b(?:instead of|rather than|skip) (?:a |the )?{_TEXT_ONLY}\b")
+_REPLACEMENT = re.compile(
+    _REQUEST_START + r"(?:replace|change|switch)\b[^.!?]*?\b(?:with|to|into) ([^.?!]+)"
+)
+_REQUESTED_MODE = re.compile(rf"\b(?:{_TEXT_ONLY}|{_NO_VIDEO})\b")
 
 
 def _asks_for_text_only(quote: str) -> bool:
     request = " ".join(quote.casefold().replace("’", "'").split())
-    if _NEGATED_ASK.search(request):
+    if _NEGATED_ASK.search(request) or _DECLINED_TEXT_ONLY.search(request):
+        return False
+    replacement = _REPLACEMENT.search(request)
+    if replacement is not None and not _REQUESTED_MODE.search(replacement[1]):
         return False
     return bool(
         _SHORT_TEXT_ONLY_ASK.fullmatch(request)

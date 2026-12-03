@@ -68,6 +68,10 @@ def write_an_owner_text_plan(
         ("Make the opening shorter.", "Make the opening shorter."),
         ("The product page has no video.", "The product page has no video."),
         ("I already tried a text-only scene.", "I already tried a text-only scene."),
+        (
+            "Replace the text-only screen with footage.",
+            "Replace the text-only screen with footage.",
+        ),
         ("Don't add a text-only scene.", "add a text-only scene."),
         (
             "Keep the filmed opening, not a text-only scene.",
@@ -79,6 +83,7 @@ def write_an_owner_text_plan(
         "unrelated",
         "no-video-description",
         "text-only-description",
+        "texts-removed",
         "negated-fragment",
         "negated-sentence",
     ],
