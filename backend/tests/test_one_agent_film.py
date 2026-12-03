@@ -1,7 +1,7 @@
 """The Producer films its own scenes and chooses the clips for the ad."""
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from django.utils import timezone
@@ -15,11 +15,21 @@ from agents.scene_prompts import (
     PRODUCT_DESIGN_LINE,
     REFERENCE_START,
 )
+from gateway import call_observer
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from gateway.types import RefusedForMoney
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.pace import h3_clip_seconds
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, WorkerStopped, handoffs, results_of
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    WorkerStopped,
+    handoffs,
+    results_of,
+)
 from .test_free_scene_plan import free_from_checked
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
@@ -211,6 +221,87 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     [version] = card["versions"]
     assert version["in_ad"] and version["verdict"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("refused", "retry_outcome"),
+    [(False, None), (True, None), (True, "lost receipt"), (True, "another refusal")],
+    ids=["unknown receipt", "balance refusal", "lost retry receipt", "new balance refusal"],
+)
+def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    refused: bool,
+    retry_outcome: Literal["lost receipt", "another refusal"] | None,
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw the opening.", draw(), "The drawing is underway.")
+    producer.steps.run_next()
+
+    def stop_after_refusal(call: ModelCall) -> None:
+        assert call.purpose == "make_broll_clip" and call.outcome == ModelCall.Outcome.FAILED
+        raise WorkerStopped
+
+    refusal = RefusedForMoney("The provider declined for insufficient balance.")
+    fake_model.respond("make_clip", refusal if refused else WorkerStopped())
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+        if refused:
+            worker.setattr(call_observer, "recorded", stop_after_refusal)
+        producer.steps.run_next()
+    step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    assert step.tool_call.scene_run is not None
+    assert step.tool_call.scene_run.clips == 1
+    attempts = ModelCall.objects.filter(tool_call_id=step.tool_call_id, purpose="make_broll_clip")
+    assert attempts.count() == int(refused)
+
+    if retry_outcome == "lost receipt":
+        # The retry reaches the provider, but the app has not saved the returned ID yet.
+        submit = fake_model.submit_broll
+
+        def accepted_then_stopped(**request: Any) -> str:
+            submit(**request)
+            raise WorkerStopped
+
+        with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+            worker.setattr(fake_model, "submit_broll", accepted_then_stopped)
+            tasks.carry_on_after_the_worker_starts()
+            producer.steps.run_next()
+        assert len(fake_model.clips_submitted) == 1
+        assert attempts.count() == 1
+    elif retry_outcome == "another refusal":
+        fake_model.respond("make_clip", refusal)
+        with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+            worker.setattr(call_observer, "recorded", stop_after_refusal)
+            tasks.carry_on_after_the_worker_starts()
+            producer.steps.run_next()
+        assert not fake_model.clips_submitted
+        assert attempts.count() == 2
+
+    fake_model.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    step.refresh_from_db()
+    assert len(fake_model.clips_submitted) == int(refused)
+    if refused and retry_outcome != "lost receipt":
+        assert step.status == SceneStep.Status.FINISHED
+        assert (
+            step.tool_call.scene_run.agent_fix.tries.filter(
+                tool_call_id=step.tool_call_id, clip__isnull=False
+            ).count()
+            == 1
+        )
+        assert attempts.filter(outcome=ModelCall.Outcome.SUCCEEDED).count() == 1
+    else:
+        assert step.status == SceneStep.Status.FAILED
+        assert "before its receipt was saved" in step.reason
+        assert "may have been billed" in step.reason
+        assert attempts.count() == int(refused)
 
 
 def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
