@@ -11,7 +11,9 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from agents.producer import producer_for
 from agents.scene_forms import LIP_SYNC_LINE, NO_SILENT_VOCALS, PRODUCT_DESIGN_LINE, REFERENCE_START
+from chat.models import Session
 from gateway import call_observer
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -87,6 +89,44 @@ def product_plan() -> dict[str, Any]:
             )
         ],
     )
+
+
+def test_the_direct_producer_uses_its_own_look_and_music_boxes() -> None:
+    direct = {tool.name: tool for tool in producer_for(Session(one_agent=True)).tools}
+    legacy = {tool.name: tool for tool in producer_for(Session(one_agent=False)).tools}
+    direct_plan = direct["write_plan"].model_fields
+    legacy_plan = legacy["write_plan"].model_fields
+    direct_music = direct["create_music"].model_fields["mood"].description
+    legacy_music = legacy["create_music"].model_fields["mood"].description
+
+    assert direct_plan["music_mood"].description == direct_music
+    assert direct_music != legacy_music
+    assert direct_plan["look"].description != legacy_plan["look"].description
+
+
+def test_the_direct_producer_passes_the_saved_look_and_full_music_brief_to_services(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    look = "Soft side light, muted colours and small deliberate movements in a hallway."
+    brief = (
+        "Quiet relief at getting ready in time. Gentle piano and brushed drums. "
+        "Lift when the door opens and finish cleanly, instrumental only"
+    )
+    planned = product_plan() | {"look": look, "music_mood": brief}
+    write_through_chat(producer, fake_model, product_page_url, planned)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+
+    producer.told("Draw the opening.", draw(), "The picture is underway.")
+    producer.steps.run_next()
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    producer.steps.run_next()
+    producer.told("Make the planned music.", ("create_music", {}), "The music is ready.")
+
+    assert Job.objects.get().look == look
+    assert handoffs("draw_scene_picture")[0]["prompt"].endswith(look)
+    assert handoffs("make_broll_clip")[0]["prompt"].endswith(look)
+    assert handoffs("make_music")[0]["prompt"] == brief
 
 
 @pytest.mark.real_ffmpeg

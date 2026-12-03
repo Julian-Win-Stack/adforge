@@ -64,11 +64,11 @@ the reason to buy in this idea. Every ad finishes on its end card.
 
 ## The music request
 
-Give the length in words, such as "a 15-second track with a clean ending", the tempo in
-beats per minute, and two to four named instruments. Describe where the music builds and
-where its lift lands. Put the lift on the ad's biggest moment, usually the product reveal
-or the end card. Ask for "instrumental only, no vocals" and name what to avoid, such as a
-dramatic or cinematic feel.
+Open with the ad's feeling and what the ad is about. Choose instruments and tempo for that
+feeling, then say where the track lifts and how it ends cleanly. Give the length and ask
+for instrumental music. Put the lift on the ad's biggest moment. No music means no music.
+
+The table gives examples to judge from. Tempo is in beats per minute.
 
 | Ad type | Mood | Tempo | Instruments | Structure |
 |---|---|---|---|---|

@@ -16,6 +16,11 @@ def _not_blank(words: str) -> str:
     return words
 
 
+AdLook = Annotated[str, StringConstraints(strip_whitespace=False)]
+MUSIC_FROM_FEELING = (
+    "Start with the ad's feeling and what it is about, then give the instruments, tempo, "
+    "length, lift and clean ending of an instrumental track."
+)
 PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
 
@@ -81,7 +86,7 @@ class PlanForm(BaseModel):
     voice: str | None = Field(
         default=None, description="How the voice sounds, or null when no scene has speech."
     )
-    look: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
+    look: AdLook | None = Field(
         default=None,
         description="One sentence for this ad's light, colour and camera feel. Saved verbatim.",
     )

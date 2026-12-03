@@ -14,6 +14,10 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 Find the moment of use on the page and pick a place where it happens. Use the shop's photos to match the light and time of day. Shiny or clear materials often read better in soft light. Daytime window light is a good first choice. Light behind a person can turn into a glowing halo in a generated clip.
 
+Scenes from one moment feel continuous with the same place, light and people. Try using the
+earlier scene's picture as a reference for another shot in that room, since shared light
+and colours can hide a room changing between cuts.
+
 Dress the person in a solid colour lighter or darker than the product to give it contrast. Plain clothes keep other logos, prints and shiny details from taking focus. When the print is the product, let it stand out.
 
 One or two ordinary props that belong in the room can tell the story from a blurred background. A lived-in amount of stuff, believable light, a person looking at their task and the product at a slight angle can make the image feel real. Readable papers and signs tend to turn to gibberish, a second similar item makes the product ambiguous, and styled clutter or perfect symmetry can make a room look staged.

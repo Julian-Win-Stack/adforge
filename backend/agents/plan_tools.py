@@ -13,7 +13,14 @@ from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, check_plan, new_scene
-from jobs.plan_form import PlanForm, PlanWords, ScenePlan, SceneWithPurpose
+from jobs.plan_form import (
+    MUSIC_FROM_FEELING,
+    AdLook,
+    PlanForm,
+    PlanWords,
+    ScenePlan,
+    SceneWithPurpose,
+)
 
 from . import page_video_watch
 from .loop import Refused
@@ -284,6 +291,12 @@ class OneAgentWritePlan(WritePlan):
     Use same_as for a scene whose plan is unchanged to keep its purpose, clips and versions.
     Saving a plan does not make anything."""
 
+    look: AdLook | None = Field(
+        default=None,
+        description="In one or two sentences, choose the light, place, colours and how things "
+        "move from the ad's feeling and product.",
+    )
+    music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
 
