@@ -1,0 +1,28 @@
+{
+  "photos": [
+    "image.png",
+    "detail.jpg"
+  ],
+  "photo_fixes": [
+    2,
+    2
+  ],
+  "fixes": {
+    "video": {
+      "message": 41,
+      "position": 5
+    },
+    "fixes": [
+      {
+        "at": 5,
+        "words": "Make this earlier cut steadier.",
+        "boxes": []
+      },
+      {
+        "at": 9,
+        "words": "Match the finish and show the bag hardware clearly.",
+        "boxes": []
+      }
+    ]
+  }
+}

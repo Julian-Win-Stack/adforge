@@ -36,6 +36,7 @@ const circles = new Set([
   ".scene-thumb-badge", // mark over a shot thumbnail
   ".notice-list-item::before", // list bullet
   ".composer-preview-remove", // the remove button on an attached file
+  ".mark-fix-photos .photo-thumb button", // the remove button on a marked fix photo
   ".session-item.active .session-open::before", // the open chat
 ]);
 

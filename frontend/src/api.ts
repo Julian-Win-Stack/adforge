@@ -498,6 +498,7 @@ export type SendAs = {
   videoAds?: number[];
   passages?: PassageReply[];
   fixes?: FixesRequest;
+  photoFixes?: number[];
 };
 
 /** Whether a file the owner added is a video; anything else they add is a photo. */
@@ -509,7 +510,17 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { ad, pastedPage, photoScenes, videoScenes, photoAds, videoAds, passages, fixes }: SendAs = {},
+  {
+    ad,
+    pastedPage,
+    photoScenes,
+    videoScenes,
+    photoAds,
+    videoAds,
+    passages,
+    fixes,
+    photoFixes,
+  }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
   let request: RequestInit;
@@ -517,7 +528,10 @@ export async function sendMessage(
     const form = new FormData();
     form.append("text", text);
     if (replies) form.append("passages", JSON.stringify(replies));
-    if (fixes) form.append("fixes", JSON.stringify(fixes));
+    if (fixes) {
+      form.append("fixes", JSON.stringify(fixes));
+      for (const fix of photoFixes ?? []) form.append("photo_fixes", String(fix));
+    }
     if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
     for (const photo of photos) form.append(isVideoFile(photo) ? "videos" : "photos", photo);
