@@ -46,7 +46,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from .models import Attachment, Message, Passage, Session
+from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session
 
 Model = type[models.Model]
 
@@ -57,6 +57,8 @@ MODELS: tuple[Model, ...] = (
     Message,
     Attachment,
     Passage,
+    MarkedVideo,
+    MarkedFix,
     AskedChange,
     AskedChangeScene,
     AskedChangeFiling,
@@ -169,6 +171,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (Job, "ad_warnings"),
     (LibraryItem, "source"),
     (LibraryItem, "cut_out"),
+    (MarkedFix, "boxes"),
+    (MarkedFix, "close_ups"),
     *((ProducedItem, name) for name in ("words", "captions", "end_card")),
     (ProductPhoto, "copy_links"),
     (ProductVideo, "frames"),
