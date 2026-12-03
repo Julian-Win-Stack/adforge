@@ -83,6 +83,7 @@ def test_an_action_needs_a_reason_to_use_an_exact_end_frame(producer: ScriptedPr
     attempt = AgentFixTry.objects.get()
     assert attempt.sent is not None and attempt.sent["end_picture_reason"] == EXACT_RESULT
     assert EXACT_RESULT not in sent["prompt"]
+    assert EXACT_RESULT in recent_results(producer.fake_model)[-1].text
 
 
 def test_a_queued_action_with_an_old_end_frame_call_is_still_filmed(
