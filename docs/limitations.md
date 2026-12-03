@@ -21,6 +21,11 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 ## Developer notes
 
+- **Minimum footage.** The join refuses an ad when fewer than half of its planned video scenes
+  play a kept clip. The join rounds up, excludes text-only scenes and the end card, and uses
+  the updated count when the owner changes the plan. Older ads without a saved count keep
+  their previous join behavior.
+
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 
 - **Product-shots ads show the shop's model as photographed.** A product photo with the shop's own model is used as it is, face included, with no face swap and no made-up person. Only when the owner asks for a made-up person is one created and swapped into the scenes whose photo shows the model, and only those scenes are made again. Person-talking ads still swap every stranger's face for the presenter. (#775, 2026-11-27.)

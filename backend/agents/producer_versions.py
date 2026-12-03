@@ -152,7 +152,7 @@ class AssembleAd(AdTool):
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
-        if job is None or not job.scenes.exists():
+        if job is None or (not job.planned_video_scene_count and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
         ad, again = assemble_the_ad(
             call.session, job, defer_first_delivery=True, music_mix=self.music_mix
@@ -237,6 +237,40 @@ def _beat_report(ad: ProducedItem) -> str:
         kept = "keeps its cut length" if len(planned) == 1 else "keep their cut lengths"
         result.append(f"{_scenes(planned).capitalize()} {kept} without a reachable beat.")
     return "".join(f" {sentence}" for sentence in result)
+
+
+class _TooFewFilmedScenes(Refused):
+    """Keep the refusal notice after the join transaction rolls back."""
+
+
+def _check_filmed_scene_floor(job: Job, scenes: list[Scene]) -> None:
+    planned = job.planned_video_scene_count
+    if not planned:
+        return
+    video_scenes = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
+    missing = [
+        scene
+        for scene in video_scenes
+        if scene.status != Scene.Status.FINISHED or _clip_for_join(scene)[1] is None
+    ]
+    filmed = len(video_scenes) - len(missing)
+    if 2 * filmed >= planned:
+        return
+    verb = "is" if filmed == 1 else "are"
+    lines = [f"{filmed} of {planned} planned scenes {verb} filmed."]
+    for scene in missing:
+        tries = one_agent_scenes.review_tries_left(scene)
+        unit = "try" if tries == 1 else "tries"
+        lines.append(f"Scene {scene.number} has {tries} {unit} left.")
+    lines.extend(
+        [
+            "Re-plan the missing scenes as shots that can be filmed and make them. "
+            "A scene added with add_scene has its own tries.",
+            "If that cannot be done, tell the owner which idea could not be filmed and why, "
+            "and offer the closest idea that can be filmed. Do not say the ad is ready.",
+        ]
+    )
+    raise _TooFewFilmedScenes("\n".join(lines))
 
 
 def _music_levels(ad: ProducedItem) -> str:
@@ -533,6 +567,9 @@ def assemble_the_ad(
             return ad_words.with_current_drawing(
                 lambda: _assemble_current(session, job, made_for, defer_first_delivery, music_mix)
             )
+    except _TooFewFilmedScenes as refused:
+        post_notice(job, notices.TOO_FEW_FILMED_SCENES, str(refused), Message.Level.INFO)
+        raise
     except ad_words.DrawingFailed as failed:
         post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
         raise Failed(
@@ -553,7 +590,7 @@ def _assemble_current(
             # cut-window edits and card swaps.
             job = Job.objects.select_for_update().get(pk=job.pk)
             show_now = not defer_first_delivery or _last_shown_file(session, job) is not None
-            scenes, music = assembly_inputs(job)
+            scenes, music = assembly_inputs(job, require_filmed_floor=True)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
             mix = _mix_for_join(job, timeline.seconds, music_mix)
@@ -630,10 +667,12 @@ def _mix_for_join(job: Job, seconds: float, choice: MusicMixChoice) -> MusicMix:
 
 
 def assembly_inputs(
-    job: Job, *, music_required: bool = True
+    job: Job, *, music_required: bool = True, require_filmed_floor: bool = False
 ) -> tuple[list[work.SceneCut], ProducedItem | None]:
     """The scenes, any kept footage and music, shared by previewing cuts and joining."""
     scenes = list(job.scenes.all())
+    if require_filmed_floor:
+        _check_filmed_scene_floor(job, scenes)
     being_made = [
         scene.number
         for scene in scenes
@@ -691,11 +730,9 @@ def _photos_of(step: SceneStep) -> set[tuple[str, str]]:
     return {(row.file, row.thing.casefold()) for row in step.reference_photos.all()}
 
 
-def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | None]:
-    """The current clip and its transcript: from the clip for H3, its line audio for older
-    clips. Clips can play without captions when transcription failed.
-    """
-    clip = (
+def _clip_for_join(scene: Scene) -> tuple[ProducedItem | None, ProducedItem | None]:
+    """Return the latest kept clip and whether it is still usable for the join."""
+    newest = (
         scene.produced.filter(
             kind=ProducedItem.Kind.CLIP,
             step__status=SceneStep.Status.FINISHED,
@@ -704,8 +741,17 @@ def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | Non
         .order_by("version")
         .last()
     )
-    if clip is None or stale.current_clip(scene) != clip:
-        reason = stale_clip_reason(scene, clip) if clip is not None else ""
+    current = newest if newest is not None and stale.current_clip(scene) == newest else None
+    return newest, current
+
+
+def _clip_and_transcript(scene: Scene) -> tuple[ProducedItem, ProducedItem | None]:
+    """The current clip and its transcript: from the clip for H3, its line audio for older
+    clips. Clips can play without captions when transcription failed.
+    """
+    newest, clip = _clip_for_join(scene)
+    if clip is None:
+        reason = stale_clip_reason(scene, newest) if newest is not None else ""
         reason = reason or f"Scene {scene.number} has no up-to-date clip."
         raise Refused(f"{reason} Film it again or remove it with remove_scene.")
     transcript = work.clip_transcript(clip)

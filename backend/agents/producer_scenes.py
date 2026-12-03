@@ -305,14 +305,18 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _run_form_edit(call, scene.job, edit)
+        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked)
 
 
-def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited]) -> str:
+def _run_form_edit(
+    call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited], *, owner_asked: bool = False
+) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery."""
     try:
         with transaction.atomic():
             changed = edit()
+            if changed.changed and owner_asked:
+                plan_edits.remember_video_scene_count(job)
             result = (
                 _plan_edited(call, job, changed)
                 if changed.changed
@@ -357,6 +361,7 @@ class OneAgentAddScene(_FreeSceneChanges):
                 voice=self.voice,
                 through=call.read_up_to,
             ),
+            owner_asked=self.owner_asked,
         )
 
 
@@ -370,18 +375,9 @@ class RemoveScene(_OwnerChange):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
-        if scene.on_screen:
-
-            def remove() -> plan_edits.Edited:
-                Job.objects.select_for_update().get(pk=scene.job_id)
-                return plan_edits.remove_scene(scene)
-
-            return _run_form_edit(call, scene.job, remove)
-        try:
-            edited = plan_edits.remove_scene(scene)
-        except plan_edits.CantEdit as cant:
-            raise Refused(str(cant)) from None
-        return _plan_edited(call, scene.job, edited) + advice(edited.warnings)
+        return _run_form_edit(
+            call, scene.job, lambda: plan_edits.remove_scene(scene), owner_asked=self.owner_asked
+        )
 
 
 class ReorderScenes(_OwnerChange):

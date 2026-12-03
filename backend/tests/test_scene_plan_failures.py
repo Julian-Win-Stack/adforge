@@ -8,10 +8,11 @@ from rest_framework.test import APIClient
 from agents.models import SystemNote
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
+from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .archived_cards import saved_run
-from .conftest import HeldSteps, handoffs, results_of
+from .conftest import HeldSteps, handoffs, recorded, results_of
 from .scene_script import make_scene_clip
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
@@ -57,7 +58,7 @@ def test_a_failed_scene_stays_in_the_plan_and_blocks_assembly(
     )
     assert card["gave_up"]["reason"] == REASON
     refusal = results_of("assemble_ad")[-1].lower()
-    assert "2" in refusal and "finished" in refusal and "remove" in refusal
+    assert "0 of 3 planned scenes" in refusal and "scene 2 has 4 tries left" in refusal
 
 
 @pytest.mark.parametrize("has_clip", [False, True], ids=["planned", "previously-filmed"])
@@ -97,11 +98,13 @@ def test_a_failed_film_preserves_the_owners_overlay_and_earlier_clip(
     assert "The video service stopped" in str(handoffs("produce")[-1])
 
 
-def test_assembly_reports_the_failed_scene_and_the_scene_still_filming(
+def test_assembly_applies_the_filmed_scene_floor_even_while_another_scene_is_filming(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
 ) -> None:
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -111,8 +114,9 @@ def test_assembly_reports_the_failed_scene_and_the_scene_still_filming(
     calling(fake_model, say, give_up(2), film(3), ("assemble_ad", {}))
 
     (refusal,) = results_of("assemble_ad")
-    assert "scene 2 isn't finished" in refusal and "remove it" in refusal
-    assert "scene 3" in refusal.lower() and "work in progress" in refusal
+    assert "1 of 3 planned scenes" in refusal
+    assert "Scene 2 has 4 tries left" in refusal and "Scene 3 has 4 tries left" in refusal
+    assert recorded(api, session_id, kind=notices.TOO_FEW_FILMED_SCENES.name)
 
 
 def test_a_historical_failed_scene_keeps_its_record_without_reliving_recovery(

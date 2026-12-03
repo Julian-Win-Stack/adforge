@@ -230,6 +230,11 @@ class Job(models.Model):
         "Variants are siblings, not versions.",
     )
     target_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
+    planned_video_scene_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The plan's filmed-scene target, excluding text-only scenes. Null for older ads.",
+    )
     idea = models.TextField(blank=True, help_text="The ad's idea in one sentence, from its plan.")
     key_moment = models.ForeignKey(
         "Scene",
