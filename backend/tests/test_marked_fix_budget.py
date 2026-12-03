@@ -24,3 +24,29 @@ def test_marked_pictures_get_room_when_first_read_then_age_out() -> None:
     assert isinstance(later[0], Said)
     assert later[0].pictures == []
     assert 'Call see with what "marked_fixes" and number 12' in later[0].text
+
+
+def test_a_full_send_gives_every_fix_its_whole_picture_within_the_model_limit() -> None:
+    labels = [
+        "whole picture",
+        "close-up A",
+        "close-up B",
+        "close-up C",
+        "photo 1",
+        "photo 2",
+        "photo 3",
+    ]
+    pictures = [
+        Shown(label=f"Fix {number}: {label}", key=f"{number}/{label}.jpg")
+        for number in range(1, 11)
+        for label in labels
+    ]
+    message = Said(
+        by="user", text="The owner marked 10 fixes.", pictures=pictures, marked_message=1
+    )
+
+    [shown] = picture_budget.fit([message], most_pictures=50, fresh_marked_messages={1})
+
+    assert shown.pictures == pictures[:47] + pictures[49::7]
+    assert isinstance(shown, Said)
+    assert 'Call see with what "marked_fixes" and number 1' in shown.text

@@ -11,14 +11,15 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import producer, tasks
+from agents import loop, producer, tasks
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import Said, ToolUse
+from gateway.types import Happened, Said, ToolUse
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import MUG_FRONT, recorded
 from .test_marked_fixes import BOX, FIX, OTHER_FIX, attached_video, cut
+from .test_producer_restarts import the_producer_died
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -325,3 +326,43 @@ def test_later_marked_pictures_displace_earlier_pictures_and_see_reopens_them(
     )
     assert answer.pictures == original
     assert "1.0 s into scene 2" in answer.result
+
+
+def test_restarting_after_an_older_reply_waits_for_a_new_owner_message(
+    api: APIClient,
+    session_id: str,
+    filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, source = filmed_ad
+    path = f"/api/sessions/{session_id}/messages/"
+
+    def before_preview_frames(
+        agent: loop.Agent, session: Session, conversation: list[Happened]
+    ) -> tuple[list[Happened], set[int]]:
+        # A worker from before pictures were added recorded only the old plain message.
+        return [
+            each.model_copy(update={"marked_message": None}) if isinstance(each, Said) else each
+            for each in conversation
+        ], set()
+
+    with monkeypatch.context() as earlier_worker:
+        earlier_worker.setattr(loop, "_show_marks", before_preview_frames)
+        message = _send(api, path, source, FIX)
+    previous = _given(fake_model, message)
+    assert previous.marked_message is None
+    assert previous.text == message["text"]
+    assert previous.pictures == []
+    assert len(fake_model.turns_taken) == 1
+
+    the_producer_died(session_id)
+    tasks.restart_dead_producers()
+
+    assert len(fake_model.turns_taken) == 1
+    sent = api.post(path, {"text": "I mean the cuff on the right."}, format="json")
+    assert sent.status_code == 201, sent.json()
+    latest = _given(fake_model, message)
+    assert latest.marked_message == message["seq"]
+    assert "Where: box, middle right" in latest.text
+    assert len(latest.pictures) == 2

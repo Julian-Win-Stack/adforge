@@ -391,6 +391,14 @@ def _work(
             settle(agent, app_call, counted=False)
             worked = True
             continue
+        # Match the saved words before preparing media. A turn from before marked
+        # pictures were added may already have answered this same owner message.
+        if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
+            # A passive page video note still belongs in its next Producer turn.
+            _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
+            if before_reply is not None:
+                before_reply()
+            return WorkEnd(read_up_to)
         # The read mark is now durable. Extract frames outside the session lock, so the
         # owner can send another message while the worker reads the marked video.
         conversation, fresh_marks = _show_marks(agent, session, conversation)
@@ -407,12 +415,6 @@ def _work(
         if agent.shows_each_picture_once:
             # Only pictures that survive the budget can stand in for an earlier answer.
             conversation = each_picture_once(conversation)
-        if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
-            # A passive page video note still belongs in its next Producer turn.
-            _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
-            if before_reply is not None:
-                before_reply()
-            return WorkEnd(read_up_to)
         worked = True
         # The turn is traced with the tools it asked for inside it.
         ads = list(session.jobs.order_by("number")[:2])
@@ -1082,7 +1084,9 @@ def _the_same(now: Happened, then: Happened) -> bool:
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
     if isinstance(now, Said) and isinstance(then, Said) and now.marked_message is not None:
-        return now.marked_message == then.marked_message
+        if then.marked_message is not None:
+            return now.marked_message == then.marked_message
+        return now.model_copy(update={"marked_message": None}) == then
     if isinstance(now, StepFinished) and isinstance(then, StepFinished):
         if now.scene_step_id is not None:
             return now.scene_step_id == then.scene_step_id

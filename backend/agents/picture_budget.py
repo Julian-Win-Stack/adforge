@@ -64,14 +64,14 @@ def fit(
     reserved: dict[str, int] = {}
     room = most_pictures
     scene_pictures: dict[int, list[Shown]] = {}
-    marked_counts: dict[int, int] = {}
+    marked_pictures: dict[int, list[Shown]] = {}
     seen: set[str] = set()
     for each in reversed(conversation):
         if isinstance(each, Said) and each.marked_message in fresh_marked_messages:
             assert each.marked_message is not None
-            count = min(room, len(each.pictures))
-            marked_counts[each.marked_message] = count
-            room -= count
+            pictures = _fresh_marked_pictures(each.pictures, room)
+            marked_pictures[each.marked_message] = pictures
+            room -= len(pictures)
     for each in reversed(conversation):
         if not isinstance(each, StepFinished) or each.scene_step_id not in fresh_scene_step_ids:
             continue
@@ -122,16 +122,16 @@ def fit(
     kept: list[Happened] = []
     for each in reversed(conversation):
         if isinstance(each, Said) and each.pictures and each.marked_message is not None:
-            marked_count = marked_counts.get(each.marked_message)
-            if marked_count is None:
-                marked_count = min(len(each.pictures), older_room)
-                older_room -= marked_count
-            if marked_count < len(each.pictures):
+            shown = marked_pictures.get(each.marked_message)
+            if shown is None:
+                shown = each.pictures[:older_room]
+                older_room -= len(shown)
+            if len(shown) < len(each.pictures):
                 each = each.model_copy(
                     update={
-                        "pictures": each.pictures[:marked_count],
+                        "pictures": shown,
                         "text": (
-                            f"{each.text}\n{len(each.pictures) - marked_count} of "
+                            f"{each.text}\n{len(each.pictures) - len(shown)} of "
                             f"{len(each.pictures)} "
                             "pictures from these marks are no longer shown. "
                             f"{marked_fixes_hint(each.marked_message)}"
@@ -183,6 +183,23 @@ def fit(
                 )
         kept.append(each)
     return kept[::-1]
+
+
+def _fresh_marked_pictures(pictures: list[Shown], room: int) -> list[Shown]:
+    """Keep a whole frame per fix first, then fill remaining space in display order."""
+    if len(pictures) <= room:
+        return pictures
+    primary: dict[str, int] = {}
+    for index, picture in enumerate(pictures):
+        # The producer's labels group the whole frame, close-ups and owner's photos
+        # under the same `Fix N` prefix. The whole frame, when ready, is first.
+        primary.setdefault(picture.label.partition(":")[0], index)
+    keep = set(list(primary.values())[:room])
+    for index in range(len(pictures)):
+        if len(keep) == room:
+            break
+        keep.add(index)
+    return [picture for index, picture in enumerate(pictures) if index in keep]
 
 
 def scene_step_page(reference: object) -> tuple[int, int] | None:
