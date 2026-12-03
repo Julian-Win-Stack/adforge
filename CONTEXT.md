@@ -356,7 +356,7 @@ A picture one scene needs (content, result, in use).
 _Avoid_: Reference photo (the owner's photo on a note)
 
 **Piece**:
-A 2-15 s cut of a page video sent as a reference video.
+A 2-15 s cut of a video the owner sent, sent as a reference video. Page videos are watched for ideas but never sent, since the video model copies their footage into the ad.
 _Avoid_: Clip (a clip is a made ad clip), segment
 
 **Moment**:
@@ -382,7 +382,7 @@ A frame of a page video the watcher named as the best view of one product state,
 _Avoid_: Video picture (its product-photo copy)
 
 **Sent list**:
-What a clip was sent: its mode, starting picture, any page-video piece and prompt (for B-roll, also the photos the starting picture was drawn from, shown only to the clip judge).
+What a clip was sent: its mode, starting picture, any piece of an owner's video and prompt (for B-roll, also the photos the starting picture was drawn from, shown only to the clip judge).
 _Avoid_: References, inputs, pictures sent
 
 ### Fixing a scene

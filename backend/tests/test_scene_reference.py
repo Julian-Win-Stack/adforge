@@ -8,6 +8,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.scene_prompts import REFERENCE_START
+from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
 from jobs.models import Job, Scene
@@ -104,21 +105,43 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     # The archived plan gave scene 2 a page-video moment before page videos were barred.
     _make(fake_model, steps, say, draw(2))
     calling(fake_model, say, _film(2, examples=[_example()]))
-    answer = results_of("film")[-1]
-    assert answer.startswith("Refused:") and "page video 1" in answer
-    assert "no_piece" in answer
+    assert results_of("film")[-1].startswith("Refused:")
+    assert not steps.held
 
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
-    refused = results_of("set_references")[-1]
-    assert refused.startswith("Refused:") and "page video 1" in refused
+    assert results_of("set_references")[-1].startswith("Refused:")
     assert Scene.objects.get(number=3).piece is None
 
     calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
     _make(fake_model, steps, say, draw(2))
     _make(fake_model, steps, say, _film(2))
     (sent,) = handoffs("make_broll_clip")
-    assert sent["starting_picture"]
+    assert (
+        sent["starting_picture"]
+        == Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk").file
+    )
     assert not sent.get("reference_videos")
+
+
+@pytest.mark.without_end_card_rules
+def test_a_film_queued_with_a_page_video_moment_leaves_the_moment_out_with_a_notice(
+    fake_model: FakeModel,
+    video_scene_ready: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    calling(fake_model, say, _film(2, examples=[_example()]))
+    assert results_of("film")[-1].startswith("Started")
+    # The film was queued before page videos were barred: the video counts as the shop's now.
+    Attachment.objects.filter(kind=Attachment.Kind.VIDEO).delete()
+    steps.run_held()
+
+    (sent,) = handoffs("make_broll_clip")
+    assert len(sent["example_pictures"]) == 1
+    assert not sent.get("reference_videos")
+    assert any("page video 1" in text for _, text in recorded(api, session_id))
 
 
 REFERENCE_MOVE = "Copy the pump pressing movement."
