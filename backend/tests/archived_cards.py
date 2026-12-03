@@ -32,6 +32,7 @@ PICTURE_PASSES = {
 def checked_cards(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
     plan = plan_for_scenes(BROLL_PLAN)
     plan["idea"] = "Show how a familiar product fits into the morning."
+    plan["key_moment"] = 1
     plan["scenes"] = [free_from_checked({"start_photo": None, **scene}) for scene in plan["scenes"]]
     fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Plan ready."))
     say("Plan the ad.")
