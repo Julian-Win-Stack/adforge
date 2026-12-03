@@ -115,7 +115,7 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, playbooks, snapshot
+from . import note_photos, one_agent_guidance, playbooks, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
@@ -148,7 +148,7 @@ from .producer_common import _scenes as _scenes
 from .producer_common import _with_its_page as _with_its_page
 from .producer_common import listed_numbers as listed_numbers
 from .producer_common import normalised_note as normalised_note
-from .producer_comparison import CompareProductPages
+from .producer_comparison import CompareProductPages, OneAgentCompareProductPages
 from .producer_cuts import SetCutWindows
 from .producer_page import FEWEST_SURE_PHOTOS as FEWEST_SURE_PHOTOS
 from .producer_page import PAGE_NOT_OPENED as PAGE_NOT_OPENED
@@ -184,7 +184,7 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
-from .producer_scenes import OneAgentAddScene, OneAgentEditScene
+from .producer_scenes import OneAgentAddScene, OneAgentEditScene, OneAgentSetReferences
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -281,15 +281,6 @@ starting picture when needed, films and checks the clip. Code makes shared room 
 presenter pictures as needed.
 """
 
-DIRECT_SCENE_WORK_ORDER = """\
-Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
-words and say what to take from each reference. Start the independent draws in one turn.
-Each answer arrives with the picture and its check as soon as it is ready.
-Film it with film, giving the action and the sounds. Film independent scenes in one turn.
-Read each clip's frames and findings and choose a try with keep_clip. If you cannot make
-it, end the run with give_up and say what you will do instead.
-"""
-
 CHECKS_RULES = """\
 Planning checks report their findings about facts, clip length and the ad's target
 length without changing the plan. Read the findings before editing the ad. If a line is
@@ -323,12 +314,6 @@ Ask only if work cannot continue at all, such as when no usable product photo re
 the safety filter needs the owner to act. Keep making the other ads. Before go, and on a
 change the owner asked for, explain the problem and wait for their choice if you need to
 change or remove the shot.
-"""
-
-DIRECT_ASSEMBLY_RULES = """\
-When the scenes and music are ready, join the ad with assemble_ad. Wait for the background
-steps you need. If you can't make a scene that serves the idea, choose how to reshape the ad
-around its purpose. Keep making the other scenes and ads while work is available.
 """
 
 FINISHED_AD_REVIEW_RULES = """\
@@ -615,6 +600,28 @@ INSTRUCTIONS = (
 )
 
 
+ONE_AGENT_RULES = (
+    "You are the Producer at AdForge. Make short vertical video ads for a shop owner's "
+    "product in one chat. Make a creative ad that sells, so they don't have to think "
+    "through the work themselves.\n\n"
+    + OWNER_WORDS_RULE
+    + "\n"
+    + OWNER_CHANGE_QUESTION
+    + "\nEvery product fact comes from the page or the shop owner. Leave out anything "
+    "neither gives.\n\n"
+    "Make nothing for the ad before the owner gives the go. After that, decide the rest "
+    "yourself. Ask again only if the work cannot continue at all. Report remaining problems "
+    "with the finished videos.\n\n"
+    "Start work that does not depend on other work at the same time. Making tools start in "
+    "the background and answer at once. The app hands you each result, so never call a tool "
+    "again to see whether the work finished.\n\n"
+    "Answer the owner's questions right away while work continues. During work, tell them "
+    "only what they can act on.\n\n"
+    "With several ads, give the ad number in every call about an ad. Give the ad and scene "
+    "numbers in every call about a scene.\n\n" + PRODUCTION_AMOUNTS_RULE
+)
+
+
 PRODUCER = Agent(
     name="producer",
     purpose="produce",
@@ -669,10 +676,12 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
-_ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
+_ONE_AGENT_TOOLS: dict[str, type[Tool]] = {
+    CompareProductPages.name: OneAgentCompareProductPages,
     WritePlan.name: OneAgentWritePlan,
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
+    SetReferences.name: OneAgentSetReferences,
 }
 
 
@@ -697,7 +706,7 @@ ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
         *(
-            _ONE_AGENT_PLAN_TOOLS.get(tool.name, tool)
+            _ONE_AGENT_TOOLS.get(tool.name, tool)
             for tool in PRODUCER.tools
             if tool not in (StartSceneAgent, PassNote)
         ),
@@ -707,32 +716,8 @@ ONE_AGENT_PRODUCER = replace(
         GiveUpScene,
         ReadTips,
     ],
-    instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
-    .replace(ASSEMBLY_RULES, DIRECT_ASSEMBLY_RULES)
-    .replace("For a shot with no usable clip, use the replacement steps in Assembly. ", "")
-    .replace("Use the replacement steps in Assembly if an approved shot has no usable clip. ", "")
-    .replace(
-        "pass the quoted passage to a scene agent as an owner quote.",
-        "treat the quoted passage as the owner's own words.",
-    )
-    .replace(
-        "when a step fails, and once no step is still running, of every step that "
-        "finished meanwhile.",
-        "as soon as each step finishes or fails.",
-    )
-    .replace(
-        "Wait until every scene agent has reported how its latest run ended before joining.",
-        "Wait for each scene's background steps to finish before joining.",
-    )
-    .replace("edit_scene and start its agent", "edit_scene and draw its new starting picture")
-    .replace(
-        "When a scene agent returns hand_back, read its reason and keep on-screen words "
-        "for the edit.\n",
-        "",
-    )
-    .replace(SCENE_NOTE_RULES, "")
-    .replace(ASKED_CHANGE_RULES, "")
-    .replace(IN_FLIGHT_MESSAGE_RULES, "Answer owner questions as soon as they come in.\n"),
+    instructions=f"{ONE_AGENT_RULES}\n{hard_limits()}\n{current_limits()}",
+    tool_guidance=one_agent_guidance.TOOLS,
 )
 
 
