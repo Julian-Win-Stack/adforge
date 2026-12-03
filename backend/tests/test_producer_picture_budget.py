@@ -72,3 +72,17 @@ def test_a_legacy_full_library_preserves_the_latest_direct_see_answer() -> None:
     assert isinstance(kept[1], ToolUse)
     assert "4 of 50 pictures" in kept[1].result
     assert "Call see_page with from_library_number 201" in kept[1].result
+
+
+def test_recovered_pictures_have_room_alongside_the_latest_direct_look_and_library() -> None:
+    look = answer("see", "look", 2, what="clip")
+    library = answer("see_page", "library", 2)
+    restored = answer("read_earlier_call", "restored", 4)
+
+    kept = picture_budget.fit([look, library, restored], most_pictures=6)
+
+    assert [each.pictures for each in kept if isinstance(each, ToolUse)] == [
+        look.pictures[:1],
+        library.pictures[:1],
+        restored.pictures,
+    ]

@@ -17,15 +17,16 @@ MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
 SCENE_STEP_REFERENCE = "scene_step_"
 _STEP_REFERENCE = re.compile(rf"{SCENE_STEP_REFERENCE}([0-9]{{1,19}})(?:_from_([0-9]{{1,19}}))?")
-type PictureGroup = Literal["library", "see"]
+SYSTEM_NOTE_PICTURES = "system_note_"
+type PictureGroup = Literal["library", "see", "recovery"]
 
 
 def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     if call.tool in PAGE_TOOLS or (call.tool == "see" and call.arguments.get("what") == "library"):
         return "library"
-    if call.tool == "see" or _is_step_recovery(call):
-        return "see"
-    return None
+    if call.tool == "read_earlier_call":
+        return "recovery"
+    return "see" if call.tool == "see" else None
 
 
 def _is_step_recovery(call: ToolCall | ToolUse) -> bool:
@@ -42,7 +43,11 @@ def newest_picture_answers[Call: ToolCall | ToolUse](
     newest: dict[PictureGroup, Call] = {}
     for call in calls:
         group = _group(call)
-        if group is not None and call.pictures:
+        if (
+            group is not None
+            and call.pictures
+            and not (isinstance(call, ToolCall) and call.pictures_hidden)
+        ):
             newest[group] = call
     return newest
 
@@ -71,13 +76,7 @@ def fit(
                 room -= 1
         scene_pictures[each.scene_step_id] = kept_pictures
 
-    library, look = newest.get("library"), newest.get("see")
-    if look is not None and _is_step_recovery(look):
-        # A requested page should fit even if an older note also has pictures.
-        count = min(len(look.pictures), room)
-        reserved[look.call_id] = count
-        room -= count
-        look = None
+    library, look, recovered = newest.get("library"), newest.get("see"), newest.get("recovery")
     evidence = next(
         (
             each
@@ -86,6 +85,16 @@ def fit(
         ),
         None,
     )
+    if recovered is not None:
+        # Keep a requested scene page together when older pictures compete with it.
+        others = (
+            0
+            if _is_step_recovery(recovered)
+            else sum(each is not None for each in (library, look, evidence))
+        )
+        count = min(len(recovered.pictures), max(0, room - others))
+        reserved[recovered.call_id] = count
+        room -= count
     evidence_count = (
         min(len(evidence.pictures), max(0, room - int(library is not None) - int(look is not None)))
         if evidence is not None
@@ -181,7 +190,11 @@ def recovery_hint(call: ToolCall | ToolUse) -> str:
             f"Call see_page with from_library_number {first} to show this library range again. "
             "Start at the library number you need to see only later pictures."
         )
-    return f"Call {call.tool} with the same arguments to show the pictures again."
+    return saved_pictures_hint(call.call_id)
+
+
+def saved_pictures_hint(call_id: str) -> str:
+    return f"Call read_earlier_call with call id {call_id} to show the pictures again."
 
 
 def saved_answer(tool: str, text: str) -> str:

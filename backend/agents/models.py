@@ -76,6 +76,7 @@ class ToolCall(models.Model):
         help_text="The pictures it handed back with its result, in the order the agent is "
         "shown them: each one's label, written by code, and its file-store key.",
     )
+    pictures_hidden = models.BooleanField(default=False, db_default=False)
     asked_about = models.CharField(
         max_length=50,
         blank=True,
@@ -150,6 +151,7 @@ class SystemNote(models.Model):
     kind = models.CharField(max_length=20, choices=Kind.choices)
     text = models.TextField()
     pictures = models.JSONField(default=list, db_default=[], blank=True)
+    pictures_hidden = models.BooleanField(default=False, db_default=False)
     read_at = models.DateTimeField(
         null=True, blank=True, help_text="When the producer was given it. Blank until then."
     )

@@ -287,3 +287,64 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
     assert [shown.key for answer in recovered for shown in answer.pictures] == [
         frame.key for frame in pictures
     ]
+
+
+def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
+    api: APIClient,
+    one_agent_session_id: str,
+    fake_model: FakeModel,
+    background_steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
+    png = picture(8, 8, (215, 201, 182), "PNG")
+    images = {
+        number: Image(label=f"Scene {number}", key=file_store.save(f"scene-{number}.png", png))
+        for number in (1, 2)
+    }
+    monkeypatch.setitem(
+        tasks.STEP_WORK,
+        SceneStep.Kind.STARTING_PICTURE,
+        tasks.StepWork(
+            make=lambda _: None,
+            finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
+            shown=lambda *_: [],
+            pictures=lambda step, _: [images[step.scene.number]],
+        ),
+    )
+    fake_model.respond("produce", turn(calls=[("start_background_work", {})]), turn())
+    url = f"/api/sessions/{one_agent_session_id}/messages/"
+    assert api.post(url, {"text": "Make two scenes."}).status_code == 201
+
+    fake_model.respond("produce", turn(), turn())
+    background_steps.run_next()
+    (first,) = _background_results(fake_model.turns_taken[-1])
+    assert [shown.key for shown in first.pictures] == [images[1].key]
+    settings.FOLD_PAST_SHARE_OF_WINDOW = 0
+    background_steps.run_next()
+    first, second = _background_results(fake_model.turns_taken[-1])
+    assert [shown.key for shown in first.pictures] == [images[1].key]
+    assert [shown.key for shown in second.pictures] == [images[2].key]
+    assert first.scene_step_id is not None and second.scene_step_id is not None
+    assert SceneStep.objects.get(pk=first.scene_step_id).pictures_hidden
+    assert not SceneStep.objects.get(pk=second.scene_step_id).pictures_hidden
+
+    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
+    reference = f"scene_step_{first.scene_step_id}"
+    fake_model.respond(
+        "produce", turn(calls=[("read_earlier_call", {"call_id": reference})]), turn()
+    )
+    assert api.post(url, {"text": "Show the first picture again."}).status_code == 201
+
+    hidden, recent = _background_results(fake_model.turns_taken[-2])
+    assert hidden.text.startswith(first.text)
+    assert reference in hidden.text
+    assert not hidden.pictures
+    assert recent == second
+    (read_again,) = [
+        each
+        for each in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(each, ToolUse) and each.tool == "read_earlier_call"
+    ]
+    assert [shown.key for shown in read_again.pictures] == [images[1].key]

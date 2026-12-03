@@ -94,16 +94,16 @@ def _a_planned_scene(
 
 
 class ReadEarlierCall(Tool):
-    """Read the whole answer of one of your earlier tool calls, such as one folded to one
-    line to save room in your conversation, by its call id."""
+    """Read the original answer and pictures from an earlier tool call or background result
+    by its call id. Use this when old text or pictures leave your conversation."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
     runs_while_paused = True
 
-    call_id: str = Field(description="The call id, as the folded line gives it.")
+    call_id: str = Field(description="The call id, as the earlier answer gives it.")
 
-    def run(self, call: ToolCall) -> str | ToolResult:
+    def run(self, call: ToolCall) -> ToolResult:
         if page := picture_budget.scene_step_page(self.call_id):
             step_id, first = page
             step = (
@@ -124,6 +124,17 @@ class ReadEarlierCall(Tool):
             if last < len(step.pictures):
                 answer += "\n" + picture_budget.step_recovery_hint(step_id, first=last + 1)
             return ToolResult(answer, pictures)
+        if self.call_id.startswith(picture_budget.SYSTEM_NOTE_PICTURES):
+            number = self.call_id.removeprefix(picture_budget.SYSTEM_NOTE_PICTURES)
+            if number.isascii() and number.isdecimal() and len(number) <= 19:
+                note = call.session.system_notes.filter(
+                    pk=int(number), read_at__isnull=False
+                ).first()
+                if note is not None:
+                    return ToolResult(
+                        producer_history.system_note(note), [Image(**p) for p in note.pictures]
+                    )
+            raise Refused(f"none of your background results has the call id {self.call_id}.")
         earlier = call.session.tool_calls.filter(
             agent=call.agent, call_id=self.call_id, finished_at__isnull=False
         ).first()
@@ -132,9 +143,9 @@ class ReadEarlierCall(Tool):
         answer = producer_history.tool_answer(
             earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
         )
-        if earlier.tool == "look":
-            return answer
-        return f"Your {earlier.tool} call answered:\n{answer}"
+        if earlier.tool != "look":
+            answer = f"Your {earlier.tool} call answered:\n{answer}"
+        return ToolResult(answer, [Image(**picture) for picture in earlier.pictures])
 
 
 def _photos_in_use(scene: Scene) -> QuerySet[ReferencePhoto]:

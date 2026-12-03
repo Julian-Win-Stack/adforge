@@ -407,7 +407,7 @@ A scene step whose inputs changed since it ran. Code marks it and says so; the p
 _Avoid_: Dirty, outdated, invalid
 
 **Fold**:
-Replacing the oldest tool calls in the producer's conversation by one line each once it passes half the model's window. Nothing is deleted from the record.
+When the producer's conversation passes half the model's window, it first hides pictures from the oldest answers in batches, keeping their text and a way to see the pictures again. Once only the newest library, look and fresh results have pictures left, the oldest tool calls fold to one line each. The records keep the complete answers and pictures.
 _Avoid_: Summary, truncation, compaction
 
 **Exclude list**:

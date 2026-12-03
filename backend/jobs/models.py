@@ -1326,6 +1326,7 @@ class SceneStep(models.Model):
         help_text="When the producer was first given the result. Until then the producer "
         "doesn't stop, so no result is lost.",
     )
+    pictures_hidden = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         ordering = ["started_at", "id"]
