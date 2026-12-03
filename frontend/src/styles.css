@@ -2,27 +2,56 @@
 
 @import "./video-captions.css";
 
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/inter.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("./fonts/bricolage-grotesque.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
 
   /* Areas are told apart by shade, not lines: the chat on --bg, the session list and the
      right panel on --bg-sidebar, and a box on the ground on a surface. */
-  --bg: #0f0f10;
-  --bg-sidebar: #141415;
-  --surface: #1b1b1d;
-  --surface-2: #242427;
-  --surface-3: #2e2e32;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --bg: #100e0c;
+  --bg-sidebar: #171411;
+  --surface: #1f1b17;
+  --surface-2: #2a251f;
+  --surface-3: #373029;
+  --border: rgba(255, 236, 214, 0.09);
+  --border-strong: rgba(255, 236, 214, 0.18);
+  --border-focus: rgba(255, 236, 214, 0.32);
 
-  --text: #ededee;
-  --text-2: #a9a9b0;
-  --text-3: #77777f;
+  --text: #f5f1eb;
+  --text-2: #b8aea3;
+  --text-3: #857b70;
 
-  /* Ember, the brand colour: only the logo, progress, picked things and a notice that needs
-     the owner. Never a button's ground or an outline. */
+  /* Ember marks the brand, links, progress, selection and ready send. */
   --accent: #ff7a45;
   --accent-soft: rgba(255, 122, 69, 0.26);
+  --accent-ink: #1a0d06;
+  --accent-ground: linear-gradient(140deg, #ff9a5c, #ff5f3a);
+  --accent-tint: rgba(255, 122, 69, 0.1);
+  --accent-tint-edge: rgba(255, 122, 69, 0.34);
+  --accent-pill: rgba(255, 122, 69, 0.16);
+  --accent-text: #ffa27a;
+  --box-ground: linear-gradient(180deg, #27221c, #1f1b17);
+  --shadow-box: 0 22px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 236, 214, 0.07);
+  --shadow-ember: 0 6px 18px rgba(255, 110, 60, 0.4);
+  --shadow-ember-small: 0 4px 14px rgba(255, 110, 60, 0.35);
+  --glow:
+    radial-gradient(760px 400px at 20% -8%, rgba(255, 122, 69, 0.26), transparent 68%),
+    radial-gradient(640px 360px at 92% -12%, rgba(255, 64, 112, 0.14), transparent 70%);
   /* The main button of a screen: white with dark ink. */
   --main-button: #f2f2f3;
   --main-button-hover: #d6d6d9;
@@ -46,12 +75,14 @@
   --font-size-13: 13px;
   --font-size-14: 14px;
   --font-size-15: 15px;
-  /* Only the question on the Ideas card. */
   --font-size-17: 17px;
   --font-size-20: 20px;
+  --font-size-32: 32px;
+  --font-size-52: 52px;
   --font:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  --font-display: "Bricolage Grotesque", var(--font);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -3328,7 +3359,7 @@ button.plan-card-row:not(:disabled):hover,
   text-align: center;
   white-space: nowrap;
   color: var(--text);
-  background: linear-gradient(transparent, rgba(10, 10, 14, 0.85));
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 85%, transparent));
 }
 
 .scene-thumb-number small {
