@@ -12,6 +12,10 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Choosing the three ad types
 
+Recommend first an idea where people show the product in a real moment (using it, wearing
+it, giving it), with no talking or one short line. Any ad type below can be told that way.
+When you recommend an ad without people, say why.
+
 Give each of the three ideas a different reason to buy. Use the same product, offer and
 end card throughout. Open each ad on a different shot. Keep each starting photo and move
 combination or drawn scene to one ad.

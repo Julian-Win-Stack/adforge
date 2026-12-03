@@ -40,6 +40,11 @@ class Idea(BaseModel):
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     opens: str = Field(description="What the ad's first seconds show.")
     why: str = Field(description="Why this idea fits the product and its buyer.")
+    on_screen: str = Field(
+        description="Who is on screen and what they do with the product, or 'no one' "
+        "for a product-only idea. Say how many spoken lines, if any."
+    )
+    feeling: str = Field(description="The one feeling the viewer should be left with.")
     different_from_video: str = Field(
         default="",
         description="For an idea following an attached reference ad, one line saying what "
@@ -91,7 +96,10 @@ class ShowPlanCard(Tool):
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
     ideas: list[Idea] = Field(description="Three ideas, each a different reason to buy.")
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
-    pick_why: str = Field(description="Why you recommend this idea.")
+    pick_why: str = Field(
+        description="Why you recommend this idea. When it has no people showing the product "
+        "in a real moment, say why."
+    )
     reference_video: int | None = Field(
         default=None,
         description="The owner video's chat number when your pick follows its breakdown. "
@@ -158,9 +166,20 @@ class ShowPlanCard(Tool):
         for number, idea in enumerate(self.ideas, start=1):
             if not all(
                 text.strip()
-                for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
+                for text in (
+                    idea.kind,
+                    idea.title,
+                    idea.built_on,
+                    idea.opens,
+                    idea.why,
+                    idea.on_screen,
+                    idea.feeling,
+                )
             ):
-                return f"idea {number} needs its kind, title, what it is built on, opening and why."
+                return (
+                    f"idea {number} needs its kind, title, what it is built on, opening, why, "
+                    "who is on screen and the feeling."
+                )
         if self.option_named.strip() and not _option(job, self.option_named):
             return f"{self.option_named!r} is not one of the page's product options."
         has_option = bool(self.option_named.strip())

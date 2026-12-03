@@ -396,7 +396,10 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     Saving a plan does not make anything."""
 
     name = "write_plan"
-    idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
+    idea: PlanWords = Field(
+        description="The ad's idea in one sentence, in your own words. Name who is on screen "
+        "and the feeling the viewer should be left with, from the chosen idea."
+    )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[CastMember] = Field(default_factory=list, description="The named people in the ad.")
 

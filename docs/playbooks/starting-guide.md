@@ -6,7 +6,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Name the buyer's main doubt and pick an ad that answers it.
 - Build the idea on what makes this product sell.
-- Pick the mix of talking and product shots from the idea.
+- Recommend first an idea where people show the product in a real moment, with no talking or one short line.
 - Around 15 seconds is a starting length. Tell the owner the length first.
 - Take every word on screen from the page or the owner.
 
@@ -19,6 +19,13 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
   fits.
 - Think about what makes this specific product sell: what buyers praise in the reviews, and what
   it has that similar ones don't. Build each idea on that.
+- The idea you recommend shows people with the product in a real moment: using it, wearing
+  it, giving it or getting it. Their faces and reactions carry the feeling. No one talks, or
+  one person says one short line. Talking is not banned, it is just rarely needed. When you
+  recommend another kind of ad, say why in your pick's reason. The other two ideas stay
+  different reasons to buy and can be any kind of ad.
+- For every idea, say who is on screen and the one feeling the viewer should be left with.
+  Carry both into the plan's idea sentence, then into every scene.
 - Don't suggest an AI person posing as a customer giving a review. A talking creator can
   present the product when the page gives her facts to say.
 
