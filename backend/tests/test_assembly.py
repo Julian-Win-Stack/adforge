@@ -84,6 +84,18 @@ def music(folder: Path, *, seconds: float) -> Path:
     )
 
 
+def test_loud_music_alone_does_not_register_as_speech(tmp_path: Path) -> None:
+    track = generate(
+        tmp_path / "loud-music.m4a",
+        f"sine=frequency={MUSIC_HERTZ}:sample_rate=48000,volume=12dB",
+        seconds=3,
+    )
+    interval = (1.58, 1.74)
+    sound = track.read_bytes()
+    assert loudness(sound, "music", between=interval) > -15
+    assert loudness(sound, "voice", between=interval) < -45
+
+
 def video_frame_count(video: Path) -> int:
     probed = subprocess.run(
         [
