@@ -67,6 +67,8 @@ TOOLS = {
     "write_plan": (
         "Imagine each shot from the approved idea. Check the existing library for the shot "
         "before choosing new work. Fit the product option, colour, photos and music to the idea. "
+        "Choose one look sentence for the ad's light, colour and camera feel before making "
+        "pictures. "
         "Put spoken lines in the plan and visible words on the words page. Tell the owner "
         "the selected option and price, and the planned length. If the plan is refused, "
         "fix the reported problem and submit it again in the same turn. If something still "

@@ -272,6 +272,7 @@ WORK_ORDER_RULES = """\
 After the owner's go, imagine each shot from the approved Idea. Say who or what appears,
 what visibly happens and where. Then check whether a library photo already shows that
 shot before choosing a shop photo or drawn starting picture. Save the plan with write_plan.
+Choose one look sentence for the ad's light, colour and camera feel before making pictures.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
 or has a voice-over. Pick each ad's music mood and product option, colour and photos to
 fit its idea and product.
@@ -328,8 +329,9 @@ change or remove the shot.
 FINISHED_AD_REVIEW_RULES = """\
 The first join is held for you to review. Use see with what finished_ad and the ad number
 to look at it once. Look for words over a face or the product, cut off or outside the safe
-area, or blinking off for a frame or two. Look for black or frozen frames and a length more
-than half a second off the target. Fix what you can by changing the words page or the cuts,
+area, or blinking off for a frame or two. Look for a product's printed design or lettering
+cut off by a photo crop on the words page. Look for black or frozen frames and a length
+more than half a second off the target. Fix what you can by changing the words page or the cuts,
 then join again once. This review uses the footage you already have.
 When you finish replying, the owner gets the revised join if it worked, or the first join
 if you made no change or if the look or revised join failed. Tell the owner what you changed

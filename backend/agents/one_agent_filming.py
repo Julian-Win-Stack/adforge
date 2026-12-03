@@ -9,6 +9,7 @@ from jobs import colours, cut_and_send, library, notices, pace, script_words, wo
 from jobs.cast import speaker
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
+from jobs.scene_look import with_ad_look
 
 from . import execution_boundary, one_agent_pictures, one_agent_scenes, scene_agent, step_signals
 from .loop import Refused, ToolResult
@@ -172,6 +173,7 @@ def film(step: SceneStep) -> ProducedItem:
             speaker_description=speaking_person,
             has_end=last is not None,
         )
+        prompt = with_ad_look(scene.job, prompt)
         execution_boundary.before_film(call, fixing, picture, end)
         colour = cut_and_send.planned_colour(scene)
         # H3's example-video request cannot pin first and last frames.
