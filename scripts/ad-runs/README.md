@@ -15,3 +15,30 @@ Run a batch of real ads on the Azure VM, from the VM (they call `http://127.0.0.
 | `python3 status.py <run-dir> [full]` | Last message of each ad |
 | `python3 answer.py <run-dir> <key> "<text>"` | Answers as the shop owner; logs to `owner-answers-live.log` |
 | `python3 ad_warnings.py <run-dir>/ads.json warnings.md` | Every red and grey warning; exits 1 on any red. Run it at the end of every run and report the reds to Julian before he grades |
+
+## Comparing first messages with the one agent
+
+Use `message` for the full first message, including the product link. The command sends
+it as written, so the same text can be used in the comparison tool. With `message`
+omitted, the first message is the `url`, with the style appended if `--style` is set.
+
+```json
+[
+  {"key": "n01-folding-mug", "url": "https://example.com/mug", "message": "https://example.com/mug\nShow how it folds."},
+  {"key": "n02-desk-lamp", "url": "https://example.com/lamp"}
+]
+```
+
+From the VM, run the comparison with the agreed budget. Leave the live `ONE_AGENT`
+setting off. `--one-agent` sets the same choice on the script's new chats before sending
+their first message. Keep quality checks on for the comparison.
+
+```sh
+python3 scripts/ad-runs/run.py /path/to/run-dir --name Comparison --pause-at 100 --one-agent
+```
+
+`ads.json` still maps each key to its session ID. `run.json` records the path stored on
+each new chat in `agent_paths` (`one_agent` or `legacy`). Resuming skips ads already
+started, and `--one-agent` applies to the new ones. For a no-cost check from `backend/`,
+run `uv run pytest -q tests/test_ad_run_script.py` to exercise both paths with the VM API
+and backend shell faked.
