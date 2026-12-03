@@ -277,6 +277,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
 def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
     read: None, producer: ScriptedProducer, settings: Settings
 ) -> None:
+    (page_before_fold,) = given_tool("read_page")
     job = Job.objects.get()
     file = file_store.save(f"jobs/{job.pk}/drawn.png", photo(21, 16, 20))
     LibraryItem.objects.bulk_create(
@@ -310,8 +311,8 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
     producer.told("And the new one?", "I can see the newest mug view.")
 
     (read_page,) = given_tool("read_page")
-    assert "Folded to one line" in read_page["result"]
-    assert "Call see_page with from_library_number 1" in read_page["result"]
+    assert read_page["result"].startswith(page_before_fold["result"] + "\n")
+    assert f"read_earlier_call with call id {page_before_fold['call_id']}" in read_page["result"]
     assert shown(read_page) == []
     (earlier,) = given_tool("see_page")
     (latest,) = given_tool("see")
