@@ -1,14 +1,15 @@
 """Makes background music through fal's HTTP API."""
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
 from django.conf import settings
 
-from adforge.retry import OutsideServiceDown, retry_after
+from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from .money import refuse_if_out_of_money
-from .types import MusicRefused
+from .types import MusicDownloadFailed, MusicRefused
 
 
 class FalProvider:
@@ -26,7 +27,15 @@ class FalProvider:
         # fal.run answers once the music is made, with a link to it.
         made = self._post(f"/{model}", {"prompt": prompt})
         audio = made["audio"]
-        return _download(audio if isinstance(audio, str) else audio["url"])
+        url = audio if isinstance(audio, str) else audio["url"]
+        # A track has been billed. Retry fetching this track independently of making it.
+        try:
+            return with_retries(lambda: _download(url))
+        except (OutsideServiceDown, httpx.HTTPStatusError) as error:
+            raise MusicDownloadFailed(
+                "fal made the music, but the file could not be fetched",
+                billable_units=Decimal(1),
+            ) from error
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -39,7 +48,10 @@ class FalProvider:
                 f"fal answered {response.status_code}", retry_after=retry_after(response.headers)
             )
         if response.status_code == 422 and _content_policy_refusal(response):
-            raise MusicRefused("fal rejected the music request under its content policy")
+            raise MusicRefused(
+                "fal rejected the music request under its content policy",
+                billable_units=_billable_units(response),
+            )
         response.raise_for_status()
         reply: dict[str, Any] = response.json()
         return reply
@@ -57,6 +69,14 @@ def _content_policy_refusal(response: httpx.Response) -> bool:
         isinstance(error, dict) and error.get("type") == "content_policy_violation"
         for error in detail
     )
+
+
+def _billable_units(response: httpx.Response) -> Decimal | None:
+    try:
+        units = Decimal(response.headers.get("X-Fal-Billable-Units", "0"))
+    except InvalidOperation:
+        return None
+    return units if units.is_finite() and units > 0 else None
 
 
 def _download(url: str) -> bytes:

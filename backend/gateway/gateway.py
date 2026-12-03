@@ -58,6 +58,7 @@ from .types import (
     ModelRequest,
     MusicHandoff,
     MusicProvider,
+    MusicRequestFailed,
     Picture,
     PictureEditHandoff,
     PictureProvider,
@@ -1086,7 +1087,7 @@ def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> S
                 try:
                     assembly.keep_audio_start(source, start, handoff.seconds)
                     kept_seconds = assembly.seconds_of(start)
-                except (assembly.AssemblyFailed, assembly.AssemblyTimedOut) as error:
+                except assembly.AssemblyFailed as error:
                     if job is None:
                         raise
                     notices.post_notice(
@@ -1374,12 +1375,15 @@ def _recorded[Result](
                 # An unusable answer, or a turn the safety filter refused once written, was
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
+                cost = catalog.cost_usd(model, *billed) if billed else None
+                if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
+                    cost = catalog.music_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
                     input_tokens=billed[0] if billed else None,
                     output_tokens=billed[1] if billed else None,
-                    cost_usd=catalog.cost_usd(model, *billed) if billed else None,
+                    cost_usd=cost,
                     duration_ms=_elapsed_ms(started),
                 )
                 _send_to_trace(traced, failed_call)

@@ -51,6 +51,7 @@ from gateway.openai_adapter import OpenAIProvider
 from gateway.types import (
     BlockedBySafetyFilter,
     ClipFailed,
+    MusicDownloadFailed,
     MusicRefused,
     NotSetUp,
     PictureQuality,
@@ -487,17 +488,68 @@ def test_fal_is_tried_again_when_it_is_down_and_every_try_is_recorded(
     assert (second.attempt, second.outcome) == (2, "succeeded")
 
 
-def test_music_fal_refuses_under_its_policy_is_not_asked_for_again(
-    httpserver: HTTPServer, fal: FalProvider, slept: list[float]
+def test_fal_retries_fetching_the_same_music_after_a_download_outage(
+    httpserver: HTTPServer, fal: FalProvider, fal_music: bytes, slept: list[float]
 ) -> None:
+    httpserver.expect_ordered_request("/fal-ai/lyria3/pro", method="POST").respond_with_json(
+        {"audio": httpserver.url_for("/files/music.mp3")}
+    )
+    httpserver.expect_ordered_request("/files/music.mp3", method="GET").respond_with_data(
+        "unavailable", status=503
+    )
+    httpserver.expect_ordered_request("/files/music.mp3", method="GET").respond_with_data(fal_music)
+
+    with use_model(fal):
+        track = make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
+
+    assert file_store.read(track.file) == fal_music
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "succeeded", Decimal("0.08"))
+    assert len(slept) == 1
+    httpserver.check_assertions()
+
+
+def test_fal_accounts_for_music_when_the_paid_tracks_download_exhausts_retries(
+    httpserver: HTTPServer, fal: FalProvider, settings: Settings, slept: list[float]
+) -> None:
+    settings.RETRY_DELAYS_SECONDS = [0]
+    httpserver.expect_oneshot_request("/fal-ai/lyria3/pro", method="POST").respond_with_json(
+        {"audio": httpserver.url_for("/files/music.mp3")}
+    )
+    httpserver.expect_request("/files/music.mp3", method="GET").respond_with_data(
+        "unavailable", status=503
+    )
+
+    with use_model(fal), pytest.raises(MusicDownloadFailed, match="fal made the music"):
+        make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
+
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "failed", Decimal("0.08"))
+    assert call.output is None
+    assert len(slept) == 1
+    assert [request.method for request, _ in httpserver.log] == ["POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize(("units", "cost"), [(None, None), ("1", Decimal("0.08"))])
+def test_music_fal_refuses_under_its_policy_is_not_asked_for_again(
+    httpserver: HTTPServer,
+    fal: FalProvider,
+    slept: list[float],
+    units: str | None,
+    cost: Decimal | None,
+) -> None:
+    headers = {"X-Fal-Billable-Units": units} if units is not None else {}
     httpserver.expect_oneshot_request("/fal-ai/lyria3/pro").respond_with_json(
-        {"detail": [{"type": "content_policy_violation", "loc": ["body", "prompt"]}]}, status=422
+        {"detail": [{"type": "content_policy_violation", "loc": ["body", "prompt"]}]},
+        status=422,
+        headers=headers,
     )
 
     with use_model(fal), pytest.raises(MusicRefused):
         make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
 
-    assert ModelCall.objects.get().outcome == ModelCall.Outcome.FAILED
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "failed", cost)
     assert slept == []
 
 

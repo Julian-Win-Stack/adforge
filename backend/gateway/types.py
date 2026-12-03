@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
 from pydantic import (
@@ -641,8 +642,20 @@ class MusicHandoff(Handoff):
     seconds: int = Field(ge=1, le=600)
 
 
-class MusicRefused(Exception):
+class MusicRequestFailed(Exception):
+    """A music attempt ended without audio the app can use."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class MusicRefused(MusicRequestFailed):
     """The music service rejected the prompt under its content policy."""
+
+
+class MusicDownloadFailed(MusicRequestFailed):
+    """The provider made a track but its download failed."""
 
 
 class MusicProvider(Protocol):
