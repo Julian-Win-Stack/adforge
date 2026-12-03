@@ -1,0 +1,157 @@
+"""The one-agent plan records the idea and the reason for every scene."""
+
+from typing import Any
+
+import pytest
+from django.utils import timezone
+from pytest_django import Settings
+
+from agents.scene_agent import NO_USABLE_CLIP
+from gateway.fake import FakeModel
+from jobs.models import Job, SceneStep
+
+from .conftest import READABLE, ScriptedProducer, handoffs, results_of
+from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("one_agent", "producer_starts_page_read"),
+]
+
+IDEA = "  A quiet household moment turns into an invitation to slow down.  "
+PURPOSES = (
+    "  Make the viewer recognise the start of their own morning.  ",
+    "Show how the light reveals the finish.",
+    "Show what the product feels like to hold.",
+)
+
+
+@pytest.fixture
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def a_plan() -> dict[str, Any]:
+    return plan(
+        idea=IDEA,
+        scenes=[
+            dict(scene, purpose=purpose)
+            for scene, purpose in zip(MIXED_SCENES, PURPOSES, strict=True)
+        ],
+    )
+
+
+def test_the_plan_requires_an_idea_and_every_purpose_and_reads_back_saved_words(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    incomplete = a_plan()
+    del incomplete["idea"]
+    without_purpose = a_plan()
+    del without_purpose["scenes"][1]["purpose"]
+    blank_idea = a_plan() | {"idea": "   "}
+    blank_purpose = a_plan()
+    blank_purpose["scenes"][1]["purpose"] = "   "
+    producer.told(
+        f"Plan an ad for {product_page_url}.",
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", incomplete),
+        ("write_plan", without_purpose),
+        ("write_plan", blank_idea),
+        ("write_plan", blank_purpose),
+        ("read_ad", {"scene": None}),
+        ("write_plan", a_plan()),
+        ("read_ad", {"scene": None}),
+        "The plan is ready.",
+    )
+
+    writes = results_of("write_plan")
+    for failure, field in zip(writes[:4], ["idea", "purpose", "idea", "purpose"], strict=True):
+        assert failure.startswith("Refused:") and field in failure
+    assert writes[-1].startswith("Saved 3 scenes")
+    before, read = results_of("read_ad")
+    assert before.startswith("Refused:")
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    for words in (IDEA, *PURPOSES):
+        assert words in read
+        assert words in snapshot
+
+
+def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_one(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, a_plan())
+    new_scene = {**MIXED_SCENES[2], "shows": "Hands set the mug on a folded cloth."}
+    new_purpose = "Let the viewer see the scale against a familiar object."
+    changed_showing = "The presenter leans towards the light."
+    changed_scene = {**MIXED_SCENES[0], "shows": changed_showing}
+    changed_purpose = "Make the opening action recognisable before the first word."
+
+    producer.told(
+        "Add a scene and move the opening moment.",
+        ("add_scene", {"at": 4, "scene_plan": new_scene}),
+        ("add_scene", {"at": 4, "scene_plan": {**new_scene, "purpose": new_purpose}}),
+        ("edit_scene", {"scene": 1, "scene_plan": changed_scene}),
+        ("read_ad", {"scene": 1}),
+        ("edit_scene", {"scene": 1, "scene_plan": {**changed_scene, "purpose": changed_purpose}}),
+        ("read_ad", {"scene": 1}),
+        ("read_ad", {"scene": 4}),
+        "The new opening and scene are ready.",
+    )
+
+    refused, added = results_of("add_scene")
+    assert refused.startswith("Refused:") and "purpose" in refused
+    assert added.startswith("Changed the plan:")
+    before, after, added_scene = results_of("read_ad")
+    assert changed_showing in before and PURPOSES[0] in before
+    assert changed_purpose in after and PURPOSES[0] not in after
+    assert new_purpose in added_scene
+
+
+def test_the_purpose_can_change_after_the_recorded_filming_failures(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, a_plan())
+    job = Job.objects.get()
+    job.chosen_plan = {"idea": {"title": "A familiar morning", "seconds": 15}}
+    job.save(update_fields=["chosen_plan"])
+    scene = job.scenes.get(number=1)
+    for _ in range(3):
+        scene.steps.create(
+            kind=SceneStep.Kind.SCENE_AGENT,
+            tool_call=job.tool_calls.get(tool="write_plan"),
+            status=SceneStep.Status.FINISHED,
+            finished_at=timezone.now(),
+            result=NO_USABLE_CLIP,
+        )
+    purpose = "Make the opening feel like the viewer's own routine."
+
+    producer.told(
+        "Review the opening.",
+        ("edit_scene", {"scene": 1, "scene_plan": {**MIXED_SCENES[0], "purpose": purpose}}),
+        ("read_ad", {"scene": 1}),
+        "I checked the opening.",
+    )
+
+    assert purpose in results_of("read_ad")[-1]
+
+
+def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, a_plan())
+    new_idea = "Start with the familiar gesture and reveal the lasting detail."
+    kept = [dict(scene, same_as=number) for number, scene in enumerate(MIXED_SCENES, 1)]
+    producer.told(
+        "Keep the same shots and change how they fit together.",
+        ("write_plan", plan(idea=new_idea, scenes=kept)),
+        ("read_ad", {"scene": None}),
+        "The plan now follows the new idea.",
+    )
+
+    assert "kept earlier scene 1" in results_of("write_plan")[-1]
+    (read,) = results_of("read_ad")
+    snapshot = handoffs("produce")[-1]["snapshot"]
+    for answer in (read, snapshot):
+        assert new_idea in answer and IDEA not in answer
+        assert all(purpose in answer for purpose in PURPOSES)

@@ -72,12 +72,14 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"\nAd {job.number}" + (f" ({title})" if title else ""))
         elif title:
             lines.append(f"Idea: {title}.")
+        if idea := plan_idea(job, session.one_agent):
+            lines.append(idea)
         lines.append(_words_page_status(job))
         if not scenes:
             lines.append("The plan has not been written yet.")
             continue
         lines.append(f"The plan: {len(scenes)} scenes.")
-        lines += [_planned(scene) for scene in scenes]
+        lines += [_planned(scene, with_purpose=session.one_agent) for scene in scenes]
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:
             if scene.kind != Scene.Kind.TEXT:
@@ -224,9 +226,9 @@ def _edit_pending(
     return bool(job.end_card and (ad.end_card or {}).get("card") != job.end_card)
 
 
-def scene_in_full(scene: Scene) -> str:
+def scene_in_full(scene: Scene, *, with_purpose: bool = False) -> str:
     """Everything kept of a scene: its plan, each version, and each clip's whole sent list."""
-    lines = [f"Scene {scene.number} ({scene.status}). {_planned(scene)}"]
+    lines = [f"Scene {scene.number} ({scene.status}). {_planned(scene, with_purpose=with_purpose)}"]
     if scene.kind == Scene.Kind.TEXT:
         return lines[0]
     found = work.versions(scene)
@@ -243,20 +245,23 @@ def scene_in_full(scene: Scene) -> str:
     return "\n".join(lines)
 
 
-def _planned(scene: Scene) -> str:
+def _planned(scene: Scene, *, with_purpose: bool = False) -> str:
+    purpose = f" Purpose: {scene.purpose}" if with_purpose and scene.purpose else ""
     if scene.on_screen:
-        return describe_planned_scene(scene)
+        return describe_planned_scene(scene) + purpose
     if is_silent(scene):
         plan = scene.silent or {}
         return (
             f"{scene.number}. [silent, {plan.get('seconds')} s, from library item "
             f"{plan.get('photo')}, {plan.get('move')}] Shows: {scene.shows}"
             + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+            + purpose
         )
     return (
         f"{scene.number}. {scene.line}"
         + (f" (Shows, while the voice says it: {scene.shows})" if scene.shows else "")
         + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
+        + purpose
     )
 
 
@@ -318,6 +323,18 @@ def _sent_in_full(sent: SentList) -> list[str]:
     return lines
 
 
-def ad_in_full(job: Job, plan: str) -> str:
+def plan_idea(job: Job, one_agent: bool) -> str:
+    return f"Idea sentence: {job.idea}" if one_agent and job.idea else ""
+
+
+def ad_in_full(job: Job, plan: str, *, with_purpose: bool = False) -> str:
     """The whole ad: its `plan` as the producer is told it, then every scene in full."""
-    return "\n\n".join([plan, *(scene_in_full(scene) for scene in job.scenes.order_by("number"))])
+    return "\n\n".join(
+        [
+            plan,
+            *(
+                scene_in_full(scene, with_purpose=with_purpose)
+                for scene in job.scenes.order_by("number")
+            ),
+        ]
+    )

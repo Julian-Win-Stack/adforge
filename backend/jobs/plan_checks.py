@@ -30,8 +30,11 @@ class CheckedPlan:
 
 def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     """The scene row fields shared by writing and editing a checked plan."""
+    fields = scene.model_dump()
+    if fields.get("purpose") is None:
+        fields.pop("purpose", None)
     return {
-        **scene.model_dump(),
+        **fields,
         "line": scene.line or "",
         "kind": path.kind,
         "person_shown": path.person_shown,

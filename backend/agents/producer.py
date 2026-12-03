@@ -133,7 +133,7 @@ from .money import dollars as dollars
 from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
 from .one_agent_scenes import DrawScenePicture
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
-from .plan_tools import WritePlan
+from .plan_tools import OneAgentWritePlan, WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
 from .producer_common import _a_planned_job as _a_planned_job
@@ -184,6 +184,7 @@ from .producer_scenes import NO_STARTING_PICTURE as NO_STARTING_PICTURE
 from .producer_scenes import STEP_NAMES as STEP_NAMES
 from .producer_scenes import AddScene as AddScene
 from .producer_scenes import EditScene as EditScene
+from .producer_scenes import OneAgentAddScene, OneAgentEditScene
 from .producer_scenes import ReadAd as ReadAd
 from .producer_scenes import RemoveScene as RemoveScene
 from .producer_scenes import ReorderScenes as ReorderScenes
@@ -662,10 +663,19 @@ PRODUCER = Agent(
     holds_the_turn=note_photos.hold_the_turn,
 )
 
+_ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
+    WritePlan.name: OneAgentWritePlan,
+    EditScene.name: OneAgentEditScene,
+    AddScene.name: OneAgentAddScene,
+}
 ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
-        *(tool for tool in PRODUCER.tools if tool not in (StartSceneAgent, PassNote)),
+        *(
+            _ONE_AGENT_PLAN_TOOLS.get(tool.name, tool)
+            for tool in PRODUCER.tools
+            if tool not in (StartSceneAgent, PassNote)
+        ),
         DrawScenePicture,
         FilmScene,
         KeepSceneClip,
