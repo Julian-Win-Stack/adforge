@@ -29,6 +29,9 @@ take their place (#221). An owner part's picture enters as an OwnerPart item (#2
 here."""
 
 import logging
+from contextlib import nullcontext
+from dataclasses import dataclass
+from functools import partial
 from typing import assert_never
 
 from pydantic import ValidationError
@@ -40,6 +43,7 @@ from gateway.types import (
     AnswerTookTooLong,
     BlockedBySafetyFilter,
     Image,
+    ModelRequestFailed,
     UnusableReply,
 )
 
@@ -65,6 +69,7 @@ from .library import (
 )
 from .models import Job, ProductPhoto
 from .notices import post_notice
+from .threads import page_photo_answers
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +86,21 @@ WHY_IT_FAILED: dict[type[Exception], str] = {
     UnreadableImage: "the photo couldn't be read",
     BlockedBySafetyFilter: "the AI model's safety filter refused the photo",
     AnswerTookTooLong: "the AI model took too long to answer",
+    ModelRequestFailed: "the AI model couldn't process the photo",
 }
+
+
+@dataclass(frozen=True)
+class _KeptPhoto:
+    photo: ProductPhoto
+    source: PagePhoto | OwnerPhoto
+    picker_label: PictureLabel | None
+
+    @property
+    def needs_label(self) -> bool:
+        return self.picker_label is None or (
+            isinstance(self.source, PagePhoto) and self.photo.seen_small
+        )
 
 
 def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[LibraryEntry]:
@@ -96,34 +115,39 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
     labelled_for_the_page = 0
     relabelled: list[int] = []
     with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
+        waiting = []
         for photo in job.product.photos.filter(from_video=None).order_by("position"):
             on_the_page = _on_the_page(photo)
-            source: Source = (
+            source = (
                 PagePhoto(photo=photo.position) if on_the_page else OwnerPhoto(original=photo.file)
             )
             if in_the_library(job, source, None if on_the_page else photo.file) is not None:
                 continue
-            label = _picked_as(photo)
-            if on_the_page and photo.seen_small and label is not None:
-                if (from_file := _relabelled(job, photo, product_text)) is not None:
-                    label = from_file
-                    relabelled.append(photo.position)
-            if label is None:
-                label = label_photo(
-                    job,
-                    photo.file,
-                    photo.source_url or photo.file,
-                    THE_PRODUCT,
-                    named=_named(photo, on_the_page),
-                    product_text=product_text,
-                    owners=isinstance(source, OwnerPhoto),
-                )
-                if on_the_page and label is not None:
-                    labelled_for_the_page += 1
-            if label is not None:
-                added.append(
-                    add_to_library(job, photo.file, label, source, pixel_note=photo.pixel_note)
-                )
+            waiting.append(_KeptPhoto(photo, source, _picked_as(photo)))
+        label_photo_for_library = partial(_label_kept_photo, job, product_text)
+        to_label = [kept for kept in waiting if kept.needs_label]
+        answers = (
+            page_photo_answers(label_photo_for_library, to_label)
+            if any(isinstance(kept.source, PagePhoto) for kept in to_label)
+            else nullcontext(map(label_photo_for_library, to_label))
+        )
+        with answers as labels:
+            for kept in waiting:
+                photo, label = kept.photo, kept.picker_label
+                if kept.needs_label:
+                    if (from_file := next(labels)) is not None:
+                        if isinstance(kept.source, PagePhoto):
+                            if label is None:
+                                labelled_for_the_page += 1
+                            else:
+                                relabelled.append(photo.position)
+                        label = from_file
+                if label is not None:
+                    added.append(
+                        add_to_library(
+                            job, photo.file, label, kept.source, pixel_note=photo.pixel_note
+                        )
+                    )
     if relabelled:
         post_notice(
             job,
@@ -139,6 +163,22 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
             Message.Level.INFO,
         )
     return added
+
+
+def _label_kept_photo(job: Job, product_text: str | None, kept: _KeptPhoto) -> PictureLabel | None:
+    photo = kept.photo
+    if kept.picker_label is not None:
+        return _relabelled(job, photo, product_text)
+    on_the_page = isinstance(kept.source, PagePhoto)
+    return label_photo(
+        job,
+        photo.file,
+        photo.source_url or photo.file,
+        THE_PRODUCT,
+        named=_named(photo, on_the_page),
+        product_text=product_text,
+        owners=not on_the_page,
+    )
 
 
 def add_owner_photo(job: Job, original: str, file: str, shows: str) -> LibraryEntry | None:

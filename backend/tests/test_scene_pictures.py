@@ -570,7 +570,14 @@ def test_picked_photo_is_cut_out_and_recoloured_before_draw_and_check(
 ) -> None:
     from .conftest import LABELLED
 
-    fake_model.respond("label_photo", LABELLED, {**LABELLED, "alone": "no", "colour": "black"})
+    fake_model.answer_unscripted(
+        "label_photo",
+        lambda request: (
+            {**LABELLED, "alone": "no", "colour": "black"}
+            if request.handoff.model_dump()["photo"].endswith("/mug-side.png")
+            else LABELLED
+        ),
+    )
     request.getfixturevalue("sage_green_plan")
     fake_model.respond(
         "scene_agent",

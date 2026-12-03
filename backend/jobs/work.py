@@ -57,6 +57,7 @@ from gateway.types import (
     Handoff,
     Image,
     Judgement,
+    ModelRequestFailed,
     MusicHandoff,
     NotSetUp,
     ReferenceVideo,
@@ -170,6 +171,7 @@ from .scenes import (
     BrollSceneToDraw,
 )
 from .threads import closing_its_connection as _closing_its_connection
+from .threads import page_photo_answers
 
 if TYPE_CHECKING:
     from agents.models import ToolCall
@@ -1020,7 +1022,7 @@ def save_photos(
         for had in page_photos:
             if (kept_print := photos.fingerprint_of(file_store.read(had.file))) is not None:
                 prints.append((kept_print, had))
-    this_read: list[ProductPhoto] = []
+    this_read: list[tuple[ProductPhoto, bool, tuple[int, int] | None]] = []
     count = page_photos.count()
     skipped = []
     for url in urls:
@@ -1034,8 +1036,7 @@ def save_photos(
         else:
             group = [link for link in group if link not in seen_small]
         if copies is not None and (copy := _kept_copy(kept_for, [url, *group])) is not None:
-            if copy in this_read:
-                _merge_face(copy, url, faces)
+            _merge_face(copy, url, faces)
             continue
         try:
             photo = _photo_at(url, (as_given or {}).get(url))
@@ -1068,27 +1069,38 @@ def save_photos(
             fingerprint is not None
             and (copy := _alike_kept(prints, fingerprint, any_kept=url in seen_small)) is not None
         ):
-            if copy in this_read:
-                _merge_face(copy, url, faces)
+            _merge_face(copy, url, faces)
             continue
         count += 1
         links.add(url)
         has_face = url in faces if faces is not None and url not in unnoted else None
-        kept = keep_photo(
+        kept = _prepare_photo(
             job,
             None,
             content,
             content_type,
             source_url=url,
-            has_face=has_face,
+            has_face=bool(has_face),
             picked_as=(labels or {}).get(url),
             copy_links=group,
             seen_small=url in seen_small,
         )
-        this_read.append(kept)
+        this_read.append((kept, has_face is None, size))
         _keep_for_its_copies(kept_for, kept, [url, *group])
         if fingerprint is not None:
             prints.append((fingerprint, kept))
+    to_note = [photo for photo, needs_note, _ in this_read if needs_note]
+
+    def face_in(photo: ProductPhoto) -> bool:
+        return note_face(job, photo.source_url, photo.file, remember_failure=True)
+
+    with page_photo_answers(face_in, to_note) as noted:
+        for prepared, needs_note, size in this_read:
+            if needs_note:
+                found_face = next(noted)
+                prepared.has_face = prepared.has_face or found_face
+            saved = save_prepared_photo(prepared)
+            _note_tiny_page_photo(job, saved, size)
     return skipped
 
 
@@ -1194,10 +1206,9 @@ def _photo_at(url: str, as_given: str | None) -> page.Download:
 
 
 def _merge_face(kept: ProductPhoto, url: str, faces: frozenset[str] | None) -> None:
-    """A copy of a kept photo was marked with a face, so the kept one has one."""
-    if faces is not None and url in faces and not kept.has_face:
+    """Keep a copy's face mark on a photo being saved in this read."""
+    if kept.pk is None and faces is not None and url in faces:
         kept.has_face = True
-        kept.save(update_fields=["has_face"])
 
 
 def keep_photo(
@@ -1240,16 +1251,24 @@ def keep_photo(
         ),
         position,
     )
-    size = photos.size_of(content)
-    if source_url and from_video is None and size is not None and max(size) < photos.TINY_SIDE:
+    _note_tiny_page_photo(job, kept, photos.size_of(content))
+    return kept
+
+
+def _note_tiny_page_photo(job: Job, kept: ProductPhoto, size: tuple[int, int] | None) -> None:
+    if (
+        kept.source_url
+        and kept.from_video_id is None
+        and size is not None
+        and max(size) < photos.TINY_SIDE
+    ):
         notices.post_notice(
             job,
             notices.TINY_PAGE_PHOTO,
             f"Page photo {kept.position} is only {size[0]}x{size[1]} pixels after asking for its "
-            f"full size: {source_url}",
+            f"full size: {kept.source_url}",
             Message.Level.INFO,
         )
-    return kept
 
 
 def _prepare_photo(
@@ -1321,12 +1340,21 @@ def keep_attached_photo(job: Job, file: str, *, has_face: bool) -> ProductPhoto:
     )
 
 
-def note_face(job: Job, source: str, key: str) -> bool:
+def note_face(job: Job, source: str, key: str, *, remember_failure: bool = False) -> bool:
     """Whether the photo in the file store at `key` shows a stranger's face, by a call of its
     own: for a photo the picker never saw. `source` names it by where it came from, so a page
     read again pays for nothing twice though its photos are stored again under new keys. A
     failed call counts as a face, the safe side: such a photo is only used when no other shows
-    what's needed. That fallback is recorded in red for the developer, with its warning line."""
+    what's needed. That fallback is recorded for the developer. A page read also keeps the
+    source on the notice so a restart can use the safe result before the photo has been saved."""
+    if (
+        remember_failure
+        and Job.objects.filter(
+            pk=job.pk,
+            ad_warnings__contains=[{"kind": notices.FACE_NOT_NOTED.name, "photo_source": source}],
+        ).exists()
+    ):
+        return True
     try:
         noted = call_model(
             job=job,
@@ -1338,9 +1366,21 @@ def note_face(job: Job, source: str, key: str) -> bool:
             pay_once=True,
             images_may_move=True,
         )
-    except (UnusableReply, OutsideServiceDown, UnreadableImage, BlockedBySafetyFilter) as error:
+    except (
+        UnusableReply,
+        OutsideServiceDown,
+        UnreadableImage,
+        BlockedBySafetyFilter,
+        ModelRequestFailed,
+    ) as error:
         logger.warning("Job %s: photo %s's face note failed (%s)", job.pk, source, error)
-        post_notice(job, notices.FACE_NOT_NOTED, FACE_NOT_NOTED, Message.Level.PROBLEM)
+        post_notice(
+            job,
+            notices.FACE_NOT_NOTED,
+            FACE_NOT_NOTED,
+            Message.Level.PROBLEM,
+            photo_source=source if remember_failure else None,
+        )
         return True
     return noted.has_face
 

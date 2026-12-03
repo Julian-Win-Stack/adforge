@@ -195,7 +195,11 @@ def test_a_photo_in_a_format_models_cant_read_but_pillow_can_is_kept_as_a_png(
     with PIL.Image.open(io.BytesIO(content)) as image:
         assert (image.format, image.size) == ("PNG", (640, 480))
     # So the models are shown it: its Face note was asked of one.
-    (noted,) = [asked for asked in fake_model.asked if asked.purpose == "note_face"][1:]
+    (noted,) = [
+        asked
+        for asked in fake_model.asked
+        if asked.purpose == "note_face" and asked.handoff.model_dump()["photo"] == avif_url
+    ]
     assert [image.key for image in noted.images] == [kept.file]
 
 
