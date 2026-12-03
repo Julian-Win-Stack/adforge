@@ -14,6 +14,7 @@ from jobs.models import Job, PlanCard, ReferenceAdBreakdown
 from .conftest import READABLE, HeldSteps, facts_ok, handoffs, paid_for, results_of, scripted_turns
 from .test_compare_product_pages import product_links  # noqa: F401 (a fixture)
 from .test_free_scene_plan import free_plan, free_scene
+from .test_idea_feeling import _directions
 from .test_one_agent_scene_pictures import draw
 from .test_owner_video_purpose import send_video
 from .test_plan_card import CARD
@@ -63,7 +64,14 @@ def test_the_one_agent_shows_ideas_before_it_makes_the_ad(
         "produce",
         *scripted_turns(
             ("read_page", {"link": product_page_url, "target_seconds": None}),
-            turn(calls=[("show_plan_card", {**CARD, "why": "Present the ideas together."})]),
+            turn(
+                calls=[
+                    (
+                        "show_plan_card",
+                        {**CARD, "ideas": _directions(), "why": "Present the ideas together."},
+                    )
+                ]
+            ),
         ),
     )
     response = api.post(
@@ -191,7 +199,14 @@ def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_p
         "produce",
         turn(calls=[("compare_product_pages", {"links": [first, second]})]),
         turn(says=pick, calls=[("read_page", {"link": first, "target_seconds": None})]),
-        turn(calls=[("show_plan_card", {**CARD, "why": "Present the ideas together."})]),
+        turn(
+            calls=[
+                (
+                    "show_plan_card",
+                    {**CARD, "ideas": _directions(), "why": "Present the ideas together."},
+                )
+            ]
+        ),
     )
     response = api.post(
         f"/api/sessions/{one_agent_session_id}/messages/",
@@ -246,7 +261,7 @@ def test_the_one_agent_uses_an_attached_reference_to_shape_the_ideas_card(
     fake_model.respond(
         "produce",
         turn(calls=[("break_down_reference_ad", {"video": 1})]),
-        turn(calls=[("show_plan_card", {**CARD, "reference_video": 1})]),
+        turn(calls=[("show_plan_card", {**CARD, "ideas": _directions(), "reference_video": 1})]),
     )
     send_video(api, one_agent_session_id, "Make an ad like this.", two_shots.read_bytes())
 
