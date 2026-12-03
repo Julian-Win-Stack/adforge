@@ -217,6 +217,7 @@ from .producer_scenes import _the_plan as _the_plan
 from .producer_versions import AssembleAd as AssembleAd
 from .producer_versions import CreateMusic as CreateMusic
 from .producer_versions import KeepTry as KeepTry
+from .producer_versions import OneAgentCreateMusic
 from .producer_versions import UseVersion as UseVersion
 from .producer_versions import _assembled_again as _assembled_again
 from .producer_versions import _clip_and_transcript as _clip_and_transcript
@@ -681,6 +682,7 @@ PRODUCER = Agent(
 
 _ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
     WritePlan.name: OneAgentWritePlan,
+    CreateMusic.name: OneAgentCreateMusic,
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
 }

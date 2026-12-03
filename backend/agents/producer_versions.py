@@ -28,6 +28,7 @@ from jobs.models import (
 )
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import post_notice
+from jobs.plan_form import MUSIC_FROM_FEELING
 from jobs.work import (
     NoSuchVersion,
     SceneBusy,
@@ -107,6 +108,12 @@ class CreateMusic(AdTool):
             f"Made the music (version {music.version}, {music.seconds:g} seconds): {mood}. "
             "It isn't shown to the shop owner: they hear it in the finished ad."
         )
+
+
+class OneAgentCreateMusic(CreateMusic):
+    __doc__ = CreateMusic.__doc__
+
+    mood: str | None = Field(default=None, min_length=1, description=MUSIC_FROM_FEELING)
 
 
 def _clip_with_the_photos_in_use(
