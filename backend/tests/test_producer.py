@@ -22,7 +22,7 @@ from agents.producer import PASTE_IN_THE_PANEL, PRODUCTION_AMOUNTS_RULE
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
-from gateway.types import Said, StepFinished, TurnHandoff, TurnRequest
+from gateway.types import LoadedImage, Said, Shown, StepFinished, TurnHandoff, TurnRequest
 from jobs.models import Job
 from jobs.work import NO_FIRECRAWL
 
@@ -427,6 +427,63 @@ def test_the_real_openai_code_tells_the_producer_a_step_finished_as_the_system_n
         {"role": "user", "content": "Make it"},
         {"role": "developer", "content": finished},
     ]
+
+
+def test_the_pictures_of_a_finished_step_follow_the_system_words_from_the_user(
+    httpserver: HTTPServer, settings: Settings
+) -> None:
+    # gpt-6.2-sol refuses a picture in a developer message ("Supported values are:
+    # 'input_text' and 'encrypted_content'"), so the step's words stay with the system and its
+    # pictures come next, from the user.
+    settings.OPENAI_API_KEY = "sk-test"
+    settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
+    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
+        openai_turn("Scene 1's picture is ready!")
+    )
+    finished = "Background step finished: scene 1's starting picture is ready (version 1)."
+    picture = io.BytesIO()
+    PIL.Image.new("RGB", (8, 8), "red").save(picture, "PNG")
+
+    OpenAIProvider().take_turn(
+        TurnRequest(
+            purpose="produce",
+            model="gpt-6.2-sol",
+            instructions="You are the producer.",
+            handoff=TurnHandoff(
+                conversation=[
+                    Said(by="user", text="Make it"),
+                    StepFinished(
+                        text=finished, pictures=[Shown(label="Scene 1, version 1", key="s1v1")]
+                    ),
+                ],
+                tools=[],
+            ),
+            tools=(),
+            images=(
+                LoadedImage(
+                    label="Scene 1, version 1",
+                    key="s1v1",
+                    media_type="image/png",
+                    data=picture.getvalue(),
+                ),
+            ),
+        )
+    )
+
+    (request, _) = httpserver.log[0]
+    sent = request.get_json()["input"]
+    assert sent[:2] == [
+        {"role": "user", "content": "Make it"},
+        {"role": "developer", "content": finished},
+    ]
+    assert sent[2]["role"] == "user"
+    assert [part["type"] for part in sent[2]["content"]] == [
+        "input_text",
+        "input_text",
+        "input_image",
+    ]
+    assert sent[2]["content"][1]["text"] == "Scene 1, version 1"
+    assert len(sent) == 3
 
 
 def attachments(api: APIClient, session_id: str) -> list[tuple[str, str, list[str]]]:
