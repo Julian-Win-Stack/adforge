@@ -214,3 +214,46 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
     [landed] = [message for message in response.json() if message["seq"] == replacement["seq"]]
     [picture] = landed["attachments"]
     assert picture["scene"] == 2 and picture["kind"] == "picture"
+
+
+def test_restart_hides_the_old_worker_then_reuses_a_live_draw_key(
+    api: APIClient, session_id: str
+) -> None:
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from agents.models import ToolCall
+    from chat import picture_progress
+    from jobs import step_lines
+
+    session = Session.objects.get(pk=session_id)
+    call = ToolCall.objects.create(
+        session=session, call_id="the-picture", tool="make_picture", agent="producer", arguments={}
+    )
+    path = f"/api/sessions/{session_id}/messages/"
+
+    def poll():
+        return json.loads(api.get(path, {"picture_progress": 1})["X-Picture-Progress"])["active"]
+
+    first_claim = uuid4()
+    Session.objects.filter(pk=session_id).update(
+        producer_running=True, producer_copy=first_claim, producer_beat_at=timezone.now()
+    )
+    with step_lines.for_producer(first_claim):
+        picture_progress.start(call, "720x1280")
+    [first] = poll()
+
+    picture_progress.worker_restarted()
+    assert poll() == []
+
+    next_claim = uuid4()
+    Session.objects.filter(pk=session_id).update(
+        producer_copy=next_claim, producer_beat_at=timezone.now()
+    )
+    with step_lines.for_producer(next_claim):
+        picture_progress.start(call, "720x1280")
+    [resumed] = poll()
+    assert resumed["key"] == first["key"]
+    assert resumed["usual_seconds"] == first["usual_seconds"]
+    assert resumed["elapsed_seconds"] >= first["elapsed_seconds"]
