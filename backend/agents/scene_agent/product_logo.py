@@ -212,10 +212,12 @@ def crop_logo(data: bytes, box: Sequence[int]) -> bytes:
     crop = crop.convert("RGBA" if crop.has_transparency_data else "RGB")
     long_side = max(crop.size)
     if long_side < MIN_CROP_SIDE:
-        crop = crop.resize(
-            tuple(max(1, round(side * MIN_CROP_SIDE / long_side)) for side in crop.size),
-            PIL.Image.Resampling.LANCZOS,
+        width, height = crop.size
+        size = (
+            max(1, round(width * MIN_CROP_SIDE / long_side)),
+            max(1, round(height * MIN_CROP_SIDE / long_side)),
         )
+        crop = crop.resize(size, PIL.Image.Resampling.LANCZOS)
     saved = io.BytesIO()
     crop.save(saved, "PNG")
     return saved.getvalue()

@@ -129,6 +129,7 @@ from .models import (
     Scene,
     SceneStep,
 )
+from .music_audio import MusicTiming
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -4702,7 +4703,9 @@ class AdTimeline:
     notices: list[tuple[notices.Kind, str]]
     windows: list[tuple[float, float] | None]
     adjustments: list[str]
-    music_seconds: float | None = None
+    music_timing: MusicTiming | None = None
+    repeat_music: bool = False
+    beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
 
     @property
@@ -4715,8 +4718,8 @@ class AdTimeline:
 
     def describe(self) -> list[str]:
         result = [*self.adjustments, *(text for _, text in self.notices)]
-        length = self.music_seconds
-        if length is not None and 0 < length < self.seconds:
+        length = self.music_timing.seconds if self.music_timing is not None else 0.0
+        if self.repeat_music and 0 < length < self.seconds:
             result.append(
                 f"The saved music lasts {length:g} seconds. It will be repeated to cover "
                 f"all {self.seconds:g} seconds through the end card."
@@ -4802,9 +4805,8 @@ def ad_timeline(
 ) -> AdTimeline:
     """Fit the ad's cuts in order, preserving the sound of each speaking or voice-over cut.
 
-    Only those cuts use word times. The other clips use their planned lengths, up to what
-    was filmed. With no speech, fit the footage to the music's beats and keep the exact
-    length of each text cut.
+    Only the spoken cuts use word times. Fit the rest of the footage to the music's beats
+    where possible, starting from the actual lengths of the spoken and text-only cuts.
     Report the fallbacks with the timeline, so an ad assembled again from the same cuts
     need not record them twice.
     """
@@ -4890,15 +4892,21 @@ def ad_timeline(
         heard.append(words)
         last_words.append(None if keep_end else last_word)
 
-    music_length = None
+    music_timing = None
+    beat_cuts: tuple[int, ...] = ()
     no_footage = [part.clip is None for part in scenes]
-    if music is not None and not any(sounded) and not all(no_footage):
+    fixed = [text_only or sound for text_only, sound in zip(no_footage, sounded, strict=True)]
+    opening = assembly.opening_silence(first_word, lengths[0])
+    end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
+    repeat_music = bool(page) or not any(sounded)
+    if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
         found = music_beats(
-            music, through=sum(held_lengths) + END_CARD_SECONDS if any(windows) else None
+            music,
+            through=sum(held_lengths) + end_card_seconds if repeat_music else None,
         )
-        music_length = found.seconds
+        music_timing = found.timing
         if found.times is None:
             warnings.append(
                 (
@@ -4911,9 +4919,27 @@ def ad_timeline(
                 max(1 / assembly.FRAME_RATE, frame - start + 0.001) if frame is not None else 0.0
                 for frame, start in zip(source_frames, clip_starts, strict=True)
             ]
-            lengths, off_beat = on_the_beat(
-                lengths, held_lengths, found.times, playable_from, fixed=no_footage
+            played = lengths.copy()
+            for index, sound in enumerate(sounded):
+                if sound:
+                    start, end = assembly.spoken_clip_bounds(
+                        clip_starts[index],
+                        lengths[index],
+                        opening if index == 0 else 0.0,
+                        last_words[index],
+                    )
+                    played[index] = round(end - start, 3)
+            fitted, off_beat = on_the_beat(
+                played, held_lengths, found.times, playable_from, fixed=fixed
             )
+            beat_cuts = tuple(
+                scene.number
+                for index, (scene, _, _) in enumerate(measured)
+                if not fixed[index] and index not in off_beat
+            )
+            for index, fitted_length in enumerate(fitted):
+                if not fixed[index]:
+                    lengths[index] = fitted_length
             if off_beat:
                 numbers = ", ".join(str(measured[position][0].number) for position in off_beat)
                 warnings.append(
@@ -4933,7 +4959,7 @@ def ad_timeline(
             (scene.number, clip, length, "" if page or clip is None else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
-        opening_cut=assembly.opening_silence(first_word, lengths[0]),
+        opening_cut=opening,
         last_words=last_words,
         sounded=sounded,
         clip_starts=clip_starts,
@@ -4960,8 +4986,10 @@ def ad_timeline(
         warnings,
         windows,
         adjustments,
-        music_seconds=music_length,
-        end_card_seconds=page["end_card_seconds"] if page else END_CARD_SECONDS,
+        music_timing=music_timing,
+        repeat_music=repeat_music,
+        beat_cuts=beat_cuts,
+        end_card_seconds=end_card_seconds,
     )
 
 
@@ -5021,6 +5049,7 @@ def assemble_ad(
             card_picture=on_the_card,
             words_layer=layer,
             music_mix=music_mix,
+            music_timing=timeline.music_timing,
             loudness_problem=loudness_problems.append,
         )
         for problem in loudness_problems:
@@ -5038,6 +5067,7 @@ def assemble_ad(
         captions=[asdict(caption) for caption in timeline.captions],
         end_card=card_record,
         music_mix=music_mix.record(),
+        music_beat_cuts=list(timeline.beat_cuts),
         audio_mastering_attempted=True,
     )
     if page is None and job.scenes.exclude(on_screen="").exists():

@@ -84,9 +84,7 @@ class SetCutWindows(AdTool):
             ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
             if music is None:
                 reply.append("Make the music before joining the ad.")
-                if not any(cut.sounded for cut in timeline.cuts) and any(
-                    part.clip is not None for part in parts
-                ):
+                if any(cut.clip is not None and not cut.sounded for cut in timeline.cuts):
                     reply.append(
                         "These are the current lengths. The cut ends can move to the beat."
                     )
@@ -94,6 +92,7 @@ class SetCutWindows(AdTool):
                 ad is None
                 or ad.made_from_id != music.pk
                 or not timeline.matches(ad.cuts)
+                or ad.music_beat_cuts != list(timeline.beat_cuts)
                 or (ad.end_card or {}).get("words_page") != ad_words.layer_of(job.words_page)
             ):
                 reply.append("The ad needs a new join. Call assemble_ad to show it.")

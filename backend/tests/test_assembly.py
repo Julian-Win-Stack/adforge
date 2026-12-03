@@ -326,6 +326,39 @@ def test_music_that_runs_out_before_the_ad_ends_fades_out_rather_than_stopping_d
     )
 
 
+def test_a_long_music_track_fades_over_the_last_second_of_the_ad(tmp_path: Path) -> None:
+    silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=3)
+    ad = tmp_path / "ad.mp4"
+
+    assembly.join([(silent, one_scene(3.0))], ad, music=music(tmp_path, seconds=5), drawn=[])
+
+    heard = ad.read_bytes()
+    usual = loudness(heard, "music", between=(1.5, 1.8))
+    falling = loudness(heard, "music", between=(2.2, 2.45))
+    last = loudness(heard, "music", between=(2.75, 3))
+    assert usual > -30
+    assert usual - 9 < falling < usual - 2
+    assert last < usual - 14
+
+
+def test_a_quiet_musical_intro_is_kept_ahead_of_the_louder_music(tmp_path: Path) -> None:
+    silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=3)
+    tune = generate(
+        tmp_path / "fade-in.wav",
+        f"sine=frequency={MUSIC_HERTZ}:sample_rate=48000,afade=t=in:d=2",
+        seconds=3,
+    )
+    ad = tmp_path / "ad.mp4"
+
+    assembly.join([(silent, one_scene(3.0))], ad, music=tune, drawn=[])
+
+    heard = ad.read_bytes()
+    opening = loudness(heard, "music", between=(0, 0.2))
+    full = loudness(heard, "music", between=(2, 2.5))
+    assert opening > -55
+    assert full - opening == pytest.approx(25, abs=2)
+
+
 def test_clips_of_different_sizes_and_frame_rates_are_joined_into_one_ad_at_1080p_25fps(
     tmp_path: Path,
 ) -> None:

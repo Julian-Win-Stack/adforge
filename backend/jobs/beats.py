@@ -1,12 +1,5 @@
-"""The beats of an ad's music, found by code with no model, and the scene lengths
-that put every cut on one (#773).
+"""Find audible beats and fit scene lengths to them (#773, #1136)."""
 
-The beats come from the rise in loudness from one short slice of the track to the next (the
-onset envelope): its tempo is the lag at which the envelope best matches itself, and its
-phase the start that puts the most rises on that grid. A held tone or a wash of sound has no
-sharp rises, or no lag that stands out, so it has no clear beat."""
-
-import array
 import itertools
 import math
 import subprocess
@@ -15,83 +8,67 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from django.conf import settings
+import librosa
+import numpy as np
+from scipy.signal import find_peaks  # type: ignore[import-untyped]
 
 from adforge import file_store
 
-from . import assembly
 from .models import ProducedItem
+from .music_audio import ANALYSIS_SAMPLE_RATE, MusicTiming, read_music
 
-SAMPLE_RATE = 11025
-# Samples in one slice of the onset envelope: about 23 ms.
-HOP = 256
-SLICES_PER_SECOND = SAMPLE_RATE / HOP
-FASTEST_BPM, SLOWEST_BPM = 160, 60
-# How far the best lag's match must stand above the average lag's for a clear beat.
-CLEAR_BEAT = 1.5
-# A rise in log loudness at least this big, from one slice to the next, is a sharp onset;
-# a track with fewer than one every two seconds has no beat to cut on.
-STRONG_RISE = 0.1
-# The track must be at least this long to find a tempo in it.
+HOP = 256  # About 12 ms per onset frame.
+MIN_ONSET_PROMINENCE_DB = 1.0
 SHORTEST_TRACK_SECONDS = 2.0
-# A lag near half the best one whose match is at least this share of the best one's is the
-# beat, the best one every second beat.
-HALF_AS_GOOD = 0.6
-# How many slices either side of where a beat is due its rise may be.
-NEAR = 3
+MIN_BEATS = 3
 # A scene lasts at least one beat: this share of the music's usual gap between beats, so a
 # beat a little early still counts.
 ONE_BEAT_SHARE = 0.9
 
 
 def find_beats(music: bytes) -> list[float] | None:
-    """The beat times in `music`, an audio file, in seconds, or None when it has no clear
-    beat."""
-    samples = _samples(music)
-    slices = len(samples) // HOP
-    if slices < SHORTEST_TRACK_SECONDS * SLICES_PER_SECOND:
+    """The beat times in `music`, an audio file, on its original clock."""
+    pcm, timing = _decode(music)
+    beats = _track_beats(pcm, timing)
+    return [round(timing.start + beat, 3) for beat in beats] if beats is not None else None
+
+
+def _decode(music: bytes) -> tuple[bytes, MusicTiming]:
+    with tempfile.TemporaryDirectory() as folder:
+        track = Path(folder) / "music"
+        track.write_bytes(music)
+        return read_music(track)
+
+
+def _track_beats(pcm: bytes, timing: MusicTiming) -> list[float] | None:
+    if timing.seconds < SHORTEST_TRACK_SECONDS:
         return None
-    loudness = [
-        math.log1p(sum(abs(value) for value in samples[i * HOP : (i + 1) * HOP]) / HOP)
-        for i in range(slices)
+    samples = np.frombuffer(pcm, dtype="<f4")[round(timing.start * ANALYSIS_SAMPLE_RATE) :]
+    onset = librosa.onset.onset_strength(
+        y=samples, sr=ANALYSIS_SAMPLE_RATE, hop_length=HOP, n_fft=512
+    )
+    peaks, _ = find_peaks(onset, prominence=MIN_ONSET_PROMINENCE_DB, distance=2)
+    if len(peaks) < MIN_BEATS:
+        return None
+    # Spectral onsets detect changes a volume envelope misses. Compress their strengths
+    # so a regular quieter pulse can carry more weight than a few loud accents.
+    _, frames = librosa.beat.beat_track(
+        onset_envelope=np.sqrt(onset), sr=ANALYSIS_SAMPLE_RATE, hop_length=HOP, trim=False
+    )
+    if len(frames) < MIN_BEATS:
+        return None
+    # The tracker can extrapolate through silence and between hits. Use the nearest
+    # audible onset within one cut's tolerance and place it at the start of its rise.
+    nearest = librosa.util.match_events(frames, peaks)
+    matched = [
+        int(peaks[index])
+        for frame, index in zip(frames, nearest, strict=True)
+        if abs(frame - peaks[index]) * HOP / ANALYSIS_SAMPLE_RATE <= 0.08
     ]
-    rises = [0.0] + [max(0.0, loudness[i] - loudness[i - 1]) for i in range(1, slices)]
-    if sum(1 for rise in rises if rise > STRONG_RISE) < slices / SLICES_PER_SECOND / 2:
+    if len(matched) < MIN_BEATS or len(matched) < 2 / 3 * len(frames):
         return None
-    # Each rise spread over its neighbours, so a beat that falls between two slices still
-    # meets itself one lag later.
-    spread = [max(rises[max(0, i - 1) : i + 2]) for i in range(slices)]
-    mean = sum(spread) / slices
-    onset = [value - mean for value in spread]
-    shortest = int(SLICES_PER_SECOND * 60 / FASTEST_BPM)
-    longest = int(SLICES_PER_SECOND * 60 / SLOWEST_BPM)
-    matches = {
-        lag: sum(onset[i] * onset[i - lag] for i in range(lag, slices)) / (slices - lag)
-        for lag in range(shortest, longest + 1)
-    }
-    positive = [match for match in matches.values() if match > 0]
-    if not positive:
-        return None
-    best = max(matches.values())
-    if best < CLEAR_BEAT * sum(positive) / len(positive):
-        return None
-    lag = max(matches, key=matches.__getitem__)
-    # A track that beats every half second matches itself every second just as well, or a
-    # little better when the half second falls between two slices: a good match near half
-    # the best lag is the beat.
-    halves = [each for each in range(lag // 2 - 1, lag // 2 + 2) if each in matches]
-    if halves and max(matches[each] for each in halves) >= HALF_AS_GOOD * best:
-        lag = max(halves, key=matches.__getitem__)
-    phase = max(range(lag), key=lambda first: sum(onset[first::lag]))
-    # Each beat is the strongest rise near one lag after the beat before, so a tempo between
-    # two whole slices doesn't drift away from the music.
-    beats = []
-    at = phase
-    while at < slices:
-        at = max(range(max(0, at - NEAR), min(slices, at + NEAR + 1)), key=rises.__getitem__)
-        beats.append(round(at / SLICES_PER_SECOND, 3))
-        at += lag
-    return sorted(set(beats))
+    starts = librosa.onset.onset_backtrack(np.asarray(matched), onset)
+    return sorted({float(frame) * HOP / ANALYSIS_SAMPLE_RATE for frame in starts})
 
 
 def on_the_beat(
@@ -134,69 +111,30 @@ def on_the_beat(
     return lengths, off_beat
 
 
-def _samples(music: bytes) -> array.array[int]:
-    """`music` decoded to one channel of 16-bit samples at SAMPLE_RATE."""
-    with tempfile.TemporaryDirectory() as folder:
-        track = Path(folder) / "music"
-        track.write_bytes(music)
-        decoded = subprocess.run(
-            [
-                settings.FFMPEG,
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(track),
-                "-ac",
-                "1",
-                "-ar",
-                str(SAMPLE_RATE),
-                "-f",
-                "s16le",
-                "-",
-            ],
-            capture_output=True,
-            check=True,
-            timeout=120,
-        ).stdout
-    samples = array.array("h")
-    samples.frombytes(decoded[: len(decoded) // 2 * 2])
-    return samples
-
-
 @dataclass(frozen=True)
 class Beats:
     """The beats found in the ad's music, or None and why not."""
 
     times: list[float] | None
     missing: str = ""
-    seconds: float | None = None
+    timing: MusicTiming | None = None
 
 
 def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
-    """The beat positions in the ad's music, including repeats through `through` if given."""
+    """Beat positions on the playback clock, including repeats through `through` if given."""
     track = file_store.read(music.file)
     try:
-        times = find_beats(track)
+        pcm, timing = _decode(track)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
         said = failed.stderr.decode(errors="replace").strip() if failed.stderr else ""
         return Beats(None, f"ffmpeg couldn't read the music ({said or failed})")
-    seconds = None
-    if through is not None:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "music"
-            path.write_bytes(track)
-            seconds = assembly.seconds_of(path)
-        if times is not None and 0 < seconds < through:
-            # The join loops the same file at its measured duration, which can differ
-            # from the length that was requested when the track was made.
-            times = sorted(
-                {
-                    round(beat + cycle * seconds, 3)
-                    for cycle in range(math.ceil(through / seconds))
-                    for beat in times
-                }
-            )
+    times = _track_beats(pcm, timing)
+    if times is None:
+        return Beats(None, "no clear beat was found in the music", timing)
+    cycles = math.ceil(through / timing.seconds) if through is not None else 1
     return Beats(
-        times, "" if times is not None else "no clear beat was found in the music", seconds
+        sorted(
+            {round(beat + cycle * timing.seconds, 3) for cycle in range(cycles) for beat in times}
+        ),
+        timing=timing,
     )

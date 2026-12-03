@@ -137,10 +137,9 @@ class AssembleAd(AdTool):
     The words page draws over the clips and on the plain text-only and end-card stretches.
     The first delivery waits for your look at the assembled ad. Later owner edits are shown
     as soon as they are joined. Speaking and voice-over clips keep their sound
-    and have captions timed from the words. Music-only
-    clips play with the music alone. In an all-music ad the clips follow the closest beats
-    they can reach, and text-only cuts keep their planned lengths. Call once the footage
-    and music are ready."""
+    and have captions timed from the words. Music-only clips end on the closest beats they
+    can reach, and text-only cuts keep their planned lengths. Call once the footage and
+    music are ready."""
 
     name = "assemble_ad"
     runs_while_paused = True
@@ -170,6 +169,7 @@ class AssembleAd(AdTool):
         review += _join_questions(job, ad)
         words = (ad.end_card or {}).get("words_page")
         levels = _music_levels(ad)
+        beat_report = _beat_report(ad)
         if again:
             parts = (
                 "clips, music and words page"
@@ -180,7 +180,7 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                f"so nothing was made again. {levels}" + review
+                f"so nothing was made again. {levels}{beat_report}" + review
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -203,7 +203,7 @@ class AssembleAd(AdTool):
         elif any(sounded):
             how = "speech and captions on the spoken cuts, the music alone on the other cuts, "
         elif any(cut["clip"] is not None for cut in ad.cuts):
-            how = "clips timed to the music's beats where possible, with the music alone, "
+            how = "clips with the music alone, "
         else:
             how = "the planned text-only cuts with music, "
         page_or_parts = "the words page" if words else "each scene's overlay and the end card"
@@ -214,10 +214,29 @@ class AssembleAd(AdTool):
         )
         return (
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
-            f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}. {levels}"
+            f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}. {levels}{beat_report}"
             + (" Tell the shop owner." if shown else "")
             + review
         )
+
+
+def _beat_report(ad: ProducedItem) -> str:
+    fitted: list[int] = ad.music_beat_cuts or []
+    planned = [
+        cut["scene"]
+        for cut in ad.cuts
+        if cut["clip"] is not None and not cut["sounded"] and cut["scene"] not in fitted
+    ]
+    result = []
+    if (fitted or planned) and any(cut["sounded"] for cut in ad.cuts):
+        result.append("Spoken cuts kept their whole words.")
+    if fitted:
+        verb = "ends" if len(fitted) == 1 else "end"
+        result.append(f"{_scenes(fitted).capitalize()} {verb} on beats of the music.")
+    if planned:
+        kept = "keeps its cut length" if len(planned) == 1 else "keep their cut lengths"
+        result.append(f"{_scenes(planned).capitalize()} {kept} without a reachable beat.")
+    return "".join(f" {sentence}" for sentence in result)
 
 
 def _music_levels(ad: ProducedItem) -> str:
@@ -545,7 +564,10 @@ def _assemble_current(
             card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
             for ad in job.produced.filter(
-                kind=ProducedItem.Kind.FINISHED_AD, made_from=music, audio_mastering_attempted=True
+                kind=ProducedItem.Kind.FINISHED_AD,
+                made_from=music,
+                audio_mastering_attempted=True,
+                music_beat_cuts=list(timeline.beat_cuts),
             ).order_by("-version"):
                 if (
                     ad.music_mix == mix_record
@@ -563,6 +585,7 @@ def _assemble_current(
                             captions=ad.captions,
                             end_card=ad.end_card,
                             music_mix=ad.music_mix,
+                            music_beat_cuts=ad.music_beat_cuts,
                             audio_mastering_attempted=True,
                         )
                     if show_now:

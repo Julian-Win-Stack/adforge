@@ -1599,6 +1599,12 @@ class ProducedItem(models.Model):
         help_text="For a finished ad, the music levels used in this version. Blank uses the "
         "starting levels.",
     )
+    music_beat_cuts = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Scene numbers whose cuts were fitted to audible beats in this finished ad. "
+        "Null for ads rendered before the current music fitting.",
+    )
     audio_mastering_attempted = models.BooleanField(
         default=False,
         db_default=False,

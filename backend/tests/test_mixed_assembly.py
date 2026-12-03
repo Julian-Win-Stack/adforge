@@ -1,5 +1,7 @@
-"""The Producer assembles a mixed plan through the chat."""
+"""The Producer assembles music-only and mixed plans through the chat."""
 
+import io
+import wave
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,15 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.work import music_prompt
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, loudness, recorded, video
+from .conftest import (
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    handoffs,
+    loudness,
+    recorded,
+    results_of,
+    video,
+)
 from .test_assembly import clip, music
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
@@ -129,7 +139,49 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
         assert loudness(rendered, "voice", between=span) > -40
         assert loudness(rendered, "music", between=span) == pytest.approx(alone - 13, abs=1)
     assert loudness(rendered, "voice", between=(4.8, 5.8)) < -45
-    assert not any("No clear beat" in text for _, text in recorded(api, producer.session_id))
+    assert any("No clear beat" in text for _, text in recorded(api, producer.session_id))
+    job.refresh_from_db()
+    assert any(warning["kind"] == "beats_not_found" for warning in warnings_for_ad(job))
+
+
+@pytest.mark.real_ffmpeg
+def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    spoken = MIXED_SCENES[0]
+    shots = [{**MIXED_SCENES[2], "seconds": seconds} for seconds in (3.3, 3.8)]
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken, *shots]))
+    job = Job.objects.get()
+    for scene in job.scenes.order_by("number"):
+        source = clip(tmp_path, f"made-{scene.number}", seconds=5)
+        _finished_clip(scene, source, 5, last_word=1.8)
+    fake_model.music_beat_every = 0.75
+    fake_model.MUSIC_FIRST_BEAT = 0.75
+    track = fake_model.compose(model="fake", prompt="test track", seconds=16)
+    padded = io.BytesIO()
+    with wave.open(io.BytesIO(track), "rb") as sound, wave.open(padded, "wb") as out:
+        out.setparams(sound.getparams())
+        silence = b"\x00" * sound.getframerate() * sound.getnchannels() * sound.getsampwidth()
+        out.writeframes(silence + sound.readframes(sound.getnframes()))
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        version=1,
+        file=file_store.save("music-with-a-silent-start.wav", padded.getvalue()),
+        seconds=17,
+    )
+
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
+
+    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    voice, first_shot, second_shot = ad.cuts
+    assert (voice["clip_start"], voice["clip_end"], voice["end"]) == (0.55, 2.3, 1.75)
+    assert [first_shot["end"], second_shot["end"]] == pytest.approx([5.25, 9], abs=0.035)
+    assert " ".join(caption["text"] for caption in ad.captions) == spoken["line"]
+    rendered = file_store.read(ad.file)
+    assert loudness(rendered, "voice", between=(0.9, 1.23)) > -40
+    assert loudness(rendered, "music", between=(0, 0.25)) > -40
+    answer = results_of("assemble_ad")[-1]
+    assert "whole words" in answer and "Scenes 2 and 3 end on beats" in answer
 
 
 def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
