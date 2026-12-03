@@ -11,7 +11,7 @@ from gateway.models import ModelCall
 from jobs import library, library_items, real_photo, scene_references
 from jobs.models import ProducedItem, Scene, SceneStep
 
-from . import one_agent_changes, one_agent_scenes, step_signals
+from . import one_agent_scenes, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -67,9 +67,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 )
                 original = self.photo(scene)
                 one_agent_scenes.require_idle_scene(scene)
-                run, filing = one_agent_changes.run_for_work(
-                    call, scene, one_agent_scenes.open_run(scene)
-                )
+                run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 free = not settings.QUALITY_CHECKS and not real_photo.needs_extension(
@@ -146,9 +144,7 @@ class EditScenePicture(ChangeScenePicture):
                 )
                 picture = one_agent_scenes.starting_picture(scene, self.picture)
                 one_agent_scenes.require_idle_scene(scene)
-                run, filing = one_agent_changes.run_for_work(
-                    call, scene, one_agent_scenes.open_run(scene)
-                )
+                run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 one_agent_scenes.start_making_step(
@@ -194,9 +190,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
                 )
                 picture = one_agent_scenes.starting_picture(scene, self.picture)
                 one_agent_scenes.require_idle_scene(scene)
-                run, filing = one_agent_changes.run_for_work(
-                    call, scene, one_agent_scenes.open_run(scene)
-                )
+                run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.end_pictures >= run.end_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "end"))
                 one_agent_scenes.start_making_step(

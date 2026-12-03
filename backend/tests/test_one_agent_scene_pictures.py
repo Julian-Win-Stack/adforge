@@ -231,7 +231,7 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
     with pytest.raises(WorkerStopped):
         steps.run_next()
     assert len(fake_model.edits_asked) == 1
-    assert not handoffs("draw_scene_picture")
+    assert fake_model.edits == 0
 
     tasks.carry_on_after_the_worker_starts()
     steps.run_held()

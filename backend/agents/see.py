@@ -31,12 +31,13 @@ from jobs import (
     step_lines,
     work,
 )
-from jobs.models import AgentFix, Job, ProducedItem, Scene
+from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun
 
 from . import page_for_producer, picture_budget
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool, _product_job, _the_ad
+from .scene_agent.look_at_library import watched_moment
 from .scene_agent.media import judge_words, try_parts, try_shown
 
 
@@ -320,6 +321,53 @@ class See(AdTool):
         return ToolResult(text, pictures)
 
 
+class OneAgentSee(See):
+    """See ad and library pictures, a scene's versions and tries, or a joined ad. To see a
+    watched moment, use library with its video and moment numbers. For an older try, choose
+    its scene run. Leave the run empty to see the latest and list earlier runs."""
+
+    video: int | None = Field(default=None, description="Watched video number when using library.")
+    scene_run: int | None = Field(default=None, description="Earlier scene run when using try.")
+
+    def run(self, call: ToolCall) -> ToolResult:
+        if self.video is not None:
+            if self.what != "library" or self.number is None or self.scene_run is not None:
+                raise Refused("For a watched moment choose library, with video and moment number.")
+            job = self._job(call)
+            if job is None:
+                raise Refused("Read the product page before opening a video moment.")
+            if self.scene is not None:
+                _scene_of(job, self.scene, needed=False)
+            return watched_moment(job, self.video, self.number)
+        if self.scene_run is not None and self.what != "try":
+            raise Refused("Use the scene run number only when looking at a try.")
+        if self.what != "try":
+            return super().run(call)
+        job = self._job(call)
+        if job is None or self.number is None:
+            raise Refused("Name the ad's scene and try number.")
+        scene = _scene_of(job, self.scene, needed=True)
+        assert scene is not None
+        runs = ", ".join(
+            map(
+                str,
+                SceneAgentRun.objects.filter(agent_fix__step__scene=scene)
+                .order_by("id")
+                .values_list("id", flat=True),
+            )
+        )
+        try:
+            title, shown, pictures = _try_of(scene, self.number, self.scene_run)
+        except Refused as refused:
+            if runs:
+                raise Refused(f"{refused} Scene runs: {runs}.") from refused
+            raise
+        return ToolResult(
+            f"Showing {title}.\n\n{shown}\n\nScene runs: {runs}.\n\n{scene_facts(scene)}",
+            fitted(pictures, picture_budget.MOST_SEE_PICTURES),
+        )
+
+
 def _look_action(what: What, scene: int | None, number: int | None) -> str | None:
     if what == "library":
         target = "the library sheets"
@@ -521,11 +569,20 @@ def _place_shown(scene: Scene) -> tuple[str, str, list[Image]]:
     return f"scene {scene.number}'s place", f"{named}.", [Image(label=named, key=place.file)]
 
 
-def _try_of(scene: Scene, number: int) -> tuple[str, str, list[Image]]:
+def _try_of(
+    scene: Scene, number: int, scene_run: int | None = None
+) -> tuple[str, str, list[Image]]:
     """Try `number` of the scene's newest fix, as the fixing agent looks at it: what its
     clip was sent and its frames, with the judge's words; try 0 is the clip it fixes."""
-    fixing = AgentFix.objects.filter(step__scene=scene).order_by("id").last()
+    fixes = AgentFix.objects.filter(step__scene=scene)
+    if scene_run is not None:
+        fixes = fixes.filter(scene_runs__id=scene_run)
+    fixing = fixes.order_by("id").last()
     if fixing is None:
+        if scene_run is not None:
+            raise Refused(
+                f"Scene {scene.number} has no run {scene_run}. Choose a run of this scene."
+            )
         raise Refused(f"scene {scene.number} has had no fix, so it has no tries.")
     parts = try_parts(fixing, number)
     if parts is None:
@@ -542,7 +599,8 @@ def _try_of(scene: Scene, number: int) -> tuple[str, str, list[Image]]:
     if not shown:
         raise Refused(f"scene {scene.number}'s try {number} has no pictures to show.")
     return (
-        f"scene {scene.number}, try {number} of its newest fix",
+        f"scene {scene.number}, try {number}"
+        + (f" of run {scene_run}" if scene_run is not None else " of its newest fix"),
         f"{said} {judge_words(ruling)}".strip(),
         shown,
     )

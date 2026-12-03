@@ -94,6 +94,7 @@ _override: object | None = None
 # The tool call whose work is running now. Every model call made meanwhile is recorded
 # against it, so a tool call's cost is the sum of its model calls.
 _running_tool: ContextVar[ToolCall | None] = ContextVar("running_tool", default=None)
+_save_picture_intent: ContextVar[bool] = ContextVar("save_picture_intent", default=False)
 
 # The purposes Azure refused in this step. Photo-dropping, sheet splitting, and remaking
 # an answer must all keep using OpenAI, including after an intermediate probe succeeds.
@@ -250,13 +251,15 @@ def use_model(provider: object) -> Iterator[None]:
 
 
 @contextmanager
-def charged_to(tool_call: ToolCall | None) -> Iterator[None]:
+def charged_to(tool_call: ToolCall | None, *, save_picture_intent: bool = False) -> Iterator[None]:
     """Record model calls against `tool_call`, or directly against their job and session."""
     token = _running_tool.set(tool_call)
+    picture_intent = _save_picture_intent.set(save_picture_intent)
     try:
         with text_step():
             yield
     finally:
+        _save_picture_intent.reset(picture_intent)
         _running_tool.reset(token)
 
 
@@ -766,6 +769,7 @@ def _picture_made(
                 handoff,
                 lambda: _limited_picture(job, purpose, model, provider, make),
                 session=session,
+                save_intent=_save_picture_intent.get(),
             )
         except RefusedForMoney as refused:
             if not azure_set_up:
@@ -785,6 +789,7 @@ def _picture_made(
             handoff,
             lambda: _kept(purpose, model, make(provider, True)),
             session=session,
+            save_intent=_save_picture_intent.get(),
         )
 
 
@@ -1274,6 +1279,7 @@ def _recorded[Result](
     told: _Told | None = None,
     remake: bool = True,
     retry: bool = True,
+    save_intent: bool = False,
 ) -> Result:
     """Run `make` with retries, recording every attempt: what was called, what it cost, how
     long it took, whether it worked, and any judgement, and what the model was `told` beside
@@ -1313,15 +1319,29 @@ def _recorded[Result](
             ) as traced,
         ):
             started = time.monotonic()
+            intent = (
+                ModelCall.objects.create(
+                    **recorded, attempt=attempts, outcome=ModelCall.Outcome.STARTED, duration_ms=0
+                )
+                if save_intent
+                else None
+            )
+
+            def keep_attempt(**outcome: Any) -> ModelCall:
+                if intent is None:
+                    return ModelCall.objects.create(**recorded, attempt=attempts, **outcome)
+                for field, value in outcome.items():
+                    setattr(intent, field, value)
+                intent.save(update_fields=outcome.keys())
+                return intent
+
             try:
                 made = make()
             except Exception as error:
                 # An unusable answer, or a turn the safety filter refused once written, was
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
-                failed_call = ModelCall.objects.create(
-                    **recorded,
-                    attempt=attempts,
+                failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
                     input_tokens=billed[0] if billed else None,
@@ -1335,9 +1355,7 @@ def _recorded[Result](
                     _say_out_of_money(job, session, error.service, error)
                 call_observer.recorded(failed_call)
                 raise
-            kept_call = ModelCall.objects.create(
-                **recorded,
-                attempt=attempts,
+            kept_call = keep_attempt(
                 output=made.output,
                 outcome=ModelCall.Outcome.SUCCEEDED,
                 input_tokens=made.bill.input_tokens,

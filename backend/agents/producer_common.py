@@ -21,6 +21,21 @@ from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
 
 
+def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) -> str:
+    """Remind the Producer what the changed ad is for after the owner gives the go."""
+    from .tasks import _awaiting_replan_go
+
+    if not call.session.one_agent or not (job.chosen_plan or {}).get("idea"):
+        return ""
+    if not saving_replan and _awaiting_replan_go(job, call.session):
+        return ""
+    idea = f"Ad idea: {job.idea}\n" if job.idea else ""
+    return (
+        f"\n\n{idea}Look at the whole ad against its idea. Reshape it if the change left a hole "
+        "or a repeat. Never add a filler scene to make up time."
+    )
+
+
 def _owner_photos(numbers: Collection[int]) -> str:
     return owner_file_names("photo", numbers)
 

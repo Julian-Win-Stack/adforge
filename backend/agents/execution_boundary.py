@@ -23,7 +23,7 @@ class ExecutionBoundary(Protocol):
         self,
         call: ToolCall,
         fixing: AgentFix,
-        picture: ProducedItem,
+        picture: ProducedItem | None,
         end_picture: ProducedItem | None,
     ) -> None: ...
 
@@ -57,7 +57,10 @@ def defer_owner_parts(job: Job) -> bool:
 
 
 def before_film(
-    call: ToolCall, fixing: AgentFix, picture: ProducedItem, end_picture: ProducedItem | None
+    call: ToolCall,
+    fixing: AgentFix,
+    picture: ProducedItem | None,
+    end_picture: ProducedItem | None,
 ) -> None:
     boundary = _boundary.get()
     if boundary is not None:

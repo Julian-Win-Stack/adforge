@@ -45,6 +45,7 @@ class ModelCall(models.Model):
     """One attempt at one model call. The only source of cost and time numbers."""
 
     class Outcome(models.TextChoices):
+        STARTED = "started"
         SUCCEEDED = "succeeded"
         FAILED = "failed"
 
