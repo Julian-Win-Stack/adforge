@@ -39,7 +39,6 @@ const circles = new Set([
 // Ember marks (rule 5). The round send button is the sole button with an Ember ground.
 const brandMarks = new Set([
   ".brand-mark", // the logo
-  ".hero-mark", // the logo on the first screen
   ".working-ring", // the progress ring
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
@@ -52,7 +51,7 @@ const brandMarks = new Set([
   '.plan-card-row[data-picked="true"]',
   '.plan-card-row[data-picked="true"] .plan-card-tick',
   ".plan-card-pick",
-  ".plan-card-progress-bar.filled",
+  '.plan-card-progress-bar[data-filled="true"]',
   ".link-chip",
   ".prose a",
   ".prose a:hover",

@@ -1045,9 +1045,12 @@ test("agent replies draw paragraphs, headings, lists, tables, bold and italics",
   expect(table.textContent).not.toContain("|");
 
   expect(prose.textContent).toBe(
-    "5 * 3 and red | blue and snake_case.\n<b>word</b> <script>word</script> [link](https://example.test)",
+    "5 * 3 and red | blue and snake_case.\n<b>word</b> <script>word</script> link",
   );
-  expect(prose.querySelector("b, script, em, strong, a, code")).toBeNull();
+  expect(within(prose).getByRole("link", { name: "link" }).getAttribute("href")).toBe(
+    "https://example.test",
+  );
+  expect(prose.querySelector("b, script, em, strong, code")).toBeNull();
   expect(thread.getByText(owner).textContent).toBe(owner);
   expect(thread.getByText(notice).textContent).toBe(notice);
 });
@@ -1130,6 +1133,23 @@ test("links in the agent's words are left as written", async () => {
     "I read https://shop.example/products/red-mug and it's a mug.",
   );
   expect(agent.querySelector(".link-chip")).toBeNull();
+});
+
+test("the agent can link to a guide with an explicit web link", async () => {
+  await session([
+    said("user", "Where is the guide?"),
+    said(
+      "agent",
+      "See [**the care guide**](https://shop.example/care). [Unsafe](javascript:alert%281%29)",
+    ),
+  ]);
+
+  const agent = screen.getByRole("listitem", { name: "The agent's message" });
+  const guide = within(agent).getByRole("link", { name: "the care guide" });
+  expect(guide.getAttribute("href")).toBe("https://shop.example/care");
+  expect(guide.querySelector("strong")?.textContent).toBe("the care guide");
+  expect(within(agent).getAllByRole("link")).toEqual([guide]);
+  expect(agent.textContent).toContain("[Unsafe](javascript:alert%281%29)");
 });
 
 test("a chat not yet started is titled New chat, and the list comes back with Show chats", async () => {

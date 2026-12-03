@@ -29,7 +29,7 @@ import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
 import { RepliesProvider } from "./Passages";
-import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon, SparkIcon } from "./icons";
+import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon } from "./icons";
 
 const POLL_EVERY_MS = 2000;
 
@@ -521,10 +521,9 @@ export function Chat({
 
               {empty && (
                 <div className="hero">
-                  <span className="hero-mark">
-                    <SparkIcon size={26} />
-                  </span>
-                  <h1>What are we making today?</h1>
+                  <h1>
+                    What are we <span className="hero-accent">making</span> today?
+                  </h1>
                   <p>
                     Paste a product link and say what the ad should do. The agent reads the page,
                     plans the scenes and hands you a finished video.

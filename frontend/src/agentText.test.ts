@@ -96,7 +96,7 @@ describe("agentBlocks", () => {
     ["a rule with the wrong count", "a | b\n---"],
     ["unpaired marks", "**, ****, **  **, __x__ and *one\ntwo*"],
     ["tags", '<b>x</b> <script>alert(1)</script> <i title="*x*">'],
-    ["links and code", "[link](https://example.test) `code` > quote"],
+    ["unsafe links and code", "[link](javascript:alert%281%29) `code` > quote"],
     ["a dash rule", "---"],
   ])("leaves %s as written", (_, text) => {
     const blocks = agentBlocks(text);
@@ -134,5 +134,13 @@ describe("cleanWords", () => {
     expect(cleanWords(stored, stored.indexOf("Two"), stored.indexOf("Opens") + 2)).toBe(
       "Two\nAd Op",
     );
+  });
+
+  test("keeps the original positions of words in a formatted link label", () => {
+    const text = "See [the **care guide**](https://shop.example/care) first.";
+    const start = text.indexOf("care");
+    expect(cleanWords(text)).toBe("See the care guide first.");
+    expect(cleanWords(text, start, start + 10)).toBe("care guide");
+    expect(cleanWords(text, text.indexOf("https:"), text.indexOf(")"))).toBe("");
   });
 });
