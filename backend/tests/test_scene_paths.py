@@ -2,8 +2,10 @@
 
 import pytest
 
+from chat.models import Session
+from jobs.models import Job, Scene
 from jobs.plan_form import OnScreen, Sound, StartsFrom
-from jobs.scene_paths import ScenePath, path_for
+from jobs.scene_paths import ScenePath, can_redraw_shop_model, path_for
 
 ON_CAMERA = "A person talking on screen needs their speaking voice."
 DRAWN_START = "A person talking on screen needs a drawn starting picture."
@@ -54,3 +56,20 @@ def test_every_kind_of_scene_has_a_path_or_a_reason(
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("one_agent", "on_screen", "eligible"),
+    [(True, "product", True), (False, "product", False), (False, "using", True)],
+)
+def test_a_drawn_scene_without_named_people_can_redraw_a_shop_model(
+    one_agent: bool, on_screen: OnScreen, eligible: bool
+) -> None:
+    scene = Scene(
+        job=Job(session=Session(one_agent=one_agent)),
+        on_screen=on_screen,
+        starts_from="drawn",
+        saved_person_in_shot=False,
+        purpose="Show someone using the product.",
+    )
+    assert can_redraw_shop_model(scene) is eligible

@@ -96,11 +96,19 @@ def is_silent(scene: Scene) -> bool:
 
 
 def can_redraw_shop_model(scene: Scene) -> bool:
-    """A shop model redraw uses the shop photo instead of the ad's saved person."""
+    """Free plans store a drawn shot with no saved person as a product shot."""
     return (
-        scene.on_screen == "using"
-        and scene.starts_from == "drawn"
+        scene.starts_from == "drawn"
         and scene.saved_person_in_shot is False
+        and (
+            scene.on_screen == "using"
+            or (
+                scene.on_screen == "product"
+                and bool(scene.purpose)
+                and (session := scene.job.session) is not None
+                and session.one_agent
+            )
+        )
     )
 
 
