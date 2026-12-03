@@ -19,9 +19,9 @@ from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.plan_form import CastName
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import execution_boundary, hard_list, reusable_media, scene_agent
+from . import execution_boundary, hard_list, one_agent_changes, reusable_media, scene_agent
 from .loop import Refused
-from .models import ToolCall
+from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
@@ -124,16 +124,18 @@ def run_inputs(scene: Scene) -> dict[str, Any]:
     return {**lifecycle._row(scene), **{field: getattr(scene, field) for field in PLAN_CHOICES}}
 
 
-def record_run_edit(run: SceneAgentRun, before: dict[str, Any], scene: Scene) -> None:
+def record_run_edit(
+    work: SceneAgentRun | AskedChangeFiling, before: dict[str, Any], scene: Scene
+) -> None:
     """Remember a direct edit so the agent can choose a take from before it."""
     after = run_inputs(scene)
     owner_replaced_line = before["owner_words"] != after["owner_words"]
     for name, value in after.items():
         if before[name] == value or (owner_replaced_line and name in {"line", "owner_words"}):
             continue
-        original, last = run.scene_edits.get(name, (before[name], before[name]))
-        run.scene_edits[name] = [original if before[name] == last else before[name], value]
-    run.save(update_fields=["scene_edits"])
+        original, last = work.scene_edits.get(name, (before[name], before[name]))
+        work.scene_edits[name] = [original if before[name] == last else before[name], value]
+    work.save(update_fields=["scene_edits"])
 
 
 def _tries_left(run: SceneAgentRun | None) -> int:
@@ -168,6 +170,7 @@ def start_making_step(
     picture: ProducedItem | None = None,
     made_from: ProducedItem | None = None,
     enqueue: bool = True,
+    filing: AskedChangeFiling | None = None,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
     require_idle_scene(scene)
@@ -183,6 +186,8 @@ def start_making_step(
     )
     if run is None:
         run = scene_agent.current_run(scene_agent.started(step))
+        if filing is not None:
+            one_agent_changes.attach_filing(run, filing)
     elif run.finished_at is not None:
         # The earlier choice stays saved while the Producer makes another try in this run.
         fixing = run.agent_fix
@@ -236,7 +241,10 @@ class DrawScenePicture(AdTool):
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-                run = run_for_making(locked, call.session)
+                require_idle_scene(locked)
+                run, filing = one_agent_changes.run_for_work(call, locked, open_run(locked))
+                if filing is None:
+                    run = run_for_making(locked, call.session)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 _, earlier = self.references(locked)
@@ -247,6 +255,7 @@ class DrawScenePicture(AdTool):
                     SceneStep.Kind.DRAW_SCENE_PICTURE,
                     run=run,
                     note=self.description,
+                    filing=filing,
                 )
             else:
                 numbers = [

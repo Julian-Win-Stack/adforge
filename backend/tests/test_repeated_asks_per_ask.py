@@ -139,6 +139,82 @@ def test_the_new_case_set_prints_its_estimate_without_starting_paid_work(
     assert not (tmp_path / "run.json").exists()
 
 
+def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen = "breaks-08-lens"
+    files = case_files.ASKED_CHANGES_CASES_FILE
+    launched: dict[str, Any] = {}
+
+    def fake_run(*args: Any, **kwargs: Any) -> int:
+        launched.update(kwargs)
+        return 0
+
+    monkeypatch.setattr("evals.repeated_asks.__main__.run", fake_run)
+    assert (
+        main(
+            [
+                "run",
+                "--name",
+                "direct",
+                "--out",
+                str(tmp_path),
+                "--cases-file",
+                str(files),
+                "--cases",
+                chosen,
+                "--one-agent",
+            ]
+        )
+        == 0
+    )
+    assert launched["one_agent"] is True
+
+    child = tmp_path / "player.py"
+    child.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(BACKEND)!r})\n"
+        "from evals.repeated_asks.runner import Session, save_attempt\n"
+        "assert os.environ['REPEATED_ASKS_ONE_AGENT'] == '1'\n"
+        "out = Path(os.environ['REPEATED_ASKS_OUT'])\n"
+        "for row in json.loads(os.environ['REPEATED_ASKS_SESSIONS']):\n"
+        "    save_attempt(out, Session(**row), {'asks': [], 'cost_usd': 0})\n"
+    )
+    assert (
+        run(
+            "direct",
+            [case_files.load_cases(files)[chosen]],
+            cases_file=files,
+            out=tmp_path,
+            repeats=1,
+            parallel=1,
+            yes=True,
+            one_agent=True,
+            command=lambda _: [sys.executable, str(child)],
+            say=io.StringIO(),
+        )
+        == 0
+    )
+    assert json.loads((tmp_path / "run.json").read_text())["one_agent"] is True
+
+    said = io.StringIO()
+    assert (
+        run(
+            "legacy",
+            [case_files.load_cases(files)[chosen]],
+            cases_file=files,
+            out=tmp_path,
+            repeats=1,
+            parallel=1,
+            yes=False,
+            say=said,
+        )
+        == 1
+    )
+    assert "other producer mode" in said.getvalue()
+
+
 def test_a_cut_off_session_is_saved_separately_and_replayed(tmp_path: Path) -> None:
     cases = case_files.load_cases(case_files.ASKED_CHANGES_CASES_FILE)
     case_id = "impossible-fails-01-brush"

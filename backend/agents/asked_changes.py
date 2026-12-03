@@ -71,7 +71,7 @@ def require_producer_start(call: ToolCall, scene: Scene) -> None:
         )
 
 
-def _require_owner_try(scene: Scene, message: Message, change: AskedChange | None = None) -> None:
+def require_owner_try(scene: Scene, message: Message, change: AskedChange | None = None) -> None:
     if any(counted(run) for run in _owner_runs(scene, message)):
         reason = f"this owner message already had its one try for this scene. {_KEEP_THE_CLIP}"
         if change is not None:
@@ -120,16 +120,16 @@ def file_note(
     coverage = None
     refusal = ""
     if change is None:
-        _require_owner_try(scene, message)
+        require_owner_try(scene, message)
         number = (changes.aggregate(last=Max("number"))["last"] or 0) + 1
         change = AskedChange.objects.create(
             session=call.session, number=number, description=description
         )
     else:
         coverage = AskedChangeScene.objects.filter(change=change, scene=scene).first()
-        refusal = _closed_refusal(coverage, message) if coverage is not None else ""
+        refusal = closed_refusal(coverage, message) if coverage is not None else ""
         if not refusal:
-            _require_owner_try(scene, message, change)
+            require_owner_try(scene, message, change)
     if coverage is None:
         coverage = AskedChangeScene.objects.create(
             change=change, scene=scene, before_clip=stale.current_clip(scene)
@@ -230,6 +230,8 @@ def run_ended(step: SceneStep, run: SceneAgentRun | None, *, include_linked: boo
         status = DID_NOT_COUNT
         if run.step_failed:
             status += " The owner's note can be sent again in the same message."
+        elif step.status == SceneStep.Status.FAILED:
+            status += " The same owner message can still have its run."
     else:
         number = _try_number(run)
         status = f"This was try {number}, the one try for this scene in that owner message."
@@ -283,6 +285,8 @@ def counted(run: SceneAgentRun, step: SceneStep | None = None) -> bool:
         # A render that arrives after the replacement remains a version, but was
         # still unfinished when the new ask was admitted.
         return made_clip(run, by=run.finished_at)
+    if run.agent_fix.step.kind != SceneStep.Kind.SCENE_AGENT:
+        return made_clip(run)
     step = step or run.agent_fix.step
     return (not run.step_failed and step.status != SceneStep.Status.CANCELLED) or made_clip(run)
 
@@ -313,7 +317,7 @@ def tries_before_note(coverage: AskedChangeScene, message: Message) -> list[Scen
     return tries
 
 
-def _closed_refusal(coverage: AskedChangeScene, message: Message) -> str:
+def closed_refusal(coverage: AskedChangeScene, message: Message) -> str:
     tries = tries_before_note(coverage, message)
     if not is_closed(len(tries)):
         return ""

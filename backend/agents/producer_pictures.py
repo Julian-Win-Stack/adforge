@@ -310,6 +310,7 @@ class AddToLibrary(Tool):
             raise Failed(f"nothing was added to the library.\n{said}")
         direction = (
             "For a change the owner asked for, use file_scene_change before drawing or filming. "
+            "Give scene-note pictures to draw_scene_picture by library number. "
             if call.session.one_agent
             else "Pass a scene its owner's direction with pass_note. "
         )
