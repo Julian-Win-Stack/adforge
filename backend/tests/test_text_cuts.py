@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
@@ -20,9 +22,11 @@ from .conftest import (
     paid_for,
     picture_at,
     results_of,
+    served,
 )
 from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip
+from .test_producer_assemble import ads_shown
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -35,6 +39,61 @@ TEXT_SCENE = {
     "shows": "Only a line of text, shown on a plain background.",
     "saved_person_in_shot": False,
 }
+
+
+@pytest.mark.real_words_page
+@pytest.mark.real_ffmpeg
+def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    settings: Settings,
+) -> None:
+    opening = {
+        **TEXT_SCENE,
+        "seconds": 3.0,
+        "shows": "Animated text over a full-screen shop photo of the product.",
+    }
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=[opening], person=None, voice=None)
+    )
+    page = """
+      <style>
+        @keyframes slide { to { transform:translateX(180px) } }
+        img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+        p { position:absolute; top:560px; left:40px; color:white; font:bold 110px Inter;
+            animation:slide 3s linear both; }
+        aside { position:absolute; inset:0; background:black; color:white;
+                padding:400px 100px; font:bold 80px Inter }
+      </style>
+      <section data-end="cut:1:end"><img src="picture-1.png"><p>Stoneware Mug</p></section>
+      <aside data-start="end-card:start">Stoneware Mug · $24.00</aside>
+    """
+    producer.told(
+        "Make the ad with words moving over the product photo.",
+        ("create_music", {}),
+        ("write_words_page", {"html": page}),
+        ("assemble_ad", {}),
+        ("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None}),
+        "Here is the ad.",
+    )
+
+    assert results_of("write_words_page")[-1].startswith("Stored the words page")
+    [message] = ads_shown(api, session_id)
+    [video] = message["attachments"]
+    data = served(video["url"], settings)
+    middle = picture_at(data, 1.5)
+    assert middle.size == (1080, 1920)
+    corner = _rgb(middle, 10, 10)
+    assert all(110 < channel < 240 for channel in corner)
+    assert _rgb(middle, 1060, 1900) == corner
+    assert any(
+        isinstance(pixel, tuple) and min(pixel) > 240
+        for pixel in middle.crop((140, 680, 1000, 810)).get_flattened_data()
+    )
+    assert max(_rgb(picture_at(data, 3.1), 10, 10)) < 15
 
 
 @pytest.mark.real_ffmpeg

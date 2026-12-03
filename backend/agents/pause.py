@@ -16,7 +16,7 @@ from jobs.models import AgentFix, SceneStep
 
 from . import page_video_watch, step_signals
 from .models import SystemNote
-from .producer import PRODUCER, STEP_NAMES
+from .producer import STEP_NAMES, producer_for
 
 # What the chat shows as the pause takes hold, before the producer's own line.
 PAUSED_NOTICE = "Paused. Nothing new is started until you write."
@@ -43,7 +43,7 @@ def pause(session: Session, *, wake: bool = True) -> None:
         locked.save(update_fields=["paused_at"])
         running = SceneStep.objects.filter(
             tool_call__session=session,
-            tool_call__agent=PRODUCER.name,
+            tool_call__agent=producer_for(locked).name,
             status=SceneStep.Status.RUNNING,
         )
         # A fix's step queued again to carry it on (with the shop owner's answer, or after an

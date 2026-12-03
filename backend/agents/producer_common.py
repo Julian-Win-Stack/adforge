@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from pydantic import Field, StrictInt
 
 from chat.models import Message
+from gateway.types import Image
 from jobs import notices
 from jobs.models import (
     Job,
@@ -16,7 +17,7 @@ from jobs.models import (
 )
 
 from . import picture_budget, producer_history
-from .loop import Refused, Tool
+from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
 
 
@@ -102,7 +103,27 @@ class ReadEarlierCall(Tool):
 
     call_id: str = Field(description="The call id, as the folded line gives it.")
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall) -> str | ToolResult:
+        if page := picture_budget.scene_step_page(self.call_id):
+            step_id, first = page
+            step = (
+                SceneStep.objects.filter(
+                    pk=step_id,
+                    tool_call__session=call.session,
+                    tool_call__agent=call.agent,
+                    finished_at__isnull=False,
+                )
+                .exclude(status=SceneStep.Status.CANCELLED)
+                .first()
+            )
+            if step is None:
+                raise Refused(f"none of your finished steps has the reference {self.call_id}.")
+            last = first - 1 + picture_budget.MOST_SEE_PICTURES
+            pictures = [Image(**each) for each in step.pictures[first - 1 : last]]
+            answer = producer_history.step_answer(step.result)
+            if last < len(step.pictures):
+                answer += "\n" + picture_budget.step_recovery_hint(step_id, first=last + 1)
+            return ToolResult(answer, pictures)
         earlier = call.session.tool_calls.filter(
             agent=call.agent, call_id=self.call_id, finished_at__isnull=False
         ).first()
