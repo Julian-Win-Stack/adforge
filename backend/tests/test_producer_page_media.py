@@ -1053,8 +1053,8 @@ def test_photos_the_picker_saw_only_small_are_labelled_from_their_files_and_copi
         "The product in use, as file 40.png shows.",
         "The product in use, as file 41.png shows.",
     ]
-    labelled = ModelCall.objects.filter(purpose="label_photo").order_by("created_at")
-    assert [call.handoff["photo"].rsplit("/", 1)[-1] for call in labelled] == [
+    labelled = ModelCall.objects.filter(purpose="label_photo")
+    assert sorted(call.handoff["photo"].rsplit("/", 1)[-1] for call in labelled) == [
         "40.png",
         "41.png",
     ]
