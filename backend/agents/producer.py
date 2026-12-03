@@ -692,6 +692,10 @@ ONE_AGENT_PRODUCER = replace(
     .replace("For a shot with no usable clip, use the replacement steps in Assembly. ", "")
     .replace("Use the replacement steps in Assembly if an approved shot has no usable clip. ", "")
     .replace(
+        FINISHED_AD_REVIEW_RULES,
+        "The first join is held for your review. Follow the join's answer before replying.\n",
+    )
+    .replace(
         "pass the quoted passage to a scene agent as an owner quote.",
         "treat the quoted passage as the owner's own words.",
     )

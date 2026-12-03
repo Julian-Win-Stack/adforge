@@ -18,7 +18,7 @@ from jobs.plan_form import PlanForm, PlanWords, ScenePlan, SceneWithPurpose
 from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .producer_common import AdTool, _with_its_page
+from .producer_common import AdTool, _with_its_page, whole_ad_reminder
 
 
 class ReplannedScene(ScenePlan):
@@ -269,6 +269,8 @@ class WritePlan(AdTool, PlanForm):
                 f"\n{checked.length_finding} Adjust the plan or tell the owner its length "
                 "before making the ad."
             )
+        if old:
+            result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result

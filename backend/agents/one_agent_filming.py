@@ -14,7 +14,8 @@ from jobs.picture_rules import SIDE_RULE
 from . import execution_boundary, one_agent_scenes, scene_agent, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .producer_common import AdTool
+from .one_agent_scenes import CLIP_LIMIT_REACHED
+from .producer_common import AdTool, whole_ad_reminder
 from .scene_agent import lifecycle
 from .scene_agent.film import judge_picture_references, render_try, submit_try
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
@@ -23,10 +24,7 @@ from .scene_forms import prose_video_prompt
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
-CLIP_LIMIT_REACHED = (
-    "All four clip tries of this run have been used. Keep the best take that shows the "
-    "scene's purpose, or give up the scene."
-)
+KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 UNCHANGED_THIRD_TRY = (
     "This third try used the same planned action as try 2. Change the angle, framing or "
     "action for the next try and carry the same purpose."
@@ -67,7 +65,7 @@ class FilmScene(AdTool):
             if not call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).exists():
                 scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
                 one_agent_scenes.require_idle_scene(scene)
-                run = one_agent_scenes.open_run(scene)
+                run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise Refused(CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
@@ -319,7 +317,8 @@ class GiveUpScene(AdTool):
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
             run = _ready_run(scene)
             explanation = f"{reason} Alternative: {alternative}"
-            kept = scene_agent.abandon_run(run.agent_fix, run, explanation)
+            fixing = run.agent_fix
+            kept = scene_agent.abandon_run(fixing, run, explanation, fallback_clip=fixing.kept)
             outcome = (
                 KEPT_PREVIOUS_CLIP
                 if kept
@@ -333,4 +332,6 @@ class GiveUpScene(AdTool):
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-            return scene_agent.checkpoint_ending(call, run, f"{outcome} {explanation}")
+            return scene_agent.checkpoint_ending(
+                call, run, f"{outcome} {explanation}" + whole_ad_reminder(call, scene.job)
+            )
