@@ -1,5 +1,6 @@
 """The Producer writes and joins the words page over saved clips."""
 
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,24 @@ from .test_scene_step_lines import _line, _step
 from .test_write_plan import plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _stub_join(monkeypatch: pytest.MonkeyPatch, composite: Callable[..., None]) -> None:
+    """Observe the words and picture composite, then save its placeholder as the final ad."""
+
+    def finish(raw: Path, into: Path, _notice: Callable[[str], None] | None) -> None:
+        raw.replace(into)
+
+    monkeypatch.setattr(assembly, "_ffmpeg", composite)
+    monkeypatch.setattr(assembly, "_finish_sound", finish)
+
+
+def _sent_captions(arguments: tuple[str, ...]) -> str:
+    filters = arguments[arguments.index("-filter_complex") + 1]
+    _, marker, input_file = filters.partition("subtitles=filename=")
+    assert marker
+    path, _, _ = input_file.partition(":fontsdir=")
+    return Path(path).read_text()
 
 
 def _ready_ad(
@@ -287,11 +306,11 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     def ffmpeg(*arguments: str) -> None:
         commands.append(arguments)
         target = Path(arguments[-1])
-        captions.append((target.parent / "text.ass").read_text())
+        captions.append(_sent_captions(arguments))
         target.write_bytes(b"the ad")
 
     monkeypatch.setattr(words_page, "draw_words_draft", draw, raising=False)
-    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    _stub_join(monkeypatch, ffmpeg)
     paid = paid_for()
     html = "<strong>A new line</strong>"
     producer.told(
@@ -377,7 +396,7 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
         Path(arguments[-1]).write_bytes(b"the edited ad")
 
     monkeypatch.setattr(words_page, "draw_words_draft", draft)
-    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    _stub_join(monkeypatch, ffmpeg)
     paid = paid_for()
     first = '<p data-start="cut:2:start">A line</p>'
     next_page = '<p data-start="cut:2:start">New line</p>'
@@ -565,11 +584,11 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
         step_lines.append(_line(api, session_id))
         commands.append(arguments)
         target = Path(arguments[-1])
-        captions.append((target.parent / "text.ass").read_text())
+        captions.append(_sent_captions(arguments))
         target.write_bytes(b"the finished ad")
 
     monkeypatch.setattr(words_page, "draw_words_draft", draft)
-    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
+    _stub_join(monkeypatch, ffmpeg)
     producer.told(
         "Give these ads different words. Show me ad two as it stands, too.",
         ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>"}),

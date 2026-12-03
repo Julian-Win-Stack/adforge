@@ -368,6 +368,35 @@ def test_an_ad_that_takes_too_long_to_put_together_is_a_failure_a_later_try_may_
     assert ads() == []
 
 
+def test_a_failed_loudness_measurement_keeps_the_ad_with_a_developer_notice(
+    api: APIClient,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = subprocess.run
+
+    def without_mix_measurement(arguments: list[str], **kwargs: Any) -> Any:
+        if any(arg.endswith("/mix.mov") for arg in arguments) and any(
+            "loudnorm" in arg for arg in arguments
+        ):
+            return subprocess.CompletedProcess(arguments, 1, "", "The loudness filter failed.")
+        return run(arguments, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", without_mix_measurement)
+
+    assemble(fake_model, say, review=True)
+
+    assert "Assembled the ad" in results_of("assemble_ad")[-1]
+    assert len(ads_shown(api, session_id)) == 1
+    assert any(
+        "Kept the ad's mix at its original level" in text and "loudness filter failed" in text
+        for _, text in recorded(api, session_id)
+    )
+
+
 def test_a_clip_plays_at_most_half_a_second_after_its_last_word(
     fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
@@ -491,8 +520,111 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     assert len(ads_shown(api, session_id)) == 1
     assert results_of("assemble_ad")[-1] == (
         "The ad was already assembled from these clips, overlays, this music and end card "
-        "(version 1, 18 seconds) and shown to the shop owner, so nothing was made again."
+        "(version 1, 18 seconds) and shown to the shop owner, so nothing was made again. "
+        "Music at 0.2 while someone talks and 0.9 alone."
     )
+
+
+def test_an_unchanged_legacy_ad_is_mastered_once_when_joined_again(
+    fake_model: FakeModel, finished: None, say: Callable[..., None]
+) -> None:
+    assemble(fake_model, say, review=True)
+    (old,) = ads()
+    # Versions saved before audio mastering have no record of it.
+    ProducedItem.objects.filter(pk=old.pk).update(audio_mastering_attempted=False)
+
+    assemble(fake_model, say)
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2,")
+    assemble(fake_model, say)
+    assert "already assembled" in results_of("assemble_ad")[-1]
+    assert [ad.version for ad in ads()] == [1, 2]
+
+
+def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
+    fake_model: FakeModel, finished: None, say: Callable[..., None]
+) -> None:
+    assemble(fake_model, say, review=True)
+    choice = {
+        "under_voice": 0.123456789,
+        "alone": 0.8,
+        "moments": [
+            {"start": 8, "end": 9.5, "level": 0.6},
+            {"start": 14, "end": 17, "level": 1.0},
+        ],
+    }
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {"music_mix": choice})]),
+        turn(says="Here's your ad!"),
+    )
+    say("Put the ad together with the music lower under the voice.")
+
+    levels = "Music at 0.123456789 while someone talks and 0.8 alone, and 0.6 from second 8 to 9.5"
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2,")
+    assert levels in results_of("assemble_ad")[-1]
+    assert "1 from second 14 to 17." in results_of("assemble_ad")[-1]
+
+    assemble(fake_model, say)
+    assert "already assembled" in results_of("assemble_ad")[-1]
+    assert levels in results_of("assemble_ad")[-1]
+
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 2.5}]}),
+                ("assemble_ad", {}),
+            ]
+        ),
+        turn(says="I've shortened the opening."),
+    )
+    say("Shorten the opening.")
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 3,")
+    assert levels in results_of("assemble_ad")[-1]
+    assert "1 from second 14 to 15.5." in results_of("assemble_ad")[-1]
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {"music_mix": "reset"})]),
+        turn(says="I've reset the music levels."),
+    )
+    say("Put the music back to the starting levels.")
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 4,")
+    assert "Music at 0.2 while someone talks and 0.9 alone." in results_of("assemble_ad")[-1]
+
+
+@pytest.mark.parametrize(
+    ("choice", "fix"),
+    [
+        ({"under_voice": 1.1}, "choose a music level from 0 to 1"),
+        (
+            {"moments": [{"start": 16, "end": 19, "level": 0.4}]},
+            "Choose a start and end between 0 and 18 seconds.",
+        ),
+        (
+            {"moments": [{"start": 10, "end": 9, "level": 0.4}]},
+            "Put the earlier second first.",
+        ),
+    ],
+    ids=["out-of-range-level", "outside-the-ad", "end-before-start"],
+)
+def test_join_refuses_an_invalid_music_choice_with_a_fix(
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+    choice: dict[str, Any],
+    fix: str,
+) -> None:
+    fake_model.respond(
+        "produce",
+        turn(calls=[("assemble_ad", {"music_mix": choice})]),
+        turn(says="I'll adjust the mix."),
+    )
+    say("Put the ad together with these music levels.")
+
+    (refusal,) = results_of("assemble_ad")
+    assert refusal.startswith("Refused:") and fix in refusal
+    assert ads() == []
 
 
 def test_the_music_plays_under_the_voice_and_is_cut_to_the_ads_length(

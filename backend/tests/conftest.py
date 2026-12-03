@@ -1210,13 +1210,15 @@ def loudness(
     """How loud a video's sound is, in dB, in the fake voice's band (its 440 Hz tone) or the
     fake music's (its 110 Hz hum): over the whole video, or `between` two times in seconds.
     Silence is about -91 dB."""
-    # Each filter is run a few times over, so little of the other band leaks through.
-    heard = {
-        "voice": ",".join(["highpass=f=300"] * 2),
-        "music": ",".join(["lowpass=f=200"] * 4),
+    frequency, passes = {
+        "voice": (FakeModel.VOICE_HERTZ, 2),
+        "music": (FakeModel.MUSIC_HERTZ, 4),
     }[band]
+    tone = f"bandpass=f={frequency}:width_type=h:width=60"
+    heard = ",".join([tone] * passes)
     if between is not None:
-        heard = f"atrim={between[0]}:{between[1]}," + heard
+        # Let the filters settle on the preceding audio before measuring a short excerpt.
+        heard += f",atrim={between[0]}:{between[1]}"
     with _written(data) as file:
         measured = subprocess.run(
             [settings.FFMPEG, "-i", file, "-af", f"{heard},volumedetect", "-f", "null", "-"],
