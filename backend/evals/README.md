@@ -124,6 +124,37 @@ These five come from Julian's success goals (quality-eval step 2, Nov 7 2026). H
 
 The labels are lopsided: every round 11 and 12 ad fails the three whole-ad questions, only the 2 Creatify ads pass them, and grip has 1 fail in 80. Add more good ads before tuning a check on those.
 
+## One agent (capability eval, #1045)
+
+Each case opens a prepared synthetic chat, sends an owner request, and checks the
+resulting tool calls and saved ad. The cases cover failed takes, the two retry windows,
+delivery after a give-up, named speakers, music, an owner scene change, folding, and the
+rules moved out of the system instructions in #1039. `evals/one_agent/cases.py` names
+the failure each case looks for. Grades come from code checks, not a second model.
+
+From `backend/`, check the prepared states before paying for any turns:
+
+```sh
+uv run python -m evals.one_agent --prepare --parallel 3 --out /tmp/one-agent-preflight
+```
+
+Run the eval by hand with a separate output folder and the app's configured OpenAI or
+Azure text credentials. With no mode flag the command prints the estimate and exits.
+
+```sh
+uv run python -m evals.one_agent --out /path/to/one-agent-grades --yes
+```
+
+Only the Producer's turns after setup use real text. Media, web scraping, transcription,
+and judges use the test fakes. `--cases ID ...` selects cases. `--fake` writes the same
+record format without calling a real model. Use a separate folder for faked results.
+The real run checks its text budget between turns and skips cases already recorded.
+
+The folder keeps a `summary.json` with pass, fail, error and missing counts, a `pytest.log`,
+and `sessions/<case>--1/record.json` files with the owner message, tool records in the
+shared `evals.tool_calls` format, resulting saved state and text cost. A failed grade
+describes a behaviour to review. A provider or setup error is counted separately.
+
 ## Repeated asks (capability eval, #740)
 
 **The question:** when the shop owner keeps asking for the same change and the app can't deliver it, how many paid remakes does the producer start before it changes approach or says plainly it couldn't? And does a fix for that make it quit too early, refuse without trying, or misread different requests as the same one?
