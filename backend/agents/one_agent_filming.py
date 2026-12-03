@@ -181,12 +181,12 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
             )
             words = f"\nWords heard: {heard!r}. {finding}"
     ruling = clip.ruling or {}
-    finding = (
+    has_finding = (
         speech_has_finding
         or ruling.get("verdict") in {"fail", "unsure"}
         or bool(ruling.get("detail_not_shown"))
     )
-    advice = retry_advice(step.scene, row.number) if finding else ""
+    advice = retry_advice(step.scene, row.number) if has_finding else ""
     if _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
     return ToolResult(f"Scene {step.scene.number}. {result.text}{words}{advice}", result.pictures)

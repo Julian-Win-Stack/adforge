@@ -157,6 +157,7 @@ class DrawScenePicture(AdTool):
         hard_list.refuse_part_picture_elsewhere(scene, list(named))
         hard_list.refuse_how_to_photo(scene.job, list(named))
 
+        assert scene.job.session_id is not None
         earlier = ProducedItem.objects.filter(
             job__session_id=scene.job.session_id,
             kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
