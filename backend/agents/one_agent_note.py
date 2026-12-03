@@ -37,6 +37,8 @@ def for_ad(
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
     if job.idea:
         lines.append(f"IDEA: {job.idea}")
+    elif title := _accepted_idea_title(job):
+        lines.append(f"Accepted idea: {title}")
     if people := _people(job, chat_pictures):
         lines.append(f"People: {', '.join(people)}.")
     lines.extend(("", "SCENES"))
@@ -66,6 +68,15 @@ def for_ad(
                 lines.append(f"{step.capitalize()}:")
             lines.extend(f"- {line}" for line in playbooks.reminders(book))
     return "\n".join(lines)
+
+
+def _accepted_idea_title(job: Job) -> str:
+    chosen = job.chosen_plan or {}
+    idea = chosen.get("idea")
+    if isinstance(idea, dict) and isinstance(title := idea.get("title"), str):
+        return title
+    owner_idea = chosen.get("owner_idea")
+    return owner_idea if isinstance(owner_idea, str) else ""
 
 
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:

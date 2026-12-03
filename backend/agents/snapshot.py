@@ -141,15 +141,6 @@ def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> st
     return "\n".join(["From the app, pictures available as references:", *lines]) if lines else ""
 
 
-def _idea_title(job: Job) -> str:
-    chosen = job.chosen_plan or {}
-    idea = chosen.get("idea")
-    if isinstance(idea, dict) and isinstance(title := idea.get("title"), str):
-        return title
-    owner_idea = chosen.get("owner_idea")
-    return owner_idea if isinstance(owner_idea, str) else ""
-
-
 def _edit_pending(
     session: Session, job: Job, versions: Sequence[tuple[Scene, list[work.Version]]]
 ) -> bool:

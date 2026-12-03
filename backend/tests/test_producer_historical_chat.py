@@ -17,6 +17,9 @@ def test_the_producer_continues_a_chat_with_an_earlier_scene_run(
 ) -> None:
     session = Session.objects.get(pk=session_id)
     job = Job.start(session)
+    earlier_idea = "A familiar morning gets one small improvement."
+    job.chosen_plan = {"idea": {"title": earlier_idea}}
+    job.save(update_fields=["chosen_plan"])
     scene = job.scenes.create(number=1, kind=Scene.Kind.BROLL, status=Scene.Status.FINISHED)
     now = timezone.now()
     handoff = ToolCall.objects.create(
@@ -92,6 +95,7 @@ def test_the_producer_continues_a_chat_with_an_earlier_scene_run(
     )
     posted = api.post(path + "messages/", {"text": "Change the words on scene 1."}, format="json")
     assert posted.status_code == 201
+    assert earlier_idea in fake_model.turns_taken[0].handoff.snapshot
     names = {tool.name for tool in fake_model.turns_taken[-1].tools}
     assert {"draw_scene_picture", "film", "file_scene_change"} <= names
     assert not {"start_scene_agent", "pass_note"} & names
