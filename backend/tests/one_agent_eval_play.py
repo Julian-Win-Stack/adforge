@@ -66,6 +66,18 @@ CAST = [
     {"name": "Maya", "looks": "Dark curly hair", "voice": "Warm contralto", "gender": "woman"},
     {"name": "Jo", "looks": "Round glasses", "voice": "Soft baritone", "gender": "man"},
 ]
+IDEAS = [
+    {**idea, "who_is_on_screen": people, "feeling": feeling}
+    for idea, (people, feeling) in zip(
+        CARD["ideas"],
+        (
+            ("No one. No spoken lines.", "It feels reassuring to know the mug will stay warm."),
+            ("A commuter checks the fit, without speaking.", "Their morning routine feels easier."),
+            ("No one. No spoken lines.", "The guarantee gives the viewer confidence to buy."),
+        ),
+        strict=True,
+    )
+]
 MAX_MODEL_TURNS = 6
 MAX_WORK_STEPS = 8
 
@@ -199,13 +211,19 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         return []
 
     ideas = [
-        {**CARD["ideas"][0], "title": "The host asks and the guest answers", "built_on": IDEA},
-        *CARD["ideas"][1:],
+        {
+            **IDEAS[0],
+            "title": "The host asks and the guest answers",
+            "built_on": IDEA,
+            "who_is_on_screen": "Maya holds the mug and asks one question; Jo answers in one line.",
+            "feeling": "Seeing the mug in both hands makes its size feel familiar.",
+        },
+        *IDEAS[1:],
     ]
     chat.producer.told(
         "Show your ideas.", turn(calls=[("show_plan_card", {**CARD, "ideas": ideas})])
     )
-    assert results_of("show_plan_card")
+    assert chat.session.plan_cards.exists(), results_of("show_plan_card")
     if state == "ideas":
         return []
 
@@ -587,7 +605,7 @@ def prove_the_fixture(
         chat.fake.respond(
             "produce",
             turn(calls=[("break_down_reference_ad", {"video": 1})]),
-            turn(calls=[("show_plan_card", {**CARD, "reference_video": 1})]),
+            turn(calls=[("show_plan_card", {**CARD, "ideas": IDEAS, "reference_video": 1})]),
         )
     elif case.state == "bad-file":
         chat.fake.respond(

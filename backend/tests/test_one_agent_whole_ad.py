@@ -77,8 +77,21 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         "title": "A mug in two hands",
         "built_on": idea,
         "opens": scenes[0]["shows"],
+        "who_is_on_screen": "The host offers the mug to the guest. Each says one line.",
+        "feeling": "Sharing a familiar mug makes the morning feel a little warmer.",
     }
-    card = {**CARD, "ideas": [chosen, *CARD["ideas"][1:]], "ideas_pick": 1}
+    other_ideas = [
+        {**item, "who_is_on_screen": people, "feeling": feeling}
+        for item, (people, feeling) in zip(
+            CARD["ideas"][1:],
+            (
+                ("A commuter checks the fit, without speaking.", "Their commute feels easier."),
+                ("No one. No spoken lines.", "The guarantee gives the viewer confidence to buy."),
+            ),
+            strict=True,
+        )
+    ]
+    card = {**CARD, "ideas": [chosen, *other_ideas], "ideas_pick": 1}
 
     def draw_layer(
         html: str, *, output: Path, seconds: float, **_: Any
