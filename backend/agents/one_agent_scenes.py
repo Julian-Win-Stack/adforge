@@ -41,9 +41,16 @@ MAKING_STEPS = (
 )
 CLIP_LIMIT_REACHED = (
     "All four clip tries of this scene have been used. Keep the best take that shows the "
-    "scene's purpose, or give up the scene and reshape the ad. Only a change the shop owner "
-    "asks for in this scene opens more tries."
+    "scene's purpose, give up the scene and reshape the ad, or ask the shop owner. Only a "
+    "change they ask for in this scene opens more tries."
 )
+
+
+class ClipTriesUsed(Refused):
+    """The scene's four clip tries are used, and no owner's change opened more (#1130)."""
+
+    def __init__(self) -> None:
+        super().__init__(CLIP_LIMIT_REACHED)
 
 
 def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: bool = True) -> Scene:
@@ -167,11 +174,16 @@ def run_for_making(
         call, scene, current, filming=filming, owner_asked=owner_asked
     )
     if not reviewing or (filing is not None and run is None):
+        if run is None and filing is None:
+            # A new Producer run carries on the scene's count, so refuse before any work.
+            latest = _runs(scene).first()
+            if latest is not None and not _tries_left(latest):
+                raise ClipTriesUsed()
         return run, filing
     if run is None:
         raise Refused(f"Scene {scene.number} has no filming run to continue at this review.")
     if not _tries_left(run):
-        raise Refused(CLIP_LIMIT_REACHED)
+        raise ClipTriesUsed()
     return run, filing
 
 

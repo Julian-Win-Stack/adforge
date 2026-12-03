@@ -50,7 +50,7 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .one_agent_scenes import CLIP_LIMIT_REACHED
+from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
 from .scene_agent import lifecycle
 from .scene_agent.film import judge_picture_references, render_try, submit_try
@@ -144,15 +144,14 @@ class FilmScene(AdTool):
     def run(self, call: ToolCall) -> str:
         try:
             return self._film(call)
-        except Refused as refusal:
-            if str(refusal) == CLIP_LIMIT_REACHED:
-                notices.post_notice(
-                    _a_checked_scene(call, self.scene, ad=self.ad).job,
-                    notices.SCENE_CLIP_TRIES_USED,
-                    f"Scene {self.scene}: {CLIP_LIMIT_REACHED}",
-                    Message.Level.PROBLEM,
-                    scene=self.scene,
-                )
+        except ClipTriesUsed as refusal:
+            notices.post_notice(
+                _a_checked_scene(call, self.scene, ad=self.ad).job,
+                notices.SCENE_CLIP_TRIES_USED,
+                f"Scene {self.scene}: {refusal}",
+                Message.Level.PROBLEM,
+                scene=self.scene,
+            )
             raise
 
     def _film(self, call: ToolCall) -> str:
@@ -165,7 +164,7 @@ class FilmScene(AdTool):
                     call, scene, filming=True, owner_asked=self.owner_asked
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
-                    raise Refused(CLIP_LIMIT_REACHED)
+                    raise ClipTriesUsed()
                 if scene.people is not None and scene.line and speaker(scene) is None:
                     raise Refused(
                         "Name the one speaker for this line with edit_scene before filming."
@@ -518,9 +517,16 @@ def _scene_try(run: SceneAgentRun | None, row: AgentFixTry) -> int:
 
 
 def _unchanged_third_try(step: SceneStep, row: AgentFixTry, run: SceneAgentRun) -> bool:
-    if row.number != SAME_SCENE_TRIES + 1:
+    if _scene_try(run, row) != SAME_SCENE_TRIES + 1:
         return False
-    previous = _tries(run).filter(number=SAME_SCENE_TRIES).select_related("step").first()
+    previous = (
+        AgentFixTry.objects.filter(
+            agent_fix__step__scene=step.scene, step__isnull=False, pk__lt=row.pk
+        )
+        .select_related("step")
+        .order_by("-pk")
+        .first()
+    )
     return previous is not None and previous.step is not None and previous.step.shows == step.shows
 
 

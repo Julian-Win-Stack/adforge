@@ -187,7 +187,9 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
     if not states:
         states.append("Not made.")
     states.extend(saved_labels)
-    states.append(_tries_left(active.clips if active else 0, running=running is not None))
+    # A finished run's count carries on to the scene's next Producer run (#1130).
+    used = run.clips if run is not None else 0
+    states.append(_tries_left(used, running=running is not None))
     return states, _SceneWork.MAKING
 
 

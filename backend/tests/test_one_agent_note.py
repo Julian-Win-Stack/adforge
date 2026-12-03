@@ -308,7 +308,8 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
     assert not one_agent_note.scene_settled(scene)
     rewritten = _note(ad)
     assert "Given up" not in rewritten
-    assert "Tries: 0/4" in rewritten
+    # Rewriting the scene doesn't give it four new tries (#1130).
+    assert "Tries: 4/4" in rewritten
     assert "NOW: making a product shot" in rewritten
 
 

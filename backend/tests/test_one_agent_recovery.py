@@ -4,7 +4,8 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.one_agent_filming import UNCHANGED_THIRD_TRY
+from agents.one_agent_filming import UNCHANGED_THIRD_TRY, retry_advice
+from agents.one_agent_scenes import CLIP_LIMIT_REACHED
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
 from jobs import plan_edits
@@ -250,14 +251,44 @@ def test_ending_a_run_does_not_give_the_scene_four_more_tries(
     producer.told("Stop there.", end, "I ended the scene's run.")
     assert not results_of(ending)[-1].startswith("Refused")
 
-    producer.told("Draw it fresh.", draw(scene.number), "Started a new picture.")
+    pictures = handoffs("make_starting_picture")
+    producer.told("Film it again.", film(scene.number), draw(scene.number), "I tried again.")
+    assert CLIP_LIMIT_REACHED in results_of("film")[-1]
+    assert CLIP_LIMIT_REACHED in results_of("draw_scene_picture")[-1]
     producer.steps.run_held()
-    assert "clips 4 of 4" in recent_results(fake_model)[-1].text
-    producer.told("Film it again.", film(scene.number), "I tried to film again.")
-    refused = results_of("film")[-1].lower()
-    assert refused.startswith("refused") and "four clip tries" in refused
     assert len(handoffs("make_broll_clip")) == 4
-    assert any("four clip tries" in text.lower() for _, text in recorded(api, producer.session_id))
+    assert handoffs("make_starting_picture") == pictures
+    assert any(CLIP_LIMIT_REACHED in text for _, text in recorded(api, producer.session_id))
+
+
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_the_owners_change_opens_four_new_tries_after_the_cap(
+    planned: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Draw the second scene.", draw(2), turn())
+    producer.steps.run_held()
+    for _ in range(4):
+        producer.told("Film the scene.", film(2), turn())
+        producer.steps.run_held()
+    producer.told("Keep the best one.", keep(2), turn())
+
+    request = "Show the mug closer in scene 2."
+    filed = (
+        "file_scene_change",
+        {
+            "scene": 2,
+            "instruction": "Keep the mug closer during the second shot.",
+            "quotes": [request],
+            "new_asked_change": request,
+        },
+    )
+    producer.told(request, filed, film(2, owner_asked=True), turn())
+    assert results_of("film")[-1].startswith("Started")
+    producer.steps.run_held()
+    assert len(handoffs("make_broll_clip")) == 5
 
 
 @pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
@@ -277,5 +308,6 @@ def test_a_new_run_after_a_kept_take_carries_on_the_scene_phases(
     producer.told("Film the opening again.", film(1), turn())
     producer.steps.run_held()
     result = recent_results(fake_model)[-1].text
-    assert "a different scene with the same purpose, try 1 of 2" in result
-    assert "clips 3 of 4" in result
+    scene = Scene.objects.get(number=1)
+    assert retry_advice(scene, 3) in result
+    assert UNCHANGED_THIRD_TRY in result

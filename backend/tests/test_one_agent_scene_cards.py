@@ -94,7 +94,8 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
     assert first["number"] == 1
     assert [end["number"] for end in first["ends"]] == [1]
 
-    for number in range(1, 5):
+    # Three takes leave the scene one try for the new opening below (#1130).
+    for number in range(1, 4):
         producer.told("Film one take.", film(), turn())
         producer.steps.run_held()
         versions = _scene_card(api, producer.session_id, 1)["versions"]
@@ -116,7 +117,7 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
     assert swap.status_code == 200, swap.json()
     swapped = _scene_card(api, producer.session_id, 1)["versions"]
     assert next(version["number"] for version in swapped if version["in_ad"]) == 1
-    assert [version["number"] for version in swapped] == [1, 2, 3, 4]
+    assert [version["number"] for version in swapped] == [1, 2, 3]
 
     path = f"/api/sessions/{producer.session_id}/messages/"
     before_give_up: list[tuple[str, int]] = []
