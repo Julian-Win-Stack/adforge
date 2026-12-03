@@ -21,6 +21,7 @@ from .conftest import (
     results_of,
     scripted_turns,
 )
+from .test_free_scene_plan import free_from_checked
 from .test_note_photos import sending_notes
 from .test_one_agent_film import film, keep
 from .test_one_agent_recovery import _approved_plan
@@ -236,7 +237,7 @@ def test_keeping_the_earlier_clip_puts_back_the_scene_changed_before_drawing(
     assert previous is not None
 
     ask = "Try moving the mug much closer to the camera in scene 2."
-    change = plan_edits.scene_plan(scene).model_dump()
+    change = free_from_checked(plan_edits.scene_plan(scene).model_dump())
     change["shows"] = "The mug fills the foreground and hides the far edge of the table."
     producer.told(
         ask,

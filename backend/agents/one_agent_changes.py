@@ -151,6 +151,22 @@ def pending_filing(
     return filing
 
 
+def edit_record(
+    call: ToolCall, scene: Scene, *, owner_asked: bool
+) -> SceneAgentRun | AskedChangeFiling | None:
+    """Remember which run or unstarted filing owns a tentative scene edit."""
+    from .one_agent_scenes import open_run
+
+    run = open_run(scene)
+    if owner_asked:
+        filing = pending_filing(scene, run, asked_changes.owner_message_for(call))
+        if filing is not None and (run is None or run.asked_filing_id != filing.pk):
+            require_open(filing)
+            remember_earlier_clip(filing)
+            return filing
+    return run
+
+
 def run_for_work(
     call: ToolCall,
     scene: Scene,
