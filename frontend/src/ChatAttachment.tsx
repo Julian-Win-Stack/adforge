@@ -1,6 +1,13 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useRef, type ComponentProps, type ReactNode } from "react";
 import type { Attachment, DrawingPicture, Message } from "./api";
 import { AdReady } from "./FinishedAd";
+import {
+  clipFixName,
+  clipFixTitle,
+  MarkClipFix,
+  type ClipFixAction,
+  type OpenMarkFix,
+} from "./MarkClipFix";
 import { ArrivingPicture } from "./PictureProgress";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
@@ -26,6 +33,36 @@ export function attachmentLabel(
   return `${prefix}Scene ${message.suggested_note!.scene} · ${index === 0 ? "old" : "new"}`;
 }
 
+export function attachmentFix(
+  message: Message,
+  attachment: Attachment,
+  label: string | null,
+  open: OpenMarkFix,
+  adLabel?: string,
+): ClipFixAction | undefined {
+  // The sent list identifies saved clips after their scene has left the plan.
+  const savedClip = attachment.sent != null;
+  const scene = attachment.scene ?? (savedClip ? message.suggested_note?.scene : undefined);
+  const step = message.step;
+  if (
+    attachment.kind !== "video" ||
+    attachment.finished_ad ||
+    message.role === "user" ||
+    (scene === undefined && !savedClip) ||
+    (step?.state === "started" && step.kind === "clip" && step.scene === scene)
+  )
+    return;
+  return {
+    open,
+    source: {
+      label: clipFixTitle(label ?? clipFixName(scene, adLabel), attachment.version),
+      url: attachment.url,
+      video: { message: message.seq, position: attachment.position },
+      scene,
+    },
+  };
+}
+
 /** What a message carries: a picture shows, a sound plays, a video can be watched. A scene's
  * picture or clip shows its `label` under it, and a clip its starting picture (`cover`) until
  * played; a finished ad is drawn by the chat as a small card (`finished`) that opens the ads
@@ -37,6 +74,7 @@ export function AttachmentView({
   cover,
   finished = null,
   arriving,
+  markFix,
 }: {
   attachment: Attachment;
   role: Message["role"];
@@ -44,7 +82,9 @@ export function AttachmentView({
   cover: string | undefined;
   finished?: Omit<ComponentProps<typeof AdReady>, "attachment"> | null;
   arriving?: DrawingPicture;
+  markFix?: ClipFixAction;
 }) {
+  const player = useRef<HTMLVideoElement>(null);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
     label === null ? (
@@ -77,8 +117,9 @@ export function AttachmentView({
     );
   }
   if (finished !== null) return <AdReady attachment={attachment} {...finished} />;
-  return labelled(
+  const clip = labelled(
     <video
+      ref={player}
       className="video"
       controls
       playsInline
@@ -87,5 +128,13 @@ export function AttachmentView({
       src={attachment.url}
       aria-label="Video the agent made"
     />,
+  );
+  return markFix ? (
+    <div className="clip-with-mark">
+      {clip}
+      <MarkClipFix action={markFix} player={player} />
+    </div>
+  ) : (
+    clip
   );
 }

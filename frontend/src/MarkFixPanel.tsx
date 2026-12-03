@@ -379,8 +379,9 @@ export function MarkFixPanel({
           )}
           <div className="mark-fix-note">
             <span className="mark-fix-chip">
-              {clock(at)}
-              {scene === null ? "" : ` · Scene ${scene}`}
+              {source.scene !== undefined
+                ? `Scene ${source.scene} · ${clock(at)}`
+                : `${clock(at)}${scene === null ? "" : ` · Scene ${scene}`}`}
             </span>
             <textarea
               aria-label="What should change here?"

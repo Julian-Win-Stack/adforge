@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, isVideoFile } from "./api";
 import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
 import { CheckIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
+import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
 import { SceneClipPlayer } from "./SceneClipPlayer";
 import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
@@ -19,6 +20,8 @@ export function SceneCardView({
   watch,
   work,
   layout = "card",
+  adLabel,
+  onMarkFix,
 }: {
   card: SceneCard;
   watch: WatchClip | null;
@@ -26,6 +29,8 @@ export function SceneCardView({
   /** A scene of an ad still being made shows its clip and name; a scene of a finished ad,
    * whose ad plays above it and whose head names it, shows a clip only to preview one. */
   layout?: "card" | "row";
+  adLabel?: string;
+  onMarkFix?: OpenMarkFix;
 }) {
   const versions = work.versions.get(card.scene) ?? EMPTY;
   const pictures = work.pictures.get(card.scene) ?? [];
@@ -44,6 +49,7 @@ export function SceneCardView({
   const waitingForClip = requested && watchedVersion === undefined;
   const previewing = requested ? (watchedVersion?.number ?? null) : (picked?.number ?? null);
   const element = useRef<HTMLElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
   useLayoutEffect(() => {
     if (!watch) return;
     element.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
@@ -164,6 +170,7 @@ export function SceneCardView({
             {clip ? (
               <SceneClipPlayer
                 key={clip.url}
+                video={player}
                 url={clip.url}
                 poster={clip.poster}
                 captions={onShow?.captions ?? []}
@@ -203,6 +210,20 @@ export function SceneCardView({
               />
             )}
           </div>
+          {onMarkFix && onShow?.clip !== undefined && onShow.status !== "checking" && (
+            <MarkClipFix
+              player={player}
+              action={{
+                open: onMarkFix,
+                source: {
+                  label: clipFixTitle(clipFixName(card.scene, adLabel), onShow.label),
+                  url: onShow.url,
+                  video: { clip: onShow.clip },
+                  scene: card.scene,
+                },
+              }}
+            />
+          )}
           {progressBelowClip && badge}
         </div>
       )}

@@ -1919,6 +1919,26 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   max-width: 360px;
 }
 
+.clip-with-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.clip-mark-fix {
+  align-self: flex-start;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  border: 1px solid var(--border);
+}
+
+.scene-media-block > .clip-mark-fix {
+  margin-top: 6px;
+}
+
 /* The finished ad: set apart from the clips, with a way to keep it. */
 
 /* A finished ad in the chat: a small card that opens the ads panel on it. */

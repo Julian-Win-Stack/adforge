@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import type { Attachment, Message, MessageTries, OwnerCheck } from "./api";
+import { useRef, useState, type ReactNode } from "react";
+import type { Attachment, Message, MessageTries, OwnerCheck, TryClip } from "./api";
+import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
 
 /** A notice's own row: its text, which may open the clip it is about, and what it carries. */
@@ -35,34 +36,85 @@ export function NoticeRow({
 /** Every try of a scene's clip the clip judge failed every try of, side by side, each with
  * what the judge still sees wrong in it, the app's pick marked and why it stopped trying. One
  * is put in the ad on the scene's card, the one place to pick, as the notice says. */
-export function TriesView({ text, tries }: { text: string; tries: MessageTries }) {
+export function TriesView({
+  text,
+  tries,
+  adLabel,
+  onMarkFix,
+}: {
+  text: string;
+  tries: MessageTries;
+  adLabel?: string;
+  onMarkFix: OpenMarkFix;
+}) {
   return (
     <div className="tries" role="group" aria-label={`Every try at scene ${tries.scene}'s clip`}>
       <p className="tries-title">{text}</p>
       {tries.reason && <p className="tries-reason">Why it stopped trying: {tries.reason}</p>}
       <ol className="tries-clips">
         {tries.clips.map((each) => (
-          <li key={each.clip} className="try" aria-label={each.name}>
-            <video
-              className="video"
-              controls
-              playsInline
-              preload="metadata"
-              src={each.url}
-              aria-label={`Scene ${tries.scene}, ${each.name}`}
-            />
-            <span className="try-head">
-              {/* Named as the scene's card numbers it, the one place to pick it. */}
-              <strong>
-                {each.version.split(" ")[0]} · {each.name}
-              </strong>
-              {each.clip === tries.picked && <span className="try-badge pick">App's pick</span>}
-            </span>
-            <span className="try-problem">The judge saw: {each.problem}</span>
-          </li>
+          <TryView
+            key={each.clip}
+            attempt={each}
+            scene={tries.scene}
+            picked={each.clip === tries.picked}
+            adLabel={adLabel}
+            onMarkFix={onMarkFix}
+          />
         ))}
       </ol>
     </div>
+  );
+}
+
+function TryView({
+  attempt,
+  scene,
+  picked,
+  adLabel,
+  onMarkFix,
+}: {
+  attempt: TryClip;
+  scene: number;
+  picked: boolean;
+  adLabel?: string;
+  onMarkFix: OpenMarkFix;
+}) {
+  const player = useRef<HTMLVideoElement>(null);
+  const title = clipFixTitle(clipFixName(scene, adLabel), attempt.version);
+  return (
+    <li className="try" aria-label={attempt.name}>
+      <video
+        ref={player}
+        className="video"
+        controls
+        playsInline
+        preload="metadata"
+        src={attempt.url}
+        aria-label={`Scene ${scene}, ${attempt.name}`}
+      />
+      <MarkClipFix
+        player={player}
+        action={{
+          name: attempt.name,
+          open: onMarkFix,
+          source: {
+            label: `${title} · ${attempt.name}`,
+            url: attempt.url,
+            video: { clip: attempt.clip },
+            scene,
+          },
+        }}
+      />
+      <span className="try-head">
+        {/* Named as the scene's card numbers it, the one place to pick it. */}
+        <strong>
+          {attempt.version.split(" ")[0]} · {attempt.name}
+        </strong>
+        {picked && <span className="try-badge pick">App's pick</span>}
+      </span>
+      <span className="try-problem">The judge saw: {attempt.problem}</span>
+    </li>
   );
 }
 

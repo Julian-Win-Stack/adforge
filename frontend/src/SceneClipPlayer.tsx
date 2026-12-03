@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Caption } from "./api";
 import { FullscreenIcon } from "./icons";
 
@@ -10,6 +10,7 @@ export function SceneClipPlayer({
   scene,
   label,
   autoPlay,
+  video,
 }: {
   url: string;
   poster: string | null;
@@ -17,9 +18,9 @@ export function SceneClipPlayer({
   scene: number;
   label: string;
   autoPlay: boolean;
+  video: RefObject<HTMLVideoElement | null>;
 }) {
   const player = useRef<HTMLDivElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [error, setError] = useState(false);
   const track = useMemo(() => captionTrack(captions), [captions]);
