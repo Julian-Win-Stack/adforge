@@ -109,7 +109,7 @@ def test_the_direct_producer_uses_its_own_look_and_music_boxes() -> None:
     assert not plan["look"].is_required()
 
 
-def test_the_direct_producer_passes_the_saved_look_and_full_music_brief_to_services(
+def test_the_producer_sends_the_ad_look_to_the_picture_service_only(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     settings.QUALITY_CHECKS = False
@@ -130,7 +130,7 @@ def test_the_direct_producer_passes_the_saved_look_and_full_music_brief_to_servi
 
     assert Job.objects.get().look == look
     assert handoffs("draw_scene_picture")[0]["prompt"].endswith(look)
-    assert handoffs("make_broll_clip")[0]["prompt"].endswith(look)
+    assert look not in handoffs("make_broll_clip")[0]["prompt"]
     assert handoffs("make_music")[0]["prompt"] == brief
 
 

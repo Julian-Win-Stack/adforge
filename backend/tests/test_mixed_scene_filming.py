@@ -302,9 +302,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         product,
         edited,
         *handoffs("make_end_picture"),
-        *handoffs("make_broll_clip"),
     ]:
         assert str(request["prompt"]).endswith(AD_LOOK) == (look is not None)
+    assert all(AD_LOOK not in request["prompt"] for request in handoffs("make_broll_clip"))
 
     if look is not None:
         changed_look = "Clear daylight, neutral colours and a locked camera."
@@ -347,8 +347,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
             ),
         )
         _work(producer, film(1, description=actions[0]))
-        for purpose in ("draw_scene_room", "draw_scene_picture", "make_broll_clip"):
+        for purpose in ("draw_scene_room", "draw_scene_picture"):
             assert str(handoffs(purpose)[-1]["prompt"]).endswith(changed_look)
+        assert changed_look not in handoffs("make_broll_clip")[-1]["prompt"]
 
 
 @pytest.mark.parametrize("saved_person", [False, True], ids=["people-from-plan", "saved-person"])

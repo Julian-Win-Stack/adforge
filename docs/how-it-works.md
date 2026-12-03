@@ -15,12 +15,12 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    conversation carries the planning tips. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
-   feeling and the product. The app adds the saved look verbatim to picture and clip
-   requests. Fitting a shop photo follows its own instructions to preserve its original
-   pixels. Changing the look guides new work and keeps existing footage available. The plan
-   keeps the cast, product choices and a music brief that opens with the ad’s feeling. Each
-   scene has its own action, duration, visible people, speaker and starting reference. A
-   speaker outside the visible cast is heard off camera.
+   feeling and the product. The app adds the saved look verbatim to drawn picture
+   requests and shows it in the words-page answer. Fitting a shop photo follows its
+   own instructions to preserve its original pixels. Changing the look guides new work and
+   keeps existing footage available. The plan keeps the cast, product choices and a music
+   brief that opens with the ad’s feeling. Each scene has its own action, duration, visible
+   people, speaker and starting reference. A speaker outside the visible cast is heard off camera.
    Code derives the older scene labels used by the edit and cards. The plan answer names the
    key moment scene and repeats its purpose. A replan carries that same scene through a
    reorder and asks for a replacement key moment if the scene is replaced.
@@ -36,7 +36,7 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
    ending or crop, or with example pictures. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
-   Code adds product, reference, look and speech lines using the planned speaker's voice.
+   Code adds product, reference and speech lines using the planned speaker's voice.
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and

@@ -438,8 +438,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     name = "write_plan"
     look: AdLook | None = Field(
         default=None,
-        description="In one or two sentences, choose the light, place, colours and how things "
-        "move from the ad's feeling and product.",
+        description="In one or two sentences, describe the light, place, colours and movement "
+        "that fit the ad's feeling and product. The app adds the look to every drawn picture "
+        "request and shows it with the words page. The video model never receives it.",
     )
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(

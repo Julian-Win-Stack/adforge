@@ -37,7 +37,6 @@ from jobs.models import (
 from jobs.picture_rules import SIDE_RULE
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
-from jobs.scene_look import with_ad_look
 
 from . import (
     execution_boundary,
@@ -120,7 +119,10 @@ class FilmScene(AdTool):
 
     name = "film"
     scene: int
-    description: str = Field(description="The visible action and camera in your own words.")
+    description: str = Field(
+        description="Describe only what the camera sees in this shot. Put on-screen words on "
+        "the words page, never in this description."
+    )
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
     picture: int | None = Field(
         default=None,
@@ -416,7 +418,6 @@ def film(step: SceneStep) -> ProducedItem:
             has_end=last is not None,
             has_start=first is not None,
         )
-        prompt = with_ad_look(scene.job, prompt)
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)
         if examples:

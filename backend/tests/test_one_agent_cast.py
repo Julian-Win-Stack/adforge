@@ -164,8 +164,7 @@ def test_the_producer_uses_named_portraits_and_speaker(
         scene.produced.get(kind=ProducedItem.Kind.CLIP) for scene in job.scenes.order_by("number")
     ]
     sent = [clip.sent or {} for clip in clips]
-    assert all(clip["prompt"].endswith(look.strip()) for clip in sent)
-    assert all(clip["prompt"].count(look.strip()) == 1 for clip in sent)
+    assert all(look.strip() not in clip["prompt"] for clip in sent)
     assert "warm contralto" in sent[0]["voice_words"]
     assert "soft baritone" in sent[1]["voice_words"]
     assert sent[2]["voice_words"] == ""
