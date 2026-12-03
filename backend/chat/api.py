@@ -1172,9 +1172,9 @@ def _scene_give_up(scene: Scene) -> dict[str, str | bool] | None:
         .values_list("pk", flat=True)
         .first()
     )
-    if (
-        not kept_earlier
-        and not scene.steps.filter(pk=latest_step, **SceneStep.made_for(scene)).exists()
+    if not kept_earlier and (
+        latest_step is None
+        or not scene.steps.filter(pk=latest_step, **SceneStep.made_for(scene)).exists()
     ):
         return None
     return {
