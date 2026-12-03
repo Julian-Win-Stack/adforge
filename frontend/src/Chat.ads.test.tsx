@@ -265,14 +265,15 @@ test("marks the earlier video's own message and position", async () => {
   fireEvent.click(panel().getByRole("button", { name: "Play version 1" }));
   const { inPanel, player } = openMarkFix();
   expect(player.getAttribute("src")).toBe("/media/earlier.mp4");
-  addMark(inPanel, player, 5, "Watch the handle.");
+  const words = "  Watch the handle.\n";
+  addMark(inPanel, player, 5, words);
   await act(async () => fireEvent.click(inPanel.getByRole("button", { name: "Send 1 fix" })));
   expect(sent).toEqual([
     {
       text: "",
       fixes: {
         video: { message: 19, position: 3 },
-        fixes: [{ at: 5, words: "Watch the handle.", boxes: [] }],
+        fixes: [{ at: 5, words, boxes: [] }],
       },
     },
   ]);

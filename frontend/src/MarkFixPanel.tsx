@@ -159,7 +159,7 @@ export function MarkFixPanel({
     const fix: MarkedFix = {
       id: ++nextId.current,
       at: video.currentTime,
-      words: words.trim(),
+      words,
       boxes: [],
       preview: snapshot(video),
     };
