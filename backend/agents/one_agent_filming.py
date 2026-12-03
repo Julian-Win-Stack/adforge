@@ -13,6 +13,7 @@ from gateway.types import RefusedForMoney
 from jobs import colours, cut_and_send, library, notices, pace, scene_pictures, script_words, work
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
+from jobs.scene_look import with_ad_look
 
 from . import execution_boundary, one_agent_scenes, scene_agent, step_signals
 from .loop import Refused, ToolResult
@@ -158,6 +159,7 @@ def film(step: SceneStep) -> ProducedItem:
             voice_words=voice,
             gender=scene.job.person_gender,
         )
+        prompt = with_ad_look(scene.job, prompt)
         execution_boundary.before_film(call, fixing, picture, None)
         colour = cut_and_send.planned_colour(scene)
         pieces = pieces_for(scene)
