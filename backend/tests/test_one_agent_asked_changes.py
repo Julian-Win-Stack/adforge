@@ -300,3 +300,46 @@ def test_a_scene_note_photo_reaches_the_one_agents_draw(
     ]
     producer.steps_run()
     assert photo.file in handoffs("draw_scene_picture")[-1]["pictures"]
+
+
+def test_the_owner_change_uses_one_run_from_frame_edits_to_film(
+    planned: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the second shot.", draw(2))
+    producer.steps.run_held()
+
+    request = "Bring the product closer and set it on the table at the end."
+    producer.told(
+        request,
+        file_change(request),
+        (
+            "edit_scene_picture",
+            {"scene": 2, "change": "Bring the product closer.", "keep": ["the table"]},
+        ),
+    )
+    producer.steps.run_held()
+    producer.told(
+        "Set up the last frame, too.",
+        (
+            "make_end_picture",
+            {"scene": 2, "change": "Set the product down.", "keep": ["the product"]},
+        ),
+    )
+    producer.steps.run_held()
+    scene = Job.objects.get().scenes.get(number=2)
+    end = scene.produced.get(kind=ProducedItem.Kind.END_PICTURE)
+    producer.told("Film with those frames.", film(2, end_picture=end.pk, owner_asked=True))
+    producer.steps.run_held()
+
+    filing = AskedChangeFiling.objects.get()
+    run = filing.runs.get()
+    tools = ["edit_scene_picture", "make_end_picture", "film"]
+    work = scene.steps.filter(tool_call__tool__in=tools)
+    assert set(work.values_list("tool_call__tool", "tool_call__scene_run_id")) == {
+        (tool, run.pk) for tool in tools
+    }
+    assert run.clips == 1
+    (sent,) = handoffs("make_broll_clip")
+    assert end.made_from is not None
+    assert (sent["starting_picture"], sent["end_picture"]) == (end.made_from.file, end.file)
