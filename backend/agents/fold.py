@@ -81,6 +81,11 @@ def fold_if_past(
         return []
 
     whole = [each for each in finished if not each.fold_line]
+    if session.one_agent and any(call.tip_files for call in whole):
+        from .producer_tips import fold_protection
+
+        protected = fold_protection(session)
+        whole = [call for call in whole if not protected.protects(call)]
     # The oldest share of the calls that are shorter folded: a call with a one-sentence answer
     # given as its line would only grow, so it stays whole, and it never holds back a longer
     # call behind it.

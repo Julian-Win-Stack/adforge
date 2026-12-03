@@ -53,8 +53,10 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Give each shot one clear action. The video model can make a face look fake when it fills the frame for a long time. Never zoom on a frozen person. Breathing, a hand or hair moving a little, or life in the background can be enough. Use a bigger move only where the idea needs it.
 - When the shop's model is already framed for the action, plan a person using the product starting from the shop photo. Film from that starting picture alone.
-- When the framing or pose needs to change, including a head or anything else touching the top or bottom edge, plan a drawn shot of the person using the product without a saved presenter. Name the original shop photo in `shows` and in the instruction to the scene agent. Draw it tall, keeping the person, clothes, setting and product. Film from the starting picture alone.
-- A drawn product shot can include a hand without a saved presenter. If a safety filter refuses a redraw of the shop's model, the scene agent draws the same shot with a hand or a faceless person without using the shop photo as the person reference and reports the change.
+- When the framing or pose needs to change, including a head or anything else touching the top or bottom edge, plan a drawn shot of the person using the product without a saved presenter. Name the original shop photo in the scene description and include it as a drawing reference. Draw it tall, keeping the person, clothes, setting and product. Film from the starting picture alone.
+  <!-- Old path: - When the framing or pose needs to change, including a head or anything else touching the top or bottom edge, plan a drawn shot of the person using the product without a saved presenter. Name the original shop photo in `shows` and in the instruction to the scene agent. Draw it tall, keeping the person, clothes, setting and product. Film from the starting picture alone. -->
+- A drawn product shot can include a hand without a saved presenter. If a safety filter refuses a redraw of the shop's model, draw the same shot with a hand or a faceless person without using the shop photo as the person reference and reports the change.
+  <!-- Old path: - A drawn product shot can include a hand without a saved presenter. If a safety filter refuses a redraw of the shop's model, the scene agent draws the same shot with a hand or a faceless person without using the shop photo as the person reference and reports the change. -->
 
 ## What each kind of shot can do
 

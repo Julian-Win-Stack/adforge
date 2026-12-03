@@ -78,17 +78,31 @@ def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     return f"{scene.number}{purpose}{shown} {' '.join(states)}"
 
 
-def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
-    if scene.kind == Scene.Kind.TEXT:
-        return ["Words only."], _SceneWork.READY
-    run = (
+def latest_run(scene: Scene) -> SceneAgentRun | None:
+    return (
         SceneAgentRun.objects.filter(
             agent_fix__step__scene=scene, agent_fix__step__kind__in=_MAKING
         )
         .order_by("-created_at", "-pk")
         .first()
     )
+
+
+def scene_settled(scene: Scene) -> bool:
+    """Whether the plan has its scene, or the Producer ended its work with an alternative."""
+    if scene.kind == Scene.Kind.TEXT:
+        return True
+    if scene.status == Scene.Status.FINISHED and stale.current_clip(scene) is not None:
+        return True
+    run = latest_run(scene)
+    return bool(run is not None and run.finished_at is not None and _give_up(scene, run))
+
+
+def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
+    run = latest_run(scene)
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
+    if scene.kind == Scene.Kind.TEXT:
+        return ["Words only.", *([given_up] if given_up else [])], _SceneWork.READY
     picture = scene.current_picture()
     if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
         number = _kept_try(scene, clip)
@@ -181,17 +195,20 @@ def _give_up(scene: Scene, run: SceneAgentRun) -> str:
     )
     if saved is None:
         return ""
-    latest = (
-        scene.steps.filter(
-            Q(pk=run.agent_fix.step_id) | Q(tool_call__scene_run=run),
-            kind__in=_MAKING,
+    # A words-only replacement can still show the reason the earlier film was given up.
+    if scene.kind != Scene.Kind.TEXT:
+        latest = (
+            scene.steps.filter(
+                Q(pk=run.agent_fix.step_id) | Q(tool_call__scene_run=run), kind__in=_MAKING
+            )
+            .order_by("-pk")
+            .first()
         )
-        .order_by("-pk")
-        .first()
-    )
-    # The give-up applies to what was being made, not to a later rewrite of the scene.
-    if latest is None or not scene.steps.filter(pk=latest.pk, **SceneStep.made_for(scene)).exists():
-        return ""
+        if (
+            latest is None
+            or not scene.steps.filter(pk=latest.pk, **SceneStep.made_for(scene)).exists()
+        ):
+            return ""
     alternative = saved.get("alternative")
     if isinstance(alternative, str) and alternative.strip():
         return f"Given up: {_short(alternative, words=14)}."
@@ -266,13 +283,23 @@ def _reminder_steps(
     for scene in unmade:
         if scene.line:
             steps["making a speaking scene"] = "talking-scene"
-        elif scene.saved_person_in_shot or scene.on_screen in ("talking", "using"):
+        elif shows_person(scene):
             steps["making a scene with a person"] = "people"
         else:
             steps["making a product shot"] = "product-shot"
     if not steps and editing:
         steps["editing"] = "edit"
     return steps
+
+
+def shows_person(scene: Scene) -> bool:
+    """Whether the saved shot shows someone, including a shop model outside the cast."""
+    return (
+        bool(scene.saved_person_in_shot)
+        or scene.on_screen in ("talking", "using")
+        or scene.person_shown == Scene.PersonShown.HAS_FACE
+        or scene.kind == Scene.Kind.TALKING
+    )
 
 
 def _short(value: str, *, words: int) -> str:

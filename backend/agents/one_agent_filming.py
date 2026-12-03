@@ -435,12 +435,12 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
             )
             words = f"\nWords heard: {heard!r}. {read_back}"
     ruling = clip.ruling or {}
-    finding = (
+    has_finding = (
         speech_has_finding
         or ruling.get("verdict") in {"fail", "unsure"}
         or bool(ruling.get("detail_not_shown"))
     )
-    notes = retry_notes(step, row, finding=finding)
+    notes = retry_notes(step, row, finding=has_finding)
     filed = one_agent_changes.result(run, step)
     return ToolResult(
         f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}",
