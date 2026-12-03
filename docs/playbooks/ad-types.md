@@ -16,6 +16,11 @@ Give each of the three ideas a different reason to buy. Use the same product, of
 end card throughout. Open each ad on a different shot. Keep each starting photo and move
 combination or drawn scene to one ad.
 
+For the recommendation, look for the moment the product changes what happens between people.
+For example, giving a gift can show the way two people know each other. Let the action show
+that feeling, with a short spoken line if it helps. Explain your pick when another approach
+suits the ad better. Give the other ideas their own reasons to buy.
+
 | Ad type | What it does | Use it when |
 |---|---|---|
 | Product hero | Close shots of the product, the camera moving in on its detail | The design is the selling point |

@@ -12,6 +12,11 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Which ad fits which product
 
+Choose the feeling first. For the recommendation, look for a real moment where the product
+makes something happen between people, such as when they use, wear, give or receive it.
+Let the action carry it quietly. One person can say a short line if it adds something.
+Follow the shop owner's request if they want a talking creator.
+
 - First name the buyer's main doubt, then pick the ad that answers it. "Do I want it?" gets
   product shots. "Can I trust it?" gets a person using it, or what buyers say. "How big is it,
   how does it look on me?" gets it worn or next to something.

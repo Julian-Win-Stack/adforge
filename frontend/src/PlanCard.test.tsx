@@ -183,6 +183,31 @@ test("the opening is agent text above the card, with no grey block after it", as
   expect(within(card).getAllByText(IDEAS.pick_why!)).toHaveLength(1);
 });
 
+test("private idea details leave the card's visible text unchanged", async () => {
+  await session([LINK, said("agent", "", { plan_card: IDEAS })]);
+  const original = screen.getByRole("form", { name: "Ideas card" }).textContent;
+  cleanup();
+
+  const privateDetails = {
+    who_is_on_screen: "Two friends pass a gift quietly.",
+    feeling: "It feels good to be remembered.",
+  };
+  const planCard: PlanCard = {
+    ...IDEAS,
+    questions: IDEAS.questions.map((question) =>
+      question.key === "plan"
+        ? {
+            ...question,
+            choices: question.choices.map((choice) => ({ ...choice, ...privateDetails })),
+          }
+        : question,
+    ),
+  };
+  await session([LINK, said("agent", "", { plan_card: planCard })]);
+
+  expect(screen.getByRole("form", { name: "Ideas card" }).textContent).toBe(original);
+});
+
 test("the Ideas card steps through its questions and keeps every tick", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: IDEAS })]);
   const card = screen.getByRole("form", { name: "Ideas card" });

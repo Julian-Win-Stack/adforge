@@ -302,6 +302,14 @@ def make_the_ad(
                 "built_on": shop.page_text,
                 "opens": opening,
                 "why": "It shows what the product does.",
+                **(
+                    {
+                        "who_is_on_screen": "A presenter shows how they use the product.",
+                        "feeling": "It feels easier to get a familiar task done.",
+                    }
+                    if one_agent
+                    else {}
+                ),
             }
             for kind, title, opening in (
                 ("Demonstration", "See it work", "Open on using the product."),

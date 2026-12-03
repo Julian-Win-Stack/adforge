@@ -139,7 +139,7 @@ from .one_agent_pictures import (
     UseShopPhoto,
 )
 from .one_agent_scenes import DrawScenePicture, SetOwnerPart
-from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
+from .plan_card import OPENING_GUIDANCE, OneAgentShowPlanCard, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan, WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
@@ -688,6 +688,7 @@ PRODUCER = Agent(
 )
 
 _ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
+    ShowPlanCard.name: OneAgentShowPlanCard,
     WritePlan.name: OneAgentWritePlan,
     CreateMusic.name: OneAgentCreateMusic,
     EditScene.name: OneAgentEditScene,

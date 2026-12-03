@@ -358,7 +358,10 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         "move from the ad's feeling and product.",
     )
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
-    idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
+    idea: PlanWords = Field(
+        description="The ad's idea in one sentence, in your own words. Name who is on screen "
+        "and the feeling the ad leaves with the viewer. Follow the idea the owner chose."
+    )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
 
     def run(self, call: ToolCall) -> str:
