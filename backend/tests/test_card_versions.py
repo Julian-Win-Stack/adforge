@@ -231,8 +231,7 @@ def test_a_swap_is_refused_while_another_session_works(
 
 
 def filming(number: int) -> None:
-    """Scene `number`'s agent is filming it again for a note: its own step runs, while each
-    try it makes is kept as a finished step of its own."""
+    """The Producer has queued a new clip for scene `number` while older takes stay saved."""
     scene = Scene.objects.get(number=number)
     made = scene.steps.last()
     assert made is not None
@@ -280,8 +279,8 @@ def test_a_swap_while_another_scene_is_filming_waits_to_assemble_the_ad(
     assert ads() == [failed_ad]
     (note,) = SystemNote.objects.filter(kind=SystemNote.Kind.VERSION_USED)
     assert note.text.endswith(
-        " The ad wasn't assembled again yet: scene 1's clip is still being made. You'll be "
-        "told when it's ready; assemble the ad then. Assemble it once it can be."
+        " The ad wasn't assembled again yet: Scene 1 still has work in progress. You'll be "
+        "told when it finishes; assemble the ad then. Assemble it once it can be."
     )
 
 

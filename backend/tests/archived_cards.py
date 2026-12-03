@@ -76,10 +76,16 @@ def edit_scene_fields(scene: Scene, **changes: object) -> dict[str, object]:
 
 
 def finish_scene(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], number: int
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    number: int,
+    *,
+    seconds: int | None = None,
 ) -> ProducedItem:
     fake_model.answer_unscripted("produce", lambda _: turn())
-    calling(fake_model, say, film(number))
+    duration = {"seconds": seconds} if seconds is not None else {}
+    calling(fake_model, say, film(number, **duration))
     filming = results_of("film")[-1]
     assert filming.startswith("Started"), filming
     steps.run_held()
@@ -92,7 +98,13 @@ def finish_scene(
 
 
 def draw_version(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], number: int, note: str
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    number: int,
+    note: str,
+    *,
+    seconds: int | None = None,
 ) -> None:
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -104,7 +116,7 @@ def draw_version(
     say(note)
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     steps.run_held()
-    finish_scene(fake_model, steps, say, number)
+    finish_scene(fake_model, steps, say, number, seconds=seconds)
 
 
 def file_change(number: int, note: str) -> tuple[str, dict[str, object]]:

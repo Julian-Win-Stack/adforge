@@ -21,6 +21,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import library, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.pace import h3_clip_seconds
 
 from .archived_cards import archived_card_ad, draw_version, saved_picture  # noqa: F401 (a fixture)
 from .conftest import HeldSteps, paid_for, results_of, sent_list_in_the_store
@@ -193,7 +194,14 @@ def test_a_newer_change_after_going_back_is_the_next_version(
 ) -> None:
     work.go_back(the_scene(), 1)
 
-    draw_version(fake_model, steps, say, SCENE, "Make the workshop brighter.")
+    draw_version(
+        fake_model,
+        steps,
+        say,
+        SCENE,
+        "Make the workshop brighter.",
+        seconds=h3_clip_seconds(len(the_scene().line.split())),
+    )
 
     labels = [version.label for version in work.versions(the_scene())]
     assert labels[3:] == ["v4 back to v1", "v5 Make the workshop brighter."]
