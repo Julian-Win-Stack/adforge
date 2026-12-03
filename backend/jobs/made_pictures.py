@@ -11,6 +11,7 @@ from chat.models import Session
 from gateway.catalog import DRAW_SIZE
 from gateway.gateway import EDIT_SIZE, draw_picture, edit_picture
 from gateway.models import ModelCall
+from gateway.types import PictureQuality
 
 from .cut_out import Unchecked, check_made_picture
 from .job_locks import LIBRARY_LOCK, one_job_at_a_time
@@ -42,6 +43,7 @@ def make_picture(
     chat_ancestry: Sequence[int],
     label: str,
     paid_under: int,
+    quality: PictureQuality,
     on_drawing: Callable[[str], None] | None = None,
 ) -> MadePicture:
     """Draw the picture, then keep a checked library item when `job` has a library.
@@ -57,7 +59,7 @@ def make_picture(
     if file is None:
         if on_drawing is not None:
             on_drawing(EDIT_SIZE if pictures else DRAW_SIZE)
-        file = _drawn(job, prompt, pictures)
+        file = _drawn(job, prompt, pictures, quality=quality)
     if job is None:
         return MadePicture(file)
     said = check_made_picture(
@@ -97,12 +99,15 @@ def make_picture(
 def _paid_for(session: Session, prompt: str, pictures: list[str], paid_under: int) -> str | None:
     """The picture already drawn for `prompt` with `pictures` under the producer call
     `paid_under`, if one was."""
+    handoff = {"prompt": prompt, "pictures": pictures} if pictures else {"prompt": prompt}
     call = (
         session.model_calls.filter(
             purpose=PURPOSE,
             outcome=ModelCall.Outcome.SUCCEEDED,
             tool_call_id=paid_under,
-            handoff={"prompt": prompt, "pictures": pictures} if pictures else {"prompt": prompt},
+            # Quality is recorded on new attempts. The same tool still owns its paid
+            # result if it was recorded earlier or the chat has since gained a product.
+            handoff__in=(handoff, handoff | {"quality": "high"}, handoff | {"quality": "medium"}),
         )
         .order_by("id")
         .last()
@@ -110,9 +115,11 @@ def _paid_for(session: Session, prompt: str, pictures: list[str], paid_under: in
     return None if call is None or call.output is None else str(call.output["file"])
 
 
-def _drawn(job: Job | None, prompt: str, pictures: list[str]) -> str:
+def _drawn(job: Job | None, prompt: str, pictures: list[str], *, quality: PictureQuality) -> str:
     """A new picture drawn from `prompt`: made from `pictures` when it has any, else drawn
     from the words alone."""
     if pictures:
-        return edit_picture(job=job, purpose=PURPOSE, prompt=prompt, pictures=pictures)
-    return draw_picture(job=job, purpose=PURPOSE, prompt=prompt)
+        return edit_picture(
+            job=job, purpose=PURPOSE, prompt=prompt, pictures=pictures, quality=quality
+        )
+    return draw_picture(job=job, purpose=PURPOSE, prompt=prompt, quality=quality)

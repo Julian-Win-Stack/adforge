@@ -355,8 +355,12 @@ class AgentProvider(Protocol):
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply: ...
 
 
+type PictureQuality = Literal["high", "medium"]
+
+
 class PortraitHandoff(Handoff):
     prompt: str = Field(min_length=1)
+    quality: PictureQuality | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 # The purpose a picture is being made from other pictures for, while the provider makes it:
@@ -370,6 +374,7 @@ class PictureEditHandoff(Handoff):
 
     prompt: str = Field(min_length=1)
     pictures: list[str] = Field(min_length=1)
+    quality: PictureQuality | None = Field(default=None, exclude_if=lambda value: value is None)
     # Caller context kept with the drawing request, never sent to the picture model.
     details: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
@@ -403,7 +408,14 @@ class PictureProvider(Protocol):
 
     name: str
 
-    def draw(self, *, model: str, prompt: str, on_azure: bool = False) -> Picture: ...
+    def draw(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
+    ) -> Picture: ...
 
     def edit(
         self,
@@ -412,6 +424,7 @@ class PictureProvider(Protocol):
         prompt: str,
         pictures: Sequence[bytes],
         size: str,
+        quality: PictureQuality = "high",
         on_azure: bool = False,
     ) -> Picture:
         """Make a picture from `pictures`, as `prompt` says, `size` ("<width>x<height>")."""

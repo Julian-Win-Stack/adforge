@@ -507,7 +507,11 @@ def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
     assert answer_of("make_picture").startswith("Made library item 3")
     assert made.label == MADE_LABEL
     front, other = (Job.objects.get().product.library.get(number=n).file for n in (1, 2))
-    assert handoffs("make_picture")[-1] == {"prompt": MADE_PROMPT, "pictures": [front, other]}
+    assert handoffs("make_picture")[-1] == {
+        "prompt": MADE_PROMPT,
+        "pictures": [front, other],
+        "quality": "high",
+    }
     producer.woken(("assemble_ad", {}), "Scene 2 ends on the mug full of tea now.")
 
     clip = newest_clip(2)

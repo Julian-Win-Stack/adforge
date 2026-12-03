@@ -23,7 +23,7 @@ from chat.models import Message
 from gateway import gateway
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
+from gateway.types import BlockedBySafetyFilter, Picture, PictureQuality, RefusedForMoney
 from jobs import cut_out
 from jobs.library import Made, OwnerPart, PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.library_items import library_text
@@ -40,7 +40,10 @@ from .test_producer_restarts import (
 )
 from .test_product_only import SIDE_ON_A_SHELF, first_message
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 Say = Callable[..., None]
 
@@ -66,22 +69,24 @@ def fails(problem: str) -> dict[str, Any]:
 
 
 def making(
-    fake_model: FakeModel, say: Say, *, references: list[int], prompt: str = PROMPT
+    fake_model: FakeModel,
+    say: Say,
+    *,
+    references: list[int],
+    prompt: str = PROMPT,
+    standalone: bool = False,
 ) -> ToolCall:
     """The owner asks for the picture and the producer calls make_picture: gives the call."""
+    request = "Make one picture of the bottle from the front and the back."
+    arguments = {"prompt": prompt, "references": references, "label": LABEL}
+    if standalone:
+        arguments["standalone_request"] = request
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                (
-                    "make_picture",
-                    {"prompt": prompt, "references": references, "label": LABEL},
-                )
-            ]
-        ),
+        turn(calls=[("make_picture", arguments)]),
         turn(says="I made it."),
     )
-    say("Make one picture of the bottle from the front and the back.")
+    say(request)
     return ToolCall.objects.filter(tool="make_picture").latest("id")
 
 
@@ -105,11 +110,27 @@ def test_an_owner_photo_can_make_a_picture_in_chat_without_starting_an_ad(
     assert start["kind"] == made["kind"] == "picture"
     assert start["url"] != made["url"]
     assert not Job.objects.exists()
+    assert fake_model.picture_qualities == ["medium"]
+    assert fake_model.edits_asked == [("make_picture", "1152x2048")]
     (drawing,) = asked("make_picture")
+    assert drawing.handoff["quality"] == "medium"
     assert str(drawing.session_id) == session_id and drawing.job_id is None
     assert [file_store.url(key) for key in drawing.handoff["pictures"]] == [start["url"]]
     assert drawing.output is not None and file_store.url(drawing.output["file"]) == made["url"]
     assert "Chat picture 1: owner photo 1" in handoffs("produce")[0]["snapshot"]
+
+
+def test_a_picture_from_words_alone_in_a_chat_without_a_product_uses_medium(
+    fake_model: FakeModel, say: Say
+) -> None:
+    call = making(fake_model, say, references=[])
+
+    assert call.answer == "made"
+    assert not Job.objects.exists()
+    assert fake_model.edits_asked == []
+    assert fake_model.picture_qualities == ["medium"]
+    (drawing,) = asked("make_picture")
+    assert drawing.handoff == {"prompt": PROMPT, "quality": "medium"}
 
 
 def test_two_whole_owner_photos_can_be_combined_then_the_posted_picture_changed(
@@ -124,10 +145,23 @@ def test_two_whole_owner_photos_can_be_combined_then_the_posted_picture_changed(
     edit = fake_model.edit
 
     def receive(
-        *, model: str, prompt: str, pictures: Sequence[bytes], size: str, on_azure: bool = False
+        *,
+        model: str,
+        prompt: str,
+        pictures: Sequence[bytes],
+        size: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
     ) -> Picture:
         edits.append(list(pictures))
-        return edit(model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure)
+        return edit(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
 
     monkeypatch.setattr(fake_model, "edit", receive)
     fake_model.respond(
@@ -206,8 +240,9 @@ def test_a_standalone_picture_failure_records_a_notice_without_creating_an_ad(
     )
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["with-quality", "before-quality"])
 def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restart(
-    api: APIClient, fake_model: FakeModel, session_id: str, say: Say
+    api: APIClient, fake_model: FakeModel, session_id: str, say: Say, legacy: bool
 ) -> None:
     fake_model.respond(
         "produce",
@@ -218,6 +253,11 @@ def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restar
     )
     with as_tool_saves, pytest.raises(WorkerStopped):
         say("Make a picture from this bottle.", ("bottle.png", photo(81)))
+    (drawing,) = asked("make_picture")
+    assert drawing.handoff["quality"] == "medium"
+    if legacy:
+        drawing.handoff.pop("quality")
+        drawing.save(update_fields=["handoff"])
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="Here's your picture."))
 
@@ -226,6 +266,7 @@ def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restar
     conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert sum(len(each["attachments"]) for each in conversation if each["role"] == "agent") == 1
     assert times_paid_for("make_picture") == 1
+    assert fake_model.picture_qualities == ["medium"]
 
 
 def test_a_picture_tool_can_only_use_chat_pictures_from_its_own_turn(
@@ -259,12 +300,21 @@ def library(fake_model: FakeModel, labelled_page: str, say: Say) -> Job:  # noqa
     return job
 
 
+@pytest.mark.parametrize(
+    ("standalone", "quality"), [(False, "high"), (True, "medium")], ids=["ad", "standalone"]
+)
 def test_a_prompt_and_two_library_items_make_a_checked_library_item_with_the_producers_label(
-    api: APIClient, fake_model: FakeModel, library: Job, session_id: str, say: Say
+    api: APIClient,
+    fake_model: FakeModel,
+    library: Job,
+    session_id: str,
+    say: Say,
+    standalone: bool,
+    quality: str,
 ) -> None:
     fake_model.respond("check_made_picture", PASSES)
 
-    call = making(fake_model, say, references=[1, 2])
+    call = making(fake_model, say, references=[1, 2], standalone=standalone)
 
     front, back, made = library_of(library)
     assert (made.number, made.source, made.label) == (3, Made(references=[1, 2]), LABEL)
@@ -279,7 +329,13 @@ def test_a_prompt_and_two_library_items_make_a_checked_library_item_with_the_pro
     assert labelling.handoff["shows"] == LABEL
     # Drawn from the producer's prompt with the references' files, in its order.
     (drawing,) = asked("make_picture")
-    assert drawing.handoff == {"prompt": PROMPT, "pictures": [front.file, back.file]}
+    assert drawing.handoff == {
+        "prompt": PROMPT,
+        "pictures": [front.file, back.file],
+        "quality": quality,
+    }
+    assert fake_model.picture_qualities[-1] == quality
+    assert fake_model.edits_asked[-1] == ("make_picture", "1152x2048")
     assert drawing.output == {"file": made.file}
     # Checked once, shown the picture first and the references after it.
     (check,) = asked("check_made_picture")
@@ -624,8 +680,17 @@ def test_a_reference_the_library_doesnt_hold_is_refused_before_anything_is_paid(
     assert asked("make_picture") == []
 
 
+@pytest.mark.parametrize(
+    ("standalone", "quality"), [(False, "high"), (True, "medium")], ids=["ad", "standalone"]
+)
 def test_a_picture_refused_for_money_is_drawn_on_azure_and_stored(
-    fake_model: FakeModel, library: Job, say: Say, settings: Settings, monkeypatch: Any
+    fake_model: FakeModel,
+    library: Job,
+    say: Say,
+    settings: Settings,
+    monkeypatch: Any,
+    standalone: bool,
+    quality: str,
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
@@ -634,9 +699,11 @@ def test_a_picture_refused_for_money_is_drawn_on_azure_and_stored(
     fake_model.respond("check_made_picture", PASSES)
     drawn_before = len(fake_model.pictures_drawn_on)
 
-    call = making(fake_model, say, references=[1, 2])
+    call = making(fake_model, say, references=[1, 2], standalone=standalone)
 
     assert fake_model.pictures_drawn_on[drawn_before:] == ["openai", "azure"]
+    assert fake_model.picture_qualities[drawn_before:] == [quality, quality]
+    assert [row.handoff["quality"] for row in asked("make_picture")] == [quality, quality]
     assert call.answer == "made"
     assert library_of(library)[2].source == Made(references=[1, 2])
 
@@ -668,6 +735,7 @@ def test_a_worker_stopped_as_the_item_is_stored_pays_for_nothing_twice_and_store
 
     assert [item.number for item in library_of(library)] == [1, 2, 3]
     assert times_paid_for("make_picture") == times_paid_for("check_made_picture") == 1
+    assert [row.handoff["quality"] for row in asked("make_picture")] == ["high"]
     assert "library item 3" in ToolCall.objects.get(tool="make_picture").result
 
 
@@ -694,7 +762,7 @@ def test_a_picture_with_no_references_is_drawn_from_the_prompt_alone(
     call = making(fake_model, say, references=[], prompt=prompt)
 
     (drawing,) = asked("make_picture")
-    assert drawing.handoff == {"prompt": prompt}
+    assert drawing.handoff == {"prompt": prompt, "quality": "high"}
     (check,) = asked("check_made_picture")
     assert len(check.images) == 1
     assert call.answer == "made"
