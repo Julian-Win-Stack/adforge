@@ -198,7 +198,7 @@ def test_the_person_is_drawn_and_its_voice_is_left_for_the_scene_clips(
     [saved] = [item for item in library_of(job) if item.file == portrait.file]
     assert saved.label == "Portrait of cast member presenter."
     [answer] = results_of("create_person")
-    assert f"saved as library item {saved.number}" in answer
+    assert f"saved library item {saved.number}" in answer
 
 
 def test_a_person_that_couldnt_be_made_is_handed_back_as_a_failure_and_nothing_is_kept(
