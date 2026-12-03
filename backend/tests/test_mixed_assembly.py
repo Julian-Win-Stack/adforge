@@ -1,10 +1,13 @@
 """The Producer assembles music-only and mixed plans through the chat."""
 
 import io
+import subprocess
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
+from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -153,8 +156,8 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     shots = [{**MIXED_SCENES[2], "seconds": seconds} for seconds in (3.3, 3.8)]
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken, *shots]))
     job = Job.objects.get()
-    for scene in job.scenes.order_by("number"):
-        source = clip(tmp_path, f"made-{scene.number}", seconds=5)
+    for scene, colour in zip(job.scenes.order_by("number"), ("red", "lime", "blue"), strict=True):
+        source = clip(tmp_path, f"made-{scene.number}", seconds=5, colour=colour)
         _finished_clip(scene, source, 5, last_word=1.8)
     fake_model.music_beat_every = 0.75
     fake_model.MUSIC_FIRST_BEAT = 0.75
@@ -181,6 +184,57 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     rendered = file_store.read(ad.file)
     assert loudness(rendered, "voice", between=(0.9, 1.23)) > -40
     assert loudness(rendered, "music", between=(0, 0.25)) > -40
+    finished_file = tmp_path / "finished.mp4"
+    finished_file.write_bytes(rendered)
+    pictures_file = tmp_path / "frames.rgb"
+    knocks_file = tmp_path / "knocks.f32"
+    # The fake's knocks sit near 4 kHz, above both its speech and music tones.
+    sample_rate = 16000
+    frame_rate = 25
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-v",
+            "error",
+            "-i",
+            str(finished_file),
+            "-an",
+            "-vf",
+            f"fps={frame_rate},crop=4:4:in_w/4:in_h/4,scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            str(pictures_file),
+            "-vn",
+            "-af",
+            "highpass=f=3000:p=2,highpass=f=3000:p=2",
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "-f",
+            "f32le",
+            str(knocks_file),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    samples = np.abs(np.fromfile(knocks_file, dtype="<f4"))
+    heard = []
+    for expected in (5.25, 9):
+        start = round((expected - 0.2) * sample_rate)
+        end = round((expected + 0.2) * sample_rate)
+        peak = start + int(np.argmax(samples[start:end]))
+        assert samples[peak] > 0.01
+        heard.append(peak / sample_rate)
+    frames = np.fromfile(pictures_file, dtype="uint8").reshape(-1, 3)
+    blue = (frames[:, 0] < 40) & (frames[:, 1] < 40) & (frames[:, 2] > 210)
+    cuts = (np.flatnonzero(blue[1:] != blue[:-1]) + 1) / frame_rate
+    assert list(cuts) == pytest.approx(heard, abs=0.08)
     answer = results_of("assemble_ad")[-1]
     assert "whole words" in answer and "Scenes 2 and 3 end on beats" in answer
 
