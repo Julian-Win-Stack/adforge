@@ -171,6 +171,7 @@ from .producer_page import _doubtful as _doubtful
 from .producer_page import _none_kept as _none_kept
 from .producer_page import _not_downloaded as _not_downloaded
 from .producer_page import _photos as _photos
+from .producer_person import CreateCastPerson, RemakeCastPerson
 from .producer_person import CreatePerson as CreatePerson
 from .producer_person import RemakePerson as RemakePerson
 from .producer_person import SetPlace as SetPlace
@@ -688,6 +689,8 @@ _ONE_AGENT_TOOLS: dict[str, type[Tool]] = {
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
     SetReferences.name: OneAgentSetReferences,
+    CreatePerson.name: CreateCastPerson,
+    RemakePerson.name: RemakeCastPerson,
 }
 
 
