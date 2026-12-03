@@ -90,7 +90,8 @@ function fakeBackend() {
       return Response.json(sessions.map(summary));
     }
 
-    const messages = url.match(/^\/api\/sessions\/([\w-]+)\/messages\/(?:\?after=(\d+))?$/);
+    const requested = new URL(url, "http://chat.example");
+    const messages = requested.pathname.match(/^\/api\/sessions\/([\w-]+)\/messages\/$/);
     if (messages) {
       const session = find(messages[1]);
       if (method === "POST") {
@@ -140,7 +141,7 @@ function fakeBackend() {
       }
       if (heldPolls) await heldPolls;
       if (pollsFail) throw new TypeError("Failed to fetch");
-      const after = Number(messages[2] ?? 0);
+      const after = Number(requested.searchParams.get("after") ?? 0);
       return Response.json(
         session.messages.filter((message) => message.seq > after),
         // As chat/api.py says whether the pause holds, with every poll.
