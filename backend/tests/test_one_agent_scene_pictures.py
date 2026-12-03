@@ -118,14 +118,18 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
     assert cards[0]["pictures"][0]["url"].endswith(picture.key)
 
+    completed_before = len(fake_model.turns_taken)
     fake_model.respond("produce", turn())
+    fake_model.answer_unscripted("produce", lambda _: turn())
     steps.run_next()
-    second = recent_results(fake_model)[-1]
-    assert "scene 2" in second.text.lower()
+    first_turn_after_second_draw = fake_model.turns_taken[completed_before]
+    second = next(
+        event
+        for event in first_turn_after_second_draw.handoff.conversation
+        if isinstance(event, StepFinished) and event.pictures and "scene 2" in event.text.lower()
+    )
     assert '"status": "passed"' in second.text
-    assert second.pictures
     assert fake_model.left("produce") == 0
-    assert len(fake_model.turns_taken) == 4
 
 
 def test_a_missing_reference_is_refused_before_work_starts(

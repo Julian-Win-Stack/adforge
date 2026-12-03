@@ -26,6 +26,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # shows the product option they chose.
 # #946 tells the owner when recovery needs another product photo.
 # #964 tells the owner when their reference ad could not be used.
+# An interrupted draw needs the owner to approve a new paid request.
 # Check failures and outages remain developer-only.
 FOR_THE_OWNER = {
     "page_unreadable",
@@ -41,6 +42,7 @@ FOR_THE_OWNER = {
     "check_it_yourself",
     "owner_file_unusable",
     "owner_picture_failed",
+    "scene_draw_interrupted",
     "owner_line_changed",
     "owner_video_failure",
     "reference_ad_failed",
