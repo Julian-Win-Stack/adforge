@@ -3396,6 +3396,19 @@ button.plan-card-row:not(:disabled):hover,
   line-height: 1.35;
 }
 
+.scene-give-up {
+  padding: 6px 10px;
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  line-height: 1.35;
+}
+
+.scene-give-up p {
+  margin: 4px 0 0;
+}
+
 /* The owner's note on a scene. Every note is sent together from the bar under the cards. */
 .scene-form {
   flex: 1;

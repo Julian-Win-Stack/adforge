@@ -214,9 +214,9 @@ class PhotoFit(BaseModel):
             raise Refused("Describe what continues above and below the photo in two short lines.")
         with step_lines.showing(
             scene.job,
-            step_lines.MAKING_STARTING_PICTURE,
+            step_lines.MAKING_STARTING_PICTURE if step is None else "fitting the shop photo",
             scene_step=active_step,
-            detail=call.why,
+            detail=call.why if step is None else "",
         ):
             try:
                 item = face_swap.for_scene(scene, original) if step is None else original

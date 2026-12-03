@@ -1,4 +1,4 @@
-import type { Attachment, CardVersion, Message, SceneStep } from "./api";
+import type { Attachment, CardVersion, Message, SceneGiveUp, SceneStep } from "./api";
 
 /** One version of a scene's clip, with the starting picture it was made from (the scene's
  * latest picture when the clip landed), which is its first frame, and what was sent to
@@ -34,6 +34,7 @@ export type SceneCard = {
   making: { kind: SceneStep["kind"]; remaking: boolean } | null;
   /** What the scene's last try ended with nothing made for, until something starts again. */
   failed: SceneStep["kind"] | null;
+  gaveUp?: SceneGiveUp;
   /** The scene has a clip and a new one is on its way: its picture or clip is being made
    * again, or a new picture means a new clip while the ad is still being worked on, and
    * nothing has failed. Until the new clip lands, the card keeps the old one. Which step is

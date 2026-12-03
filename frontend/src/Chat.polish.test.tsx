@@ -53,11 +53,13 @@ async function session(
   messages: Omit<Message, "seq">[],
   stepLine: () => { place: string; action: string } | string | null = () => null,
   scenePlanVersion = "0",
+  producerWorking: () => boolean | null = () => null,
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
     const line = stepLine();
+    const working = producerWorking();
     if (line && url.includes("/messages/")) {
       expect(new Headers(init?.headers).get("X-Step-Line-Format")).toBe("parts");
     }
@@ -67,6 +69,7 @@ async function session(
         headers: {
           "X-Scene-Plan-Version": scenePlanVersion,
           ...(line === null ? {} : { "X-Step-Line": JSON.stringify(line) }),
+          ...(working === null ? {} : { "X-Producer-Working": String(working) }),
         },
       },
     );
@@ -85,6 +88,138 @@ async function session(
   const { words, links } = ownerLinks(numbered[0].text);
   await screen.findByText(words || links[0].label);
 }
+
+test("a quiet one-agent turn ends its waiting bubble without a chat message", async () => {
+  let working = true;
+  await session(
+    [said("user", "Draw the opening.")],
+    () => null,
+    "0",
+    () => working,
+  );
+
+  const turn = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(turn).getByText("The agent is working")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+
+  working = false;
+  await waitFor(
+    () => expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull(),
+    {
+      timeout: 3500,
+    },
+  );
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+});
+
+test.each([true, false])(
+  "only the one-agent chat offers a card while a first ad is made (%s)",
+  async (oneAgent) => {
+    await session(
+      [
+        said("user", "Draw the opening."),
+        said("notice", "Making scene 1's starting picture.", { step: started(1) }),
+      ],
+      () => null,
+      "0",
+      () => (oneAgent ? false : null),
+    );
+    const openAds = screen.queryByRole("button", { name: "Your ads · 1" });
+    if (!oneAgent) {
+      expect(openAds).toBeNull();
+      return;
+    }
+    expect(openAds).toBeTruthy();
+    await userEvent.click(openAds!);
+    await userEvent.click(screen.getByRole("button", { name: "Scene 1" }));
+    const card = within(screen.getByRole("article", { name: "Scene 1" }));
+    expect(card.getByText("Making the picture")).toBeTruthy();
+  },
+);
+
+test("a quiet give-up refreshes an open scene card after the last step stops", async () => {
+  const starting = file("picture", "/start.png", 1);
+  const rows = [
+    said("user", "Only keep a take that shows it clearly."),
+    said("agent", "", { attachments: [starting], step: made(1, "starting_picture") }),
+  ].map((message, index) => ({ ...message, seq: index + 1 }));
+  let revision = 0;
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://x");
+    if (path.pathname.endsWith("/scenes/")) {
+      return Response.json([
+        {
+          scene: 1,
+          picture: starting.url,
+          versions: [],
+          ...(revision
+            ? { gave_up: { reason: "The shape was hidden.", alternative: "Use the close-up." } }
+            : {}),
+        },
+      ]);
+    }
+    return Response.json(
+      rows.filter((row) => row.seq > Number(path.searchParams.get("after") ?? 0)),
+      { headers: { "X-Producer-Working": "false", "X-Scene-Card-Version": String(revision) } },
+    );
+  });
+  render(
+    <Chat
+      sessionId="session-1"
+      title="Mug"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Your ads · 1" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scene 1" }));
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect(card.getByRole("img", { name: "Scene 1's starting picture" })).toBeTruthy();
+  expect(card.queryByText("Scene couldn't be made")).toBeNull();
+
+  revision = 1;
+  expect(await card.findByText("Use the close-up.", {}, { timeout: 3500 })).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
+});
+
+test("an unanswered one-agent Ideas card still waits for the owner after the Producer stops", async () => {
+  await session(
+    [
+      said("user", "Make an ad."),
+      said("agent", "", {
+        plan_card: {
+          id: 2,
+          opening: "Here is an idea.",
+          state: "open",
+          answer: null,
+          questions: [
+            {
+              key: "plan",
+              asks: "Which idea?",
+              pick: 0,
+              choices: [
+                {
+                  title: "A quiet morning",
+                  kind: "Daily routine",
+                  why: "The cup's place makes it easy to see how it fits into a routine.",
+                  opens: "The cup sits by the door.",
+                  built_on: "One small moment.",
+                  seconds: 15,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ],
+    () => null,
+    "0",
+    () => false,
+  );
+  expect(screen.getByText("Waiting for your answer")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
+});
 
 test("the first screen has a message box without a footnote", () => {
   render(

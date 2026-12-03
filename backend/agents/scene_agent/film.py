@@ -262,7 +262,7 @@ def render_try(
                     scene.job,
                     f"filming clip {row.number}",
                     scene_step=reporting_step,
-                    detail=row.tool_call.why,
+                    detail="" if background_step is not None else row.tool_call.why,
                 ):
                     clip = work._make_clip(
                         step,

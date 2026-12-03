@@ -8,7 +8,7 @@ from pydantic import Field
 from chat import messages
 from chat.models import Message
 from gateway.models import ModelCall
-from jobs import library, library_items, real_photo, scene_references
+from jobs import library, library_items, real_photo, scene_references, step_lines
 from jobs.models import ProducedItem, Scene, SceneStep
 
 from . import one_agent_scenes, step_signals
@@ -199,9 +199,10 @@ def make_end(step: SceneStep) -> ProducedItem:
     call = step.tool_call
     assert call.scene_run is not None and step.picture is not None
     tool = MakeSceneEndPicture.model_validate(call.arguments)
-    return make_end_picture.make_end_picture(
-        call, tool.edit(), step.picture, call.scene_run, step=step
-    )
+    with step_lines.showing(step.scene.job, "making the end picture", scene_step=step):
+        return make_end_picture.make_end_picture(
+            call, tool.edit(), step.picture, call.scene_run, step=step
+        )
 
 
 def end_finished(step: SceneStep, made: ProducedItem | None) -> ToolResult:
