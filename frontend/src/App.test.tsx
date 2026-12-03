@@ -2056,8 +2056,12 @@ test("every try is shown with what the judge saw and the app's pick, and is pick
   expect(triesShown().textContent).toContain("Why it stopped trying: Each try spins the mug.");
   expect(aTry("Try 1").textContent).toContain("App's pick");
   expect(aTry("First clip").textContent).not.toContain("App's pick");
-  // One place to pick: the scene's card.
-  expect(within(triesShown()).queryAllByRole("button")).toEqual([]);
+  // Each try can be marked here. Picking a try still happens on the scene's card.
+  expect(
+    within(triesShown())
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Mark a fix on First clip", "Mark a fix on Try 1", "Mark a fix on Try 2"]);
 });
 
 // --- The clip version picker on the scene cards ---------------------------------------------

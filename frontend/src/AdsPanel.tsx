@@ -12,6 +12,7 @@ import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 export type PanelAd = {
   ad: number;
   label: string;
+  clipAdLabel?: string;
   work: SceneWork;
   videos: { attachment: Attachment; message: number }[];
   cut: boolean;
@@ -339,6 +340,8 @@ function AdView({
             watch={watch?.scene === card.scene ? watch : null}
             work={work}
             layout={showing ? "row" : "card"}
+            adLabel={entry.clipAdLabel}
+            onMarkFix={onMarkFix}
           />
         </div>
       ) : (

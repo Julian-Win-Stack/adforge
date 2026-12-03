@@ -25,7 +25,7 @@ import { Working } from "./Working";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
-import { AttachmentView, attachmentLabel } from "./ChatAttachment";
+import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment";
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
@@ -428,6 +428,7 @@ export function Chat({
             {
               ad,
               label: adLabel(ad),
+              clipAdLabel: work.multiAd ? adLabel(ad) : undefined,
               work: adWork,
               videos: videos.get(ad) ?? [],
               cut: !lacksCutMap(ad),
@@ -456,14 +457,26 @@ export function Chat({
     const ad = attachmentAd(message, attachment);
     const finished = isFinishedAd(message, attachment);
     const earlier = finished && attachment !== videos.get(ad)?.at(-1)?.attachment;
+    const label = attachmentLabel(message, attachment, index, work.multiAd);
     return (
       <AttachmentView
         key={attachment.position}
         attachment={attachment}
         role={message.role}
-        label={attachmentLabel(message, attachment, index, work.multiAd)}
+        label={label}
         cover={covers.get(attachment)?.url}
         arriving={pictureActivity.landed.get(message.seq)}
+        markFix={
+          finished
+            ? undefined
+            : attachmentFix(
+                message,
+                attachment,
+                label,
+                openMarkFix,
+                work.multiAd ? adLabel(ad) : undefined,
+              )
+        }
         finished={
           finished
             ? {
@@ -583,7 +596,12 @@ export function Chat({
                   const message = entry;
                   return message.tries ? (
                     <li key={message.seq} className="message notice-message">
-                      <TriesView text={message.text} tries={message.tries} />
+                      <TriesView
+                        text={message.text}
+                        tries={message.tries}
+                        adLabel={work.multiAd ? adLabel(messageAd(message)) : undefined}
+                        onMarkFix={openMarkFix}
+                      />
                     </li>
                   ) : message.role === "notice" ? (
                     <li key={message.seq} className="message notice-message notice-action">
