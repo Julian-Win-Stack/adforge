@@ -1,0 +1,239 @@
+"""The owner starts at a product link and receives the ad the one agent checked."""
+
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from gateway.fake import FakeModel, turn
+from gateway.types import StepFinished, Turn
+from jobs import assembly, words_page
+from jobs.models import Job, ProducedItem
+
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    MUG_FRONT,
+    READABLE,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    handoffs,
+    results_of,
+)
+from .test_plan_card import CARD, _the_card
+from .test_producer_assemble import ads_shown
+from .test_producer_auto_fix import failing
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import plan
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+    settings.QUALITY_CHECKS = True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    look = "Soft window light and steady, natural movement."
+    fault = "The handle bends when she lifts the mug."
+    first_line, second_line = "Want to try my mug?", "It fits in my hand."
+    purposes = ["Show why the mug attracts attention.", "Show the size in a second person's hand."]
+    cast = [
+        {"name": "Host", "looks": "Dark curls", "gender": "woman", "voice": "Warm contralto"},
+        {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Soft baritone"},
+    ]
+    scenes = [
+        {
+            "purpose": purpose,
+            "shows": shows,
+            "seconds": 5,
+            "text_only": False,
+            "people": [person["name"]],
+            "speaker": person["name"],
+            "line": line,
+        }
+        for purpose, shows, person, line in zip(
+            purposes,
+            ("The host lifts the mug by its handle.", "The guest holds the mug beside the window."),
+            cast,
+            (first_line, second_line),
+            strict=True,
+        )
+    ]
+    idea = "Two friends pass a favourite mug across the kitchen table."
+    chosen = {
+        **CARD["ideas"][0],
+        "title": "A mug in two hands",
+        "built_on": idea,
+        "opens": scenes[0]["shows"],
+    }
+    card = {**CARD, "ideas": [chosen, *CARD["ideas"][1:]], "ideas_pick": 1}
+
+    def draw_layer(
+        html: str, *, output: Path, seconds: float, **_: Any
+    ) -> words_page.Drawing[words_page.Draft]:
+        subprocess.run(
+            [
+                settings.FFMPEG,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=black@0:s={assembly.FRAME_WIDTH}x{assembly.FRAME_HEIGHT}:r={assembly.FRAME_RATE},format=argb",
+                "-t",
+                str(seconds),
+                "-c:v",
+                "qtrle",
+                str(output),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("Stoneware Mug",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw_layer)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", {**card, "why": "Ask which idea the owner wants."})]),
+    )
+    assert _the_card(api, producer.session_id)["state"] == "open"
+    assert not Job.objects.get().scenes.exists()
+
+    producer.told(
+        f"Go ahead with {chosen['title']}.",
+        ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": ""}),
+        (
+            "write_plan",
+            plan(idea=idea, scenes=scenes, person=None, voice=None, cast=cast, look=look),
+        ),
+        [("create_person", {"name": person["name"]}) for person in cast],
+        "The two people are ready.",
+    )
+    saved = results_of("write_plan")
+    assert saved and saved[-1].startswith("Saved 2 scenes"), (results_of("take_owners_idea"), saved)
+    job = Job.objects.filter(scenes__isnull=False).distinct().get()
+    assert job.chosen_plan and job.chosen_plan["idea"] == chosen
+    assert job.idea == idea
+    assert list(job.scenes.order_by("number").values_list("purpose", flat=True)) == purposes
+    portraits = dict(
+        job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")
+    )
+    assert set(portraits) == {person["name"] for person in cast}
+
+    fake_model.respond("check_scene_picture", PICTURE_PASSES, PICTURE_PASSES)
+    producer.told(
+        "Draw the pictures.",
+        [
+            (
+                "draw_scene_picture",
+                {"ad": job.number, "scene": number, "description": scene["shows"]},
+            )
+            for number, scene in enumerate(scenes, 1)
+        ],
+    )
+    assert len(producer.steps.held) == 2
+    producer.steps.run_held()
+    [first_draw, second_draw] = handoffs("draw_scene_picture")
+    product_photos = set(job.product.photos.values_list("file", flat=True))
+    assert product_photos and all(
+        product_photos <= set(drawing["pictures"]) for drawing in (first_draw, second_draw)
+    )
+    assert (
+        portraits["Host"] in first_draw["pictures"]
+        and portraits["Guest"] in second_draw["pictures"]
+    )
+    assert all(look in drawing["prompt"] for drawing in (first_draw, second_draw))
+
+    def film(number: int, motion: str) -> tuple[str, dict[str, Any]]:
+        return "film", {
+            "ad": job.number,
+            "scene": number,
+            "description": motion,
+            "sounds": "Quiet room tone",
+        }
+
+    fake_model.respond(
+        "transcribe_line", *({"text": line} for line in (first_line, second_line, first_line))
+    )
+    fake_model.respond("check_clip_product", failing(fault), CLIP_PRODUCT_OK, CLIP_PRODUCT_OK)
+    producer.told(
+        "Film them both.",
+        [
+            film(1, "Lift the mug in one steady movement."),
+            film(2, "Turn the mug towards the light."),
+        ],
+    )
+    assert len(producer.steps.held) == 2
+    producer.steps.run_next()
+    [failure] = [
+        entry.text
+        for entry in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(entry, StepFinished) and fault in entry.text
+    ]
+    assert all(part in failure for part in (idea, purposes[0], "try 1 of 2"))
+    producer.steps.run_next()
+    first_scene = job.scenes.get(number=1)
+    first_clip = first_scene.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert first_clip.ruling and first_clip.ruling["verdict"] == "fail"
+    producer.told("Redo the opening.", film(1, "Slide the mug to the centre of the table."))
+    producer.steps.run_held()
+    assert len(handoffs("check_clip_product")) == 3
+    requests = handoffs("make_broll_clip")
+    assert len(requests) == 3 and all(look in request["prompt"] for request in requests)
+    second_clip = job.scenes.get(number=2).produced.get(kind=ProducedItem.Kind.CLIP)
+    assert cast[0]["voice"] in (first_clip.sent or {})["voice_words"]
+    assert cast[1]["voice"] in (second_clip.sent or {})["voice_words"]
+
+    def review_before_delivery() -> Turn:
+        assert not ads_shown(api, producer.session_id)
+        return turn(calls=[(REVIEW_FIRST_AD[0], {**REVIEW_FIRST_AD[1], "ad": job.number})])
+
+    html = '<p data-start="end-card:start" style="position:absolute;top:220px">Stoneware Mug</p>'
+    producer.told(
+        "Keep the good takes and show me the finished ad.",
+        [
+            (
+                "keep_clip",
+                {
+                    "ad": job.number,
+                    "scene": n,
+                    "try": take,
+                    "still_wrong": "",
+                    "clean_seconds": None,
+                },
+            )
+            for n, take in [(1, 2), (2, 1)]
+        ],
+        ("create_music", {"ad": job.number}),
+        ("write_words_page", {"ad": job.number, "html": html}),
+        ("assemble_ad", {"ad": job.number}),
+        review_before_delivery,
+        "Here is your ad.",
+    )
+    assert all(reply.startswith("Kept try") for reply in results_of("keep_clip"))
+    assert len(handoffs("make_music")) == 1
+    job.refresh_from_db()
+    assert job.words_page and job.words_page["html"] == html
+    joined = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert joined.cuts[0]["clip"] != first_clip.pk
+    review = results_of(REVIEW_FIRST_AD[0])[-1]
+    assert review and not review.startswith(("Refused", "Failed"))
+    [delivery] = ads_shown(api, producer.session_id)
+    assert any(file["url"].endswith(joined.file) for file in delivery["attachments"])
