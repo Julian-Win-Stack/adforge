@@ -60,7 +60,7 @@ from .scene_agent.film import (
     render_try,
     submit_try,
 )
-from .scene_agent.keep_clip import KeepClip, _keep, _tries
+from .scene_agent.keep_clip import KeepClip, _keep, _tries, restore_earlier
 from .scene_agent.reference import pieces_for, refuse_page_video
 from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
 
@@ -746,9 +746,10 @@ class GiveUpScene(AdTool):
             run = _ready_run(scene)
             explanation = f"{reason} Alternative: {alternative}"
             fixing = run.agent_fix
-            if fixing.kept_id is None and fixing.first_clip_id is None:
+            kept = restore_earlier(fixing, run, scene, fallback_clip=fixing.kept)
+            if not kept:
                 _require_different_shot(scene, run)
-            kept = scene_agent.abandon_run(fixing, run, explanation, fallback_clip=fixing.kept)
+            scene_agent.abandon_run(run, scene, explanation, kept_earlier=kept)
             outcome = (
                 KEPT_PREVIOUS_CLIP
                 if kept
