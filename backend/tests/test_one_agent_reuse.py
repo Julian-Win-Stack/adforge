@@ -137,7 +137,7 @@ def test_a_kept_clip_finishes_other_scenes_and_ads_with_its_own_window(
     assert len(handoffs("make_broll_clip")) == 1
     assert len(handoffs("draw_scene_picture")) == 1
     assert list(SceneAgentRun.objects.values_list("pk", "starting_pictures", "clips")) == tries
-    assert any(f"kept clip {source.pk}" in handoff["snapshot"] for handoff in handoffs("produce"))
+    assert any(f"Clip {source.pk}." in handoff["snapshot"] for handoff in handoffs("produce"))
     copies = list(
         ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP)
         .exclude(pk=source.pk)
