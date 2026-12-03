@@ -826,23 +826,24 @@ class SetReferences(AdTool):
             told += filter(None, [stale.after_edit(scene)])
         else:
             told.append("Nothing changed: the scene had these references already.")
-        if call.session.one_agent:
-            told.append(
-                "Drawing references go into the starting picture. A clip filmed from example "
-                "pictures can also use the chosen watched video moment."
+        told.append(
+            (
+                "For a video moment, call film with example library pictures. "
+                "For an exact starting picture, remove the video moment first. "
+                "Drawing references are used for the picture."
             )
-        else:
-            told.append(
-                "The video model receives only the scene's starting picture"
-                + (" as Image 1 plus the chosen video piece." if piece else ".")
-                + " Drawing references are used for the picture."
-            )
+            if call.session.one_agent
+            else "The video model receives only the scene's starting picture"
+            + (" as Image 1 plus the chosen video piece." if piece else ".")
+            + " Drawing references are used for the picture."
+        )
         return " ".join(told)
 
 
 class OneAgentSetReferences(SetReferences):
     """Choose a scene's drawing references and watched video moment. Keep the owner's
-    exclusions in exclude and remove a video moment with no_piece. Changes make dependent
+    exclusions in exclude. Film a video moment with example library pictures, or remove it
+    with no_piece to return to an exact starting picture. Changes make dependent
     work stale. For a change the owner requested, use file_scene_change before drawing or
     filming for it."""
 

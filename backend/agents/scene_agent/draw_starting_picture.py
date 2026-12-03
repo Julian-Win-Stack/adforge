@@ -83,11 +83,12 @@ class DrawRequestInterrupted(Refused):
     def __init__(self) -> None:
         super().__init__(
             "The picture request was interrupted before its result was saved. "
-            "The request may have been billed. A redraw needs a new call."
+            "Its receipt is missing, and it may have been billed. Try again only if the "
+            "owner asks for a new picture or clip."
         )
 
 
-def refused_shop_models(window: SceneAgentRun) -> set[int]:
+def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None = None) -> set[int]:
     """The whole references the filter refused earlier in this run, including after a restart."""
     calls = lifecycle._calls(window.agent_fix).filter(
         tool__in=(DrawStartingPicture.name, "edit_starting_picture"),
@@ -95,9 +96,25 @@ def refused_shop_models(window: SceneAgentRun) -> set[int]:
         answer="cant",
         result__contains=_SHOP_MODEL_REFUSAL,
     )
-    return {
+    legacy = {
         pick["item"]
         for arguments in calls.values_list("arguments", flat=True)
+        for pick in arguments.get("picks", [])
+        if pick.get("whole_shop_model")
+    }
+    if window.agent_fix.step.kind == SceneStep.Kind.SCENE_AGENT:
+        return legacy
+    direct = lifecycle._calls(window.agent_fix).filter(
+        scene_run=window,
+        tool=DRAW_PURPOSE,
+        model_calls__purpose=DRAW_PURPOSE,
+        model_calls__error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+    )
+    if except_call is not None:
+        direct = direct.exclude(pk=except_call.pk)
+    return legacy | {
+        pick["library_item"]
+        for arguments in direct.values_list("arguments", flat=True)
         for pick in arguments.get("picks", [])
         if pick.get("whole_shop_model")
     }
@@ -154,7 +171,7 @@ def draw_starting_picture(
     hard_list.refuse_part_picture_elsewhere(scene, [pick.item for pick in picks])
     redraw_allowed = can_redraw_shop_model(scene)
     inherited_refusals = (editing.sent or {}).get(SHOP_MODEL_FALLBACK, []) if editing else []
-    refused_models = refused_shop_models(window) if redraw_allowed else set()
+    refused_models = refused_shop_models(window, except_call=call) if redraw_allowed else set()
     refused_models.update(inherited_refusals)
     if any(pick.item in refused_models for pick in picks):
         raise Refused("Leave out the refused shop model photo and use other product references.")
@@ -285,7 +302,17 @@ def draw_starting_picture(
             elif isinstance(form, SilentPictureForm):
                 prompt = silent_picture_prompt(form, jobs)
             elif isinstance(form, ProsePicture):
-                prompt = "\n".join([*jobs, form.description, PRODUCT_DESIGN_LINE])
+                setting = (
+                    "Draw the same action with a hand or a faceless person, without the shop model."
+                    if fallback
+                    else "Keep the shop model's clothes, setting and product, with the face out "
+                    "of frame where possible."
+                    if shop_models
+                    else ""
+                )
+                prompt = "\n".join(
+                    part for part in [*jobs, form.description, setting, PRODUCT_DESIGN_LINE] if part
+                )
             else:
                 prompt = picture_prompt(form, jobs)
             keys = ([editing.file] if editing else []) + [p.file for p in photos]

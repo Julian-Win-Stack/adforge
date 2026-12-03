@@ -214,6 +214,7 @@ def prose_video_prompt(
     gender: str,
     has_end: bool = False,
     speaker_description: str = "",
+    has_start: bool = True,
 ) -> str:
     """Keep the agent's prose and add the video model's reference, product and speech lines."""
     words = presenter_words(gender)
@@ -236,7 +237,7 @@ def prose_video_prompt(
         part
         for part in (
             description.strip(),
-            REFERENCE_END if has_end else REFERENCE_START,
+            REFERENCE_END if has_end else REFERENCE_START if has_start else "",
             PRODUCT_DESIGN_LINE,
             f"Sound: {sound}",
             speech,

@@ -3875,11 +3875,11 @@ def _make_clip(
 def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
     """Send the scene agent's picture and optional page-video piece, at the saved length
     or the length calculated from the written line."""
-    if sent.mode not in {"start_frame", "reference"} or sent.starting_picture is None:
-        raise ClipFailed("A B-roll clip needs its scene agent's starting picture and filming mode.")
     seconds = sent.seconds or h3_clip_seconds(len(step.line.split()))
     videos = dict(step.scene.job.product.videos.values_list("position", "file"))
     if sent.mode == "start_frame":
+        if sent.starting_picture is None:
+            raise ClipFailed("A clip in start-frame mode needs a starting picture.")
         return BrollClipHandoff(
             starting_picture=sent.starting_picture.file,
             end_picture=sent.end_picture.file if sent.end_picture else None,
@@ -3887,11 +3887,18 @@ def sent_handoff(step: SceneStep, sent: library.SentList) -> BrollClipHandoff:
             prompt=sent.prompt,
             prompt_enhancement=False,
         )
-    return BrollClipHandoff(
-        example_pictures=[
+    if sent.mode != "reference":
+        raise ClipFailed("A B-roll clip needs its filming mode.")
+    examples = (
+        [
             sent.starting_picture.file,
             *([sent.end_picture.file] if sent.end_picture else []),
-        ],
+        ]
+        if sent.starting_picture is not None
+        else [picture.file for picture in sent.pictures]
+    )
+    return BrollClipHandoff(
+        example_pictures=examples,
         reference_videos=[
             ReferenceVideo(
                 file=piece.file,
