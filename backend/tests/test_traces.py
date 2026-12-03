@@ -679,15 +679,19 @@ def test_a_turn_answered_from_its_record_shows_as_such_with_no_cost(
     assert (again.name, again.trace_id) == ("producer", stopped.trace_id)
     assert again.metadata() == {"started_again": True}
     assert [call.name for call in stopped.find(kind="generation")] == ["produce"]
-    (answered, checked_after, copied_after, *noted, paid) = again.find(kind="generation")
+    (read_span,) = again.find(name="read_page", kind="tool")
+    # The Product card runs alongside the rest of the page read.
+    (card,) = read_span.find(name="write_product_card", kind="generation")
+    answered, checked_after, copied_after, *noted, paid = [
+        call for call in again.find(kind="generation") if call is not card
+    ]
     assert (answered.name, checked_after.name, copied_after.name, paid.name) == (
         "produce (answered from its record)",
         "check_page",
         "filter_page_text",
         "produce",
     )
-    assert [call.name for call in noted].count("write_product_card") == 1
-    assert [call.name for call in noted if call.name != "write_product_card"] == [
+    assert [call.name for call in noted] == [
         "note_face",
         "note_face",
         "label_photo",
