@@ -33,6 +33,7 @@ from jobs.models import (
 )
 from jobs.picture_rules import SIDE_RULE
 from jobs.recolour import recolour
+from jobs.scene_look import with_ad_look
 
 from . import (
     execution_boundary,
@@ -377,6 +378,7 @@ def film(step: SceneStep) -> ProducedItem:
             has_end=last is not None,
             has_start=first is not None,
         )
+        prompt = with_ad_look(scene.job, prompt)
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)
         if examples:

@@ -26,6 +26,7 @@ from jobs import (
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_planned_clip_seconds
+from jobs.scene_look import with_ad_look
 
 from . import history, lifecycle, page_views
 from . import still_shot as stills
@@ -123,6 +124,7 @@ class Film(Tool):
                 still_shot=self.still_shot,
                 speech=speaks,
             )
+            prompt = with_ad_look(scene.job, prompt)
             first_file = picture.file
             last_file = end_picture.file if end_picture is not None else None
             if still:

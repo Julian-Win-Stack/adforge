@@ -32,6 +32,7 @@ from .test_owner_answer import WORDS, send_photo
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_product_shots import SILENT_FILM, SILENT_PICTURE, opened
 from .test_scene_agent_changes import change
+from .test_scene_end_pictures import END_PICTURE
 from .test_scene_face_swap import FACE_PASSES, one_side  # noqa: F401 (a fixture)
 from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
@@ -496,8 +497,12 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
             assert not ToolCall.objects.filter(tool="keep_clip").exists()
 
 
+AD_LOOK = "Soft side light, muted colours and a steady handheld camera."
+
+
+@pytest.mark.parametrize("look", [None, AD_LOOK], ids=["without-look", "with-look"])
 def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, look: str | None
 ) -> None:
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
@@ -505,13 +510,14 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", plan(scenes=MIXED_PLAN)),
+        ("write_plan", plan(scenes=MIXED_PLAN, **({"look": look} if look is not None else {}))),
         "Here is the plan.",
     )
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(
         "Go ahead and film.",
+        ("read_ad", {"scene": None}),
         ("run_planning_checks", NO_CHOICES),
         ("create_person", {}),
         *[
@@ -534,6 +540,20 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     fake_model.respond(
         "scene_agent",
         turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+        turn(
+            calls=[
+                (
+                    "edit_starting_picture",
+                    {
+                        "keep": ["The product and person"],
+                        "change": "Straighten the cloth on the tabletop",
+                        "anything_else": "not needed here",
+                        "picks": PICTURE_FORM["picks"],
+                    },
+                ),
+                ("make_end_picture", END_PICTURE),
+            ]
+        ),
         turn(calls=[("film", FILM)]),
         turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
         turn(calls=[("draw_silent_picture", SILENT_PICTURE)]),
@@ -548,8 +568,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     scenes = list(Job.objects.get().scenes.order_by("number"))
     assert [scene.status for scene in scenes] == [Scene.Status.FINISHED] * 3
     attempts = [each for each in fake_model.turns_taken if each.purpose == "scene_agent"]
-    assert len(attempts) == 9
-    talking, product, real_photo = attempts[::3]
+    assert len(attempts) == 10
+    talking, product, real_photo = attempts[0], attempts[4], attempts[7]
     assert {"draw_starting_picture", "film"} <= {tool.name for tool in talking.tools}
     assert {"draw_silent_picture", "film_silent"} <= {tool.name for tool in product.tools}
     assert {"use_real_photo", "film_silent"} <= {tool.name for tool in real_photo.tools}
@@ -567,6 +587,29 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         assert playbooks.read("checking") in request.instructions
         intro = request.handoff.conversation[0]
         assert isinstance(intro, Said) and str(scene["shows"]) in intro.text
+        assert any(
+            isinstance(event, Said) and "Film the plan." in event.text and AD_LOOK in event.text
+            for event in request.handoff.conversation
+        ) == (look is not None)
+
+    assert (AD_LOOK in results_of("read_ad")[0]) == (look is not None)
+    job = Job.objects.get()
+    for purpose, kind in (
+        ("make_before_picture", ProducedItem.Kind.BEFORE_PICTURE),
+        ("make_person_in_room", ProducedItem.Kind.PERSON_IN_ROOM),
+        ("make_room_alone", ProducedItem.Kind.ROOM_ALONE),
+    ):
+        (handoff,) = handoffs(purpose)
+        base = job.produced.get(kind=kind).text
+        assert handoff["prompt"] == (f"{base}\n\n{look}" if look else base)
+    drawn = handoffs("draw_scene_picture")
+    ending = handoffs("make_end_picture")
+    filmed = handoffs("make_broll_clip")
+    assert len(drawn) == 3 and len(ending) == 1 and len(filmed) == 3
+    assert all(
+        str(request["prompt"]).endswith(AD_LOOK) == (look is not None)
+        for request in drawn + ending + filmed
+    )
 
     picture = scenes[2].produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     clip = scenes[2].produced.get(kind=ProducedItem.Kind.CLIP)
@@ -575,6 +618,68 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert scenes[2].job.product.photos.get(position=2).has_face
     [swap] = handoffs("swap_face")
     assert swap["pictures"][0] == scenes[0].job.product.photos.get(position=1).file
+
+    if look is not None:
+        changed_look = "Clear daylight, neutral colours and a locked camera."
+        original_clips = [s.produced.get(kind=ProducedItem.Kind.CLIP).pk for s in scenes]
+        producer.told(
+            "Keep the footage and change the look for anything we make next.",
+            (
+                "write_plan",
+                plan(
+                    scenes=[
+                        {**scene, "same_as": number} for number, scene in enumerate(MIXED_PLAN, 1)
+                    ],
+                    look=changed_look,
+                ),
+            ),
+            ("read_ad", {"scene": None}),
+            "That look is saved for the next shots.",
+        )
+        assert changed_look in results_of("read_ad")[-1]
+        assert (
+            list(
+                ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP)
+                .order_by("scene__number")
+                .values_list("pk", flat=True)
+            )
+            == original_clips
+        )
+
+        fake_model.respond(
+            "scene_agent",
+            turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
+            turn(calls=[("film", FILM)]),
+            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+        )
+        producer.told(
+            "Go ahead and redraw the first scene in a new setting.",
+            ("set_place", {"scene": 1, "new_place": "A kitchen with a table by the window."}),
+            ("set_place", {"scene": 2, "new_place": "A counter beside a window."}),
+            ("set_place", {"scene": 2, "edit": "Remove the folded cloth."}),
+            (
+                "pass_note",
+                {
+                    "scenes": [
+                        {"scene": 1, "instruction": "Use the new place.", "quotes": ["Go ahead"]}
+                    ]
+                },
+            ),
+            "I'll redraw the first scene.",
+        )
+        producer.steps_run("The first scene uses the new place.")
+
+        for purpose in (
+            "make_scene_person_in_room",
+            "make_scene_room",
+            "draw_scene_room",
+            "edit_scene_place",
+        ):
+            (handoff,) = handoffs(purpose)
+            assert str(handoff["prompt"]).endswith(changed_look)
+        for purpose in ("draw_scene_picture", "make_broll_clip"):
+            *_, handoff = handoffs(purpose)
+            assert str(handoff["prompt"]).endswith(changed_look)
 
 
 @pytest.mark.parametrize("saved_person", [False, True], ids=["people-from-plan", "saved-person"])

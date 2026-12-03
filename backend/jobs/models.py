@@ -279,6 +279,12 @@ class Job(models.Model):
     music_mood = models.TextField(
         blank=True, help_text="The mood of the ad's instrumental music, from its plan."
     )
+    look = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The ad's light, colour and camera feel in the Producer's own words.",
+    )
     end_card_line = models.TextField(
         blank=True,
         help_text="The end card's line in the page's own words, from the plan (spec #401).",

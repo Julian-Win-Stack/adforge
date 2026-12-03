@@ -430,7 +430,7 @@ def call_model[Out: BaseModel](
         images=tuple(_load(image) for image in images),
     )
     tool = _running_tool.get() if pay_once == "tool" else None
-    if pay_once and job is not None and (pay_once != "tool" or tool is not None):
+    if tool is not None or (pay_once is True and job is not None):
         answered = _answered_before(
             handoff,
             purpose=purpose,

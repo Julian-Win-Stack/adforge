@@ -322,6 +322,7 @@ class WritePlan(_PlanTarget, PlanForm):
             job.person_looks = self.person.looks if self.person else ""
             job.person_voice = self.voice or ""
         job.music_mood = self.music_mood
+        job.look = self.look or ""
         job.product_option = checked.product_option
         job.product_colour = colours.entry(self.product_colour or "")
         if idea is not None and len(job.product_colour) > 100:
@@ -334,6 +335,7 @@ class WritePlan(_PlanTarget, PlanForm):
             "person_looks",
             "person_voice",
             "music_mood",
+            "look",
             "product_option",
             "product_colour",
             "product_photos",

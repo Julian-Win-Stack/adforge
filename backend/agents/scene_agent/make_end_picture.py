@@ -15,6 +15,7 @@ from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import cut_and_send
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
+from jobs.scene_look import with_ad_look
 from jobs.scene_paths import is_silent
 
 from . import lifecycle, page_views
@@ -126,7 +127,7 @@ def make_end_picture(
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
     else:
-        prompt = edit_prompt(form, [photo.line for photo in sent])
+        prompt = with_ad_look(scene.job, edit_prompt(form, [photo.line for photo in sent]))
         if step is not None:
             mark_picture_request(step, prompt)
         key = edit_picture(

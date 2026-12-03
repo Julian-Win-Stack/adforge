@@ -253,24 +253,27 @@ referring to a scene, as in ad 2, scene 3. The product page and library are shar
 
 PRODUCT_COMPARISON_RULES = """\
 When the owner sends more than one product link and the chat has no product page yet, use
+the comparison already in the conversation. If those links haven't been compared, use
 compare_product_pages with all their links before reading a page for an ad. If the tool
 refuses because there are too many links, ask which up to five they want compared. Say which
 links could not be read and why. If none could be read, ask for working product links.
 Recommend one of the products you could read using the available prices, offers, stock,
-reviews and photos, recommend a colour or
-version, and describe the three kinds of ads you would make and why they fit. Ask which
-product to go with and clearly mark your pick.
-If they already asked you to choose, read your recommended link with read_page in the
-same turn and say which you chose and why. Otherwise wait for their pick, then read only
-that link with read_page. Follow the usual Ideas card and approval flow for the chosen
-product. A comparison can also answer a question after a product has been read. The chat's
-ads still use the product already read.
+reviews and photos.
+If they already asked you to choose, say which product you picked and why in a short chat
+reply, and call read_page for that link in the same turn. The reply reaches the owner while
+the page is being read. Leave any questions for the Ideas card. Otherwise clearly mark your
+pick, recommend a colour or version, describe the three kinds of ads you would make and why
+they fit, and ask which product to go with. Wait for their pick, then read only that link
+with read_page. Follow the usual Ideas card and approval flow for the chosen product. A
+comparison can also answer a question after a product has been read. The chat's ads still use
+the product already read.
 """
 
 WORK_ORDER_RULES = """\
 After the owner's go, imagine each shot from the approved Idea. Say who or what appears,
 what visibly happens and where. Then check whether a library photo already shows that
 shot before choosing a shop photo or drawn starting picture. Save the plan with write_plan.
+Choose one look sentence for the ad's light, colour and camera feel before making pictures.
 Choose a saved person only if a scene shows them, and voice words only if a scene speaks
 or has a voice-over. Pick each ad's music mood and product option, colour and photos to
 fit its idea and product.
@@ -333,8 +336,9 @@ around its purpose. Keep making the other scenes and ads while work is available
 FINISHED_AD_REVIEW_RULES = """\
 The first join is held for you to review. Use see with what finished_ad and the ad number
 to look at it once. Look for words over a face or the product, cut off or outside the safe
-area, or blinking off for a frame or two. Look for black or frozen frames and a length more
-than half a second off the target. Fix what you can by changing the words page or the cuts,
+area, or blinking off for a frame or two. Look for a product's printed design or lettering
+cut off by a photo crop on the words page. Look for black or frozen frames and a length
+more than half a second off the target. Fix what you can by changing the words page or the cuts,
 then join again once. This review uses the footage you already have.
 When you finish replying, the owner gets the revised join if it worked, or the first join
 if you made no change or if the look or revised join failed. Tell the owner what you changed

@@ -153,6 +153,7 @@ from .picture_check import (
 )
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
+from .scene_look import with_ad_look
 from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
 from .scenes import (
     AD_ROOM_WORDS,
@@ -237,9 +238,13 @@ class _CheckedDownload:
 
 
 def read_and_check_page(
-    job: Job, link: str, *, on_usable: Callable[[page.ProductPage], None] | None = None
+    job: Job,
+    link: str,
+    *,
+    on_usable: Callable[[page.ProductPage], None] | None = None,
+    compared_page: str | None = None,
 ) -> CheckedRead:
-    """Read and check a product page. When asked, start its check as its full text arrives.
+    """Read and check a product page. Check a saved comparison answer while the other calls run.
 
     The screenshot and shop record are saved as they finish, even if the page cannot be used.
     When Firecrawl is configured, a page that failed its check is read fresh and checked again.
@@ -254,7 +259,7 @@ def read_and_check_page(
             on_usable(product_page)
         return CheckedRead(PageRead(download), product_page, check)
 
-    if on_usable is None:
+    if on_usable is None and compared_page is None:
         answers = _firecrawl_answers(job, link)
         checked = _check_firecrawl_page(job, link, answers["page"])
     else:
@@ -273,7 +278,9 @@ def read_and_check_page(
                     on_usable,
                 )
 
-            answers = _firecrawl_answers(job, link, page_ready=page_ready)
+            answers = _firecrawl_answers(
+                job, link, page_ready=page_ready, compared_page=compared_page
+            )
             assert started is not None
             checked = started.result()
     _keep_checked_download(job, link, checked)
@@ -290,13 +297,13 @@ def _check_page_while_others_arrive(
     job_id: UUID,
     link: str,
     answer: _Answer | Exception,
-    on_usable: Callable[[page.ProductPage], None],
+    on_usable: Callable[[page.ProductPage], None] | None,
 ) -> _CheckedDownload:
     # The collector alone writes the saved Firecrawl responses. This thread has its own
     # Job and only returns what should be done with the full-page response after the check.
     job = Job.objects.select_related("product", "session").get(pk=job_id)
     checked = _check_firecrawl_page(job, link, answer)
-    if checked.check.decision == "readable":
+    if checked.check.decision == "readable" and on_usable is not None:
         on_usable(checked.product_page)
     return checked
 
@@ -398,7 +405,11 @@ def _firecrawl_answer(job: Job, ask: Callable[[], Any]) -> Any:
 
 
 def _firecrawl_answers(
-    job: Job, link: str, *, page_ready: Callable[[_Answer | Exception], None] | None = None
+    job: Job,
+    link: str,
+    *,
+    page_ready: Callable[[_Answer | Exception], None] | None = None,
+    compared_page: str | None = None,
 ) -> dict[_FirecrawlCall, _Answer | Exception]:
     """Firecrawl's three answers for `link`: the ones this job saved for it, if it read the
     link before, so a read run again is given the same page and pays for nothing twice; else
@@ -409,6 +420,16 @@ def _firecrawl_answers(
     )
     if job.product.firecrawl.get("url") != link:
         job.product.firecrawl = {"url": link, "files": saved}
+    if (
+        compared_page is not None
+        and "page" not in saved
+        and job.product.firecrawl.get("compared_page") != compared_page
+    ):
+        # A failed check can discard the saved page. Remember which comparison answer was
+        # used so the next read asks Firecrawl for a new page instead of seeding it again.
+        job.product.firecrawl["compared_page"] = compared_page
+        saved["page"] = compared_page
+        job.product.save(update_fields=["firecrawl"])
     answers: dict[_FirecrawlCall, _Answer | Exception] = {
         call: json.loads(file_store.read(saved[call]))
         for call in ("page", "marked", "product")
@@ -2399,15 +2420,16 @@ def _before_picture(step: SceneStep) -> ProducedItem:
                 output=BeforePicturePlan,
                 pay_once=True,
             )
+            sent_prompt = with_ad_look(job, plan.prompt)
             paid_for = (
                 _paid_calls(job, "make_before_picture")
-                .filter(handoff={"prompt": plan.prompt})
+                .filter(handoff={"prompt": sent_prompt})
                 .last()
             )
             file = (
                 paid_for.output["file"]
                 if paid_for is not None and paid_for.output is not None
-                else draw_picture(job=job, purpose="make_before_picture", prompt=plan.prompt)
+                else draw_picture(job=job, purpose="make_before_picture", prompt=sent_prompt)
             )
             return ProducedItem.objects.create(
                 job=job, kind=ProducedItem.Kind.BEFORE_PICTURE, file=file, text=plan.prompt
@@ -2771,11 +2793,14 @@ def new_scene_place(scene: Scene, drawn: Drawn, place: str) -> list[ProducedItem
             _set_place(scene, person)
             return [room, person]
         prompt = SCENE_NEW_PLACE_PROMPT.format(place=place.strip())
-        paid_for = _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": prompt}).last()
+        sent_prompt = with_ad_look(job, prompt)
+        paid_for = (
+            _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": sent_prompt}).last()
+        )
         file = (
             paid_for.output["file"]
             if paid_for is not None and paid_for.output is not None
-            else draw_picture(job=job, purpose="draw_scene_room", prompt=prompt)
+            else draw_picture(job=job, purpose="draw_scene_room", prompt=sent_prompt)
         )
         room = _kept_place(scene, ProducedItem.Kind.SCENE_ROOM, file, made_from=None, prompt=prompt)
         _set_place(scene, room)
@@ -2827,13 +2852,16 @@ def _set_place(scene: Scene, place: ProducedItem) -> None:
 def _edited_once(job: Job, purpose: str, prompt: str, pictures: list[str]) -> str:
     """The picture model's picture made from `pictures` as `prompt` says, unless it was made
     before the worker stopped."""
+    sent_prompt = with_ad_look(job, prompt)
     paid_for = (
-        _paid_calls(job, purpose).filter(handoff={"prompt": prompt, "pictures": pictures}).last()
+        _paid_calls(job, purpose)
+        .filter(handoff={"prompt": sent_prompt, "pictures": pictures})
+        .last()
     )
     if paid_for is not None and paid_for.output is not None:
         file: str = paid_for.output["file"]
         return file
-    return edit_picture(job=job, purpose=purpose, prompt=prompt, pictures=pictures)
+    return edit_picture(job=job, purpose=purpose, prompt=sent_prompt, pictures=pictures)
 
 
 def _kept_place(
@@ -2916,13 +2944,16 @@ def _draw_once(
     `made_from`, unless it was drawn before the worker stopped, and keep it."""
     job = step.scene.job
     pictures = [portrait.file] if portrait else [made_from.file]
-    paid_for = _paid_calls(job, purpose).filter(handoff={"prompt": prompt, "pictures": pictures})
+    sent_prompt = with_ad_look(job, prompt)
+    paid_for = _paid_calls(job, purpose).filter(
+        handoff={"prompt": sent_prompt, "pictures": pictures}
+    )
     drawn = paid_for.last()
     if drawn is not None and drawn.output is not None:
         file = drawn.output["file"]
     else:
         with step_lines.showing(job, step_lines.MAKING_PLACE, scene_step=step):
-            file = _drawn(kind, purpose, prompt, pictures, job)
+            file = _drawn(kind, purpose, sent_prompt, pictures, job)
     newest = latest(job, kind)
     return ProducedItem.objects.create(
         job=job,
