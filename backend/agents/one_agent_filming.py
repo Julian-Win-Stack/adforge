@@ -51,7 +51,7 @@ from . import (
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .one_agent_scenes import CLIP_LIMIT_REACHED
-from .producer_common import AdTool, whole_ad_reminder
+from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
 from .scene_agent import lifecycle
 from .scene_agent.film import judge_picture_references, render_try, submit_try
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
@@ -142,6 +142,20 @@ class FilmScene(AdTool):
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
 
     def run(self, call: ToolCall) -> str:
+        try:
+            return self._film(call)
+        except Refused as refusal:
+            if str(refusal) == CLIP_LIMIT_REACHED:
+                notices.post_notice(
+                    _a_checked_scene(call, self.scene, ad=self.ad).job,
+                    notices.SCENE_CLIP_TRIES_USED,
+                    f"Scene {self.scene}: {CLIP_LIMIT_REACHED}",
+                    Message.Level.PROBLEM,
+                    scene=self.scene,
+                )
+            raise
+
+    def _film(self, call: ToolCall) -> str:
         with transaction.atomic():
             step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
             if step is None:
@@ -485,11 +499,22 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
 
 def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     """Report what the next try can address, including a third try with the same action."""
-    advice = retry_advice(step.scene, row.number) if finding else ""
     run = step.tool_call.scene_run
+    advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
     if run is not None and _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
     return advice
+
+
+def _scene_try(run: SceneAgentRun | None, row: AgentFixTry) -> int:
+    """The try's number among the scene's clip tries, counting those a run carried on."""
+    if run is None:
+        return row.number
+    in_run = list(_tries(run).order_by("number").values_list("pk", flat=True))
+    if row.pk not in in_run:
+        return row.number
+    clips = SceneAgentRun.objects.values_list("clips", flat=True).get(pk=run.pk)
+    return clips - len(in_run) + in_run.index(row.pk) + 1
 
 
 def _unchanged_third_try(step: SceneStep, row: AgentFixTry, run: SceneAgentRun) -> bool:

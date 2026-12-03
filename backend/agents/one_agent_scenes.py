@@ -40,8 +40,9 @@ MAKING_STEPS = (
     SceneStep.Kind.FILM_SCENE,
 )
 CLIP_LIMIT_REACHED = (
-    "All four clip tries of this run have been used. Keep the best take that shows the "
-    "scene's purpose, or give up the scene."
+    "All four clip tries of this scene have been used. Keep the best take that shows the "
+    "scene's purpose, or give up the scene and reshape the ad. Only a change the shop owner "
+    "asks for in this scene opens more tries."
 )
 
 
@@ -145,6 +146,15 @@ def review_tries_left(scene: Scene) -> int:
     return _tries_left(_runs(scene).first())
 
 
+def _carry_clip_tries(scene: Scene, run: SceneAgentRun) -> None:
+    """A run the Producer opens itself carries on the scene's clip count, so ending a run
+    never gives the scene four more tries. Only a run for the owner's change starts at 0."""
+    earlier = _runs(scene).exclude(pk=run.pk).first()
+    if earlier is not None and earlier.clips > run.clips:
+        run.clips = earlier.clips
+        run.save(update_fields=["clips"])
+
+
 def run_for_making(
     call: ToolCall, scene: Scene, *, filming: bool = False, owner_asked: bool = False
 ) -> tuple[SceneAgentRun | None, AskedChangeFiling | None]:
@@ -193,6 +203,8 @@ def start_making_step(
         run = scene_agent.current_run(scene_agent.started(step))
         if filing is not None:
             one_agent_changes.attach_filing(run, filing)
+        else:
+            _carry_clip_tries(scene, run)
     elif run.finished_at is not None:
         # The earlier choice stays saved while the Producer makes another try in this run.
         fixing = run.agent_fix

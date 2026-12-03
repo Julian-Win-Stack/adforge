@@ -219,3 +219,63 @@ def test_a_text_only_scene_can_be_changed_back_to_footage(
     )
     assert results_of("edit_scene")[-1].startswith("Changed the plan")
     assert Scene.objects.get(number=2).shows == footage["shows"]
+
+
+@pytest.mark.parametrize("ending", ["give_up", "keep_clip"])
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_ending_a_run_does_not_give_the_scene_four_more_tries(
+    planned: None,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    ending: str,
+) -> None:
+    job = Job.objects.get()
+    scene = job.scenes.get(number=2)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Draw the starting picture.", draw(scene.number), "Started the picture.")
+    producer.steps.run_held()
+    for _ in range(4):
+        producer.told("Film the scene.", film(scene.number), "Started filming.")
+        producer.steps.run_held()
+    assert len(handoffs("make_broll_clip")) == 4
+
+    end = (
+        ("give_up", {"scene": scene.number, "reason": "No take shows it", "alternative": "Cut it"})
+        if ending == "give_up"
+        else keep(scene.number, **{"try": 1, "still_wrong": FINDING, "clean_seconds": [0, 2.5]})
+    )
+    producer.told("Stop there.", end, "I ended the scene's run.")
+    assert not results_of(ending)[-1].startswith("Refused")
+
+    producer.told("Draw it fresh.", draw(scene.number), "Started a new picture.")
+    producer.steps.run_held()
+    assert "clips 4 of 4" in recent_results(fake_model)[-1].text
+    producer.told("Film it again.", film(scene.number), "I tried to film again.")
+    refused = results_of("film")[-1].lower()
+    assert refused.startswith("refused") and "four clip tries" in refused
+    assert len(handoffs("make_broll_clip")) == 4
+    assert any("four clip tries" in text.lower() for _, text in recorded(api, producer.session_id))
+
+
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_a_new_run_after_a_kept_take_carries_on_the_scene_phases(
+    planned: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Draw the opening.", draw(1), turn())
+    producer.steps.run_held()
+    for _ in range(2):
+        producer.told("Film the opening.", film(1), turn())
+        producer.steps.run_held()
+    producer.told("Keep it for now.", keep(1), turn())
+
+    producer.told("Film the opening again.", film(1), turn())
+    producer.steps.run_held()
+    result = recent_results(fake_model)[-1].text
+    assert "a different scene with the same purpose, try 1 of 2" in result
+    assert "clips 3 of 4" in result
