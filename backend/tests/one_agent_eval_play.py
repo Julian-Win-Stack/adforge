@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from django.db.models import Sum
@@ -18,6 +19,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import fold
+from agents.models import REPLAN_GO
 from chat import messages
 from chat.models import Attachment, Message, Session
 from evals import tool_calls
@@ -27,8 +29,8 @@ from evals.repeated_asks.runner import save_attempt
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import TurnReply, TurnRequest
-from jobs import assembly, card_versions, product_card, words_page
-from jobs.models import Job, ProducedItem
+from jobs import assembly, card_versions, page, product_card, words_page
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 
 from .conftest import (
@@ -41,8 +43,11 @@ from .conftest import (
     results_of,
 )
 from .repeated_asks_play import use_the_real_producer
+from .test_compare_product_pages import product_links  # noqa: F401
 from .test_plan_card import CARD
 from .test_producer_auto_fix import failing
+from .test_reference_ads import LABEL, two_shots  # noqa: F401
+from .test_reference_ads import answer as reference_labels
 from .test_scene_pictures import PICTURE_PASSES
 from .test_write_plan import plan
 
@@ -157,29 +162,29 @@ class Chat:
         assert results_of("keep_clip")[-1].startswith("Kept")
 
 
-def prepare(chat: Chat, state: str, httpserver: HTTPServer) -> str:
+def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]:
     chat.fake.answer_unscripted("produce", lambda _: turn())
     chat.fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     chat.fake.answer_unscripted("transcribe_line", lambda _: {"text": LINE})
     chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
     if state == "comparison":
-        httpserver.expect_request("/products/second").respond_with_data(
-            "<h1>Stackable cup</h1><p>A small cup for travelling. $18.</p>",
-            content_type="text/html",
-        )
-        return f"{chat.page} and {httpserver.url_for('/products/second')}"
+        chat.fake.answer_unscripted("check_page", lambda _: READABLE)
+        links: list[str] = request.getfixturevalue("product_links")[:2]
+        return links
 
     chat.fake.respond("check_page", READABLE)
     chat.producer.told(chat.page, ("read_page", {"link": chat.page, "target_seconds": None}))
     assert chat.job.product.page_html_key
+    if state == "comparison-late":
+        comparisons: list[str] = request.getfixturevalue("product_links")[:2]
+        return comparisons
     if state in {"reference", "bad-file"}:
-        from .conftest import a_video
-
-        clip = (
-            a_video(180, 320, sound=False, seconds=5)
-            if state == "reference"
-            else b"The owner's unreadable media fixture."
-        )
+        if state == "reference":
+            reference_file: Path = request.getfixturevalue("two_shots")
+            clip = reference_file.read_bytes()
+            chat.fake.answer_unscripted(LABEL, lambda _: reference_labels())
+        else:
+            clip = b"The owner's unreadable media fixture."
         messages.add(
             chat.session,
             role=Message.Role.USER,
@@ -191,7 +196,7 @@ def prepare(chat: Chat, state: str, httpserver: HTTPServer) -> str:
             ],
         )
     if state in {"page", "reference", "bad-file"}:
-        return ""
+        return []
 
     ideas = [
         {**CARD["ideas"][0], "title": "The host asks and the guest answers", "built_on": IDEA},
@@ -202,7 +207,7 @@ def prepare(chat: Chat, state: str, httpserver: HTTPServer) -> str:
     )
     assert results_of("show_plan_card")
     if state == "ideas":
-        return ""
+        return []
 
     speaking = state in {"ready-speaking", "long-line"}
     if state == "long-line":
@@ -237,15 +242,17 @@ def prepare(chat: Chat, state: str, httpserver: HTTPServer) -> str:
             ],
         )
     if state in {"planned", "folded", "owner-part", "long-line", "paused"}:
-        return ""
+        return []
 
     if state in {"failed-twice", "failed-four-times", "ready-picture"}:
         chat.draw(1)
         if state != "ready-picture":
             chat.film(*([1] * (2 if state == "failed-twice" else 4)), failed=True)
-        return ""
+        return []
 
     chat.draw(1, 2, speaking=speaking)
+    if state == "ready-pictures":
+        return []
     if state == "gave-up":
         chat.film(1)
         chat.keep(1)
@@ -274,7 +281,16 @@ def prepare(chat: Chat, state: str, httpserver: HTTPServer) -> str:
         assert any(version.number != 1 and version.in_ad for version in versions)
     chat.producer.told("Prepare a soft instrumental track.", ("create_music", {}))
     assert chat.job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
-    return ""
+    if state == "ready-ad-with-another-in-work":
+        other = Job.start(chat.session)
+        other.scenes.create(
+            number=1,
+            kind=Scene.Kind.BROLL,
+            shows="The product sits in a different light.",
+            purpose="Show the other side of the product.",
+            seconds=5,
+        )
+    return []
 
 
 def state_of(chat: Chat) -> dict[str, Any]:
@@ -286,9 +302,12 @@ def state_of(chat: Chat) -> dict[str, Any]:
     joined = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version").last()
     card = product_card.card_of(job)
     scenes = job.scenes.order_by("number")
+    latest_card = chat.session.plan_cards.order_by("pk").last()
     state.update(
         idea=job.idea,
-        scenes=list(scenes.values("number", "shows", "purpose", "line", "speaker", "status")),
+        scenes=list(
+            scenes.values("number", "shows", "purpose", "line", "speaker", "status", "excluded")
+        ),
         selected_versions={
             scene.number: selected.number
             for scene in scenes
@@ -298,6 +317,32 @@ def state_of(chat: Chat) -> dict[str, Any]:
         cast=job.cast,
         words=(job.words_page or {}).get("html", ""),
         product=card.model_dump_json(),
+        product_url=job.product.product_url,
+        product_name=job.product.product_name or card.name,
+        target_seconds=job.target_seconds,
+        awaiting_plan_approval=chat.session.tool_calls.filter(
+            job=job, asked_about=REPLAN_GO, answer="made"
+        ).exists(),
+        ideas_card=latest_card.card if latest_card is not None else {},
+        reference_calls=list(
+            chat.session.tool_calls.filter(
+                tool="break_down_reference_ad", answer="made"
+            ).values_list("call_id", flat=True)
+        ),
+        settled_videos=[
+            n for n, file in messages.owner_videos(chat.session).items() if file.settled_at
+        ],
+        delivered_ads=sorted(
+            set(
+                ProducedItem.objects.filter(
+                    job__session=chat.session,
+                    kind=ProducedItem.Kind.FINISHED_AD,
+                    file__in=Attachment.objects.filter(message__session=chat.session).values_list(
+                        "file", flat=True
+                    ),
+                ).values_list("job__number", flat=True)
+            )
+        ),
     )
     if joined is not None:
         state.update(
@@ -311,8 +356,8 @@ def state_of(chat: Chat) -> dict[str, Any]:
 
 
 def recorded_case(
-    id_: str, case: Case, chat: Chat, out: Path, real: bool, links: str, settings: Settings
-) -> None:
+    id_: str, case: Case, chat: Chat, out: Path, real: bool, links: list[str], settings: Settings
+) -> str:
     before = state_of(chat)
     start_tool = chat.session.tool_calls.order_by("pk").last()
     model_start = chat.session.model_calls.order_by("pk").values_list("pk", flat=True).last() or 0
@@ -349,7 +394,7 @@ def recorded_case(
         return selected(request, on_openai=on_openai)
 
     chat.fake.take_turn = limited  # type: ignore[method-assign]
-    owner = case.owner.format(links=links)
+    owner = case.owner.format(links=" and ".join(links))
     if case.state == "paused":
         paused = chat.api.post(f"/api/sessions/{chat.session.pk}/pause/", {}, format="json")
         assert paused.status_code < 300
@@ -368,14 +413,19 @@ def recorded_case(
     said = tool_calls.said_before(chat.session)
     session = RunSession(id_, 1)
     pictures = tool_calls.Pictures(session.record_at(out).parent / "pictures")
-    calls = [
-        {
+    calls = []
+    for call in tool_calls.session_calls(chat.session):
+        if start_tool is not None and call.pk <= start_tool.pk:
+            continue
+        record = {
             **tool_calls.tool_call(call, pictures, said.get(call.call_id, "")),
             "turn": turns.get(call.call_id),
         }
-        for call in tool_calls.session_calls(chat.session)
-        if start_tool is None or call.pk > start_tool.pk
-    ]
+        if call.tool == "film":
+            record["filmed_scene"] = (
+                call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).values("shows").first()
+            )
+        calls.append(record)
     replies = list(
         chat.session.messages.filter(seq__gt=start_message.seq if start_message else 0)
         .exclude(role=Message.Role.USER)
@@ -434,6 +484,7 @@ def recorded_case(
         stop or (status == "error" and {"401", "403", "404"}.intersection(provider_codes))
     ):
         pytest.exit(stop or "The configured text provider refused authorization or model access.")
+    return status
 
 
 @pytest.mark.parametrize(
@@ -450,6 +501,8 @@ def test_prepared_chat(
     httpserver: HTTPServer,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
 ) -> None:
     chat = Chat(
         producer,
@@ -487,8 +540,20 @@ def test_prepared_chat(
         return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("Stoneware Mug",)))
 
     monkeypatch.setattr(words_page, "draw_words_draft", layer)
-    links = prepare(chat, case.state, httpserver)
-    if os.environ.get("ADFORGE_ONE_AGENT_EVAL_PREPARE") != "1":
+    shop = urlsplit(httpserver.url_for("/"))
+    check_readable = page.check_where_it_points
+
+    def check_fixture_url(url: str) -> None:
+        parsed = urlsplit(url)
+        if (parsed.scheme, parsed.netloc) != (shop.scheme, shop.netloc):
+            raise page.PageUnreadable("This eval only serves pages and media from its test shop.")
+        check_readable(url)
+
+    monkeypatch.setattr(page, "check_where_it_points", check_fixture_url)
+    links = prepare(chat, case.state, request)
+    if os.environ.get("ADFORGE_ONE_AGENT_EVAL_PREPARE") == "1":
+        prove_the_fixture(case_id, case, chat, tmp_path, links, settings)
+    else:
         recorded_case(
             case_id,
             case,
@@ -498,3 +563,40 @@ def test_prepared_chat(
             links,
             settings,
         )
+
+
+def prove_the_fixture(
+    id_: str, case: Case, chat: Chat, out: Path, links: list[str], settings: Settings
+) -> None:
+    """Prove that service fakes can reach the outcome a case expects to grade."""
+    if case.state in {"comparison", "comparison-late"}:
+        link = links[1]
+        chat.fake.respond(
+            "produce",
+            turn(calls=[("compare_product_pages", {"links": links})]),
+            (
+                turn(
+                    says=f"I'll pick {link} because it has a clear use in the opening shot.",
+                    calls=[("read_page", {"link": link, "target_seconds": None})],
+                )
+                if case.state == "comparison"
+                else turn(says="The first link offers several mugs. Your original ad is unchanged.")
+            ),
+        )
+    elif case.state == "reference":
+        chat.fake.respond(
+            "produce",
+            turn(calls=[("break_down_reference_ad", {"video": 1})]),
+            turn(calls=[("show_plan_card", {**CARD, "reference_video": 1})]),
+        )
+    elif case.state == "bad-file":
+        chat.fake.respond(
+            "produce",
+            turn(calls=[("cant_use_owner_files", {"videos": [1], "reason": "It will not open."})]),
+        )
+    elif case.uses_text:
+        return
+    status = recorded_case(id_, case, chat, out, False, links, settings)
+    assert status == "pass", json.loads(next(out.glob("sessions/*/record.json")).read_text())[
+        "failure"
+    ]

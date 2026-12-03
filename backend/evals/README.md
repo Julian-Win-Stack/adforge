@@ -148,6 +148,7 @@ uv run python -m evals.one_agent --out /path/to/one-agent-grades --yes
 Only the Producer's turns after setup use real text. Media, web scraping, transcription,
 and judges use the test fakes. `--cases ID ...` selects cases. `--fake` writes the same
 record format without calling a real model. Use a separate folder for faked results.
+The pause control is verified with fakes because the app handles that button directly.
 The real run checks its text budget between turns and skips cases already recorded.
 
 The folder keeps a `summary.json` with pass, fail, error and missing counts, a `pytest.log`,
