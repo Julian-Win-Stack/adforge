@@ -26,6 +26,7 @@ from .conftest import (
     shampoo_picked,
 )
 from .test_producer_page import notices, serve_the_other_photos
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -33,12 +34,12 @@ pytestmark = [
 ]
 
 
-def read_then_plan(fake_model: FakeModel, link: str, *, doubtful: bool = True) -> None:
+def read_then_plan(fake_model: FakeModel, link: str) -> None:
     """Script the producer to read `link` and plan straight away."""
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
-        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))]),
         turn(says="Here is the plan."),
     )
     fake_model.respond("check_page", READABLE)
@@ -108,7 +109,7 @@ def test_a_page_with_2_or_more_photos_picked_is_planned_straight_away(
     say: Callable[..., None],
 ) -> None:
     serve_the_other_photos(httpserver)
-    read_then_plan(fake_model, shampoo_page_url, doubtful=False)
+    read_then_plan(fake_model, shampoo_page_url)
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [8, 10, 15]}))
 
     say(f"Make an ad for {shampoo_page_url}")
@@ -181,7 +182,9 @@ def test_doubtful_photos_are_planned_without_waiting_for_the_owner(
     assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert ModelCall.objects.filter(purpose="plan_ad").count() == 0
 
-    assert Job.objects.get().scenes.count() == 3
+    job = Job.objects.get()
+    assert job.product.photos.count() == kept
+    assert job.scenes.count() == 3
 
 
 def test_a_pick_answered_before_pages_could_be_blocked_counts_as_not_blocked() -> None:

@@ -176,12 +176,24 @@ def test_a_view_the_owner_excludes_never_goes_again_even_through_an_edit(
     assert back_file in handoffs("draw_scene_picture")[0]["pictures"]
 
     calling(fake_model, say, ("set_references", {"scene": 2, "exclude": [back]}))
-    _make(fake_model, steps, say, EDIT, END_FRAME)
+    assert job.scenes.get(number=2).excluded == [back]
+    before = paid_for()
+    for call in (EDIT, END_FRAME):
+        calling(fake_model, say, call)
+        refused = results_of(call[0])[-1]
+        assert refused.startswith("Refused:")
+        assert "owner excluded a photo used to make that picture" in refused
+        assert not steps.held
+    assert paid_for() == before
 
-    _, edit = handoffs("draw_scene_picture")
+    _make(fake_model, steps, say, _draw(), EDIT, END_FRAME)
+
+    _, replacement, edit = handoffs("draw_scene_picture")
     [end] = handoffs("make_end_picture")
-    assert back_file not in edit["pictures"] + end["pictures"]
-    assert all(back_file not in [i["key"] for i in check.images] for check in _checks()[1:])
+    assert back_file not in replacement["pictures"] + edit["pictures"] + end["pictures"]
+    checks = _checks()
+    assert len(checks) == 4
+    assert all(back_file not in [image["key"] for image in check.images] for check in checks[1:])
 
 
 def test_a_view_that_changes_on_the_page_never_makes_the_picture_out_of_date(

@@ -324,15 +324,27 @@ def test_reusing_a_picture_cannot_send_another_scenes_owner_part(
 def test_changing_the_scene_reports_that_its_draw_is_stale(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    from .test_free_scene_plan import free_plan, free_scene
+
+    product = Job.objects.get().product
+    product.page_html_key = file_store.save("mug.html", b"<title>Stoneware mug</title>")
+    product.save(update_fields=["page_html_key"])
+    first = free_scene(shows=FIRST_DESCRIPTION)
+    second = free_scene(shows=SECOND_DESCRIPTION)
     fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", free_plan(first, second, product_photos=[1]))])
+    )
+    say("Plan two views of the mug.")
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(calls=[draw()]))
     say("Draw the first scene.")
     steps.run_held()
 
-    fake_model.respond(
-        "produce", turn(calls=[("edit_scene", {"scene": 1, "shows": SECOND_DESCRIPTION})])
-    )
+    changed = first | {"shows": SECOND_DESCRIPTION}
+    fake_model.respond("produce", turn(calls=[("edit_scene", {"scene": 1, "scene_plan": changed})]))
     say("Change the first scene so it shows the product from the side.")
 
     assert "starting picture is stale" in results_of("edit_scene")[-1]

@@ -2,8 +2,8 @@
 problems"; root causes in round 13's hair retest): a one-sided brush works on her hair with
 her face in the shot, bristles into the hair and its back to the camera, or films the result
 when no photo shows its back; a tool the hair wraps around never films the wrapping and shows
-the after hair instead. The scene agent may pick a how-to reference. Driven through the chat,
-with outside services faked."""
+the after hair instead. How-to photos supply written directions. Driven through the chat, with
+outside services faked."""
 
 from collections.abc import Callable
 
@@ -15,18 +15,17 @@ from jobs import cast, work
 from jobs.library import PagePhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job
 
-from .conftest import LABELLED, HeldSteps, facts_ok, photo, results_of
+from .archived_cards import saved_picture
+from .conftest import LABELLED, HeldSteps, facts_ok, paid_for, photo, results_of
 from .test_h3_planning import h3_plan, script_plan
 from .test_make_picture import (  # noqa: F401 (fixtures)
     a_scene,
     asked,
-    draw_for,
-    in_the_ads_colour,
     library,
     making,
-    prepare_scenes,
 )
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
+from .test_producer_broll import calling
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -63,6 +62,7 @@ def how_to(library: Job) -> int:  # noqa: F811
     """A how-to photo from the page in the ad's library, as the picker labels one: a guide
     with the presenter's hands posed on the product. Gives its library number."""
     file = file_store.save(f"jobs/{library.pk}/how-to.png", photo(71))
+    library.product.photos.create(position=3, file=file)
     add_to_library(
         library,
         file,
@@ -80,22 +80,37 @@ def how_to(library: Job) -> int:  # noqa: F811
     return library_of(library)[-1].number
 
 
-def test_the_scene_agent_can_send_a_how_to_photo_to_the_picture_model(
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_picture_once_made_from_a_how_to_photo_cannot_be_edited(
     fake_model: FakeModel,
     library: Job,  # noqa: F811
     how_to: int,
     say: Say,
-    in_the_ads_colour: None,  # noqa: F811
     steps: HeldSteps,
 ) -> None:
     scene = a_scene(library, 1)
-    prepare_scenes(fake_model, say, steps, scene)
+    guide = library_of(library)[how_to - 1]
+    earlier = saved_picture(
+        scene,
+        sent={"photos": [{"file": guide.file, "library_number": how_to, "line": guide.label}]},
+    )
 
-    call, [drawing] = draw_for(fake_model, say, steps, scene, 1, how_to)
+    before = paid_for()
+    calling(
+        fake_model,
+        say,
+        (
+            "edit_scene_picture",
+            {"scene": 1, "picture": earlier.pk, "change": "Warm light", "keep": ["the pose"]},
+        ),
+    )
 
-    assert call.answer == "made"
-    how_to_file = library_of(library)[how_to - 1].file
-    assert how_to_file in drawing.handoff["pictures"]
+    refusal = results_of("edit_scene_picture")[-1]
+    assert refusal.startswith("Refused:")
+    assert f"Library item {how_to} is a how-to photo" in refusal
+    assert "Follow its steps in words" in refusal
+    assert paid_for() == before
+    assert not steps.held
 
 
 def test_the_producer_cant_make_a_picture_from_a_how_to_photo(
