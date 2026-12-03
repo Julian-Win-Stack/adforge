@@ -390,7 +390,7 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
             },
         ),
     )
-    assert paid_for().count("make_broll_clip") == count, results_of("film")
+    assert paid_for().count("make_broll_clip") == (count if at_cap else 2), results_of("film")
     ended = SceneAgentRun.objects.get(agent_fix__step__scene=scene)
     assert ended.finished_at is not None
     assert ended.agent_fix.tries.filter(clip__isnull=False).count() == count

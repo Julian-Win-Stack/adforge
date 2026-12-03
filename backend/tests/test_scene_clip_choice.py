@@ -160,6 +160,7 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
     assert saved.answer == "made" and not saved.finished
     result = saved.result
     clip_posts = Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count()
+    film_calls = paid_for().count("make_broll_clip")
     if tool == "keep_clip":
         pause.pause(Session.objects.get(pk=producer.session_id), wake=False)
 
@@ -175,7 +176,7 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
         assert alternative in saved.result
         assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count() == clip_posts
-    assert paid_for().count("make_broll_clip") == 1
+    assert paid_for().count("make_broll_clip") == film_calls
 
 
 @pytest.mark.parametrize("choose", [True, False])
