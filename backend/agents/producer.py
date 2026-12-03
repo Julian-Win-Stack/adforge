@@ -323,6 +323,12 @@ change the owner asked for, explain the problem and wait for their choice if you
 change or remove the shot.
 """
 
+DIRECT_ASSEMBLY_RULES = """\
+When the scenes and music are ready, join the ad with assemble_ad. Wait for the background
+steps you need. If you can't make a scene that serves the idea, choose how to reshape the ad
+around its purpose. Keep making the other scenes and ads while work is available.
+"""
+
 FINISHED_AD_REVIEW_RULES = """\
 The first join is held for you to review. Use see with what finished_ad and the ad number
 to look at it once. Look for words over a face or the product, cut off or outside the safe

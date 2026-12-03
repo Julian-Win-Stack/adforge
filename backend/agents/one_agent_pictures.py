@@ -66,7 +66,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
                 original = self.photo(scene)
-                run = one_agent_scenes.open_run(scene)
+                run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 free = not settings.QUALITY_CHECKS and not real_photo.needs_extension(
@@ -141,7 +141,7 @@ class EditScenePicture(ChangeScenePicture):
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
                 picture = one_agent_scenes.starting_picture(scene, self.picture)
-                run = one_agent_scenes.open_run(scene)
+                run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 one_agent_scenes.start_making_step(
@@ -186,7 +186,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
                 picture = one_agent_scenes.starting_picture(scene, self.picture)
-                run = one_agent_scenes.open_run(scene)
+                run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.end_pictures >= run.end_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "end"))
                 one_agent_scenes.start_making_step(
