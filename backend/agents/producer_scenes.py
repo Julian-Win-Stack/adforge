@@ -70,6 +70,7 @@ from .producer_common import (
     _scenes,
     _the_ad,
     listed_numbers,
+    whole_ad_reminder,
 )
 
 
@@ -474,7 +475,7 @@ class EditScene(_SceneFields):
         fields = self._fields()
         if is_silent(scene):
             if scene.sound != "voice_over" or self.line is None:
-                return _edit_silent_scene(scene, fields)
+                return _edit_silent_scene(call, scene, fields)
             editable = {*plan_edits.SILENT_EDITABLE, "line"}
             if any(value is not None and field not in editable for field, value in fields.items()):
                 raise Refused("a product voice-over edit can change its line, overlay or action.")
@@ -488,7 +489,7 @@ class EditScene(_SceneFields):
             raise Refused(str(cant)) from None
         if not edited.changed:
             return f"Scene {scene.number} already is as asked, so nothing was changed."
-        return _plan_edited(scene.job, edited)
+        return _plan_edited(call, scene.job, edited)
 
 
 class _FreeSceneChanges(_OwnerChange):
@@ -548,7 +549,7 @@ def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
     return replacement.on_screen == "text"
 
 
-def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
+def _edit_silent_scene(call: ToolCall, scene: Scene, fields: dict[str, Any]) -> str:
     """edit_scene on a silent scene: only its overlay and what it shows change."""
     changes = {field: value for field, value in fields.items() if value is not None}
     others = sorted(set(changes) - set(plan_edits.SILENT_EDITABLE))
@@ -570,7 +571,7 @@ def _edit_silent_scene(scene: Scene, fields: dict[str, Any]) -> str:
     )
     return (
         f"Scene {scene.number}'s {' and '.join(changed)} changed. Run the planning checks "
-        f"to review the claims.{refilm}"
+        f"to review the claims.{refilm}" + whole_ad_reminder(call, scene.job)
     )
 
 
@@ -580,7 +581,7 @@ def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edite
         with transaction.atomic():
             changed = edit()
             result = (
-                _plan_edited(job, changed)
+                _plan_edited(call, job, changed)
                 if changed.changed
                 else "The plan already is as asked, so nothing changed."
             )
@@ -633,7 +634,7 @@ class AddScene(_SceneFields):
             )
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
-        return _plan_edited(job, edited)
+        return _plan_edited(call, job, edited)
 
 
 class OneAgentAddScene(_FreeSceneChanges):
@@ -691,7 +692,7 @@ class RemoveScene(_OwnerChange):
             edited = plan_edits.remove_scene(scene)
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
-        return _plan_edited(scene.job, edited)
+        return _plan_edited(call, scene.job, edited)
 
 
 class ReorderScenes(_OwnerChange):
@@ -712,10 +713,10 @@ class ReorderScenes(_OwnerChange):
             edited = plan_edits.reorder(job, self.order)
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
-        return _plan_edited(job, edited)
+        return _plan_edited(call, job, edited)
 
 
-def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
+def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
     """What the producer is told of a plan edit: what changed, what it made stale, what is to
     be checked, and the plan as it stands."""
     said = [
@@ -734,7 +735,7 @@ def _plan_edited(job: Job, edited: plan_edits.Edited) -> str:
     said.append(
         "Make again what you decide the change needs with the scene tools, then assemble the ad."
     )
-    return "\n".join([" ".join(said), _script(job), _overlays(job)])
+    return "\n".join([" ".join(said), _script(job), _overlays(job)]) + whole_ad_reminder(call, job)
 
 
 class SetReferences(AdTool):

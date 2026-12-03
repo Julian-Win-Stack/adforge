@@ -90,6 +90,7 @@ def run_producer(session_id: str) -> None:
     session = Session.objects.get(pk=session_id)
     if session.deleted_at is not None:
         return
+    started_at = timezone.now()
     copy = _take_the_session(session)
     if copy is None:
         return
@@ -143,9 +144,12 @@ def run_producer(session_id: str) -> None:
         ):
             _report_recoveries(session)
         loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
-        Session.objects.filter(pk=session_id, producer_copy=copy).update(
+        stopped = Session.objects.filter(pk=session_id, producer_copy=copy).update(
             producer_running=False, **LET_GO
         )
+        # A result that arrived while this copy held the session could not wake it.
+        if stopped and session.one_agent and _review_result_arrived(session, started_at):
+            wake_producer(session_id)
 
 
 # What a producer copy writes as it lets go of its session.
@@ -331,6 +335,16 @@ def _a_result_wakes_it(session: Session) -> bool:
         scene__job_id=OuterRef("scene__job_id"), status=SceneStep.Status.RUNNING
     )
     return unread.filter(~Exists(active_for_its_ad)).exists()
+
+
+def _review_result_arrived(session: Session, since: datetime) -> bool:
+    """Only recover wakes missed by this copy, without retrying indefinitely on the same result."""
+    jobs = (
+        loop.unread_steps(producer_for(session), session)
+        .filter(kind__in=one_agent_scenes.MAKING_STEPS, finished_at__gte=since)
+        .values("scene__job_id")
+    )
+    return any(awaits_first_review(session, job) for job in session.jobs.filter(pk__in=jobs))
 
 
 def _nudge(session: Session) -> bool:

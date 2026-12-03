@@ -37,7 +37,10 @@ TOOLS = {
         "an unused one. If they approve several ideas, keep each one's plan, opening shot "
         "and progress separate. Tell them which ad has a problem and carry on with the others."
     ),
-    "assemble_ad": "Join and show an ad that is ready without waiting for the other ads.",
+    "assemble_ad": (
+        "Join an ad that is ready without waiting for the other ads. The first join is held "
+        "for your review. Follow the join's answer before replying."
+    ),
     "break_down_reference_ad": (
         "Use this before showing the Ideas card when the owner wants an ad like their "
         "attached video. When they ask after an ad is finished, show a new card for a new ad. "
