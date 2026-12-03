@@ -70,6 +70,7 @@ const brandMarks = new Set([
   ".passage-quote", // the left edge of a quoted reply
   ".passage-pop-quote", // the same edge on the quote in the reply popup
   ".passage-row-mark", // a reply's number in the message box's list
+  ".marked-fix-time", // the scene and time on a sent fix
 ]);
 const brandProperties =
   /^(?:color|background(?:-color)?|border(?:-(?:left|inline-start|top-color|bottom-color|left-color|color))?)$/;
