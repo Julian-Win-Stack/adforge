@@ -144,6 +144,8 @@ def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
     assert copied.key_moment_id == copied_key and copied_key != original_key
 
     producer.told("Remove the payoff.", ("remove_scene", {"scene": 2}), "I removed that scene.")
+    removal = results_of("remove_scene")[-1]
+    assert "choose a new key moment" in removal.lower() and "write_plan" in removal
     original.refresh_from_db()
     copied.refresh_from_db()
     assert original.key_moment_id is None and copied.key_moment_id == copied_key

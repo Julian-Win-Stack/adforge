@@ -428,6 +428,10 @@ def remove_scene(scene: Scene) -> Edited:
         if scene.on_screen:
             remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
             checked = _check_form(job, [scene_plan(each) for each in remaining])
+            if remaining and job.key_moment_id == scene.pk:
+                checked.warnings.append(
+                    "The removed scene was the key moment. Choose a new key moment with write_plan."
+                )
             take_out(job, [scene])
             renumber(job, remaining)
             return Edited(changed={number: ["removed"]}, warnings=checked.warnings)
