@@ -250,13 +250,16 @@ def test_direct_scene_progress_keeps_its_key_until_the_picture_lands(
     draw = fake_model.draw
     keys: list[str] = []
 
-    def draw_while_polling(*, model: str, prompt: str, on_azure: bool = False) -> Picture:
+    def draw_while_polling(
+        *, model: str, prompt: str, quality: PictureQuality, on_azure: bool = False
+    ) -> Picture:
+        assert quality == "high"
         response = api.get(path, {"picture_progress": "1"})
         [active] = json.loads(response["X-Picture-Progress"])["active"]
         assert active["caption"] == "Scene 1 picture"
         assert (active["width"], active["height"]) == (720, 1280)
         keys.append(active["key"])
-        return draw(model=model, prompt=prompt, on_azure=on_azure)
+        return draw(model=model, prompt=prompt, quality=quality, on_azure=on_azure)
 
     monkeypatch.setattr(fake_model, "draw", draw_while_polling)
     fake_model.answer_unscripted("produce", lambda _: turn())
@@ -304,12 +307,21 @@ def test_direct_picture_with_references_reopens_progress_after_worker_restart(
         prompt: str,
         pictures: Sequence[bytes],
         size: str,
+        quality: PictureQuality,
         on_azure: bool = False,
     ) -> Picture:
+        assert quality == "high"
         [resumed] = progress()["active"]
         assert resumed["key"] == started["key"]
         assert f"{resumed['width']}x{resumed['height']}" == size
-        return edit(model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure)
+        return edit(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
 
     monkeypatch.setattr(fake_model, "edit", edit_while_polling)
     fake_model.answer_unscripted("produce", lambda _: turn())
