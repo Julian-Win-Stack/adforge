@@ -54,10 +54,19 @@ class CompareProductPages(Tool):
             ]
             results = [read.result() for read in pending]
 
-        return ToolResult(
-            "\n\n".join(result.text for result in results),
-            [photo for result in results for photo in result.pictures],
-        )
+        text = "\n\n".join(result.text for result in results)
+        if call.session.one_agent:
+            text += (
+                "\n\nTell the owner which links could not be read and why. If all failed, ask "
+                "for working links. Otherwise pick a product from what you could read using the "
+                "prices, offers, stock, reviews and photos. If the owner asked you to choose, "
+                "say your pick and why in a short reply and call read_page for that link in the "
+                "same turn. Keep any questions for the Ideas card. Otherwise mark your pick, "
+                "recommend a colour or version, describe three directions for the ad and why "
+                "they fit, and ask which product to use. Wait for their choice before reading "
+                "the page for their ad."
+            )
+        return ToolResult(text, [photo for result in results for photo in result.pictures])
 
 
 def _compare(call: ToolCall, number: int, link: str) -> ToolResult:

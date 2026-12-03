@@ -323,6 +323,12 @@ class WritePlan(_PlanTarget, PlanForm):
             )
         if idea is not None:
             result += advice(checked.warnings) + PLAN_QUESTIONS
+            result += (
+                "\n\nOnce the owner has given the go for this plan, run the planning checks. "
+                "When ready, start the music and any cast photos still needed. Draw starting "
+                "pictures for independent scenes together. When a picture needs a cast photo, "
+                "start it once that photo is ready. Keep earlier work that still fits."
+            )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result
