@@ -401,7 +401,7 @@ def _work(
             return WorkEnd(read_up_to)
         # The read mark is now durable. Extract frames outside the session lock, so the
         # owner can send another message while the worker reads the marked video.
-        conversation, fresh_marks = _show_marks(agent, session, conversation)
+        conversation, fresh_marks = _show_marks(session, conversation)
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
@@ -444,6 +444,14 @@ def _work(
                     )
                 # Only mark the steps and notes given on this turn.
                 _read(steps, notes)
+                if fresh_marks:
+                    # Fresh marked pictures get the same budget on replay until this
+                    # turn's reply and tool calls are kept with their read mark.
+                    MarkedVideo.objects.filter(
+                        message__session=session,
+                        message__seq__in=fresh_marks,
+                        producer_read_at__isnull=True,
+                    ).update(producer_read_at=timezone.now())
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
                 if turn.says:
@@ -1237,9 +1245,7 @@ def _conversation(
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
 
 
-def _show_marks(
-    agent: Agent, session: Session, conversation: list[Happened]
-) -> tuple[list[Happened], set[int]]:
+def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Happened], set[int]]:
     marks = [
         (index, each, each.marked_message)
         for index, each in enumerate(conversation)
@@ -1263,12 +1269,9 @@ def _show_marks(
                 "pictures": [p for group in pictures.values() for p in group],
             }
         )
-    already_seen = {
-        each.marked_message
-        for each in (last_turn_given(session, agent.purpose) or [])
-        if isinstance(each, Said)
+    return conversation, {
+        number for number, video in videos.items() if video.producer_read_at is None
     }
-    return conversation, {number for _, _, number in marks if number not in already_seen}
 
 
 # What a tool that spends answers while the shop owner's pause holds (spec #247 point 14),

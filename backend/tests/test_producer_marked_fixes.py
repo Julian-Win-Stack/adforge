@@ -8,18 +8,22 @@ from typing import Any
 import pytest
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models.signals import post_save
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import loop, producer, tasks
+from agents.models import ToolCall
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
+from gateway.models import ModelCall
 from gateway.types import Happened, Said, ToolUse
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import MUG_FRONT, recorded
 from .test_marked_fixes import BOX, FIX, OTHER_FIX, attached_video, cut
-from .test_producer_restarts import the_producer_died
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -177,6 +181,41 @@ def test_a_fix_shows_lettered_boxes_then_its_owners_photo(
         "Fix 1: close-up B",
         "Fix 1: owner's photo (owner photo 2)",
     ]
+
+
+def test_an_unreadable_owner_photo_leaves_the_mark_and_later_turns_available(
+    api: APIClient,
+    session_id: str,
+    filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
+    fake_model: FakeModel,
+) -> None:
+    _, _, video = filmed_ad
+    path = f"/api/sessions/{session_id}/messages/"
+    sent = api.post(
+        path,
+        {
+            "fixes": json.dumps({"video": video, "fixes": [FIX]}),
+            "photos": [SimpleUploadedFile("broken.png", b"bad bytes", content_type="image/png")],
+            "photo_fixes": [1],
+        },
+        format="multipart",
+    )
+
+    assert sent.status_code == 201, sent.json()
+    assert len(fake_model.turns_taken) == 1
+    message = sent.json()["message"]
+    heard = _given(fake_model, message)
+    assert "Owner photo 1 could not be opened." in heard.text
+    assert [picture.label for picture in heard.pictures] == [
+        "Fix 1: whole picture",
+        "Fix 1: close-up",
+    ]
+
+    followed = api.post(path, {"text": "Please keep the handle in view."}, format="json")
+    assert followed.status_code == 201, followed.json()
+    assert len(fake_model.turns_taken) == 2
+    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
+    assert [item["kind"] for item in warnings] == ["marked_fix_owner_photo_unreadable"]
 
 
 def test_a_clip_fix_has_its_own_clock_and_only_the_whole_picture_without_boxes(
@@ -339,7 +378,7 @@ def test_restarting_after_an_older_reply_waits_for_a_new_owner_message(
     path = f"/api/sessions/{session_id}/messages/"
 
     def before_preview_frames(
-        agent: loop.Agent, session: Session, conversation: list[Happened]
+        session: Session, conversation: list[Happened]
     ) -> tuple[list[Happened], set[int]]:
         # A worker from before pictures were added recorded only the old plain message.
         return [
@@ -366,3 +405,45 @@ def test_restarting_after_an_older_reply_waits_for_a_new_owner_message(
     assert latest.marked_message == message["seq"]
     assert "Where: box, middle right" in latest.text
     assert len(latest.pictures) == 2
+
+
+def test_an_interrupted_paid_turn_keeps_the_same_pictures_on_replay(
+    api: APIClient,
+    session_id: str,
+    filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, _, source = filmed_ad
+    Session.objects.filter(pk=session_id).update(one_agent=False)
+    monkeypatch.setattr(tasks, "PRODUCER", replace(producer.PRODUCER, most_pictures=2))
+    ToolCall.objects.create(
+        session_id=session_id,
+        job=job,
+        agent="producer",
+        call_id="older-look",
+        tool="see",
+        arguments={"what": "clip"},
+        result="Here is the earlier clip.",
+        answer="made",
+        finished_at=timezone.now(),
+        pictures=[{"label": "Earlier look", "key": file_store.save("earlier.png", MUG_FRONT)}],
+    )
+    path = f"/api/sessions/{session_id}/messages/"
+    fake_model.respond("produce", turn(says="I'll adjust the knit."))
+    stops_after_billing = the_worker_stops(
+        post_save, ModelCall, when=lambda call: call.purpose == "produce"
+    )
+
+    with stops_after_billing, pytest.raises(WorkerStopped):
+        _send(api, path, source, FIX)
+    assert [image.label for image in fake_model.turns_taken[-1].images] == [
+        "Fix 1: whole picture",
+        "Fix 1: close-up",
+    ]
+
+    the_producer_died(session_id)
+    tasks.restart_dead_producers()
+
+    assert len(fake_model.turns_taken) == 1
+    assert api.get(path).json()[-1]["text"] == "I'll adjust the knit."

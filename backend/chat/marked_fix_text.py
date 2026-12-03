@@ -23,6 +23,7 @@ class FixDescription:
     boxes: tuple[str, ...] = ()
     pictures: tuple[str, ...] = ()
     frames_failed: bool = False
+    unreadable_photos: tuple[int, ...] = ()
 
 
 def box_place(centre_x: float, centre_y: float) -> str:
@@ -88,6 +89,12 @@ def _describe(fix: FixDescription) -> str:
         pictures = "none (the picture could not be made)"
         if fix.pictures:
             pictures += ". " + ". ".join(fix.pictures) + "."
+    if fix.unreadable_photos:
+        if not pictures.endswith("."):
+            pictures += "."
+        pictures += " " + " ".join(
+            f"Owner photo {number} could not be opened." for number in fix.unreadable_photos
+        )
     return "\n".join(
         (
             f"Fix {fix.number}",
