@@ -116,7 +116,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
     assert len(producer.steps.held) == 2
     producer.steps.run_next()
     first = recent_results(fake_model)[-1]
-    assert "Scene 1" in first.text and "clips 1 of 2" in first.text
+    assert "Scene 1" in first.text and "clips 1 of 4" in first.text
     assert first.pictures and "s" in first.pictures[0].label
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
@@ -411,7 +411,7 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     assert "spoken line cannot fit" in speech and "shorten or split" in speech
     assert not producer.steps.held
 
-    for _ in range(2):
+    for _ in range(4):
         producer.told("Try filming it now.", film(), "I started the clip.")
         producer.steps.run_next()
     producer.told(
@@ -423,8 +423,8 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
         ),
         "I'll use another angle.",
     )
-    assert "used both of its clips" in results_of("film")[-1]
+    assert "All four clip tries" in results_of("film")[-1]
     assert "ended without a new clip" in results_of("give_up")[-1]
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
-    assert len(card["versions"]) == 2
+    assert len(card["versions"]) == 4
     assert not any(version["in_ad"] for version in card["versions"])
