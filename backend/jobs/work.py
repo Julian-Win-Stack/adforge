@@ -3557,6 +3557,7 @@ def _try_to_use(clip: ProducedItem) -> int:
         kind__in=[
             SceneStep.Kind.STARTING_PICTURE,
             SceneStep.Kind.DRAW_SCENE_PICTURE,
+            SceneStep.Kind.END_SCENE_PICTURE,
             SceneStep.Kind.CLIP,
             SceneStep.Kind.FILM_SCENE,
             SceneStep.Kind.SCENE_AGENT,
@@ -3628,6 +3629,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
             kind__in=[
                 SceneStep.Kind.STARTING_PICTURE,
                 SceneStep.Kind.DRAW_SCENE_PICTURE,
+                SceneStep.Kind.END_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.FILM_SCENE,
                 SceneStep.Kind.SCENE_AGENT,
@@ -4202,6 +4204,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
             kind__in=[
                 SceneStep.Kind.STARTING_PICTURE,
                 SceneStep.Kind.DRAW_SCENE_PICTURE,
+                SceneStep.Kind.END_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.FILM_SCENE,
                 SceneStep.Kind.SCENE_AGENT,

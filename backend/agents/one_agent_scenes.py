@@ -10,7 +10,7 @@ from chat import messages
 from chat.models import Attachment
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import library_items, scene_references, work
+from jobs import library_items, scene_pictures, scene_references, work
 from jobs.library import library_of
 from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
@@ -31,7 +31,11 @@ from .scene_agent.draw_starting_picture import (
     result,
 )
 
-MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
+MAKING_STEPS = (
+    SceneStep.Kind.DRAW_SCENE_PICTURE,
+    SceneStep.Kind.END_SCENE_PICTURE,
+    SceneStep.Kind.FILM_SCENE,
+)
 
 
 def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: bool = True) -> Scene:
@@ -48,6 +52,25 @@ def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: boo
 def require_idle_scene(scene: Scene) -> None:
     if scene.steps.filter(kind__in=MAKING_STEPS, status=SceneStep.Status.RUNNING).exists():
         raise Refused(f"Scene {scene.number} already has work in progress. Wait for its result.")
+
+
+def starting_picture(scene: Scene, number: int | None) -> ProducedItem:
+    """Use a finished starting picture from this scene whose saved inputs still match."""
+    pictures = scene.produced.filter(
+        kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
+    ).exclude(file="")
+    picture = (
+        pictures.filter(pk=number).first()
+        if number is not None
+        else pictures.order_by("-created_at", "-pk").first()
+    )
+    if picture is None:
+        if number is not None:
+            raise Refused("Name a finished starting picture from this scene.")
+        raise Refused("Draw or fit a starting picture for this scene first.")
+    if not scene_pictures.matches(picture, scene):
+        raise Refused("The starting picture is out of date. Draw or fit a new one.")
+    return picture
 
 
 def open_run(scene: Scene) -> SceneAgentRun | None:
@@ -88,6 +111,7 @@ def start_making_step(
     run: SceneAgentRun | None,
     note: str,
     picture: ProducedItem | None = None,
+    enqueue: bool = True,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
     require_idle_scene(scene)
@@ -98,6 +122,7 @@ def start_making_step(
         busy=f"Scene {scene.number} already has work in progress.",
         note=note,
         picture=picture,
+        enqueue=enqueue,
     )
     if run is None:
         run = scene_agent.current_run(scene_agent.started(step))
@@ -134,7 +159,7 @@ class DrawScenePicture(AdTool):
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
-                locked = locked_scene(call, self.scene, ad=self.ad)
+                locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 run = open_run(locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))

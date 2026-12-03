@@ -131,6 +131,12 @@ from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
 from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
+from .one_agent_pictures import (
+    EditScenePicture,
+    MakeSceneEndPicture,
+    ShowSceneCloseFrame,
+    UseShopPhoto,
+)
 from .one_agent_scenes import DrawScenePicture
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan, WritePlan
@@ -683,6 +689,10 @@ ONE_AGENT_PRODUCER = replace(
             if tool not in (StartSceneAgent, PassNote)
         ),
         DrawScenePicture,
+        UseShopPhoto,
+        EditScenePicture,
+        MakeSceneEndPicture,
+        ShowSceneCloseFrame,
         FilmScene,
         KeepSceneClip,
         GiveUpScene,

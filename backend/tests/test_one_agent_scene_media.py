@@ -1,0 +1,256 @@
+"""The Producer's place, edit and end frames reach the same scene cards and film tools."""
+
+import pytest
+from django.db.models.signals import post_save
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from agents import tasks
+from agents.scene_forms import PUSH_IN, REFERENCE_END
+from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from gateway.types import ToolUse
+from jobs import library
+from jobs.models import Job, ProducedItem, ProductVideo, Scene, SceneAgentRun
+
+from .conftest import ScriptedProducer, a_video, handoffs, results_of
+from .conftest import WorkerStopped as UnrecordedStepStopped
+from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_producer_restarts import WorkerStopped, the_worker_stops
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import write_through_chat
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told(
+        "Use the shop photo for the scene.",
+        (
+            "use_shop_photo",
+            {
+                "scene": 1,
+                "library_item": 2,
+                "method": "extend",
+                "continues_above": "Continue the plain wall.",
+                "continues_below": "Continue the tabletop.",
+            },
+        ),
+        "The photo is being fitted.",
+    )
+    assert len(producer.steps.held) == 1
+    producer.steps.run_next()
+    [start] = recent_results(fake_model)[-1].pictures
+    assert len(handoffs("extend_real_photo")) == 1
+
+    producer.told(
+        "Show how close we could get.",
+        ("show_close_frame", {"scene": 1, "crop_x": 50, "crop_y": 50, "closeness": 2}),
+        "Here is the closer view.",
+    )
+    assert not producer.steps.held
+    [preview] = [
+        each
+        for each in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(each, ToolUse) and each.tool == "show_close_frame"
+    ]
+    [whole, close] = preview.pictures
+    assert whole.key == start.key and close.key != start.key
+    reference = int(preview.result.split()[2])
+    producer.told(
+        "Film the push in.", film(move=PUSH_IN, close_frame=reference), "The clip is filming."
+    )
+    producer.steps.run_next()
+    (sent,) = handoffs("make_broll_clip")
+    assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
+    producer.told("Keep this shot.", keep(1), "The shot is kept.")
+    assert results_of("keep_clip")[-1].startswith("Kept try 1")
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    assert cards[0]["pictures"][0]["url"].endswith(start.key)
+
+
+def test_the_producer_films_the_edited_start_and_its_end_frame(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told("Draw this scene.", draw(), "The picture is being drawn.")
+    producer.steps.run_next()
+    [original] = recent_results(fake_model)[-1].pictures
+    producer.told(
+        "Straighten the tablecloth.",
+        (
+            "edit_scene_picture",
+            {"scene": 1, "change": "Straighten the tablecloth.", "keep": ["the product"]},
+        ),
+        "The edit is underway.",
+    )
+    producer.steps.run_next()
+    checked = recent_results(fake_model)[-1]
+    compared, edited = checked.pictures
+    assert compared.key == original.key
+    assert str(PICTURE_PASSES["product_same"]["says"]) in checked.text
+    assert handoffs("draw_scene_picture")[-1]["pictures"][0] == original.key
+
+    # The new end will be the last attempt left in this run.
+    SceneAgentRun.objects.update(end_pictures=5)
+    finishing = (
+        "make_end_picture",
+        {"scene": 1, "change": "The hand sets the mug down.", "keep": ["the table"]},
+    )
+    producer.told("Set the last frame.", finishing, "The end picture is underway.")
+    producer.steps.run_next()
+    first, last = recent_results(fake_model)[-1].pictures
+    assert first.key == edited.key
+    end_number = int(last.label.rsplit(" ", 1)[1])
+    producer.told("Try another end picture.", finishing, "The run used its tries.")
+    assert "6" in results_of("make_end_picture")[-1]
+    assert len(handoffs("make_end_picture")) == 1
+
+    job = Job.objects.get()
+    page_video = job.product.videos.create(
+        kind=ProductVideo.Kind.VIDEO,
+        position=1,
+        file=file_store.save("page-video.mp4", a_video(96, 64, sound=True, seconds=5)),
+    )
+    library.keep_watch(
+        page_video,
+        library.VideoWatch(
+            moments=[
+                library.Moment(
+                    number=1, start=0, end=3, happens="The mug turns.", on_screen="The mug."
+                )
+            ],
+            look_frames=[],
+            colour="green",
+            transcript="",
+        ),
+    )
+    Scene.objects.filter(job=job, number=1).update(piece={"video": 1, "moment": 1})
+    producer.told("Film that exact end.", film(end_picture=end_number), "The clip is filming.")
+    producer.steps.run_next()
+    (sent,) = handoffs("make_broll_clip")
+    assert (sent["starting_picture"], sent["end_picture"]) == (edited.key, last.key)
+    assert REFERENCE_END in sent["prompt"]
+    assert not sent.get("reference_videos")
+    kept = job.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert kept.sent is not None and kept.sent["keep_final_frame"]
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    edited_card = next(p for p in cards[0]["pictures"] if p["url"].endswith(edited.key))
+    assert edited_card["ends"][0]["url"].endswith(last.key)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [library.Made(references=[]), library.OwnerPhoto(original="original-owner-photo.png")],
+    ids=["drawn", "cleaned-owner-photo"],
+)
+def test_only_original_library_photos_can_be_used_as_shop_photos(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, source: library.Source
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    job = Job.objects.get()
+    original = library.library_of(job)[0]
+    label = library.PictureLabel(
+        kind="side", side="front", alone="yes", colour="green", label="A drawing"
+    )
+    drawn = library.add_to_library(job, original.file, label, source)
+    producer.told(
+        "Use this library item to open.",
+        ("use_shop_photo", {"scene": 1, "library_item": drawn.number, "method": "crop"}),
+        "I will use an original photo.",
+    )
+    assert str(drawn.number) in results_of("use_shop_photo")[-1]
+    assert not producer.steps.held
+
+
+def test_an_edit_with_no_paid_receipt_is_not_submitted_again_after_restart(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told("Draw this scene.", draw(), "The picture is being drawn.")
+    producer.steps.run_next()
+    fake_model.respond("draw_scene_picture", UnrecordedStepStopped())
+    producer.told(
+        "Straighten the tablecloth.",
+        (
+            "edit_scene_picture",
+            {"scene": 1, "change": "Straighten the tablecloth.", "keep": ["the product"]},
+        ),
+        "The edit is underway.",
+    )
+    with pytest.raises(UnrecordedStepStopped):
+        producer.steps.run_next()
+    requests = list(fake_model.edits_asked)
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    assert fake_model.edits_asked == requests
+    assert not recent_results(fake_model)[-1].pictures
+
+
+def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    producer.told(
+        "Crop the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "crop"}),
+        "Here is the crop.",
+    )
+    assert not producer.steps.held
+    (answer,) = [
+        item
+        for item in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(item, ToolUse) and item.tool == "use_shop_photo"
+    ]
+    assert len(answer.pictures) == 1
+    assert not recent_results(fake_model)
+
+
+def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_again(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told(
+        "Extend the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "extend"}),
+        "Fitting the photo.",
+    )
+    stopped = the_worker_stops(
+        post_save,
+        ModelCall,
+        when=lambda call: (
+            call.purpose == "check_scene_picture" and call.outcome == ModelCall.Outcome.SUCCEEDED
+        ),
+        after_commit=True,
+    )
+    with stopped, pytest.raises(WorkerStopped):
+        producer.steps.run_next()
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    assert len(handoffs("extend_real_photo")) == 1
+    assert len(handoffs("check_scene_picture")) == 1
+    assert recent_results(fake_model)[-1].pictures
