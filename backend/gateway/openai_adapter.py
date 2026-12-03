@@ -405,14 +405,17 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
             continue
         if isinstance(each, StepFinished):
             if each.pictures:
+                # A developer message takes text only, so the step's pictures follow it in a
+                # user message that says where they come from.
+                items.append({"role": "developer", "content": each.text})
                 content: ResponseInputMessageContentListParam = [
-                    {"type": "input_text", "text": each.text}
+                    {"type": "input_text", "text": "The pictures from the step above:"}
                 ]
                 for picture in each.pictures:
                     image = next(images)
                     assert (image.label, image.key) == (picture.label, picture.key)
                     content += [{"type": "input_text", "text": image.label}, _image_part(image)]
-                items.append({"role": "developer", "content": content})
+                items.append({"role": "user", "content": content})
             else:
                 items.append({"role": "developer", "content": each.text})
             continue
