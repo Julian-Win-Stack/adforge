@@ -142,7 +142,7 @@ class WriteWordsPage(AdTool):
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
                     if call.session.one_agent:
-                        reply.extend(_direct_words_advice(current, assets))
+                        reply.extend(_direct_words_advice(current, assets, draft.review))
                     else:
                         reply.append(assets.describe())
                     if findings:
@@ -164,13 +164,20 @@ class WriteWordsPage(AdTool):
             raise Failed(detail) from error
 
 
-def _direct_words_advice(job: Job, assets: ad_words.Assets) -> list[str]:
+def _direct_words_advice(
+    job: Job, assets: ad_words.Assets, review: words_page.Review | None
+) -> list[str]:
     idea_and_look = " ".join(
         f"{label}: {' '.join(sentence.splitlines())}"
         for label, sentence in (("Ad idea", job.idea), ("Ad look", job.look))
         if sentence.strip()
     )
-    colours = ad_words.product_photo_colours(job)
+    card_pictures = [
+        assets.pictures[name]
+        for name in (review.product_photo_names if review else ())
+        if name in assets.pictures
+    ]
+    colours = ad_words.product_photo_colours(job, card_pictures=card_pictures)
     if not colours:
         notices.post_notice(
             job,

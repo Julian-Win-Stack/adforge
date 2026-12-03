@@ -424,6 +424,51 @@ def test_the_direct_words_page_shows_its_saved_idea_look_and_product_photo_colou
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.real_words_page
+def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
+    ad_plan = direct_plan(product_photos=[1])
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
+    for number, colour in ((1, "#bc3471"), (2, "#2256a0")):
+        stored = BytesIO()
+        PIL.Image.new("RGB", (100, 100), colour).save(stored, format="PNG")
+        key = file_store.save(f"option-{number}.png", stored.getvalue())
+        job.product.library.filter(number=number).update(file=key)
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        # Use the real visible-content inspection without writing a whole movie for this test.
+        inspected = words_page.inspect_words_page(
+            html, cuts=options["cuts"], seconds=options["seconds"], files=options["files"]
+        )
+        assert inspected.value is not None, inspected.problems
+        assert inspected.value.product_picture
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, (), inspected.value))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    html = """
+    <img style="display:none" src="picture-1.png">
+    <div data-start="end-card:start"
+         style="width:120px;height:120px;background-image:url(picture-2.png)"></div>
+    """
+    producer.told(
+        "Use the other product photo on the end card.",
+        ("write_words_page", {"ad": 1, "html": html}),
+        "Here is the page.",
+    )
+
+    answer = results_of("write_words_page")[-1]
+    assert "Product photo colours: #2256a0" in answer
+    assert "#bc3471" not in answer
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
     producer: ScriptedProducer,
     fake_model: FakeModel,

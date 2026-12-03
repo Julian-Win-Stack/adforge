@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
+from django.db.models import Q
 from PIL import Image
 
 from adforge import file_store
@@ -95,23 +96,28 @@ def assets_for(job: Job) -> Assets:
     )
 
 
-def product_photo_colours(job: Job) -> list[str]:
-    """Read colours from the first usable product photo saved on this ad's plan."""
-    selected = [
-        library.entry(row) for row in job.product.library.filter(number__in=job.product_photos)
-    ]
+def product_photo_colours(job: Job, *, card_pictures: Sequence[str] = ()) -> list[str]:
+    """Read colours from the end card's product photos or the ad's saved choices."""
+    candidates = job.product.library.filter(
+        Q(file__in=card_pictures) | Q(number__in=job.product_photos)
+    )
     by_number = {
         photo.number: photo.file
-        for photo in usable_shop_photos(selected, product_options.chosen(job))
+        for photo in usable_shop_photos(
+            [library.entry(row) for row in candidates], product_options.chosen(job)
+        )
     }
-    for number in dict.fromkeys(job.product_photos):
-        if key := by_number.get(number):
-            try:
-                colours = _photo_colours(file_store.read(key))
-            except OSError, Image.DecompressionBombError:
-                continue
-            if colours:
-                return colours
+    eligible = set(by_number.values())
+    planned = (by_number[number] for number in job.product_photos if number in by_number)
+    for key in dict.fromkeys((*card_pictures, *planned)):
+        if key not in eligible:
+            continue
+        try:
+            colours = _photo_colours(file_store.read(key))
+        except OSError, Image.DecompressionBombError:
+            continue
+        if colours:
+            return colours
     return []
 
 
