@@ -22,7 +22,9 @@ onto the one-agent path during rollout. A chat keeps its own choice. [Producer d
    keeps the cast, product choices and a music brief that opens with the ad’s feeling. Each
    scene has its own action, duration, visible people, speaker and starting reference. A
    speaker outside the visible cast is heard off camera.
-   Code derives the older scene labels used by the edit and cards.
+   Code derives the older scene labels used by the edit and cards. The plan answer names the
+   key moment scene and repeats its purpose. A replan carries that same scene through a
+   reorder and asks for a replacement key moment if the scene is replaced.
    The plan tool returns its warnings, four questions for the Producer's review and any tips
    the chat has yet to receive. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
@@ -64,7 +66,8 @@ the owner-facing chat and cards read their existing saved signals and attachment
 
 The app builds the note from saved state and sends it once at the end of the Producer's input.
 Its three parts are IDEA and cast, SCENES, and NOW when work is active. Each ad has its own
-saved idea and scene list, even if the owner suggests another idea in chat. The note gives the
+saved idea and scene list, even if the owner suggests another idea in chat. The note marks
+the key moment alongside its scene and gives the
 Producer the scene state, findings and current work without repeating the full playbooks.
 [Note](../backend/agents/one_agent_note.py) · [Snapshot](../backend/agents/snapshot.py) · [Fold](../backend/agents/fold.py)
 

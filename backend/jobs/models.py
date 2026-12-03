@@ -231,6 +231,15 @@ class Job(models.Model):
     )
     target_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
     idea = models.TextField(blank=True, help_text="The ad's idea in one sentence, from its plan.")
+    key_moment = models.ForeignKey(
+        "Scene",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+        help_text="The scene where the ad's feeling lands, from its plan.",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

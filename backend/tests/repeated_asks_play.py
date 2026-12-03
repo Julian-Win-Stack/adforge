@@ -286,6 +286,7 @@ def make_the_ad(
     plan = shop_plan(shop, scene_count=scene_count)
     if one_agent:
         plan["idea"] = "Show how the product fits an everyday routine."
+        plan["key_moment"] = 1
         plan["scenes"] = [
             {**free_from_checked({"start_photo": None, **scene}), "purpose": scene["shows"]}
             for scene in plan["scenes"]

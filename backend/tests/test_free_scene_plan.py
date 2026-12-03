@@ -42,6 +42,7 @@ def free_plan(*scenes: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return plan(
         **{
             "idea": "Make a familiar moment easier.",
+            "key_moment": 1,
             "scenes": list(scenes),
             "person": None,
             "voice": None,

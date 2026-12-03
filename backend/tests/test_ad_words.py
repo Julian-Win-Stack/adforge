@@ -53,6 +53,7 @@ def _direct_plan(**changes: Any) -> dict[str, Any]:
     checked = product_plan() | changes
     return checked | {
         "idea": "Show the product in a familiar moment.",
+        "key_moment": 1,
         "scenes": [free_from_checked(scene) for scene in checked["scenes"]],
     }
 

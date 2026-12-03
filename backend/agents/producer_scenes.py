@@ -709,7 +709,10 @@ class RemoveScene(_OwnerChange):
             edited = plan_edits.remove_scene(scene)
         except plan_edits.CantEdit as cant:
             raise Refused(str(cant)) from None
-        return _plan_edited(call, scene.job, edited)
+        result = _plan_edited(call, scene.job, edited)
+        if call.session.one_agent:
+            result += advice(edited.warnings)
+        return result
 
 
 class ReorderScenes(_OwnerChange):
