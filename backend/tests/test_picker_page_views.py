@@ -1,9 +1,8 @@
 """The side picker's one photo per side replaces every alone view (#525): code adds, beside
-the scene agent's picks, each side's chosen photo as its true crop, labelled from the page
+the Producer's picks, each side's chosen photo as its true crop, labelled from the page
 with the picker's side and its line on what the crop shows, to the image model, the picture
-check and the clip judge. Through the scene chat, faking only outside services."""
+check and the clip judge. Through the owner chat, faking only outside services."""
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -12,7 +11,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.scene_agent import page_views
 from chat.models import Session
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import side_photos
@@ -20,16 +19,13 @@ from jobs.cut_and_send import ad_colour
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
 
-from .conftest import HeldSteps, handoffs, photo, recorded
+from .conftest import ScriptedProducer, handoffs, photo, plan_for_scenes, recorded
 from .library_photos import label, page_photo
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_face_swap import (
-    FACE_PASSES,
-    scene_two_with_presenter,  # noqa: F401
-)
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_one_agent_film import film
+from .test_page_views_to_the_judge import page_draw, page_views_plan  # noqa: F401
+from .test_producer_broll import BROLL_PLAN
+from .test_scene_face_swap import FACE_PASSES
+from .test_write_plan import free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -75,23 +71,6 @@ def answer(*sides: tuple[str, list[int]], boxes: dict[int, dict[str, float]]) ->
     }
 
 
-def scene_two(
-    fake_model: FakeModel, say: Callable[..., None], *calls: Any, first: Any = ()
-) -> None:
-    """Scene 2's agent makes `calls`, started by the producer after its calls `first`."""
-    fake_model.respond("scene_agent", *(turn(calls=[call]) for call in calls))
-    calling(
-        fake_model,
-        say,
-        *first,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-
-
-def give_up() -> tuple[str, dict[str, str]]:
-    return ("give_up", {"reason": "Enough for this test."})
-
-
 def crop_of(number: int) -> str:
     return LibraryItem.objects.get(source={"came_from": "true_crop", "of": number}).file
 
@@ -111,10 +90,8 @@ def developer_notes(api: APIClient, session_id: str) -> list[str]:
 
 def test_a_back_only_shown_with_a_person_reaches_all_three_models_as_its_crop(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     back = big_photo(BACK_WORDS)
     # A view alone the picker didn't choose (photo 2) never goes.
@@ -122,8 +99,11 @@ def test_a_back_only_shown_with_a_person_reaches_all_three_models_as_its_crop(
         "pick_side_photos",
         answer(("front", [1]), ("back", [back]), boxes={1: BOX, back: BOX}),
     )
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), ("film", FILM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    producer.told("Film scene 2.", film(2))
+    producer.steps.run_held()
 
     crop = crop_of(back)
     [draw] = handoffs("draw_scene_picture")
@@ -183,10 +163,8 @@ def test_each_ads_option_and_colour_can_use_the_shared_ranked_sides(
 
 def test_other_sizes_the_picker_left_out_never_reach_the_models(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     job = Job.objects.get()
     bigger = page_photo(job, label("side", "back", "sage-green", "The large mug from the back."))
@@ -195,8 +173,8 @@ def test_other_sizes_the_picker_left_out_never_reach_the_models(
     picked = answer(("back", [back]), boxes={back: whole, bigger: whole})
     picked["left_out"] = [{"photo": bigger, "why": "another size"}]
     fake_model.respond("pick_side_photos", picked)
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert file_of(back) in draw["pictures"]
@@ -207,20 +185,19 @@ def test_other_sizes_the_picker_left_out_never_reach_the_models(
     assert bigger not in [p.get("library_number") for p in picture.sent["photos"]]
 
 
-def test_the_agents_pick_of_a_sides_chosen_photo_is_not_added_again(
+def test_the_producers_pick_of_a_sides_chosen_photo_is_not_added_again(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     back = big_photo(BACK_WORDS)
     fake_model.respond("pick_side_photos", answer(("back", [back]), boxes={back: BOX}))
-    picks = [{"item": 1, "take": "Copy the glaze."}, {"item": back, "take": "Copy the back."}]
-    scene_two(
-        fake_model, say, ("draw_starting_picture", {**PICTURE_FORM, "picks": picks}), give_up()
-    )
-    run(fake_model, steps)
+    picks = [
+        {"library_item": 1, "take": "Copy the glaze."},
+        {"library_item": back, "take": "Copy the back."},
+    ]
+    producer.told("Draw from these two photos.", page_draw(picks=picks))
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert draw["pictures"].count(crop_of(back)) == 1
@@ -229,24 +206,20 @@ def test_the_agents_pick_of_a_sides_chosen_photo_is_not_added_again(
 
 def test_an_owner_excluded_chosen_photo_gives_way_to_the_sides_next_ranked(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     back = big_photo(BACK_WORDS)
     second = big_photo("A person sets the mug down, its back showing.")
     fake_model.respond(
         "pick_side_photos", answer(("back", [back, second]), boxes={back: BOX, second: BOX})
     )
-    scene_two(
-        fake_model,
-        say,
-        ("draw_starting_picture", PICTURE_FORM),
-        give_up(),
-        first=[("set_references", {"scene": 2, "exclude": [back]})],
+    producer.told(
+        "Leave the excluded photo out of scene 2.",
+        ("set_references", {"scene": 2, "exclude": [back]}),
+        page_draw(),
     )
-    run(fake_model, steps)
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert crop_of(second) in draw["pictures"]
@@ -256,10 +229,8 @@ def test_an_owner_excluded_chosen_photo_gives_way_to_the_sides_next_ranked(
 
 def test_a_too_small_crop_moves_on_and_a_side_with_none_usable_goes_without(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
@@ -270,8 +241,8 @@ def test_a_too_small_crop_moves_on_and_a_side_with_none_usable_goes_without(
         "pick_side_photos",
         answer(("back", [far, back]), ("top", [top]), boxes={far: TINY, back: BOX}),
     )
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert crop_of(back) in draw["pictures"]
@@ -283,10 +254,8 @@ def test_a_too_small_crop_moves_on_and_a_side_with_none_usable_goes_without(
 
 def test_a_failed_picker_sends_every_alone_view_with_a_developer_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
@@ -297,8 +266,8 @@ def test_a_failed_picker_sends_every_alone_view_with_a_developer_notice(
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", "The mug from the back."))
     held = big_photo(BACK_WORDS)
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert file_of(2) in draw["pictures"] and file_of(back) in draw["pictures"]
@@ -314,18 +283,16 @@ def test_a_failed_picker_sends_every_alone_view_with_a_developer_notice(
 
 def test_a_page_photo_whose_file_is_gone_is_never_shown_to_the_picker_or_sent(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", "The mug from the back."))
     job.product.library.filter(number=back).update(file="jobs/never-saved.png")
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     (picker,) = [request for request in fake_model.asked if request.purpose == "pick_side_photos"]
     assert "jobs/never-saved.png" not in [image.key for image in picker.images]
@@ -337,16 +304,19 @@ def test_a_page_photo_whose_file_is_gone_is_never_shown_to_the_picker_or_sent(
 
 def test_a_strangers_face_in_a_views_crop_is_swapped_for_the_presenter(
     fake_model: FakeModel,
-    scene_two_with_presenter: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
+    scene = plan_for_scenes(BROLL_PLAN)["scenes"][1] | {"saved_person_in_shot": True}
+    producer.told(
+        "Show our presenter in scene 2.",
+        ("edit_scene", {"scene": 2, "scene_plan": free_scene_from(scene)}),
+    )
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     back = big_photo(BACK_WORDS, face=True)
     fake_model.respond("pick_side_photos", answer(("back", [back]), boxes={back: BOX}))
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     crop = LibraryItem.objects.get(source={"came_from": "true_crop", "of": back})
     (swap,) = handoffs("swap_face")
@@ -359,10 +329,8 @@ def test_a_strangers_face_in_a_views_crop_is_swapped_for_the_presenter(
 
 def test_one_photo_ranked_for_two_sides_goes_once_and_bad_ranks_are_told(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
@@ -377,14 +345,12 @@ def test_one_photo_ranked_for_two_sides_goes_once_and_bad_ranks_are_told(
             boxes={back: BOX, excluded: BOX},
         ),
     )
-    scene_two(
-        fake_model,
-        say,
-        ("draw_starting_picture", PICTURE_FORM),
-        give_up(),
-        first=[("set_references", {"scene": 2, "exclude": [excluded]})],
+    producer.told(
+        "Leave the excluded photo out of scene 2.",
+        ("set_references", {"scene": 2, "exclude": [excluded]}),
+        page_draw(),
     )
-    run(fake_model, steps)
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert draw["pictures"].count(crop_of(back)) == 1
@@ -399,16 +365,14 @@ def test_one_photo_ranked_for_two_sides_goes_once_and_bad_ranks_are_told(
 
 def test_a_picker_that_names_no_side_sends_every_alone_view_with_a_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
     fake_model.respond("pick_side_photos", answer(boxes={}))
-    scene_two(fake_model, say, ("draw_starting_picture", PICTURE_FORM), give_up())
-    run(fake_model, steps)
+    producer.told("Draw scene 2.", page_draw())
+    producer.steps.run_held()
 
     [draw] = handoffs("draw_scene_picture")
     assert file_of(2) in draw["pictures"]

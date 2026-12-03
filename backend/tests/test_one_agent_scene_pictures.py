@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import tasks
 from agents.models import ToolCall
-from agents.scene_forms import PRODUCT_DESIGN_LINE
+from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
@@ -17,7 +17,6 @@ from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_librar
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, chat, handoffs, results_of
-from .test_free_scene_plan import free_scene
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
@@ -29,11 +28,6 @@ PICTURE_FAILS = {
     **PICTURE_PASSES,
     "physics": {"passes": False, "says": "The handle floats beside the product."},
 }
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 @pytest.fixture
@@ -339,13 +333,26 @@ def test_reusing_a_picture_cannot_send_another_scenes_owner_part(
 def test_changing_the_scene_reports_that_its_draw_is_stale(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    from .test_free_scene_plan import free_plan, free_scene
+
+    product = Job.objects.get().product
+    product.page_html_key = file_store.save("mug.html", b"<title>Stoneware mug</title>")
+    product.save(update_fields=["page_html_key"])
+    first = free_scene(shows=FIRST_DESCRIPTION)
+    second = free_scene(shows=SECOND_DESCRIPTION)
     fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", free_plan(first, second, product_photos=[1]))])
+    )
+    say("Plan two views of the mug.")
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(calls=[draw()]))
     say("Draw the first scene.")
     steps.run_held()
 
-    changed = free_scene(shows=SECOND_DESCRIPTION, line=SCENE_LINE)
+    changed = first | {"shows": SECOND_DESCRIPTION}
     fake_model.respond("produce", turn(calls=[("edit_scene", {"scene": 1, "scene_plan": changed})]))
     say("Change the first scene so it shows the product from the side.")
 

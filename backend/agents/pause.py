@@ -13,12 +13,12 @@ from django.utils import timezone
 
 from chat import messages
 from chat.models import Message, Session
-from jobs.models import AgentFix, SceneStep
+from jobs.models import SceneStep
 
 from . import page_video_watch, step_signals
 from .models import SystemNote
 from .one_agent_scenes import MAKING_STEPS
-from .producer import STEP_NAMES, producer_for
+from .producer import PRODUCER, STEP_NAMES
 
 # What the chat shows as the pause takes hold, before the producer's own line.
 PAUSED_NOTICE = "Paused. Nothing new is started until you write."
@@ -45,7 +45,7 @@ def pause(session: Session, *, wake: bool = True) -> None:
         locked.save(update_fields=["paused_at"])
         running = SceneStep.objects.filter(
             tool_call__session=session,
-            tool_call__agent=producer_for(locked).name,
+            tool_call__agent=PRODUCER.name,
             status=SceneStep.Status.RUNNING,
         )
         # A fix's step queued again to carry it on (with the shop owner's answer, or after an
@@ -102,7 +102,7 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     if cancelled:
         parts.append(
             "Cancelled before a worker took them: "
-            + "; ".join(_what_it_was_for(step, running=False) for step in cancelled)
+            + "; ".join(_what_it_was_for(step) for step in cancelled)
             + "."
         )
     else:
@@ -110,7 +110,7 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     if running:
         parts.append(
             "Still running, and kept when they finish (you'll be told): "
-            + "; ".join(_what_it_was_for(step, running=True) for step in running)
+            + "; ".join(_what_it_was_for(step) for step in running)
             + "."
         )
     else:
@@ -123,29 +123,10 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     return " ".join(parts)
 
 
-def _what_it_was_for(step: SceneStep, *, running: bool) -> str:
-    """Such as `scene 2's clip, from make_clip {"scene": 2, "note": "slower pour"}, because
-    "..."`: the step and the call that started it, as the producer made it. A fix still
-    `running` is said to park between tries; one cancelled never started filming."""
-    name = f"scene {step.scene.number}'s {STEP_NAMES[SceneStep.Kind(step.kind)]}"
+def _what_it_was_for(step: SceneStep) -> str:
+    """Name the step and the tool call that started it."""
+    name = f"scene {step.scene.number}'s {STEP_NAMES.get(step.kind, 'earlier work')}"
     call = step.tool_call
     called = f"{call.tool} {json.dumps(call.arguments, ensure_ascii=False)}"
     because = f', because "{call.why}"' if call.why else ""
-    # The scene agent parks between tools, retaining historical fix records too.
-    fix = AgentFix.objects.filter(step=step).first()
-    carry_on = (
-        f"then waits for you to carry it on with pass_note for scene {step.scene.number}, "
-        "with your instruction and checked owner quotes"
-    )
-    if running and step.taken_at is None:
-        # Kept though no worker has it: queued again to carry its fix on, so nothing is filming.
-        fixing = f", whose fix was carried on: it stops before its next try, {carry_on}"
-    elif (
-        running
-        and step.kind not in MAKING_STEPS
-        and (step.fixes_a_note or (fix is not None and fix.finished_at is None))
-    ):
-        fixing = f", whose scene agent finishes the try it is filming, {carry_on}"
-    else:
-        fixing = ""
-    return f"{name}, from {called}{because}{fixing}"
+    return f"{name}, from {called}{because}"

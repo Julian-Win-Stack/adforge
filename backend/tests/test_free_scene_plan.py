@@ -22,11 +22,6 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
-
-
 def free_scene(**changes: Any) -> dict[str, Any]:
     return {
         "purpose": "Show how the product fits in a daily routine.",

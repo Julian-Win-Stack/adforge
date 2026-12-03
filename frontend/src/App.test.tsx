@@ -6,7 +6,7 @@ import type { Attachment, CardVersion, Folder, Message, SceneStep, Session } fro
 
 const NOW = "2026-09-20T10:00:00Z";
 
-type StoredSession = Session & { messages: Message[] };
+type StoredSession = Session & { messages: Message[]; producerWorking: boolean };
 
 /** Stands in for Django's /api/sessions/ endpoints, keeping sessions and their messages
  * the way the server does: numbered in order, named from the first thing the user says. */
@@ -73,7 +73,13 @@ function fakeBackend() {
   }
 
   function start(name = ""): StoredSession {
-    const session = { id: `session-${sessions.length + 1}`, name, created_at: NOW, messages: [] };
+    const session = {
+      id: `session-${sessions.length + 1}`,
+      name,
+      created_at: NOW,
+      messages: [],
+      producerWorking: false,
+    };
     sessions.unshift(session);
     return session;
   }
@@ -107,6 +113,7 @@ function fakeBackend() {
         }
         // The owner's message ends the pause, as chat/api.py does.
         session.paused = false;
+        session.producerWorking = true;
         let text: string;
         const photos: string[] = [];
         const videos: string[] = [];
@@ -144,8 +151,12 @@ function fakeBackend() {
       const after = Number(requested.searchParams.get("after") ?? 0);
       return Response.json(
         session.messages.filter((message) => message.seq > after),
-        // As chat/api.py says whether the pause holds, with every poll.
-        { headers: { "X-Session-Paused": session.paused ? "true" : "false" } },
+        {
+          headers: {
+            "X-Session-Paused": String(session.paused ?? false),
+            "X-Producer-Working": String(session.producerWorking),
+          },
+        },
       );
     }
 
@@ -178,6 +189,7 @@ function fakeBackend() {
       // As agents/pause.py does: a notice the chat shows until the owner writes again.
       const session = find(paused[1]);
       session.paused = true;
+      session.producerWorking = false;
       add(session, "notice", "Paused. Nothing new is started until you write.", [], "info");
       return Response.json({ paused: true });
     }
@@ -255,6 +267,9 @@ function fakeBackend() {
       for (const [role, text] of said) add(session, role, text);
       return session.id;
     },
+    setWorking(sessionId: string, working: boolean) {
+      find(sessionId).producerWorking = working;
+    },
     folder(name: string) {
       const folder = { id: `folder-${folders.length + 1}`, name, created_at: NOW };
       folders.push(folder);
@@ -278,7 +293,9 @@ function fakeBackend() {
     /** The agent says something in the newest session, as it would while the page polls. A
      * scene's picture or clip comes with what it says of that scene's step. */
     agentSays(text: string, attachments: Attachment[] = [], step: SceneStep | null = null) {
-      add(sessions[0], "agent", text, attachments, undefined, step);
+      const session = sessions[0];
+      add(session, "agent", text, attachments, undefined, step);
+      if (step === null) session.producerWorking = false;
     },
     /** Code posts a notice in the newest session: a step fell back or failed, or a scene's
      * picture or clip started. */
@@ -491,7 +508,8 @@ test("shows a scene's clip as it is made, after the notice that it started", asy
 
 test("keeps the working dots going when a scene's clip lands before the agent answers", async () => {
   const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Is scene 1 done yet?"]]);
+  const mug = backend.existing("Mug ad", [["user", "Is scene 1 done yet?"]]);
+  backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
@@ -696,7 +714,8 @@ test("a message posted while a poll is on its way, before the owner sends, still
 
 test("shows a notice as its own line, marked or plain grey, never red, and keeps the working dots going", async () => {
   const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
@@ -803,7 +822,8 @@ test("the send button is off while a message is on its way, so a second tap send
   // The agent has yet to answer, so a message sent now waits for it.
   const send = { name: "Send, the agent reads it next" };
   const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
@@ -1155,7 +1175,9 @@ test("while the ad is made its clips land in the chat with no panel; finished, i
     ).toEqual(["/media/c3.mp4", "/media/c1.mp4", "/media/c2.mp4"]),
   );
   expect(adsShown()).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Your ads/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Your ads/ }).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
 
   backend.agentSays("Here's the ad.", [
     { position: 1, kind: "video", url: "/media/ad.mp4", scene: null },
@@ -2293,7 +2315,8 @@ test("a scene with one clip has no strip", async () => {
 
 test("the pause button stops the producer until the owner writes, and is offered again then", async () => {
   const backend = fakeBackend();
-  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
@@ -2512,4 +2535,25 @@ test("on a phone a chat can be duplicated inside its folder without hovering or 
     members.getAllByRole("listitem").map((item) => item.querySelector("button")?.textContent),
   ).toEqual(["Mug ad", "Copy of Mug ad"]);
   expect(screen.getByRole("button", { name: "Round 1, 2 chats" })).toBeDefined();
+});
+
+test("a single clip the owner can still choose or refilm shows the strip", async () => {
+  await openScene2([version(1, { free: false, refilm: "Refilm it." })]);
+
+  await waitFor(() => strip());
+  expect(thumb(/^v1/)).toBeDefined();
+});
+
+test("a single free clip not in the ad shows the strip", async () => {
+  await openScene2([version(1)]);
+
+  await waitFor(() => strip());
+  expect(thumb(/^v1/)).toBeDefined();
+});
+
+test("a single clip already in the ad shows no strip", async () => {
+  await openScene2([version(1, { in_ad: true, free: false, verdict: "pass", problem: "" })]);
+
+  await waitFor(() => expect(sceneCard(2)).toBeDefined());
+  expect(within(sceneCard(2)).queryByRole("list", { name: "Scene 2's clips" })).toBeNull();
 });

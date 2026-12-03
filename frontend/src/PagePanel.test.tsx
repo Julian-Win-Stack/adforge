@@ -31,7 +31,7 @@ const cantRead = () => said("notice", CANT_READ, { level: "problem", wants_paste
 
 /** Stands in for the session's messages endpoint: what's on the server, what was sent to it,
  * and the server's side of the page panel (it posts code's answer to a pasted page). */
-function server(start: Omit<Message, "seq">[]) {
+function server(start: Omit<Message, "seq">[], working = false) {
   const messages: Message[] = [];
   const sent: { text: string; photos: string[]; pasted_page: string | null }[] = [];
   let refusal: Record<string, string[]> | null = null;
@@ -73,12 +73,20 @@ function server(start: Omit<Message, "seq">[]) {
       return new Response(url, { headers: { "Content-Type": "image/png" } });
     }
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
-    return Response.json(messages.filter((message) => message.seq > after));
+    return Response.json(
+      messages.filter((message) => message.seq > after),
+      {
+        headers: { "X-Producer-Working": String(working) },
+      },
+    );
   });
 
   return {
     sent,
     post,
+    setWorking(value: boolean) {
+      working = value;
+    },
     /** The next message sent is refused with these reasons, as Django answers a 400. */
     refuseNextSend(reasons: Record<string, string[]>) {
       refusal = reasons;
@@ -121,7 +129,7 @@ afterEach(() => {
 });
 
 test("the page panel opens when the page can't be read, with the chat still open under it", async () => {
-  server([said("user", "https://shop.example/p/mug"), cantRead()]);
+  server([said("user", "https://shop.example/p/mug"), cantRead()], true);
   await openChat();
 
   const opened = await screen.findByRole("region", { name: "Paste your product page" });
@@ -259,7 +267,7 @@ test("a reopened chat reads the result off the pasted message itself", async () 
 });
 
 test("a new link read fine takes the panel away; one that can't be read brings it back", async () => {
-  const backend = server([said("user", "https://shop.example/p/mug"), cantRead()]);
+  const backend = server([said("user", "https://shop.example/p/mug"), cantRead()], true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   await openChat();
   await screen.findByRole("region", { name: "Paste your product page" });
@@ -271,6 +279,7 @@ test("a new link read fine takes the panel away; one that can't be read brings i
 
   backend.post(said("notice", "Read https://shop.example/mug-2.", { wants_pasted_page: false }));
   backend.post(said("agent", "Read it. How long should the ad be?"));
+  backend.setWorking(false);
   await poll();
   await waitFor(() => expect(panel()).toBeNull());
 
@@ -366,6 +375,7 @@ test("no working dots while a pasted page is checked or after it can't be used; 
   await user.paste(PAGE);
   await user.click(within(opened).getByRole("button", { name: "Done" }));
   backend.post(said("notice", "Using your text as the page.", { pasted_page_result: "accepted" }));
+  backend.setWorking(true);
   await poll();
   await screen.findByText("The agent is working");
 });

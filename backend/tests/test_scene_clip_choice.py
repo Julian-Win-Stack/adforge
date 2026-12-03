@@ -1,525 +1,294 @@
-"""Keep a scene's filmed clip through the scene agent and the shop owner's chat."""
+"""Keep or abandon a filmed take through the Producer and the owner's chat."""
 
-from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.conf import settings as django_settings
 from django.db.models.signals import pre_save
 from django.utils import timezone
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import pause, tasks
 from agents.models import ToolCall
-from agents.scene_agent.instructions import OWNER_REMAKE
-from chat.models import Session
+from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, paid_for, recorded, results_of
-from .scene_script import make_scene_clip
-from .test_producer_auto_fix import FLOATS, failing
-from .test_producer_broll import calling, run
+from .conftest import ScriptedProducer, handoffs, paid_for, results_of
+from .test_one_agent_asked_changes import file_change
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import recent_results
+from .test_producer_auto_fix import (
+    FLOATS,
+    direct_plan,  # noqa: F401 (fixture)
+    failing,
+    keep_direct_clip,
+    queue_direct_clip,
+)
 from .test_producer_restarts import WorkerStopped, the_worker_stops
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("current_scene_endings"),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 
+def versions(api: APIClient, producer: ScriptedProducer) -> list[dict[str, Any]]:
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    return next(card["versions"] for card in cards if card["scene"] == 2)
+
+
 @pytest.mark.parametrize("quality_checks", [True, False])
-def test_a_clip_is_given_back_for_the_agent_to_keep(
+def test_the_producer_keeps_a_film_only_after_its_result(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
     api: APIClient,
-    session_id: str,
-    settings: Any,
+    settings: Settings,
     quality_checks: bool,
 ) -> None:
     settings.QUALITY_CHECKS = quality_checks
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
 
-    def choose() -> Turn:
-        assert (
-            SceneStep.objects.get(scene__number=2, kind=SceneStep.Kind.SCENE_AGENT).finished_at
-            is None
-        )
-        assert Scene.objects.get(number=2).status != Scene.Status.FINISHED
-        return turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", "clean_seconds": None})])
+    scene = Scene.objects.get(number=2)
+    run = SceneAgentRun.objects.get(agent_fix__step__scene=scene)
+    assert run.finished_at is None and scene.status == Scene.Status.PLANNED
+    assert recent_results(fake_model)[-1].pictures
+    [unselected] = versions(api, producer)
+    assert not unselected["in_ad"]
 
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        choose,
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-
-    assert fake_model.left("scene_agent") == 0
-    card = next(
-        card for card in api.get(f"/api/sessions/{session_id}/scenes/").json() if card["scene"] == 2
-    )
+    keep_direct_clip(producer, 2, 1)
+    [selected] = versions(api, producer)
     verdict = "pass" if quality_checks else "not_checked"
-    assert [(clip["verdict"], clip["status"]) for clip in card["versions"]] == [(verdict, "kept")]
+    assert (selected["verdict"], selected["status"]) == (verdict, "kept")
     assert "Clean all the way." in results_of("keep_clip")[-1]
     assert "Clean all the way." in str(handoffs("produce")[-1])
-    if not quality_checks:
-        assert "You may keep this clip." in results_of("film")[-1]
-        assert "It passes." not in results_of("film")[-1]
-        assert AgentFixTry.objects.get().passed
 
 
-def test_the_producer_gets_a_kept_clips_clean_seconds_before_cutting(
+def test_the_producer_validates_clean_seconds_before_keeping_a_clip(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
 ) -> None:
     outside = "The first and last moments show the hand covering the handle."
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0, 1.5]})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0, 99]})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": None})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": "", "clean_seconds": [0.5, 3.5]})]),
-        turn(
-            calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [0.3, 2.3]})]
-        ),
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "keep_clip")
+    assert "clean_seconds" in tool.arguments.model_json_schema()["required"]
+    producer.told(
+        "Keep the useful stretch.",
+        keep(2, still_wrong=outside, clean_seconds=[0, 1.5]),
+        keep(2, still_wrong=outside, clean_seconds=[0, 99]),
+        keep(2, still_wrong=outside),
+        keep(2, clean_seconds=[0.5, 3.5]),
+        keep(2, still_wrong=outside, clean_seconds=[0.3, 2.3]),
+        "I kept the usable take.",
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-
-    omitted, too_short, outside_clip, missing, no_explanation, kept = results_of("keep_clip")
-    assert "Refused" in omitted and "clean_seconds" in omitted
+    too_short, outside_clip, missing, no_explanation, kept = results_of("keep_clip")
     assert "at least 2 clean seconds" in too_short
     assert "within the clip" in outside_clip
     assert "mark the clean seconds" in missing
     assert "what is wrong outside" in no_explanation
     assert "Clean from 0.3 to 2.3 s." in kept and outside in kept
-    producer = str(handoffs("produce")[-1])
-    assert "Clean from 0.3 to 2.3 s." in producer and outside in producer
-    assert "After the owner's go, decide what to do next and report the change once" in producer
+    handed_back = str(handoffs("produce")[-1])
+    assert "Clean from 0.3 to 2.3 s." in handed_back and outside in handed_back
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
     assert paid_for().count("make_broll_clip") == 1
 
 
-def test_a_give_up_hands_back_an_unusable_take_with_a_replacement(
+def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    api: APIClient,
 ) -> None:
     reason = "The product changes shape during the pour."
     alternative = "Film a drawn shot from the same photo with the product larger in frame."
     fake_model.respond("check_clip_product", failing(reason))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": reason})]),
-        turn(calls=[("give_up", {"reason": reason, "alternative": "  "})]),
-        turn(calls=[("give_up", {"reason": reason, "alternative": alternative})]),
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    producer.told(
+        "Is there another way?",
+        ("give_up", {"scene": 2, "reason": reason}),
+        ("give_up", {"scene": 2, "reason": reason, "alternative": "  "}),
+        ("give_up", {"scene": 2, "reason": reason, "alternative": alternative}),
+        "I'll try a different shot.",
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-
     missing, blank, ended = results_of("give_up")
-    assert all("Refused" in refusal and "another way" in refusal for refusal in (missing, blank))
-    assert alternative in ended
-    producer = str(handoffs("produce")[-1])
-    assert reason in producer and alternative in producer
-    assert "The scene has no usable clip and stays in the plan." in producer
+    assert "Refused" in missing and "alternative" in missing
+    assert "Refused" in blank and "what you will do instead" in blank
+    assert alternative in ended and reason in ended
+    assert "ended without a new clip" in ended
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
-    assert ProducedItem.objects.filter(scene__number=2, kind=ProducedItem.Kind.CLIP).count() == 1
+    [rejected] = versions(api, producer)
+    assert rejected["verdict"] == "fail" and not rejected["in_ad"]
 
 
-@pytest.mark.parametrize("tool", ["give_up", "hand_back"])
-@pytest.mark.parametrize("resumed", [True, False], ids=["worker-restarts", "step-times-out"])
-def test_an_ending_keeps_its_replacement_after_a_worker_interruption(
+@pytest.mark.parametrize("tool", ["keep_clip", "give_up"])
+def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
     tool: str,
-    resumed: bool,
 ) -> None:
-    reason = "The close view would invent an unseen part."
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    reason = "The camera stalls at the start."
     alternative = "Film the photographed side from a lower angle."
-    fake_model.respond(
-        "scene_agent", turn(calls=[(tool, {"reason": reason, "alternative": alternative})])
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    decision = (
+        keep(2, still_wrong=reason, clean_seconds=[1, 4])
+        if tool == "keep_clip"
+        else (tool, {"scene": 2, "reason": reason, "alternative": alternative})
     )
     before_ack = the_worker_stops(
         pre_save, ToolCall, when=lambda call: call.tool == tool and call.finished
     )
     with before_ack, pytest.raises(WorkerStopped):
-        steps.run_held()
+        producer.told("Decide whether to use this shot.", decision, turn())
 
-    ending = ToolCall.objects.get(tool=tool)
-    assert ending.answer == "made" and not ending.finished
-    assert alternative in ending.result
-    if resumed:
-        tasks.carry_on_after_the_worker_starts()
-        run(fake_model, steps)
-        ending.refresh_from_db()
-        assert ending.answer == "made" and ending.finished and alternative in ending.result
-    else:
-        SceneStep.objects.filter(kind=SceneStep.Kind.SCENE_AGENT).update(
-            seen_at=timezone.now()
-            - timedelta(seconds=django_settings.STEP_FAILED_AFTER_SECONDS + 1)
-        )
-        fake_model.respond("produce", turn(says="I read the scene's result."))
-        tasks.fail_dead_steps()
+    saved = ToolCall.objects.get(tool=tool)
+    assert saved.answer == "made" and not saved.finished
+    result = saved.result
+    clip_posts = Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count()
+    if tool == "keep_clip":
+        pause.pause(Session.objects.get(pk=producer.session_id), wake=False)
 
-    producer = str(handoffs("produce")[-1])
-    assert alternative in producer and reason in producer
-    assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
-
-
-@pytest.mark.parametrize("tool", ["keep_clip", "give_up"])
-def test_a_pending_ending_from_before_the_upgrade_can_settle(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    tool: str,
-) -> None:
-    arguments = (
-        {"try": 1, "still_wrong": ""} if tool == "keep_clip" else {"reason": "No other view fits."}
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[(tool, arguments)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    before_execution = the_worker_stops(
-        pre_save, ToolCall, when=lambda call: call.tool == tool and call.pk is not None
-    )
-    with before_execution, pytest.raises(WorkerStopped):
-        steps.run_held()
-
-    ending = ToolCall.objects.get(tool=tool)
-    assert not ending.finished and not ending.answer
-    assert ending.arguments != arguments
-    # This is the shape an older deployment wrote before it stopped.
-    ToolCall.objects.filter(pk=ending.pk).update(arguments=arguments)
     tasks.carry_on_after_the_worker_starts()
-    run(fake_model, steps)
 
-    ending.refresh_from_db()
-    assert ending.finished and ending.answer == "made"
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
+    saved.refresh_from_db()
+    assert saved.finished and saved.answer == "made" and saved.result.startswith(result)
+    assert reason in saved.result
+    if tool == "keep_clip":
+        assert "Clean from 1 to 4 s." in saved.result
+        assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
+    else:
+        assert alternative in saved.result
+        assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
+    assert Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count() == clip_posts
     assert paid_for().count("make_broll_clip") == 1
 
 
-@pytest.mark.parametrize("agent_chooses", [True, False])
-def test_failed_clips_need_a_clean_assessment_to_finish_the_scene(
+@pytest.mark.parametrize("choose", [True, False])
+def test_failed_takes_stay_unselected_until_the_producer_chooses_one(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
     api: APIClient,
-    session_id: str,
-    agent_chooses: bool,
+    choose: bool,
 ) -> None:
     finding = "The handle is covered just before the cut."
     fake_model.answer_unscripted("check_clip_product", lambda _: failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The camera tracks the mug."}})]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": finding, "clean_seconds": [0, 3]})])
-        if agent_chooses
-        else turn(says="I can't think of another approach."),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    producer.told("Try another angle.", film(2, description="The camera tracks the mug."), turn())
+    producer.steps.run_next()
 
-    expected = Scene.Status.FINISHED if agent_chooses else Scene.Status.PLANNED
-    assert Scene.objects.get(number=2).status == expected
-    card = next(
-        card for card in api.get(f"/api/sessions/{session_id}/scenes/").json() if card["scene"] == 2
-    )
-    kept = [clip for clip in card["versions"] if clip["status"] == "kept"]
-    assert [(clip["number"], clip["verdict"]) for clip in kept] == (
-        [(1, "fail")] if agent_chooses else []
-    )
-    producer = str(handoffs("produce")[-1])
-    assert (finding if agent_chooses else "no usable clip") in producer
-    assert all("stopped without choosing" not in text for _, text in recorded(api, session_id))
-
-
-def test_owner_remake_can_compare_and_keep_the_earlier_clip(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-) -> None:
-    make_scene_clip(fake_model, steps, say)
-    assert all(OWNER_REMAKE not in request.instructions for request in fake_model.turns_taken)
-    owner_words = "Please keep her fingers clear of the handle."
-    change = "Keep the fingers clear of the handle."
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Film the pour again with a wider grip.",
-                                "quotes": [owner_words],
-                                "owner_asked": True,
-                                "new_asked_change": change,
-                            }
-                        ]
-                    },
-                )
-            ]
-        ),
-        turn(says="I'll film it again."),
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("look_at_try", {"number": 0})]),
-        turn(
-            calls=[
-                (
-                    "keep_clip",
-                    {
-                        "try": 0,
-                        "still_wrong": "The fingers still touch it.",
-                        "clean_seconds": [0, 3],
-                    },
-                )
-            ]
-        ),
-    )
-    fake_model.respond("check_clip_product", CLIP_PRODUCT_OK)
-    say(owner_words)
-    run(fake_model, steps)
-
-    assert owner_words in results_of("film")[-1]
-    assert change in results_of("film")[-1]
-    assert "verdict: pass" in results_of("look_at_try")[-1]
-    assert any(OWNER_REMAKE in request.instructions for request in fake_model.turns_taken)
-    card = next(
-        card for card in api.get(f"/api/sessions/{session_id}/scenes/").json() if card["scene"] == 2
-    )
-    [kept] = [clip for clip in card["versions"] if clip["status"] == "kept"]
-    assert kept["number"] == 1
-    assert "The fingers still touch it." in str(handoffs("produce")[-1])
-
-
-def test_a_kept_clip_checkpoint_is_recovered_even_while_paused(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    session_id: str,
-) -> None:
-    outside = "The camera stalls at the start."
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": outside, "clean_seconds": [1, 4]})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    before_ack = the_worker_stops(
-        pre_save, ToolCall, when=lambda call: call.tool == "keep_clip" and call.finished
-    )
-    with before_ack, pytest.raises(WorkerStopped):
-        steps.run_held()
-    chosen = ToolCall.objects.get(tool="keep_clip")
-    assert chosen.answer == "made" and not chosen.finished
-    result = chosen.result
-
-    pause.pause(Session.objects.get(pk=session_id), wake=False)
-    tasks.carry_on_after_the_worker_starts()
-    run(fake_model, steps)
-
-    chosen.refresh_from_db()
-    assert chosen.finished and chosen.answer == "made"
-    assert chosen.result == result
-    assert "Clean from 1 to 4 s." in chosen.result and outside in chosen.result
-    producer = str(handoffs("produce")[-1])
-    assert "Clean from 1 to 4 s." in producer and outside in producer
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    assert paid_for().count("make_broll_clip") == 1
-
-
-def test_a_dead_worker_leaves_its_last_saved_clip_even_if_checking_never_finished(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-) -> None:
-    fake_model.respond("transcribe_line", {"text": ""}, WorkerStopped())
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The camera tracks the mug."}})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    with pytest.raises(WorkerStopped):
-        steps.run_held()
-    saved = ProducedItem.objects.filter(kind="clip", scene__number=2).latest("pk")
-    assert AgentFixTry.objects.latest("number").clip is None
-    assert AgentFixTry.objects.filter(clip__isnull=False).count() == 1
-    SceneStep.objects.filter(kind=SceneStep.Kind.SCENE_AGENT).update(
-        seen_at=timezone.now() - timedelta(seconds=django_settings.STEP_FAILED_AFTER_SECONDS + 1)
-    )
-    calls = paid_for()
-    fake_model.respond("produce", turn(says="The clip was saved before the check finished."))
-
-    tasks.fail_dead_steps()
-
-    assert AgentFixTry.objects.latest("number").clip == saved
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    assert [purpose for purpose in paid_for()[len(calls) :] if purpose != "produce"] == []
-    scene = next(
-        card for card in api.get(f"/api/sessions/{session_id}/scenes/").json() if card["scene"] == 2
-    )
-    [kept] = [clip for clip in scene["versions"] if clip["status"] == "kept"]
-    assert (kept["number"], kept["verdict"]) == (2, "not_checked")
-    assert "before its check finished" in str(handoffs("produce")[-1])
-
-
-def test_stopping_a_replacement_run_preserves_the_clip_kept_before_the_step(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-) -> None:
-    make_scene_clip(fake_model, steps, say)
-    kept = ProducedItem.objects.get(kind="clip", scene__number=2)
-
-    def send_note_while_the_clip_is_filming() -> dict[str, Any]:
-        owner = "Stop filming the wider view."
-        fake_model.respond(
-            "produce",
-            turn(
-                calls=[
-                    (
-                        "pass_note",
-                        {
-                            "scenes": [
-                                {
-                                    "scene": 2,
-                                    "instruction": "Keep the original view.",
-                                    "quotes": [owner],
-                                }
-                            ]
-                        },
-                    )
-                ]
-            ),
-            turn(says="I passed the note on."),
+    if choose:
+        producer.told(
+            "Use the clean part.", keep(2, still_wrong=finding, clean_seconds=[0, 3]), turn()
         )
-        say(owner)
-        return {"state": "working"}
-
-    fake_model.respond("collect_clip", send_note_while_the_clip_is_filming)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(
-            calls=[
-                (
-                    "give_up",
-                    {
-                        "reason": "The owner wants the original view.",
-                        "alternative": "Use the shot the owner chose.",
-                    },
-                )
-            ]
-        ),
+    kept = [clip for clip in versions(api, producer) if clip["in_ad"]]
+    assert [(clip["number"], clip["verdict"]) for clip in kept] == ([(1, "fail")] if choose else [])
+    assert Scene.objects.get(number=2).status == (
+        Scene.Status.FINISHED if choose else Scene.Status.PLANNED
     )
-    calling(
-        fake_model,
-        say,
+
+
+def test_a_timed_out_film_recovers_its_saved_clip_and_waits_for_a_choice(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue_direct_clip(producer, fake_model)
+    fake_model.respond("transcribe_line", WorkerStopped())
+    with pytest.raises(WorkerStopped):
+        producer.steps.run_next()
+
+    saved = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP, scene__number=2)
+    assert AgentFixTry.objects.get().clip is None
+    step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    SceneStep.objects.filter(pk=step.pk).update(seen_at=timezone.now() - timedelta(hours=1))
+    pending: list[tuple[int, str | None]] = []
+
+    def queue(step_id: int, *, resume_from: str | None = None) -> None:
+        pending.append((step_id, resume_from))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.run_scene_step, "delay", queue)
+        tasks.fail_dead_steps()
+    [(step_id, resume_from)] = pending
+    assert step_id == step.pk
+    tasks.run_scene_step(step_id, resume_from=resume_from)
+
+    assert AgentFixTry.objects.get().clip == saved
+    assert paid_for().count("make_broll_clip") == 1
+    assert not versions(api, producer)[0]["in_ad"]
+    keep_direct_clip(producer, 2, 1)
+    assert versions(api, producer)[0]["in_ad"]
+
+
+def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+) -> None:
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 2, 1)
+    original = versions(api, producer)[0]
+
+    ask = "Please keep her fingers clear of the handle."
+    producer.told(ask, file_change(ask, instruction=ask), turn())
+    queue_direct_clip(producer, fake_model, description="Film the pour again with a wider grip.")
+    producer.steps.run_next()
+    assert ask in recent_results(fake_model)[-1].text
+    producer.told(
+        "Compare the remake with the earlier shot.",
+        ("see", {"scene": 2, "what": "version", "number": original["number"]}),
+        keep(2, **{"try": 0}, still_wrong="The fingers still touch it.", clean_seconds=[0, 3]),
+        turn(),
+    )
+    assert results_of("see")[-1].startswith("Showing scene 2")
+    assert "Kept the earlier clip" in results_of("keep_clip")[-1]
+    [selected] = [clip for clip in versions(api, producer) if clip["in_ad"]]
+    assert selected["number"] == original["number"]
+
+
+def test_giving_up_a_replacement_film_keeps_the_owners_previous_clip(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+) -> None:
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 2, 1)
+    original = versions(api, producer)[0]
+
+    queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
+    producer.told("Stop filming the wider view. Keep the original.", turn())
+    assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE, status="running").exists()
+    producer.steps.run_next()
+    producer.told(
+        "Keep the original instead.",
         (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Film a wider view.", "quotes": ["Go on"]},
+            "give_up",
+            {
+                "scene": 2,
+                "reason": "The owner wants the original view.",
+                "alternative": "Keep the previous clip.",
+            },
         ),
+        turn(),
     )
-    fake_model.answer_unscripted("produce", lambda _: turn(says="The scene is ready."))
-    steps.run_held()
 
-    assert AgentFixTry.objects.filter(clip__isnull=False).count() == 2
-    latest = SceneStep.objects.filter(kind=SceneStep.Kind.SCENE_AGENT).latest("pk")
-    assert SceneAgentRun.objects.filter(agent_fix__step=latest).count() == 2
+    assert "keeps its previous clip" in results_of("give_up")[-1]
+    [selected] = [clip for clip in versions(api, producer) if clip["in_ad"]]
+    assert selected["url"] == original["url"]
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    scene = next(
-        card for card in api.get(f"/api/sessions/{session_id}/scenes/").json() if card["scene"] == 2
-    )
-    [selected] = [clip for clip in scene["versions"] if clip["in_ad"]]
-    assert selected["url"].endswith(kept.file)
+    assert paid_for().count("make_broll_clip") == 2

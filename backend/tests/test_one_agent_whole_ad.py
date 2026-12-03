@@ -31,7 +31,6 @@ from .test_write_plan import plan
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = True
 
 

@@ -1,363 +1,253 @@
-"""B-roll pictures and their clips on the owner's cards, through the chat."""
+"""Drawing and filming update the owner's scene cards and preserve saved pictures."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from rest_framework.test import APIClient
 
+from adforge import file_store
+from agents.scene_agent.photos import SelectedPhoto
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
+from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import HeldSteps, given_to_the_producer, producer_turns
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .archived_cards import (
+    PICTURE_PASSES,
+    checked_cards,  # noqa: F401 (a fixture)
+    edit_scene_fields,
+    file_change,
+    finish_scene,
+    saved_picture,
+)
+from .conftest import (
+    HeldSteps,
+    given_to_the_producer,
+    paid_for,
+    picture,
+    producer_turns,
+    results_of,
+)
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import calling
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("checked_cards")]
+
+FRONT = {"library_item": 1, "take": "Copy the shape and glaze."}
+
+
+@pytest.fixture(autouse=True)
+def picture_checks(fake_model: FakeModel) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+
+def scene_card(api: APIClient, session_id: str) -> dict[str, Any]:
+    response = api.get(f"/api/sessions/{session_id}/scenes/")
+    assert response.status_code == 200
+    return next(each for each in response.json() if each["scene"] == 2)
+
+
+def make_start(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> ProducedItem:
+    calling(fake_model, say, draw(2, picks=[FRONT]))
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_held()
+    return Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk")
 
 
 def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
 ) -> None:
-    def after_start() -> Turn:
-        response = api.get(f"/api/sessions/{session_id}/scenes/")
-        card = next(each for each in response.json() if each["scene"] == 2)
-        [start] = card["pictures"]
-        assert start == {"number": 1, "url": card["picture"], "clips": [], "ends": []}
-        assert card["versions"] == []
-        assert card["picture"] in str(api.get(f"/api/sessions/{session_id}/messages/").json())
-        return turn(calls=[("make_end_picture", END_PICTURE)])
+    starting = make_start(fake_model, steps, say)
+    before = scene_card(api, session_id)
+    [start] = before["pictures"]
+    assert start == {"number": 1, "url": before["picture"], "clips": [], "ends": []}
+    assert before["versions"] == []
+    assert before["picture"] in str(api.get(f"/api/sessions/{session_id}/messages/").json())
 
-    def before_film() -> Turn:
-        card = next(
-            each
-            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
-            if each["scene"] == 2
-        )
-        [start] = card["pictures"]
-        [end] = start["ends"]
-        assert end["number"] == 1
-        assert end["clips"] == []
-        return turn(calls=[("film", FILM)])
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        after_start,
-        before_film,
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    response = api.get(f"/api/sessions/{session_id}/scenes/")
-    card = next(each for each in response.json() if each["scene"] == 2)
-    assert len(card["versions"]) == 1
-    assert card["versions"][0]["picture"] == card["picture"]
-    [start] = card["pictures"]
+    clip = finish_scene(fake_model, steps, say, 2)
+    after = scene_card(api, session_id)
+    [version] = after["versions"]
+    assert version["picture"] == after["picture"]
+    [start] = after["pictures"]
     assert start["clips"] == [1]
-    [end] = start["ends"]
-    assert end["clips"] == [1]
-    assert card["versions"][0]["sent"]["end_picture"]["file"] in end["url"]
+    assert clip.picture == starting
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     signals = [message["step"] for message in messages if message["step"] is not None]
     assert signals[-1] == {"ad": 1, "scene": 2, "kind": "clip", "state": "made"}
 
 
-@pytest.mark.parametrize(
-    "edit",
-    [
-        (
-            "edit_scene",
-            {"scene": 2, "line": "This mug is just right for a hot cup of tea today."},
-        ),
-        ("edit_scene", {"scene": 2, "shows": "A hand turns the mug on the desk."}),
-        ("set_place", {"scene": 2, "new_place": "A desk beside a tall window."}),
-    ],
-)
-def test_an_edit_makes_the_broll_starting_picture_and_clip_stale(
+def test_a_saved_end_picture_still_shows_the_clip_that_used_it(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    edit: tuple[str, dict[str, str | int]],
-) -> None:
-    from jobs import plan_edits
-    from jobs.models import Scene
-
-    from .conftest import results_of
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    tool, arguments = edit
-    if tool == "edit_scene":
-        current = plan_edits.scene_plan(Scene.objects.get(number=2)).model_dump()
-        changes = {field: value for field, value in arguments.items() if field != "scene"}
-        calling(fake_model, say, (tool, {"scene": 2, "scene_plan": {**current, **changes}}))
-    else:
-        calling(fake_model, say, edit)
-    answer = results_of(edit[0])[-1]
-    assert "starting picture" in answer and "clip" in answer and "stale" in answer
-
-
-def test_only_the_filmed_picture_is_kept_as_a_version_and_the_look_sees_it(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
 ) -> None:
-    from .test_scene_pictures import PICTURE_PASSES
+    starting = make_start(fake_model, steps, say)
+    assert starting.scene is not None
+    end = saved_picture(starting.scene, start=starting)
+    [start] = scene_card(api, session_id)["pictures"]
+    assert start["ends"] == [{"number": 1, "url": file_store.url(end.file), "clips": []}]
+    clip = finish_scene(fake_model, steps, say, 2)
+    clip.sent = {**(clip.sent or {}), "end_picture": {"file": end.file}}
+    clip.save(update_fields=["sent"])
 
+    after = scene_card(api, session_id)
+    [start] = after["pictures"]
+    assert start["ends"] == [{"number": 1, "url": file_store.url(end.file), "clips": [1]}]
+    [version] = after["versions"]
+    assert version["sent"]["end_picture"]["file"] == end.file
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        ("edit_scene", {"scene": 2, "line": "This mug is just right for a hot cup of tea today."}),
+        ("edit_scene", {"scene": 2, "shows": "A hand turns the mug on the desk."}),
+        ("set_place", {"scene": 2, "new_place": "A desk beside a tall window."}),
+    ],
+    ids=["line", "action", "place"],
+)
+def test_an_edit_makes_the_broll_starting_picture_and_clip_stale(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    edit: tuple[str, dict[str, str | int]],
+) -> None:
+    make_start(fake_model, steps, say)
+    finish_scene(fake_model, steps, say, 2)
+    tool, arguments = edit
+    if tool == "edit_scene":
+        changes = {field: value for field, value in arguments.items() if field != "scene"}
+        current = edit_scene_fields(Scene.objects.get(number=2), **changes)
+        calling(fake_model, say, (tool, {"scene": 2, "scene_plan": current}))
+    else:
+        calling(fake_model, say, edit)
+    answer = results_of(tool)[-1]
+    assert "starting picture" in answer and "clip" in answer and "stale" in answer
+
+
+def test_only_the_filmed_picture_is_kept_as_a_version_and_the_look_sees_it(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
     fake_model.respond(
         "check_scene_picture",
         {**PICTURE_PASSES, "physics": {"passes": False, "says": "The hand floats."}},
         PICTURE_PASSES,
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    card = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
-    )
-    assert len(card["versions"]) == 1
-    calling(
-        fake_model,
-        say,
-        (
-            "see",
-            {
-                "scene": 2,
-                "what": "version",
-                "number": 1,
-            },
-        ),
-    )
+    first = make_start(fake_model, steps, say)
+    chosen = make_start(fake_model, steps, say)
+    assert first.file != chosen.file
+    finish_scene(fake_model, steps, say, 2)
+    [version] = scene_card(api, session_id)["versions"]
+    calling(fake_model, say, ("see", {"scene": 2, "what": "version", "number": 1}))
     [answer] = [
         each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
     ]
-    first = answer["pictures"][0]
-    assert first["key"] in card["versions"][0]["picture"]
-    assert "starting picture" in first["label"].lower()
+    shown = answer["pictures"][0]
+    assert shown["key"] in version["picture"] == file_store.url(chosen.file)
+    assert "starting picture" in shown["label"].lower()
 
 
-@pytest.mark.parametrize("changed_number,remove", [(1, True), (1, False), (2, True)])
-def test_only_a_photo_used_by_the_picture_makes_it_stale_when_the_library_changes(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    changed_number: int,
-    remove: bool,
-) -> None:
-    from adforge import file_store
-    from jobs.models import Job
-
-    from .conftest import picture, results_of
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    # No owner tool removes or replaces an existing library row yet. Change that input
-    # at its stored boundary, then observe the real producer edit's stale answer.
-    source = Job.objects.get().product.library.get(number=changed_number)
+def change_source(number: int, *, remove: bool) -> None:
+    source = Job.objects.get().product.library.get(number=number)
     if remove:
         source.delete()
     else:
         source.file = file_store.save("replacement.png", picture(30, 40, (90, 100, 110)))
         source.save(update_fields=["file"])
+
+
+@pytest.mark.parametrize("number,remove", [(1, True), (1, False), (2, True)])
+def test_only_a_photo_used_by_the_picture_makes_it_stale_when_the_library_changes(
+    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], number: int, remove: bool
+) -> None:
+    make_start(fake_model, steps, say)
+    finish_scene(fake_model, steps, say, 2)
+
+    change_source(number, remove=remove)
     calling(fake_model, say, ("edit_scene", {"scene": 2, "overlay": "A new caption"}))
+
     answer = results_of("edit_scene")[-1]
-    assert ("starting picture and clip are stale" in answer) is (changed_number == 1)
+    assert ("starting picture and clip are stale" in answer) is (number == 1)
 
 
 def test_a_removed_picture_source_is_refused_before_paying_for_film(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
-    from jobs.models import Job
+    make_start(fake_model, steps, say)
+    change_source(1, remove=True)
 
-    from .conftest import paid_for, results_of
+    calling(fake_model, say, film(2))
 
-    def source_removed() -> Turn:
-        Job.objects.get().product.library.filter(number=1).delete()
-        return turn(calls=[("film", FILM)])
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        source_removed,
-        turn(calls=[("give_up", {"reason": "A replacement photo is needed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
     assert "out of date" in results_of("film")[-1]
     assert "make_broll_clip" not in paid_for()
 
 
 def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
 ) -> None:
-    from adforge import file_store
-
-    from .conftest import handoffs, results_of
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    before = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
-    )
+    make_start(fake_model, steps, say)
+    finish_scene(fake_model, steps, say, 2)
+    before = scene_card(api, session_id)
     [original] = before["pictures"]
     assert original == {"number": 1, "url": before["picture"], "clips": [1], "ends": []}
 
-    def during_remake() -> Turn:
-        live = next(
-            each
-            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
-            if each["scene"] == 2
-        )
-        assert live["versions"][-1]["picture"] == before["picture"]
-        redraw, first = live["pictures"]
-        assert first == original
-        assert redraw["number"] == 2
-        assert redraw["url"] != original["url"]
-        assert redraw["clips"] == []
-        assert redraw["ends"] == []
-        return turn(calls=[("make_end_picture", END_PICTURE)])
-
-    def with_end_picture() -> Turn:
-        live = next(
-            each
-            for each in api.get(f"/api/sessions/{session_id}/scenes/").json()
-            if each["scene"] == 2
-        )
-        redraw, first = live["pictures"]
-        assert first == original
-        [end] = redraw["ends"]
-        assert end["number"] == 1
-        assert end["url"] != redraw["url"]
-        assert end["clips"] == []
-        return turn(calls=[("give_up", {"reason": "The new angle cannot be filmed."})])
+    note = "Try a new angle for the mug."
+    fake_model.respond(
+        "produce",
+        turn(calls=[file_change(2, note), draw(2, description=note, picks=[FRONT])]),
+        turn(says="I'll try that angle."),
+    )
+    say(note)
+    steps.run_held()
+    live = scene_card(api, session_id)
+    redraw, first = live["pictures"]
+    assert first == original and redraw["clips"] == []
+    assert live["picture"] == before["picture"]
+    scene = Scene.objects.get(number=2)
+    new_start = scene.produced.filter(kind="starting_picture").latest("pk")
+    end = saved_picture(scene, start=new_start)
 
     calling(
         fake_model,
         say,
         (
-            "pass_note",
-            {"scenes": [{"scene": 2, "instruction": "Try another angle.", "quotes": ["go on"]}]},
+            "give_up",
+            {
+                "scene": 2,
+                "reason": "The angle will not work.",
+                "alternative": "Keep the first view.",
+            },
         ),
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "camera": "Phone at eye height"})]),
-        during_remake,
-        with_end_picture,
-    )
-    run(fake_model, steps)
-    draws = handoffs("check_scene_picture")
-    assert len(draws) == 3
-    checked_pictures = [
-        request.images[0].key
-        for request in fake_model.asked
-        if request.purpose == "check_scene_picture"
-    ]
-    assert checked_pictures[0] != checked_pictures[1]
-    after = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
-    )
+    after = scene_card(api, session_id)
     assert after["picture"] == before["picture"]
     assert after["versions"][-1]["url"] == before["versions"][-1]["url"]
     assert after["versions"][-1]["picture"] == original["url"]
     calling(fake_model, say, ("edit_scene", {"scene": 2, "overlay": "A different caption"}))
-    answer = results_of("edit_scene")[-1]
-    assert "Scene 2's clip is stale" not in answer
-    assert "starting picture and clip are stale" not in answer
+    assert "clip is stale" not in results_of("edit_scene")[-1]
 
-    new_start, _ = after["pictures"]
-    [new_end] = new_start["ends"]
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "see",
-                    {
-                        "scene": 2,
-                        "what": kind,
-                        "number": number,
-                    },
-                )
-                for kind, number in [
-                    ("starting_picture", 2),
-                    ("end_picture", 1),
-                    ("end_picture", 99),
-                ]
-            ]
-        ),
-        turn(says="I found the two pictures."),
+    calling(
+        fake_model,
+        say,
+        ("see", {"scene": 2, "what": "starting_picture", "number": 2}),
+        ("see", {"scene": 2, "what": "end_picture", "number": 1}),
+        ("see", {"scene": 2, "what": "end_picture", "number": 99}),
     )
-    say("See scene 2's Starting picture 2 and End picture 1.")
     start_call, end_call, missing = [
         each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
     ]
@@ -365,95 +255,47 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
     [seen_end] = end_call["pictures"]
     assert seen_start["label"] == "Scene 2, starting picture 2"
     assert seen_end["label"] == "Scene 2, end picture 1"
-    assert file_store.url(seen_start["key"]) == new_start["url"]
-    assert file_store.url(seen_end["key"]) == new_end["url"]
+    assert file_store.url(seen_start["key"]) == redraw["url"]
+    assert seen_end["key"] == end.file
     assert "Scene 2 has no end picture 99." in missing["result"]
     assert not missing.get("pictures")
 
 
-@pytest.mark.parametrize("picks", [[], [{"item": 2, "take": "Copy the handle."}]])
+@pytest.mark.parametrize("extra_pick", [False, True])
 @pytest.mark.parametrize("remove", [False, True])
 def test_edited_picture_and_clip_keep_the_original_draws_photo_dependencies(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    picks: list[dict[str, str | int]],
+    extra_pick: bool,
     remove: bool,
 ) -> None:
-    from adforge import file_store
-    from jobs.models import Job
-
-    from .conftest import facts_ok, paid_for, picture, results_of
-    from .test_producer_broll import SHOWS
-    from .test_scene_agent_changes import change
-
-    fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        # The edit captures this new row; only source-photo dependencies survive
-        # from its ancestor, not the old line/action snapshot.
-        turn(calls=[change(line="This mug holds a warm drink.", shows=SHOWS)]),
-        turn(
-            calls=[
-                (
-                    "edit_starting_picture",
-                    {
-                        "keep": ["the room"],
-                        "change": "Make the handle clearer.",
-                        "anything_else": "not needed here",
-                        "picks": picks,
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM)]),
+    original = make_start(fake_model, steps, say)
+    scene = Scene.objects.get(number=2)
+    changed = edit_scene_fields(scene, line="This mug holds a warm drink.")
+    calling(fake_model, say, ("edit_scene", {"scene": 2, "scene_plan": changed}))
+    scene.refresh_from_db()
+    source = scene.job.product.library.get(number=2)
+    picked = []
+    if extra_pick:
+        picked.append(
+            SelectedPhoto(
+                file=source.file,
+                library_number=source.number,
+                original_file=source.file,
+                line="Use the mug's side.",
+            ).model_dump()
+        )
+    edited = saved_picture(
+        scene, sent={"edited_from": original.pk, "photos": picked, "scene": {"line": scene.line}}
     )
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show its use.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    run(fake_model, steps)
-    source = Job.objects.get().product.library.get(number=1)
-    if remove:
-        source.delete()
-    else:
-        source.file = file_store.save("new-source.png", picture(30, 40, (80, 90, 100)))
-        source.save(update_fields=["file"])
+    finish_scene(fake_model, steps, say, 2)
+    assert scene.produced.filter(kind="clip").latest("pk").picture_id == edited.pk
+
+    change_source(1, remove=remove)
     calling(fake_model, say, ("edit_scene", {"scene": 2, "overlay": "A new caption"}))
     assert "starting picture and clip are stale" in results_of("edit_scene")[-1]
     before = paid_for().count("make_broll_clip")
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "Need a new photo."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": "Film again.",
-                        "quotes": ["Go on"],
-                    }
-                ]
-            },
-        ),
-    )
-    run(fake_model, steps)
+    calling(fake_model, say, film(2))
     assert "out of date" in results_of("film")[-1]
     assert paid_for().count("make_broll_clip") == before

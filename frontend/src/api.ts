@@ -339,7 +339,7 @@ export type Polled = {
   messages: Message[];
   sessionName: string | null;
   paused: boolean;
-  producerWorking: boolean | null;
+  producerWorking: boolean;
   sceneCardVersion: number;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
@@ -413,7 +413,6 @@ export async function getMessagesSince(
   );
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
-  const working = response.headers.get("X-Producer-Working");
   const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as
     StepLine | string | null;
   const change = response.headers.get("X-Message-Change");
@@ -422,7 +421,7 @@ export async function getMessagesSince(
     messages,
     sessionName: name === null ? null : decodeURIComponent(name),
     paused: response.headers.get("X-Session-Paused") === "true",
-    producerWorking: working === null ? null : working === "true",
+    producerWorking: response.headers.get("X-Producer-Working") === "true",
     sceneCardVersion: Number(response.headers.get("X-Scene-Card-Version") ?? 0),
     producerReadUpTo: readUpTo === null ? null : Number(readUpTo),
     pendingPastedPages: numbersIn(response, "X-Pending-Pasted-Pages"),

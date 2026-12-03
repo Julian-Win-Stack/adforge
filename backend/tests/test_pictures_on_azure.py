@@ -13,18 +13,18 @@ from django.db import connection
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.models import ToolCall
 from chat.models import Session
 from gateway import gateway
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, ProducedItem, SceneStep
 from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps, ScriptedProducer, chat, recorded
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling, run
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -50,35 +50,12 @@ def make_scene_1(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], note: str | None = None
 ) -> None:
     script_pictures(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": note or "Draw the planned action.", "quotes": ["Go on"]},
-        ),
-    )
+    calling(fake_model, say, picture_of_scene_1(note))
     run(fake_model, steps)
 
 
-def script_pictures(fake_model: FakeModel, count: int = 1) -> None:
+def script_pictures(fake_model: FakeModel) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-
-    def end_picture() -> Any:
-        result = ToolCall.objects.filter(tool="draw_starting_picture").latest("created_at").result
-        reason = (
-            "The picture could not be drawn."
-            if result.startswith(("Refused:", "Failed:"))
-            else "Only a picture was requested."
-        )
-        return turn(calls=[("give_up", {"reason": reason})])
-
-    for _ in range(count):
-        fake_model.respond(
-            "scene_agent",
-            turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-            end_picture,
-        )
 
 
 def scene_picture_providers() -> list[str]:
@@ -212,13 +189,12 @@ def test_without_azure_set_up_a_picture_refused_for_money_fails_saying_so(
 
     make_scene_1(fake_model, steps, say)
 
-    result = ToolCall.objects.get(tool="draw_starting_picture").result
+    result = recent_results(fake_model)[-1].text
     assert "out of money" in result
     assert not ProducedItem.objects.filter(kind="starting_picture").exists()
     assert scene_picture_providers()[drawn_before:] == ["openai"]
     # The producer receives the reason, with provider details kept for developers.
     red_lines(api, session_id)
-    assert "The picture could not be drawn." in ToolCall.objects.get(tool="give_up").result
     assert all("couldn't be filmed as planned" not in text for _, text in chat(api, session_id))
 
 
@@ -229,7 +205,7 @@ def test_when_azure_refuses_for_money_too_the_step_fails_saying_so(
 
     make_scene_1(fake_model, steps, say)
 
-    result = ToolCall.objects.get(tool="draw_starting_picture").result
+    result = recent_results(fake_model)[-1].text
     assert "out of money" in result
     assert not ProducedItem.objects.filter(kind="starting_picture").exists()
     # Azure is set up: the reason doesn't say it isn't.
@@ -301,14 +277,7 @@ def test_pictures_made_at_once_are_drawn_on_azure_one_at_a_time_at_its_pace(
 
 
 def picture_of_scene_1(note: str | None = None) -> tuple[str, dict[str, Any]]:
-    return (
-        "start_scene_agent",
-        {
-            "scene": 1,
-            "instruction": note or "Draw the planned action.",
-            "quotes": [note or "Make scene 1's starting picture"],
-        },
-    )
+    return draw(description=note or "Draw the planned action.")
 
 
 def test_the_scripted_producers_pictures_move_to_azure_once_openai_refuses_for_money(
@@ -321,7 +290,7 @@ def test_the_scripted_producers_pictures_move_to_azure_once_openai_refuses_for_m
     drawn_before = len(scene_picture_providers())
     red_before = len(red_lines(api, session_id))
     fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
-    script_pictures(fake_model, count=2)
+    script_pictures(fake_model)
 
     producer.told("Make scene 1's starting picture", picture_of_scene_1(), "On it.")
     producer.woken("Scene 1's picture is made.")
@@ -346,7 +315,7 @@ def test_the_scripted_producers_picture_refused_for_safety_stays_on_openai_as_an
 ) -> None:
     drawn_before = len(scene_picture_providers())
     fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_filter"))
-    script_pictures(fake_model, count=2)
+    script_pictures(fake_model)
 
     producer.told("Make scene 1's starting picture", picture_of_scene_1(), "On it.")
     # The refusal reaches the producer, and an owner's later note starts another picture.
@@ -358,9 +327,9 @@ def test_the_scripted_producers_picture_refused_for_safety_stays_on_openai_as_an
     )
     producer.steps_run()
 
-    refused, made = ToolCall.objects.filter(tool="draw_starting_picture").order_by("created_at")
+    refused, made = SceneStep.objects.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).order_by("pk")
     assert "safety filter" in refused.result
-    assert not made.result.startswith("Refused")
+    assert made.status == SceneStep.Status.FINISHED
     assert ProducedItem.objects.filter(kind="starting_picture").count() == 1
     # Neither went to Azure, and nothing said so.
     assert scene_picture_providers()[drawn_before:] == ["openai", "openai"]

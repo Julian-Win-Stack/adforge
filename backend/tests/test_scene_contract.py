@@ -1,39 +1,27 @@
-"""The sole B-roll note interface remains the scene's persistent chat."""
+"""A new Producer can accept owner media in an archived scene conversation."""
 
 from collections.abc import Callable
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel
+from agents import tasks
+from gateway.fake import FakeModel, turn
+from jobs.library import LookFrame, OwnerPhoto, library_of
+from jobs.models import SceneStep
 
-from .conftest import HeldSteps
-from .legacy_records import historical_question
+from .conftest import LABELLED, NOTHING_WATCHED, HeldSteps, handoffs, paid_for, picture
+from .legacy_records import historical_question, post_historical_question
+from .sent_lists import piece
 from .test_producer_broll import checked  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_producer_offers_one_broll_note_tool(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    say: Callable[..., None],
-) -> None:
-    from gateway.fake import turn
-
-    fake_model.respond("produce", turn(says="Ready for your note."))
-    say("Which scene can I change?")
-    producer = next(
-        request for request in reversed(fake_model.turns_taken) if request.purpose == "produce"
-    )
-    names = [tool.name for tool in producer.tools]
-    assert "pass_note" in names
-    assert "fix_scene" not in names
-
-
-@pytest.mark.parametrize("video_answer", [False, True])
-def test_old_question_answer_reaches_a_new_scene_chat_without_reopening_the_old_loop(
+@pytest.mark.parametrize("video_answer", [False, True], ids=["photo", "video"])
+def test_an_answer_to_an_archived_question_reaches_the_producer_and_product_library(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -42,133 +30,67 @@ def test_old_question_answer_reaches_a_new_scene_chat_without_reopening_the_old_
     video_answer: bool,
     api: APIClient,
 ) -> None:
-    from agents import tasks
-    from gateway.fake import turn
-    from jobs.models import SceneStep
-
-    from .conftest import handoffs, paid_for, picture
-    from .sent_lists import piece
-
-    historical_question(session_id)
+    question = historical_question(session_id)
+    post_historical_question(question)
+    scene = question.scene
+    assert scene.job.session is not None
+    before = {item.number for item in library_of(scene.job)}
+    if video_answer:
+        fake_model.respond(
+            "watch_video",
+            {
+                **NOTHING_WATCHED,
+                "moments": [
+                    {
+                        "start": 0.0,
+                        "end": 2.5,
+                        "happens": "The lid is screwed on.",
+                        "on_screen": "A mug.",
+                    }
+                ],
+                "look_frames": [{**LABELLED, "kind": "state", "second": 1.0}],
+            },
+        )
     fake_model.respond(
         "produce",
         turn(
             calls=[
                 (
-                    "pass_note",
+                    "add_to_library",
                     {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Use the owner's missing view.",
-                                "quotes": ["Here is the missing view."],
-                            }
-                        ]
+                        "photos": [] if video_answer else [{"photo": 1, "shows": "the mug"}],
+                        "videos": [1] if video_answer else [],
                     },
                 )
             ]
         ),
-        turn(says="Thanks."),
+        turn(says="Thanks, I saved that view."),
     )
-    if video_answer:
-        from django.core.files.uploadedfile import SimpleUploadedFile
 
+    text = "Here is the missing view."
+    if video_answer:
         sent = api.post(
             f"/api/sessions/{session_id}/messages/",
             {
-                "text": "Here is the missing view.",
+                "text": text,
                 "videos": [SimpleUploadedFile("view.mp4", piece(3.0), "video/mp4")],
             },
             format="multipart",
         )
         assert sent.status_code == 201, sent.json()
     else:
-        say("Here is the missing view.", ("view.png", picture(40, 30, (30, 90, 30))))
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need another view."})]))
-    fake_model.respond("produce", turn(says="The new scene run ended."))
-    steps.run_held()
-    given = str(handoffs("scene_agent")[-1])
-    assert "Here is the missing view." in given
-    assert "Use the owner's missing view." in given
-    assert "Can you send the missing view?" in given
-    assert ("Their video" if video_answer else "Their photo is library item") in given
-    assert not handoffs("fix_scene")
-    assert len(handoffs("scene_agent")) == 1
-    before = paid_for()
-    tasks.run_scene_step(SceneStep.objects.get(kind="scene_agent").pk)
-    assert paid_for() == before
+        say(text, ("view.png", picture(40, 30, (30, 90, 30))))
 
-
-def test_old_question_media_waits_through_pause_and_reaches_the_next_live_run(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    session_id: str,
-    api: APIClient,
-) -> None:
-    from gateway.fake import turn
-
-    from .conftest import handoffs, paid_for, picture
-
-    historical_question(session_id)
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Use the missing view.",
-                                "quotes": ["Here is the missing view."],
-                            }
-                        ]
-                    },
-                )
-            ]
-        ),
-        turn(says="Thanks."),
-    )
-    say("Here is the missing view.", ("view.png", picture(40, 30, (20, 80, 30))))
-    fake_model.respond("produce", turn(says="Paused."))
-    pressed = api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")
-    assert pressed.status_code == 200
-    instructions = str(handoffs("produce")[-1])
-    assert "carry it on with pass_note" in instructions
-    assert "checked owner quotes" in instructions
-    assert "carry it on with fix_scene" not in instructions
-    fake_model.respond("produce", turn(says="Still paused."))
-    steps.run_held()
-    assert "make_reference_photo_picture" not in paid_for()
-    assert not handoffs("scene_agent")
-
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Carry on with the owner's view.",
-                                "quotes": ["Go on"],
-                            }
-                        ]
-                    },
-                )
-            ]
-        ),
-        turn(says="Continuing."),
-    )
-    say("Go on")
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need another view."})]))
-    fake_model.respond("produce", turn(says="The scene has your view."))
-    steps.run_held()
-    assert "Their photo is library item" in str(handoffs("scene_agent")[-1])
-    assert "Here is the missing view." in str(handoffs("scene_agent")[-1])
-    assert paid_for().count("make_reference_photo_picture") == 1
+    handoff = str(handoffs("produce")[-1])
+    assert text in handoff and question.question in handoff
+    assert "add_to_library" in handoff
+    assert "call pass_note" not in handoff
+    [new] = [item for item in library_of(scene.job) if item.number not in before]
+    assert isinstance(new.source, LookFrame if video_answer else OwnerPhoto)
+    assert not steps.held
+    historical_step = question.agent_fix.step
+    paid = paid_for()
+    tasks.run_scene_step(historical_step.pk)
+    assert paid_for() == paid
+    historical_step.refresh_from_db()
+    assert historical_step.status == SceneStep.Status.FINISHED

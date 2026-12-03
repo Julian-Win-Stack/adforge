@@ -8,6 +8,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from gateway.call_observer import NOT_SUBMITTED
+
 if TYPE_CHECKING:
     from gateway.models import ModelCall
     from gateway.types import Handoff
@@ -213,13 +215,36 @@ class PaidCalls:
         if purpose == "collect_broll_clip":
             yield
             return
-        self.ledger.guard()
-        self.ledger.pace(model, provider)
+        try:
+            self.ledger.guard()
+            self.ledger.pace(model, provider)
+            if purpose != "make_music":
+                self.ledger.guard()
+        except SpendLimitReached as stopped:
+            if purpose == "make_broll_clip":
+                # The film try is already reserved, but this guard stopped its provider request.
+                from gateway.gateway import running_tool
+                from gateway.models import ModelCall
+
+                call = running_tool()
+                if call is not None and call.tool == "film":
+                    call.model_calls.create(
+                        session_id=call.session_id,
+                        job_id=call.job_id,
+                        purpose=purpose,
+                        model=model,
+                        provider=provider,
+                        handoff=handoff.model_dump(mode="json"),
+                        attempt=1,
+                        outcome=ModelCall.Outcome.FAILED,
+                        error=f"{NOT_SUBMITTED} {stopped}",
+                        duration_ms=0,
+                    )
+            raise
         if purpose == "make_music":
             with self.ledger.fal_slot():
                 yield
         else:
-            self.ledger.guard()
             yield
 
     def recorded(self, call: ModelCall) -> None:

@@ -8,14 +8,17 @@ with the scene tools, and nothing is made again on its own."""
 from django.db.models import Q
 
 from . import scene_pictures
-from .models import ProducedItem, Scene, SceneStep
+from .models import HISTORICAL_SCENE_WORK, ProducedItem, Scene, SceneStep
 
-# The order the producer is told them in, which is the order they are made in.
-STEP_NAMES = {
+# Names used for stale results and for work that blocks a scene edit.
+STEP_NAMES: dict[str, str] = {
     SceneStep.Kind.STARTING_PICTURE: "starting picture",
+    SceneStep.Kind.DRAW_SCENE_PICTURE: "starting picture",
+    SceneStep.Kind.END_SCENE_PICTURE: "end picture",
     SceneStep.Kind.LINE_AUDIO: "audio",
     SceneStep.Kind.TRANSCRIPT: "transcript",
     SceneStep.Kind.CLIP: "clip",
+    SceneStep.Kind.FILM_SCENE: "clip",
 }
 
 
@@ -25,7 +28,7 @@ def _finished(scene: Scene, kind: SceneStep.Kind) -> bool:
         return scene.produced.filter(kind=kind, step__status=SceneStep.Status.FINISHED).exists()
     if kind == SceneStep.Kind.STARTING_PICTURE:
         legacy = (
-            Q(step__kind=SceneStep.Kind.SCENE_AGENT)
+            Q(step__kind=HISTORICAL_SCENE_WORK)
             if scene.shows
             else Q(step__kind=kind, step__status=SceneStep.Status.FINISHED)
         )
@@ -80,7 +83,13 @@ def current_clip(scene: Scene) -> ProducedItem | None:
             step__made_from__kind=ProducedItem.Kind.CLIP,
             step__tool_call__tool="reuse_clip",
         )
-        clips = clips.filter(from_current_picture | examples | reused_without_picture)
+        # Going back can adopt an archived product clip made before it ever had a drawing.
+        restored_without_picture = Q(
+            picture__isnull=True, step__kind=SceneStep.Kind.CLIP, back_to__isnull=False
+        )
+        clips = clips.filter(
+            from_current_picture | examples | reused_without_picture | restored_without_picture
+        )
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)
     return next(

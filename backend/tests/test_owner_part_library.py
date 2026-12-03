@@ -13,6 +13,7 @@ from jobs import owner_parts
 from jobs.library import LibraryEntry, OwnerPart, library_of
 from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
+from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     NO_CHOICES,
@@ -25,8 +26,10 @@ from .conftest import (
     results_of,
 )
 from .legacy_ads import open_legacy_ad, save_legacy_ad
-from .part_scene import part_scene_agent  # noqa: F401
-from .test_producer_broll import DOES_A_JOB, calling, run
+from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import DOES_A_JOB
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -103,28 +106,12 @@ def check_part_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
     say("Make the person and check the script")
 
 
-def start_part_scene(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned lid in use.", "quotes": ["Go on"]},
-        ),
-    )
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
-
-
 @pytest.fixture
 def ready(
     checked_part_plan: None, fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
     """Scene work drew both scenes' shared part and stopped before making a clip."""
-    fake_model.respond(
-        "scene_agent", turn(calls=[("give_up", {"reason": "Leave filming for later."})])
-    )
-    start_part_scene(fake_model, steps, say)
+    draw_part_scene(fake_model, steps, say)
 
 
 def scene(number: int) -> Scene:
@@ -194,24 +181,22 @@ def test_an_invented_part_is_drawn_and_filmed_in_one_owner_turn(
         open_legacy_ad(plan),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(
-            calls=[
-                (
-                    "start_scene_agent",
-                    {
-                        "scene": 2,
-                        "instruction": "Show the planned lid in use.",
-                        "quotes": ["Make the ad"],
-                    },
-                )
-            ]
-        ),
-        turn(says="I drew the lid and started filming."),
+        turn(calls=[draw(2, description="Show the planned lid in use.")]),
+        turn(says="I started drawing the lid."),
     )
     fake_model.respond("fact_check", FACTS_OK)
     say("Make the ad")
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    line = scene(2).line
+    fake_model.respond("transcribe_line", {"text": line})
+    fake_model.respond(
+        "produce",
+        turn(calls=[film(2, seconds=h3_clip_seconds(len(line.split())))]),
+        turn(says="The scene is being filmed."),
+        turn(calls=[keep(2)]),
+        turn(says="The scene is ready."),
+    )
+    steps.run_held()
     assert clips_of(2) == 1
     assert not ToolCall.objects.filter(tool="approve_owner_part").exists()
     notices = part_notices()
@@ -247,16 +232,8 @@ def test_a_correction_in_words_redraws_one_item_and_films_without_approval(
         assert owner_parts.owner_part(scene(number)).looks == looks  # type: ignore[union-attr]
         assert owner_parts.part_picture(scene(number)) == after
         assert owner_parts.picture_is_current(scene(number))
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
+    draw_part_scene(fake_model, steps, say)
+    film_part_scene(fake_model, steps, say)
     assert clips_of(2) == 1
 
 
@@ -319,7 +296,7 @@ def test_an_exhausted_part_drawing_is_recorded_without_asking_the_owner(
     say: Callable[..., None],
 ) -> None:
     fake_model.respond("check_part_picture", PART_WRONG, PART_WRONG, PART_WRONG)
-    start_part_scene(fake_model, steps, say)
+    draw_part_scene(fake_model, steps, say)
     assert len(handoffs("make_part_picture")) == 3
     assert part_items() == []
     warnings = warnings_for_ad(Job.objects.get())
@@ -345,7 +322,7 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
         raise OutsideServiceDown("the picture service answered 503")
 
     fake_model.edit = down  # type: ignore[method-assign]
-    start_part_scene(fake_model, steps, say)
+    draw_part_scene(fake_model, steps, say)
 
     assert Job.objects.get().scenes.count() == 4
     # Tried again on its own, so only recorded for the developer, in red (spec #272).
@@ -359,7 +336,8 @@ def test_a_picture_service_down_keeps_the_plan_and_draws_the_part_when_the_clip_
     assert part_items() == []
 
     fake_model.edit = drawing  # type: ignore[method-assign]
-    start_part_scene(fake_model, steps, say)
+    draw_part_scene(fake_model, steps, say)
+    film_part_scene(fake_model, steps, say)
     (item,) = part_items()
     assert owner_parts.part_picture(scene(2)) == item
     assert clips_of(2) == 1
@@ -388,7 +366,7 @@ def test_one_part_in_two_sentences_is_drawn_once_for_both_scenes(
 ) -> None:
     save_legacy_ad(TWO_SENTENCES)
     check_part_plan(fake_model, say)
-    start_part_scene(fake_model, steps, say)
+    draw_part_scene(fake_model, steps, say)
 
     # Drawn once, from scene 2's sentence, which scene 3 takes.
     (drawing,) = handoffs("make_part_picture")

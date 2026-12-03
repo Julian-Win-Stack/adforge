@@ -61,7 +61,7 @@ from .test_producer_restarts import (
 from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
 from .test_scene_step_lines import _line, _step
-from .test_write_plan import MIXED_SCENES, plan
+from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan
 
 
 def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -482,9 +482,13 @@ def test_a_first_plan_waits_for_the_page_video(
         return DEMO
 
     fake_model.answer_unscripted("watch_video", lambda _: watch())
-    first_scene = {**MIXED_SCENES[0], "shows": "The owner holds the bottle and smiles."}
-    arguments = plan(
-        ad=2, scenes=[first_scene], product_option=None, product_colour=None, product_photos=[1]
+    first_scene = free_scene_from(
+        {**MIXED_SCENES[0], "shows": "The owner holds the bottle and smiles."}
+    )
+    arguments = free_plan_from(
+        plan(
+            ad=2, scenes=[first_scene], product_option=None, product_colour=None, product_photos=[1]
+        )
     )
 
     def propose() -> Turn:
@@ -529,8 +533,10 @@ def test_a_first_plan_waits_for_the_page_video(
         assert len(results_of("write_plan")) == 1
     else:
         assert scene.shows == "The presenter takes the lid off and shows the pump."
-        assert results_of("write_plan")[0].startswith("Refused:")
-        assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+        initial, revised = results_of("write_plan")
+        assert initial.startswith("Saved 1 scene")
+        assert page_video_watch.READ_THE_WATCH in initial
+        assert revised.startswith("Saved 1 scene")
 
 
 @pytest.mark.parametrize("worker_restarts", [False, True])
@@ -612,11 +618,13 @@ def test_the_plan_carries_on_at_the_page_watchers_wait_limit(
     monkeypatch.setattr(tasks.run_page_video_watch, "delay", queued.append)
     monkeypatch.setattr(page_video_watch, "_WAIT_FOR_PLAN_SECONDS", 0)
     read(fake_model, say, shampoo_page_url)
-    arguments = plan(
-        scenes=[{**MIXED_SCENES[0], "shows": "The presenter shows the bottle."}],
-        product_option=None,
-        product_colour=None,
-        product_photos=[1],
+    arguments = free_plan_from(
+        plan(
+            scenes=[{**MIXED_SCENES[0], "shows": "The presenter shows the bottle."}],
+            product_option=None,
+            product_colour=None,
+            product_photos=[1],
+        )
     )
     fake_model.respond(
         "produce", turn(calls=[("write_plan", arguments)]), turn(says="The plan is ready.")

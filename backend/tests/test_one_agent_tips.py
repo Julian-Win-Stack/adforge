@@ -8,7 +8,7 @@ from agents.loop import settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.plan_tools import PLAN_QUESTIONS
-from agents.producer import producer_for
+from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
@@ -38,18 +38,17 @@ EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
 
 
 def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
     books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, "people", "talking-scene", *EDIT)
-    return tuple(book for book in books if playbooks.read(book, one_agent=True) in answer)
+    return tuple(book for book in books if playbooks.read(book) in answer)
 
 
 def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
     assert books_in(answer) == books
-    assert answer.endswith("\n\n".join(playbooks.read(book, one_agent=True) for book in books))
+    assert answer.endswith("\n\n".join(playbooks.read(book) for book in books))
 
 
 def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
@@ -108,7 +107,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     assert repeated is not None and repeated.answer == "made"
     assert not books_in(repeated.result)
     known, unknown = results_of("read_tips")
-    assert known == playbooks.read("edit", one_agent=True)
+    assert known == playbooks.read("edit")
     assert "Refused" in unknown and "talking-scene" in unknown and "sound" in unknown
     assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
@@ -183,7 +182,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
 
 
 def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
-    session = Session.objects.create(one_agent=True)
+    session = Session.objects.create()
     call = session.tool_calls.create(
         agent="producer",
         tool="see_page",
@@ -193,7 +192,7 @@ def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
         result=f"Here is the page.\n\n{PAGE_HEADING}\nThe shop's words.",
     )
     stale_call = ToolCall.objects.get(pk=call.pk)
-    agent = producer_for(session)
+    agent = PRODUCER
     settle(agent, call, restarted=True, counted=False)
     call.refresh_from_db()
     assert_ends_with_books(call.result, *PAGE)
@@ -205,7 +204,7 @@ def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
 
 
 def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
-    session = Session.objects.create(one_agent=True)
+    session = Session.objects.create()
     job = Job.start(session)
     job.scenes.create(
         number=1,
@@ -224,7 +223,7 @@ def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
         answer="made",
         result="Saved 1 scene.",
     )
-    settle(producer_for(session), call, restarted=True, counted=False)
+    settle(PRODUCER, call, restarted=True, counted=False)
     call.refresh_from_db()
     assert_ends_with_books(call.result, "setting-the-scene", "checking", "people")
 

@@ -1,88 +1,79 @@
-"""Compare and choose starting pictures through a scene-agent run."""
-
-from collections.abc import Callable
+"""The Producer can compare starting pictures and choose the one to film."""
 
 import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
-from gateway.types import ToolUse, Turn, UnusableReply
+from gateway.types import Shown, UnusableReply
+from jobs.models import Job, ProducedItem
 
-from .conftest import HeldSteps, handoffs, paid_for
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES, picture_checked  # noqa: F401
+from .conftest import ScriptedProducer, handoffs
+from .test_one_agent_film import film, keep
+from .test_one_agent_recovery import _approved_plan
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_producer_auto_fix import failing
+from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read", "planned"),
+    pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True),
+]
+
+HANDLE = "Show the mug's handle facing the camera."
 
 
-@pytest.mark.parametrize("edit", [False, True])
-def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_again(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    edit: bool,
-) -> None:
-    second = (
-        (
-            "edit_starting_picture",
+def repair(edit: bool, picture: Shown) -> tuple[str, dict[str, object]]:
+    if edit:
+        return (
+            "edit_scene_picture",
             {
+                "scene": 2,
+                "picture": int(picture.label.removeprefix("Starting picture ")),
+                "change": HANDLE,
                 "keep": ["the room"],
-                "change": "Turn the handle toward the camera",
-                "anything_else": "not needed here",
-                "picks": PICTURE_FORM["picks"],
             },
         )
-        if edit
-        else ("draw_starting_picture", {**PICTURE_FORM, "pose": "Handle faces camera"})
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[second]),
-        turn(
-            says="The handle still points away; the intended change is absent. I will draw again.",
-            calls=[("draw_starting_picture", {**PICTURE_FORM, "pose": "Handle toward camera"})],
-        ),
-        turn(calls=[("give_up", {"reason": "Need a clearer view."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][2]
-    draws = [
-        each
-        for each in request.handoff.conversation
-        if isinstance(each, ToolUse)
-        and each.tool in {"draw_starting_picture", "edit_starting_picture"}
-    ]
-    first, second_result = draws
-    assert len(second_result.pictures) == 2
-    assert second_result.pictures[0].key == first.pictures[0].key
-    assert second_result.pictures[0].label.startswith("Previous starting picture ")
-    assert second_result.pictures[1].label.startswith("Starting picture ")
-    assert "Say whether" in second_result.result
-    assert paid_for().count("draw_scene_picture") == 3
-    assert "make_broll_clip" not in paid_for()
+    return draw(2, description=HANDLE)
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["redraw", "edit"])
+def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_again(
+    producer: ScriptedProducer, fake_model: FakeModel, edit: bool
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told("Show the mug in use.", draw(2))
+    producer.steps.run_held()
+    [first] = recent_results(fake_model)[-1].pictures
+
+    producer.told("Turn the handle toward the camera.", repair(edit, first))
+    producer.steps.run_held()
+    comparison = recent_results(fake_model)[-1]
+    previous, new = comparison.pictures
+    assert previous.key == first.key
+    assert previous.label.startswith("Previous starting picture ")
+    assert new.key != first.key
+    assert "Say whether the change" in comparison.text
+    if edit:
+        assert handoffs("draw_scene_picture")[-1]["pictures"][0] == first.key
+
+    producer.told("Try a new draw instead.", draw(2, description="Bring the handle forward."))
+    producer.steps.run_held()
+    assert recent_results(fake_model)[-1].pictures[0].key == new.key
+    assert len(handoffs("draw_scene_picture")) == 3
+    assert not handoffs("make_broll_clip")
 
 
 @pytest.mark.parametrize("ruling", ["passed", "unchecked", "failed"])
-def test_agent_can_film_an_earlier_picture_and_the_card_shows_it(
+def test_the_producer_can_film_an_earlier_picture_and_the_card_shows_it(
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
     api: APIClient,
-    session_id: str,
     ruling: str,
 ) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     if ruling == "unchecked":
         fake_model.respond(
             "check_scene_picture", UnusableReply("Unavailable", input_tokens=0, output_tokens=0)
@@ -92,109 +83,62 @@ def test_agent_can_film_an_earlier_picture_and_the_card_shows_it(
             "check_scene_picture",
             {**PICTURE_PASSES, "physics": {"passes": False, "says": "The mug floats."}},
         )
-    selected: list[str] = []
 
-    def choose_earlier() -> Turn:
-        request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
-        first = next(
-            each
-            for each in request.handoff.conversation
-            if isinstance(each, ToolUse) and each.tool == "draw_starting_picture"
-        )
-        selected.append(first.pictures[0].key)
-        return turn(
-            says="The new picture did not improve the handle; I will film the earlier one.",
-            calls=[("film", {**FILM, "picture": int(first.pictures[0].label.split()[-1])})],
-        )
+    producer.told("Show the mug in use.", draw(2))
+    producer.steps.run_held()
+    checked = recent_results(fake_model)[-1]
+    assert f'"status": "{ruling}"' in checked.text
+    [first] = checked.pictures
 
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "pose": "Handle faces camera"})]),
-        choose_earlier,
-        turn(calls=[("give_up", {"reason": "The clip should have passed."})]),
+    producer.told("Try the new angle.", draw(2, description=HANDLE))
+    producer.steps.run_held()
+    _, second = recent_results(fake_model)[-1].pictures
+    producer.told(
+        "Film with the earlier picture.",
+        film(2, picture=int(first.label.removeprefix("Starting picture "))),
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert handoffs("make_broll_clip")[0]["starting_picture"] == selected[0]
-    card = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
-    )
-    assert card["picture"].endswith(selected[0])
+    producer.steps.run_held()
+    producer.told("Keep that clip.", keep(2))
+
+    [sent] = handoffs("make_broll_clip")
+    assert sent["starting_picture"] == first.key
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    [card] = [item for item in cards if item["scene"] == 2]
+    assert card["picture"].endswith(first.key)
     assert card["versions"][0]["picture"] == card["picture"]
-    assert paid_for().count("draw_scene_picture") == 2
-    assert paid_for().count("make_broll_clip") == 1
+    assert any(item["url"].endswith(second.key) for item in card["pictures"])
+    assert len(handoffs("draw_scene_picture")) == 2
 
 
-@pytest.mark.parametrize("edit", [False, True])
-def test_redraw_after_filming_an_earlier_picture_compares_and_edits_that_picture(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    edit: bool,
+@pytest.mark.parametrize("edit", [False, True], ids=["redraw", "edit"])
+def test_repair_after_filming_compares_against_the_picture_that_was_filmed(
+    producer: ScriptedProducer, fake_model: FakeModel, edit: bool
 ) -> None:
-    from .test_clip_judge import product
+    finding = "The mug's base changes shape."
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond("check_clip_product", failing(finding))
+    producer.told("Show the mug in use.", draw(2))
+    producer.steps.run_held()
+    [first] = recent_results(fake_model)[-1].pictures
 
-    fake_model.respond("check_clip_product", product("fail", "The mug's base changes shape."))
-    selected: list[str] = []
+    producer.told("Try the new angle.", draw(2, description=HANDLE))
+    producer.steps.run_held()
+    producer.told(
+        "Film with the first angle.",
+        film(2, picture=int(first.label.removeprefix("Starting picture "))),
+    )
+    producer.steps.run_held()
+    assert finding in recent_results(fake_model)[-1].text
+    clip = Job.objects.get().produced.get(kind=ProducedItem.Kind.CLIP)
+    assert clip.picture is not None and clip.picture.file == first.key
 
-    def choose_earlier() -> Turn:
-        request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
-        first = next(
-            each
-            for each in request.handoff.conversation
-            if isinstance(each, ToolUse) and each.tool == "draw_starting_picture"
-        )
-        selected.append(first.pictures[0].key)
-        return turn(
-            calls=[("film", {**FILM, "picture": int(first.result.split(":")[0].split()[-1])})]
-        )
-
-    repair = (
-        (
-            "edit_starting_picture",
-            {
-                "keep": ["the room"],
-                "change": "Rest the mug on the desk",
-                "anything_else": "not needed here",
-                "picks": PICTURE_FORM["picks"],
-            },
-        )
-        if edit
-        else ("draw_starting_picture", {**PICTURE_FORM, "pose": "Mug rests on desk"})
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "pose": "Handle faces camera"})]),
-        choose_earlier,
-        turn(says="The filmed picture needs support under the mug.", calls=[repair]),
-        turn(calls=[("give_up", {"reason": "Need another view."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
-    repair_result = next(
-        each
-        for each in reversed(request.handoff.conversation)
-        if isinstance(each, ToolUse) and each.tool == repair[0]
-    )
-    assert repair_result.pictures[0].key == selected[0]
-    assert len(repair_result.pictures) == 2
-    assert repair_result.pictures[0].label.startswith("Previous starting picture ")
-    assert repair_result.pictures[1].label.startswith("Starting picture ")
-    assert repair_result.pictures[1].key != selected[0]
+    producer.told("Correct the angle that was filmed.", repair(edit, first))
+    producer.steps.run_held()
+    previous, new = recent_results(fake_model)[-1].pictures
+    assert previous.key == first.key
+    assert new.key != first.key
     if edit:
-        assert handoffs("draw_scene_picture")[-1]["pictures"][0] == selected[0]
-    assert paid_for().count("draw_scene_picture") == 3
-    assert paid_for().count("make_broll_clip") == 1
+        assert handoffs("draw_scene_picture")[-1]["pictures"][0] == first.key
+    assert len(handoffs("draw_scene_picture")) == 3
+    assert len(handoffs("make_broll_clip")) == 1

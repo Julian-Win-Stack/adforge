@@ -25,6 +25,7 @@ from .conftest import (
     photo,
     plan_for_scenes,
     recorded,
+    results_of,
     screenshot,
 )
 from .test_producer_broll import BROLL_PLAN, picture_of
@@ -43,6 +44,8 @@ def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     link = httpserver.url_for("/products/mug")
     side = httpserver.url_for("/cdn/mug-side.png")
     httpserver.expect_request("/products/mug").respond_with_data(
@@ -65,13 +68,18 @@ def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(
     assert " px, " in tile_text(side_item)
     assert len(page["pictures"]) == 1
 
-    producer.told("Plan it.", ("write_plan", plan_for_scenes(BROLL_PLAN)), "Planned.")
+    plan = free_plan_from(plan_for_scenes(BROLL_PLAN))
+    producer.told("Plan it.", ("write_plan", plan), "Planned.")
     fake_model.respond("fact_check", FACTS_OK)
     producer.told("Go ahead.", ("create_person", {}), ("run_planning_checks", NO_CHOICES), "Ready.")
+    producer.told(
+        "Look at its front.", ("see", {"what": "library_item", "scene": None, "number": 1}), "Seen."
+    )
+    assert "160 x 200 px, soft" in results_of("see")[-1]
     picture_of(fake_model, steps, say, 2)
 
-    assert "160 x 200 px, soft" in str(handoffs("scene_agent")[0]["conversation"])
-    assert front.file in handoffs("draw_scene_picture")[0]["pictures"]
+    [drawing] = handoffs("draw_scene_picture")
+    assert front.file in drawing["pictures"]
 
 
 def test_an_unmeasurable_owner_photo_keeps_its_ordinary_label_and_notifies_the_developer(

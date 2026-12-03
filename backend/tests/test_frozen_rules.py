@@ -32,43 +32,10 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
         assert name.casefold() not in line.casefold()
 
 
-# #374, approved Nov 4: know-how is fixed in the instructions and tool schema,
-# before the agent fills the tool, rather than added after every failed clip.
-# #947, approved Dec 1: one starting picture by default, with three exceptions.
-END_PICTURE_NOTE = (
-    "Edit the starting picture into an end picture: the clip's last frame, sent to H3 with "
-    "the starting picture. Start from one picture by default. Make an end picture when the "
-    "last frame needs to be exact or a prior clip changed shape or drifted near the end. For a "
-    "zoom on the product alone that must land on a real detail, crop the real photo instead. "
-    "Each run has six end-picture tries, separate from its six starting-picture tries."
-)
-END_PICTURE_BOXES = {
-    "keep": "Everything else stays exactly as in the starting picture; name what stays. "
-    "For a result, the product or hand stays on the spot that changes.",
-    "change": "Change only what the clip's last frame must show: the result at the spot "
-    "the product touched, the exact ending, or the product shape that drifted. Say what "
-    "it becomes. Use a real photo crop for a zoom that needs a real detail.",
-}
-
-
-def test_end_picture_guidance_stays_in_the_end_picture_tool() -> None:
-    from agents.scene_agent.make_end_picture import MakeEndPicture
-
-    assert " ".join(MakeEndPicture.spec().description.split()) == END_PICTURE_NOTE
-    for name, description in END_PICTURE_BOXES.items():
-        assert MakeEndPicture.model_fields[name].description == description
-
-
-def test_the_scene_forms_keep_product_reference_requirements() -> None:
+def test_the_draw_tool_keeps_product_reference_requirements() -> None:
     from agents.one_agent_scenes import DrawScenePicture
-    from agents.scene_agent.instructions import INSTRUCTIONS
-    from agents.scene_forms import PictureForm, VideoForm
     from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
-    assert OPEN_RULE in (PictureForm.model_fields["pose"].description or "")
-    assert SIDE_RULE in (PictureForm.model_fields["pose"].description or "")
-    assert SIDE_RULE in (VideoForm.model_fields["camera"].description or "")
-    assert SIDE_RULE in " ".join(INSTRUCTIONS.split())
     assert OPEN_RULE in DrawScenePicture.spec().description
     assert SIDE_RULE in DrawScenePicture.spec().description
 

@@ -26,6 +26,7 @@ from jobs.models import Job, Scene, SceneStep
 from jobs.notices import post_notice, warnings_for_ad
 
 from .conftest import READABLE, ScriptedProducer, chat, checked_plan, given_to_the_producer
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -64,7 +65,7 @@ def _planned(producer: ScriptedProducer, product_page_url: str, *after: Any) -> 
     producer.told(
         f"Make an ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": None, "why": "To start."}),
-        ("write_plan", checked_plan(why="The page is read.")),
+        ("write_plan", free_plan_from(checked_plan())),
         *after,
     )
 
@@ -184,7 +185,7 @@ def test_no_nudge_while_a_scene_step_is_running(
         scene = Scene.objects.get(number=1)
         SceneStep.objects.create(
             scene=scene,
-            kind=SceneStep.Kind.CLIP,
+            kind=SceneStep.Kind.FILM_SCENE,
             tool_call=ToolCall.objects.get(tool="write_plan"),
             line=scene.line,
         )

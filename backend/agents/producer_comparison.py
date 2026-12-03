@@ -62,23 +62,22 @@ class CompareProductPages(Tool):
             results = [read.result() for read in pending]
 
         text = "\n\n".join(result.text for result in results)
-        if call.session.one_agent:
-            text += "\n\nTell the owner which links could not be read and why."
-            if Product.objects.filter(session=call.session).exclude(page_html_key="").exists():
-                text += (
-                    " Use the comparison to answer their question. Keep this chat's ads on "
-                    "the product whose page you already read."
-                )
-            else:
-                text += (
-                    " If all links failed, ask for working links. Otherwise pick a product from "
-                    "what you could read using the prices, offers, stock, reviews and photos. "
-                    "If the owner asked you to choose, say your pick and why in a short reply and "
-                    "call read_page for that link in the same turn. Keep any questions for the "
-                    "Ideas card. Otherwise mark your pick, recommend a colour or version, "
-                    "describe three directions for the ad and why they fit, and ask which product "
-                    "to use. Wait for their choice before reading the page for their ad."
-                )
+        text += "\n\nTell the owner which links could not be read and why."
+        if Product.objects.filter(session=call.session).exclude(page_html_key="").exists():
+            text += (
+                " Use the comparison to answer their question. Keep this chat's ads on "
+                "the product whose page you already read."
+            )
+        else:
+            text += (
+                " If all links failed, ask for working links. Otherwise pick a product from "
+                "what you could read using the prices, offers, stock, reviews and photos. "
+                "If the owner asked you to choose, say your pick and why in a short reply and "
+                "call read_page for that link in the same turn. Keep any questions for the "
+                "Ideas card. Otherwise mark your pick, recommend a colour or version, "
+                "describe three directions for the ad and why they fit, and ask which product "
+                "to use. Wait for their choice before reading the page for their ad."
+            )
         return ToolResult(text, [photo for result in results for photo in result.pictures])
 
 

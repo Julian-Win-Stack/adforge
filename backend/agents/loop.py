@@ -773,11 +773,7 @@ def settle(
         ]
         call.finished_at = timezone.now()
         fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
-        owns_tip_checkpoint = (
-            agent.name == "producer"
-            and call.session.one_agent
-            and call.tool in producer_tips.TIP_TOOLS
-        )
+        owns_tip_checkpoint = agent.name == "producer" and call.tool in producer_tips.TIP_TOOLS
         with transaction.atomic() if owns_tip_checkpoint else nullcontext():
             if owns_tip_checkpoint:
                 Session.objects.select_for_update().get(pk=call.session_id)
@@ -863,6 +859,7 @@ def _level(result: str) -> dict[str, str]:
 
 # Unfinished checkpoints from older deployments can still name these tools.
 _RETIRED_PRODUCER_TOOLS = {"plan_ad", "choose_ad_style", "plan_product_shots", "make_up_a_person"}
+_RETIRED_SCENE_TOOLS = {"start_scene_agent", "pass_note"}
 
 
 def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
@@ -876,6 +873,11 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
                 raise Refused("call see to show the pictures in your conversation.")
             if agent.purpose == "produce" and call.tool in _RETIRED_PRODUCER_TOOLS:
                 raise Refused("That planning tool has been retired. Use write_plan for a new plan.")
+            if agent.purpose == "produce" and call.tool in _RETIRED_SCENE_TOOLS:
+                raise Refused(
+                    "That scene tool has been retired. Use the current scene tools. "
+                    "For a change the owner requested, use file_scene_change first."
+                )
             raise KeyError(call.tool)
         try:
             given = tool.model_validate(call.arguments)
@@ -1384,11 +1386,6 @@ def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
 
-_OLD_SCENE_RECOVERY_INSTRUCTION = (
-    " Give this scene one different idea through pass_note, owner_asked false; "
-    "after its one extra run, finish with the clip or the automatic talking recovery."
-)
-
 
 def _as_given(
     happened: Message | ToolCall | SceneStep | SystemNote,
@@ -1402,10 +1399,7 @@ def _as_given(
             if numbered_ads
             else ""
         )
-        result = happened.result
-        if happened.kind == SceneStep.Kind.SCENE_AGENT:
-            result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
-        text = prefix + producer_history.step_answer(result)
+        text = prefix + producer_history.step_answer(happened.result)
         if happened.pictures_hidden:
             hint = picture_budget.step_recovery_hint(happened.pk)
             text += f"\nIts pictures are no longer shown. {hint}"

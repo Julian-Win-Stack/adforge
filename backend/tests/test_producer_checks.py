@@ -45,7 +45,7 @@ def checking(
     target_seconds: int | None = None,
     reply: str = "Here's where your ad stands.",
     checks: bool = True,
-    after_checks: Sequence[Turn] = (),
+    after_checks: Sequence[Turn | Callable[[], Turn]] = (),
 ) -> None:
     """Script the Producer to read `link` and open the stored `plan`,
     make the person and run the planning checks, then reply."""
@@ -153,6 +153,17 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
     session_id: str,
 ) -> None:
     corrected = "Yours for $24.00, get the Stoneware Mug from our shop every day."
+
+    def correct_scene() -> Turn:
+        from .archived_cards import edit_scene_fields
+
+        scene = Job.objects.get().scenes.get(number=2)
+        return turn(
+            calls=[
+                ("edit_scene", {"scene": 2, "scene_plan": edit_scene_fields(scene, line=corrected)})
+            ]
+        )
+
     checking(
         fake_model,
         product_page_url,
@@ -162,7 +173,7 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
             "Get your Stoneware Mug today for your favourite tea at home each day.",
         ),
         after_checks=[
-            turn(calls=[("edit_scene", {"scene": 2, "line": corrected})]),
+            correct_scene,
             turn(calls=[("run_planning_checks", NO_CHOICES)]),
         ],
     )
@@ -179,6 +190,7 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
         api, session_id
     )
     assert not any("The line says $19.99." in text for _, text in chat(api, session_id))
+    assert results_of("edit_scene")[-1].startswith("Changed the plan")
     assert passed.startswith("The checks passed.")
     first, second = handoffs("fact_check")
     assert [given["scene"] for given in first["lines"]] == [1, 2, 3]
@@ -223,6 +235,8 @@ def test_a_saved_fact_finding_is_rechecked_when_the_owner_supplies_the_fact(
 def test_an_unchecked_scene_can_start_only_if_its_line_fits_one_clip(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], over_limit: bool
 ) -> None:
+    from .test_one_agent_film import film
+
     checking(fake_model, product_page_url, PLAN, checks=False)
     say(product_page_url)
     if over_limit:
@@ -230,23 +244,18 @@ def test_an_unchecked_scene_can_start_only_if_its_line_fits_one_clip(
         Job.objects.get().scenes.filter(number=2).update(line=" ".join(["word"] * 43))
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                ("start_scene_agent", {"scene": 2, "instruction": "Film it.", "quotes": ["Go on"]})
-            ]
-        ),
+        turn(calls=[film(2, seconds=6, examples=[1])]),
         turn(says="Done."),
     )
 
     say("Go on")
 
-    (result,) = results_of("start_scene_agent")
+    (result,) = results_of("film")
     if over_limit:
-        assert "Scene 2 cannot be filmed in one clip" in result
         assert "The line takes more than 14 seconds to say." in result
         assert not Job.objects.get().scenes.get(number=2).steps.exists()
     else:
-        assert result.startswith("Started scene 2's agent")
+        assert result.startswith("Started filming scene 2")
     assert handoffs("fact_check") == []
 
 

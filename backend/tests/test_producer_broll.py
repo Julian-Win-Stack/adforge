@@ -1,8 +1,4 @@
-"""A scene that shows the product while the person's voice says its line, rather than the
-person saying it to camera: its clip, made from the sent list cut-and-send builds and never
-from a starting picture (spec #210 points 13-19), and the finished ad, driven through the
-chat. The producer's model and the scene models are faked at the gateway, but
-the clips are real tiny videos and ffmpeg runs for real."""
+"""Film off-camera product narration and assemble it through the Producer's chat."""
 
 from collections import defaultdict
 from collections.abc import Callable
@@ -17,6 +13,7 @@ from gateway.models import ModelCall
 from gateway.types import ModelReply, ModelRequest
 from jobs import work
 from jobs.models import Job, ProducedItem, Scene
+from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     FACTS_OK,
@@ -32,7 +29,6 @@ from .conftest import (
     handoffs,
     paid_for,
     plan_for_scenes,
-    results_of,
     silences,
 )
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
@@ -90,9 +86,11 @@ DOES_A_JOB: dict[str, Any] = {
 def checked(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
     """A chat whose ad is planned with scene 2 showing the mug, has its person, and whose
     three scenes passed the fact check."""
+    from .test_write_plan import free_plan_from
+
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", plan_for_scenes(BROLL_PLAN))]),
+        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(BROLL_PLAN)))]),
         turn(says="Here's the plan."),
     )
     say("Plan it")
@@ -144,22 +142,15 @@ def calling(
 def picture_of(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], scene: int
 ) -> None:
-    """Draw a scene's picture through its scene agent without filming."""
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+    """Draw a scene's picture through the Producer."""
+    from .test_one_agent_scene_pictures import draw
+    from .test_scene_pictures import PICTURE_PASSES
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Picture prepared for review."})]),
-    )
     calling(
         fake_model,
         say,
-        (
-            "start_scene_agent",
-            {"scene": scene, "instruction": "Prepare its picture.", "quotes": ["Go on"]},
-        ),
+        draw(scene, picks=[{"library_item": 1, "take": "Copy the shape and glaze."}]),
     )
     run(fake_model, steps)
 
@@ -222,24 +213,40 @@ def assembled(
 def assemble_through_the_chat(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> ProducedItem:
-    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
-    made_ready(fake_model, steps, say, (1, 2, 3))
-    from .scene_script import script_scene_agents
+    from .test_one_agent_film import film, keep
+    from .test_one_agent_scene_pictures import draw
+    from .test_scene_pictures import PICTURE_PASSES
 
-    script_scene_agents(fake_model, scenes=3)
+    scenes = list(Job.objects.get().scenes.order_by("number"))
+    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    calling(fake_model, say, *(draw(scene.number, description=scene.shows) for scene in scenes))
+    # Each completed direct step woke the Producer before the next held step starts.
+    fake_model.respond("produce", *(turn() for _ in scenes[:-1]))
+    run(fake_model, steps)
+
+    fake_model.respond("transcribe_line", *({"text": scene.line} for scene in scenes if scene.line))
     calling(
         fake_model,
         say,
-        *[
-            (
-                "start_scene_agent",
-                {"scene": n, "instruction": "Show the planned action.", "quotes": ["Go on"]},
+        *(
+            film(
+                scene.number,
+                description=scene.shows,
+                seconds=h3_clip_seconds(len(scene.line.split())),
             )
-            for n in (1, 2, 3)
-        ],
+            for scene in scenes
+        ),
     )
+    fake_model.respond("produce", *(turn() for _ in scenes[:-1]))
     run(fake_model, steps)
-    calling(fake_model, say, ("assemble_ad", {}), REVIEW_FIRST_AD)
+    calling(
+        fake_model,
+        say,
+        *(keep(scene.number) for scene in scenes),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+    )
     return Job.objects.get().produced.get(kind="finished_ad")
 
 
@@ -284,26 +291,33 @@ def unlabelled(
         pytest.param({"usage": "Pour the tea in slowly."}, id="usage"),
     ],
 )
-def test_a_scene_whose_broll_labels_changed_gets_its_clip_written_from_them(
+def test_an_archived_product_scene_keeps_its_saved_choices_when_filmed_again(
     fake_model: FakeModel,
     archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     change: dict[str, Any],
 ) -> None:
-    # No starting picture to go stale (spec #210 point 19): the clip is written from the
-    # scene as it stands.
+    from .test_one_agent_film import film, keep
+
     Scene.objects.filter(number=2).update(**change)
+    scene = Scene.objects.get(number=2)
+    description = " ".join([scene.shows, scene.usage, scene.result]).strip()
+    picture_of(fake_model, steps, say, 2)
+    fake_model.respond("transcribe_line", {"text": scene.line})
+    calling(fake_model, say, film(2, description=description, seconds=5))
+    run(fake_model, steps)
+    calling(fake_model, say, keep(2))
 
-    clip_of_scene_2(fake_model, steps, say)
-
-    assert paid_for().count("make_broll_clip") == 1
+    [sent] = handoffs("make_broll_clip")
+    assert description in sent["prompt"]
     assert not handoffs("write_first_send_prompt")
-    intro = str(handoffs("scene_agent")[0])
-    assert all(value in intro for value in change.values())
+    scene.refresh_from_db()
+    assert all(getattr(scene, field) == value for field, value in change.items())
+    assert scene.status == Scene.Status.FINISHED
 
 
-def test_an_unlabelled_scene_is_made_from_its_agents_starting_picture(
+def test_a_scene_without_legacy_labels_films_from_the_producers_starting_picture(
     fake_model: FakeModel, unlabelled: None, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
     clip_of_scene_2(fake_model, steps, say)
@@ -319,18 +333,16 @@ def test_a_clip_step_stopped_after_its_prompt_was_written_pays_for_it_once(
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from .scene_script import script_scene_agents
+    from agents import one_agent_filming
 
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
-    (step_id,) = steps.held
-    # The worker stops once the prompt is written, as the clip is asked for.
+    from .test_one_agent_film import film
+
+    picture_of(fake_model, steps, say, 2)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, seconds=5))
     with monkeypatch.context() as stopping:
-        stopping.setattr(work, "submit_broll_clip", the_worker_stops)
+        # Stop after building the prompt, before the provider request is reserved.
+        stopping.setattr(one_agent_filming, "submit_try", the_worker_stops)
         with pytest.raises(WorkerStopped):
             steps.run_next()
     fake_model.respond("produce", turn(says="Ready!"))
@@ -378,15 +390,11 @@ def restarted(
 ) -> None:
     """Scene 2's clip step, run again after its worker stopped once the clip was fetched and
     the voice laid over it, as it was being kept."""
-    from .scene_script import script_scene_agents
+    from .test_one_agent_film import film
 
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
-    (step_id,) = steps.held
+    picture_of(fake_model, steps, say, 2)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, seconds=5))
     with monkeypatch.context() as stopping:
         create = ProducedItem.objects.create
 
@@ -399,7 +407,8 @@ def restarted(
         with pytest.raises(WorkerStopped):
             steps.run_next()
     fake_model.respond("produce", turn(says="Ready!"))
-    tasks.run_scene_step(step_id)
+    tasks.carry_on_after_the_worker_starts()
+    steps.run_held()
 
 
 def test_a_clip_fetched_before_the_worker_stopped_isnt_paid_for_again(restarted: None) -> None:
@@ -416,15 +425,11 @@ def test_a_clip_asked_of_the_old_boreal_before_the_switch_fails_once_collected(
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from .scene_script import script_scene_agents
+    from .test_one_agent_film import film
+    from .test_one_agent_scene_pictures import recent_results
 
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
-    (step_id,) = steps.held
+    picture_of(fake_model, steps, say, 2)
+    calling(fake_model, say, film(2, seconds=5))
 
     with monkeypatch.context() as stopping:
         stopping.setattr(work, "collect_clip", the_worker_stops)
@@ -444,5 +449,5 @@ def test_a_clip_asked_of_the_old_boreal_before_the_switch_fails_once_collected(
     assert not kept_clips()
     assert (
         "it was asked of creatify/boreal, a video model no longer used, so it can't be collected"
-    ) in str(results_of("film"))
+    ) in recent_results(fake_model)[-1].text
     assert paid_for().count("make_broll_clip") == 1

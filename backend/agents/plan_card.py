@@ -594,12 +594,7 @@ def _keep_choice(
     option = product_options.named(job, selection.get("product_option"))
     if option:
         selection = {**selection, "product_option": option}
-    if (
-        owner_selected is not None
-        and job.session is not None
-        and job.session.one_agent
-        and selection.get("product_option")
-    ):
+    if owner_selected is not None and selection.get("product_option"):
         selection = {**selection, product_options.OWNER_SELECTED: owner_selected}
     missing = ""
     idea = selection.get("idea")

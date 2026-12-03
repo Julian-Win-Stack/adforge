@@ -19,7 +19,9 @@ from gateway.fake import FakeModel, turn
 from jobs import notices, work
 from jobs.models import BROLL_FIELDS, AgentFix, Job, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
+from jobs.plan_form import EARLIER_PRESENTER
 
+from .archived_cards import edit_scene_fields
 from .conftest import (
     HeldSteps,
     paid_for,
@@ -33,7 +35,6 @@ from .test_producer_auto_fix import (
     REMADE,
     REMADE_AGAIN,
     SPINS,
-    clip_of_scene_2,
     historical_ruling,
     legacy_clip_of_scene_2,
     old_remakes,
@@ -185,6 +186,7 @@ def test_the_chat_keeps_a_removed_scenes_failed_tries(
 ) -> None:
     first, try_1, try_2 = tries()
     if changed_line:
+        scene = Scene.objects.get(number=2)
         calling(
             fake_model,
             say,
@@ -192,8 +194,9 @@ def test_the_chat_keeps_a_removed_scenes_failed_tries(
                 "edit_scene",
                 {
                     "scene": 2,
-                    "line": "Stoneware that keeps your tea hot at home every single day.",
-                    "kind_why": "The inside of the mug needs a close view.",
+                    "scene_plan": edit_scene_fields(
+                        scene, line="Stoneware that keeps your tea hot at home every single day."
+                    ),
                 },
             ),
         )
@@ -207,12 +210,14 @@ def test_the_chat_keeps_a_removed_scenes_failed_tries(
             "add_scene",
             {
                 "at": 3,
-                "line": "Set it down on the table and it stays warm every single day.",
-                "kind": "broll",
-                "kind_why": "The mug on the table needs a close view.",
-                "shows": "A hand sets the mug down on the table.",
-                "broll_kind": "showcase",
-                "person_shown": "no face",
+                "scene_plan": {
+                    "purpose": "Show how the mug keeps tea warm after it is set down.",
+                    "shows": "A hand sets the mug down on the table.",
+                    "line": "Set it down on the table and it stays warm every single day.",
+                    "speaker": EARLIER_PRESENTER,
+                    "seconds": 6,
+                    "text_only": False,
+                },
             },
         ),
     )
@@ -324,13 +329,13 @@ def made_ad(
 
 def test_an_old_jobs_remake_shown_before_the_fixing_agent_swaps_in_from_the_card(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
 ) -> None:
-    step = clip_of_scene_2(fake_model, steps, say)
+    step = legacy_clip_of_scene_2(fake_model, steps, say, prepared=True)
     made = old_remakes(FAILED, FAILED)
     post_notice(
         step.scene.job, notices.TRIES_TO_PICK, "Watch them.", Message.Level.INFO, tries_of=step.pk

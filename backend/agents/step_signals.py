@@ -12,12 +12,12 @@ from chat import messages, picture_progress
 from chat.models import Message
 from gateway.gateway import EDIT_SIZE
 from jobs import notices
-from jobs.models import ProducedItem, SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, ProducedItem, SceneStep
 
 # The scene steps the chat follows, and their names in what it is told. A line's audio and
 # its transcript are the producer's to judge, so the shop owner isn't told of them.
-FOLLOWED = {
-    SceneStep.Kind.SCENE_AGENT: (Message.StepKind.CLIP, "clip"),
+FOLLOWED: dict[str, tuple[Message.StepKind, str]] = {
+    HISTORICAL_SCENE_WORK: (Message.StepKind.CLIP, "clip"),
     SceneStep.Kind.STARTING_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
     SceneStep.Kind.DRAW_SCENE_PICTURE: (Message.StepKind.STARTING_PICTURE, "starting picture"),
     SceneStep.Kind.END_SCENE_PICTURE: (Message.StepKind.STARTING_PICTURE, "end picture"),
@@ -28,7 +28,7 @@ FOLLOWED = {
 
 def signal(step: SceneStep, state: Message.StepState) -> messages.StepSignal | None:
     """What a message about `step` says of it, or None for a step the chat doesn't follow."""
-    followed = FOLLOWED.get(SceneStep.Kind(step.kind))
+    followed = FOLLOWED.get(step.kind)
     if followed is None:
         return None
     return messages.StepSignal(step.scene.number, followed[0], state, ad=step.scene.job.number)
@@ -40,7 +40,7 @@ def say_started(step: SceneStep) -> None:
     started = signal(step, Message.StepState.STARTED)
     if started is None:
         return
-    _, name = FOLLOWED[SceneStep.Kind(step.kind)]
+    _, name = FOLLOWED[step.kind]
     # One made before was shown, so this one is made again.
     made_kind = SceneStep.Kind.CLIP if step.kind == SceneStep.Kind.FILM_SCENE else step.kind
     again = step.scene.steps.filter(
@@ -68,7 +68,7 @@ def say_not_made(step: SceneStep, why: str, *, owner_can_help: bool = False) -> 
     ended = signal(step, Message.StepState.NOT_MADE)
     if ended is None:
         return
-    _, name = FOLLOWED[SceneStep.Kind(step.kind)]
+    _, name = FOLLOWED[step.kind]
     text = f"Scene {ended.scene}'s {name} couldn't be made: {why}"
     job = step.scene.job
     if owner_can_help:
@@ -98,7 +98,7 @@ def say_cancelled(step: SceneStep) -> None:
     ended = signal(step, Message.StepState.NOT_MADE)
     if ended is None:
         return
-    _, name = FOLLOWED[SceneStep.Kind(step.kind)]
+    _, name = FOLLOWED[step.kind]
     messages.add(
         step.tool_call.session,
         role=Message.Role.NOTICE,

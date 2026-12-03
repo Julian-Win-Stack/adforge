@@ -1,15 +1,15 @@
-"""Overlay ownership is shown beside the plan in each agent's real chat."""
+"""The Producer reads saved overlay words separately from the picture instructions."""
 
 from collections.abc import Callable
 
 import pytest
 
 from gateway.fake import FakeModel, turn
-from gateway.types import Said, ToolUse
+from gateway.types import ToolUse
 
-from .conftest import FACTS_OK, NO_CHOICES, READABLE, HeldSteps
+from .conftest import FACTS_OK, NO_CHOICES, READABLE, HeldSteps, handoffs
 from .legacy_ads import open_legacy_ad
-from .test_producer_broll import BROLL_PLAN, calling, run
+from .test_producer_broll import BROLL_PLAN, picture_of
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -18,7 +18,7 @@ pytestmark = [
 
 
 @pytest.mark.parametrize("overlay", ["Hand-thrown", None])
-def test_both_agents_are_told_code_draws_the_planned_overlay(
+def test_the_producer_can_read_an_archived_overlay_and_draw_without_its_words(
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
@@ -51,36 +51,22 @@ def test_both_agents_are_told_code_draws_the_planned_overlay(
     )
     fake_model.respond("fact_check", FACTS_OK)
     say("Go on")
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Review the plan."})]))
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+    picture_of(fake_model, steps, say, 2)
 
     producer = [request for request in fake_model.turns_taken if request.purpose == "produce"][-1]
-    scene = next(request for request in fake_model.turns_taken if request.purpose == "scene_agent")
     producer_words = "\n".join(
         each.result if isinstance(each, ToolUse) else each.text
         for each in producer.handoff.conversation
     )
-    first = scene.handoff.conversation[0]
-    assert isinstance(first, Said)
-    scene_words = first.text
     if overlay:
-        assert (
-            'Overlays (code draws these on the finished ad): scene 2 "Hand-thrown".'
-            in producer_words
-        )
-        assert 'overlay: "Hand-thrown" (code draws this on the finished ad)' in scene_words
+        assert f'scene 2 "{overlay}"' in producer_words
+        assert overlay not in handoffs("draw_scene_picture")[0]["prompt"]
     else:
         assert "Overlays: none." in producer_words
-        assert "overlay:" not in scene_words
     descriptions = [
         tool.arguments.model_json_schema()["properties"]["overlay"]["description"]
         for tool in producer.tools
         if tool.name in {"edit_scene", "add_scene"}
     ]
     assert len(descriptions) == 2
-    assert all("Code draws these words on the finished ad" in text for text in descriptions)
+    assert all("finished ad" in text for text in descriptions)

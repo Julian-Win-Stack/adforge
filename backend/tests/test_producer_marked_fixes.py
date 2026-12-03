@@ -101,15 +101,12 @@ def _given(fake_model: FakeModel, message: dict[str, Any]) -> Said:
     )
 
 
-@pytest.mark.parametrize("one_agent", [False, True])
 def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
     api: APIClient,
     session_id: str,
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
-    one_agent: bool,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     _, _, video = filmed_ad
     path = f"/api/sessions/{session_id}/messages/"
     message = _send(api, path, video, {**OTHER_FIX, "at": 9.2}, FIX)
@@ -337,7 +334,6 @@ def test_later_marked_pictures_displace_earlier_pictures_and_see_reopens_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, video = filmed_ad
-    Session.objects.filter(pk=session_id).update(one_agent=False)
     monkeypatch.setattr(tasks, "PRODUCER", replace(producer.PRODUCER, most_pictures=2))
     path = f"/api/sessions/{session_id}/messages/"
     old = _send(api, path, video, FIX)
@@ -415,7 +411,6 @@ def test_an_interrupted_paid_turn_keeps_the_same_pictures_on_replay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job, _, source = filmed_ad
-    Session.objects.filter(pk=session_id).update(one_agent=False)
     monkeypatch.setattr(tasks, "PRODUCER", replace(producer.PRODUCER, most_pictures=2))
     ToolCall.objects.create(
         session_id=session_id,

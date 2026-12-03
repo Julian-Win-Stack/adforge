@@ -139,7 +139,7 @@ def test_the_new_case_set_prints_its_estimate_without_starting_paid_work(
     assert not (tmp_path / "run.json").exists()
 
 
-def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
+def test_new_eval_runs_use_the_direct_producer_and_keep_historical_runs_separate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     chosen = "breaks-08-lens"
@@ -163,12 +163,11 @@ def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
                 str(files),
                 "--cases",
                 chosen,
-                "--one-agent",
             ]
         )
         == 0
     )
-    assert launched["one_agent"] is True
+    assert "one_agent" not in launched
 
     child = tmp_path / "player.py"
     child.write_text(
@@ -176,7 +175,6 @@ def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
         "from pathlib import Path\n"
         f"sys.path.insert(0, {str(BACKEND)!r})\n"
         "from evals.repeated_asks.runner import Session, save_attempt\n"
-        "assert os.environ['REPEATED_ASKS_ONE_AGENT'] == '1'\n"
         "out = Path(os.environ['REPEATED_ASKS_OUT'])\n"
         "for row in json.loads(os.environ['REPEATED_ASKS_SESSIONS']):\n"
         "    save_attempt(out, Session(**row), {'asks': [], 'cost_usd': 0})\n"
@@ -190,7 +188,6 @@ def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
             repeats=1,
             parallel=1,
             yes=True,
-            one_agent=True,
             command=lambda _: [sys.executable, str(child)],
             say=io.StringIO(),
         )
@@ -198,10 +195,11 @@ def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
     )
     assert json.loads((tmp_path / "run.json").read_text())["one_agent"] is True
 
+    (tmp_path / "run.json").write_text(json.dumps({"one_agent": False}))
     said = io.StringIO()
     assert (
         run(
-            "legacy",
+            "historical",
             [case_files.load_cases(files)[chosen]],
             cases_file=files,
             out=tmp_path,
@@ -212,7 +210,7 @@ def test_one_agent_is_forwarded_to_the_eval_worker_and_saved_with_the_run(
         )
         == 1
     )
-    assert "other producer mode" in said.getvalue()
+    assert "historical run" in said.getvalue()
 
 
 def test_a_cut_off_session_is_saved_separately_and_replayed(tmp_path: Path) -> None:

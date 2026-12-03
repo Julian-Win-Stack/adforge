@@ -138,7 +138,11 @@ class PlansBoundary:
         "create_music",
         "set_place",
         "make_picture",
-        "start_scene_agent",
+        "draw_scene_picture",
+        "edit_scene_picture",
+        "use_shop_photo",
+        "make_end_picture",
+        "film",
         "correct_owner_part",
         "write_words_page",
         "assemble_ad",
@@ -273,10 +277,6 @@ class RenderBoundary(PlansBoundary):
     ) -> None:
         from jobs.models import Scene
 
-        if picture is None:
-            if self.pictures_only:
-                raise PictureReached()
-            return
         scene = Scene.objects.get(pk=fixing.step.scene_id)
         selection = {
             "job_id": str(scene.job_id),
@@ -285,44 +285,44 @@ class RenderBoundary(PlansBoundary):
             "step": fixing.step_id,
             "fixing": fixing.pk,
             "call": str(call.pk),
-            "picture": picture.pk,
+            "picture": picture.pk if picture is not None else None,
             "end_picture": end_picture.pk if end_picture is not None else None,
             "arguments": call.arguments,
             "scene_row": _fields(scene),
             "at": _now(),
         }
-        from agents.scene_agent import current_run
-
-        window = current_run(fixing)
+        window = call.scene_run
+        if window is None or window.agent_fix_id != fixing.pk:
+            raise ScenarioStopped("The film call has no saved scene run")
         selection["step_row"] = _fields(fixing.step)
         selection["window"] = _fields(window)
         selection["fixing_row"] = _fields(fixing)
         with self.lock:
             self.selections.append(_json_fields(selection))
             write_json(self.folder / "film-selections.json", self.selections)
-            # The checked picture is paid for: a run started again carries on from here.
+            # A resumed run carries on from the same starting picture or example choices.
             self.checkpoint("latest", str(call.session_id), only_new_media=True)
         if self.pictures_only:
             raise PictureReached()
 
     def prepare(self, step_ids: Sequence[int], session_id: str) -> None:
-        """Keep real shared setup before any scene agent starts changing its scene."""
-        from gateway.gateway import charged_to
-        from jobs import work
+        """Save the checked plan before its first scene picture or film starts."""
+        from agents.one_agent_scenes import MAKING_STEPS
         from jobs.models import Job, SceneStep
-        from jobs.scene_paths import is_silent
 
+        if (
+            self.plan_saved
+            or not SceneStep.objects.filter(pk__in=step_ids, kind__in=MAKING_STEPS).exists()
+        ):
+            return
+        self.save_plan(Job.objects.get(session_id=session_id))
+
+    def save_plan(self, job: Job) -> None:
         if self.plan_saved:
             return
-        for step in SceneStep.objects.filter(pk__in=step_ids, kind=SceneStep.Kind.SCENE_AGENT):
-            if is_silent(step.scene):
-                continue
-            with charged_to(step.tool_call):
-                work.person_and_room(step, work.person_shown_in(step.scene))
-        job = Job.objects.get(session_id=session_id)
         self.checkpoint(
             "plan",
-            session_id,
+            str(job.session_id),
             prefix_state=_json_fields(
                 {
                     "job": {**_fields(job), "side_photos": job.product.side_photos},
@@ -334,6 +334,7 @@ class RenderBoundary(PlansBoundary):
         self.plan_saved = True
 
     def save_kept(self, job: Job) -> None:
+        from agents.reusable_media import _original_clip
         from jobs.models import AgentFixTry, ProducedItem
 
         ad = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("-version").first()
@@ -347,22 +348,39 @@ class RenderBoundary(PlansBoundary):
                 if selected is not None:
                     kept.append(selected)
         else:
+            by_film = {(row["call"], row["picture"]): row for row in own}
             for cut in ad.filmed_cuts:
-                clip = ProducedItem.objects.get(pk=cut["clip"])
-                filmed = AgentFixTry.objects.filter(clip=clip).first()
-                selected = next(
-                    (
-                        row
-                        for row in reversed(own)
-                        if filmed is not None
-                        and row["call"] == str(filmed.tool_call_id)
-                        and row["picture"] == filmed.picture_id
-                    ),
-                    None,
+                clip = ProducedItem.objects.select_related("scene", "step").get(pk=cut["clip"])
+                original = _original_clip(clip)
+                scene_id = original.scene_id
+                if scene_id is None:
+                    raise ValueError(f"Kept clip {clip.pk} has no originating scene")
+                # Going back copies the file and filming step, but gives the take a new ID
+                # and may give it a new picture ID. Find the try from the original footage.
+                filmed = AgentFixTry.objects.filter(
+                    clip__scene_id=scene_id,
+                    clip__step_id=original.step_id,
+                    clip__file=original.file,
+                ).first()
+                selected = (
+                    by_film.get((str(filmed.tool_call_id), filmed.picture_id)) if filmed else None
                 )
-                if selected is None:
+                if original != clip:
+                    assert clip.scene is not None
+                    kept.append(
+                        {
+                            **(selected or {}),
+                            "clip": clip.pk,
+                            "ad": ad.pk,
+                            "reused_from_clip": original.pk,
+                            "kept_scene_id": str(clip.scene_id),
+                            "kept_scene_row": _json_fields(_fields(clip.scene)),
+                        }
+                    )
+                elif selected is None:
                     raise ValueError(f"No saved pre-film selection for kept clip {clip.pk}")
-                kept.append({**selected, "clip": clip.pk, "ad": ad.pk})
+                else:
+                    kept.append({**selected, "clip": clip.pk, "ad": ad.pk})
         write_json(self.folder / "kept-pictures.json", kept)
 
 
@@ -409,7 +427,7 @@ def _drive(
     plan: int | None = None,
 ) -> None:
     from agents import plan_card, tasks
-    from jobs.models import Job
+    from jobs.models import Job, Scene
 
     while True:
         while dispatch.producers:
@@ -421,15 +439,10 @@ def _drive(
             if isinstance(boundary, RenderBoundary) and boundary.pictures_only:
                 job = Job.objects.get(session_id=session_id)
                 reached = {selection["scene_id"] for selection in boundary.selections}
-                missing = [
-                    scene.number for scene in job.scenes.all() if str(scene.pk) not in reached
-                ]
-                if missing:
-                    raise ScenarioStopped(
-                        "Scenes did not reach a checked starting picture: "
-                        + ", ".join(map(str, missing))
-                    )
-                return
+                if all(
+                    str(scene.pk) in reached for scene in job.scenes.exclude(kind=Scene.Kind.TEXT)
+                ):
+                    return
             continue
         if (
             to == "full"
@@ -439,6 +452,16 @@ def _drive(
         if _answer_the_card(api, session_id, plan):
             continue
         made = Job.objects.filter(session_id=session_id).first()
+        if (
+            isinstance(boundary, RenderBoundary)
+            and boundary.pictures_only
+            and made is not None
+            and made.status == Job.Status.READY_TO_RENDER
+            and made.scenes.exists()
+            and not made.scenes.exclude(kind=Scene.Kind.TEXT).exists()
+        ):
+            boundary.save_plan(made)
+            return
         if (
             made is not None
             and plan_card.page_read(made)
@@ -594,17 +617,10 @@ def run_scenario(
 
                 from .replay import prepare
 
-                replayed_job = prepare(replay, folder, needs_ad=to == "full")
+                prepare(replay, folder, needs_ad=to == "full")
                 result.session_id = replay.session_id
                 question_starts[result.session_id] = started_at
-                if replay.stage == "clips":
-                    dispatch.scenes.extend(
-                        replayed_job.scenes.values_list("steps__pk", flat=True).filter(
-                            steps__kind="scene_agent", steps__status="running"
-                        )
-                    )
-                else:
-                    tasks.wake_producer(result.session_id)
+                tasks.wake_producer(result.session_id)
             _drive(api, result.session_id, scenario, dispatch, boundary, to=to, plan=plan)
             result.status = "done"
     except PlanReached:

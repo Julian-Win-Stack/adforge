@@ -1,16 +1,18 @@
-"""Strangers are replaced at the scene-agent/gateway seam before drawing or editing."""
+"""Strangers are replaced in a Producer's references before drawing or editing."""
 
 from collections.abc import Callable
 
 import pytest
 from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel, meanwhile, turn
+from gateway.fake import FakeModel, turn
 
 from .conftest import LABELLED, HeldSteps, handoffs, paid_for, plan_for_scenes
 from .legacy_ads import archived_broll_checked  # noqa: F401
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import BROLL_PLAN, calling, check_broll_plan, run
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_pictures import picture_checked  # noqa: F401
+from .test_write_plan import free_plan_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,10 +38,9 @@ FACE_PASSES = {
     "problem": None,
 }
 EDIT = {
+    "scene": 2,
     "keep": ["the product"],
     "change": "Show the handle more clearly",
-    "anything_else": "not needed here",
-    "picks": PICTURE_FORM["picks"],
 }
 
 
@@ -53,9 +54,9 @@ def scene_two_with_presenter(
 def checked_scene_two(
     fake_model: FakeModel, say: Callable[..., None], *, with_presenter: bool = False
 ) -> None:
-    plan = plan_for_scenes(BROLL_PLAN, product_colour=LABELLED["colour"], product_photos=[1])
+    plan = plan_for_scenes(BROLL_PLAN, product_colour=LABELLED["colour"], product_photos=[])
     plan["scenes"][1]["saved_person_in_shot"] = with_presenter
-    calling(fake_model, say, ("write_plan", plan))
+    calling(fake_model, say, ("write_plan", free_plan_from(plan)))
     check_broll_plan(fake_model, say)
 
 
@@ -76,26 +77,17 @@ def draw_and_edit(
 ) -> None:
     from jobs.models import ProducedItem
 
-    picks = [{"item": item, "take": "Copy the shape and glaze."}]
-    drawing = turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})])
-
-    def remove_presenter() -> None:
-        # Remove the presenter after readiness but before the chosen drawing prepares
-        # its room. No shared picture has been paid for at the first decision.
+    if without_presenter:
         ProducedItem.objects.filter(person__kind="portrait").delete()
         ProducedItem.objects.filter(kind="portrait").delete()
-
-    fake_model.respond(
-        "scene_agent",
-        meanwhile(remove_presenter, drawing) if without_presenter else drawing,
-        turn(calls=[("edit_starting_picture", {**EDIT, "picks": picks})]),
-        turn(calls=[("give_up", {"reason": "Need another angle."})]),
-    )
+    picks = [{"library_item": item, "take": "Copy the shape and glaze."}]
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
+        draw(2, picks=picks),
     )
+    run(fake_model, steps)
+    calling(fake_model, say, ("edit_scene_picture", EDIT))
     run(fake_model, steps)
 
 
@@ -222,6 +214,8 @@ def test_swapped_photo_is_recoloured_before_drawing(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    from jobs.models import Job
+
     fake_model.answer_unscripted(
         "label_photo",
         lambda request: (
@@ -231,6 +225,7 @@ def test_swapped_photo_is_recoloured_before_drawing(
         ),
     )
     request.getfixturevalue("stranger_photo")
+    Job.objects.update(colour_photo_positions=[1])
     draw_and_edit(fake_model, steps, say, item=2)
     swap = handoffs("swap_face")[0]
     paint = handoffs("recolour_picture")[0]
@@ -260,15 +255,10 @@ def test_worker_stop_replays_paid_draws_and_checks_without_paying_again(
         WorkerStopped(),
         FACE_PASSES,
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Need another angle."})]),
-    )
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
+        draw(2, picks=[{"library_item": 1, "take": "Copy the shape and glaze."}]),
     )
     with pytest.raises(WorkerStopped):
         steps.run_held()
@@ -297,15 +287,10 @@ def test_unavailable_swap_is_recorded_and_does_not_reach_the_picture_model(
     from .conftest import recorded
 
     fake_model.respond(purpose, *[OutsideServiceDown("service unavailable")] * 3)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "The picture service is unavailable."})]),
-    )
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
+        draw(2, picks=[{"library_item": 1, "take": "Copy the shape and glaze."}]),
     )
     run(fake_model, steps)
     assert not handoffs("draw_scene_picture")

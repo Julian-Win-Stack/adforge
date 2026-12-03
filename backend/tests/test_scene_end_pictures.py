@@ -1,33 +1,25 @@
-"""End pictures through the scene chat, faking only outside services."""
+"""The Producer makes, checks and films an exact end frame through the chat."""
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
 
-from agents.scene_agent.picture_check import (
-    END_PICTURE_FROM_PASSED_START,
-    STARTING_PICTURE_CONTEXT,
-)
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter, ClipFailed, ToolUse
-from jobs.models import ProducedItem, Scene
+from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
-from .test_clip_judge import product
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import (  # noqa: F401
-    FRONT,
-    PAGE_SAYS,
-    PICTURE_FORM,
-    PICTURE_PASSES,
-    picture_checked,
-    sage_green_plan,
-)
+from .conftest import ScriptedProducer, handoffs, recorded, results_of
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_one_agent_scene_pictures import saved_plan as saved_plan
+from .test_scene_pictures import END_PICTURE_PASSES, PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+# Other tests use this shape to read or build older saved calls.
 END_PICTURE = {
     "keep": ["The hand, room and lighting"],
     "change": "The mug is full of tea beneath the pouring spout",
@@ -35,471 +27,245 @@ END_PICTURE = {
 }
 
 
-def test_end_picture_is_made_and_filmed_from_the_first_try_with_its_cases_in_its_notes(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
+@pytest.fixture(autouse=True)
+def direct_scene(saved_plan: None, fake_model: FakeModel, settings: Settings) -> None:
+    settings.QUALITY_CHECKS = True
+    Scene.objects.filter(number=1).update(seconds=6, line="")
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
-    assert "End picture" in results_of("make_end_picture")[0]
-    assert len(handoffs("make_end_picture")) == 1
-    assert "It passes." in results_of("film")[0]
-    [clip] = handoffs("make_broll_clip")
-    assert clip["end_picture"] is not None
-    requests = [request for request in fake_model.turns_taken if request.purpose == "scene_agent"]
-    first = requests[0]
-    tool = next(tool for tool in first.tools if tool.name == "make_end_picture")
-    assert "starting picture" in tool.description
-    assert "spot the product touched" in (tool.arguments.model_fields["change"].description or "")
-    assert "Everything else" in (tool.arguments.model_fields["keep"].description or "")
-    assert all(request.instructions == first.instructions for request in requests)
-    assert all(request.tools == first.tools for request in requests)
+
+def end_picture(scene: int = 1) -> tuple[str, dict[str, Any]]:
+    return "make_end_picture", {
+        "scene": scene,
+        "change": END_PICTURE["change"],
+        "keep": END_PICTURE["keep"],
+    }
+
+
+def edit_picture() -> tuple[str, dict[str, Any]]:
+    return "edit_scene_picture", {
+        "scene": 1,
+        "change": "The mug is closer to the camera",
+        "keep": ["the product and the table"],
+    }
+
+
+def made(producer: ScriptedProducer, call: tuple[str, dict[str, Any]]) -> None:
+    producer.told("Make this for scene 1.", call, turn())
+    producer.woken(turn())
 
 
 @pytest.mark.parametrize("redos", [0, 1])
-def test_end_picture_is_checked_beside_its_start_and_sent_to_h3(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    redos: int,
+def test_the_producer_sees_each_end_beside_its_start_and_films_the_chosen_pair(
+    producer: ScriptedProducer, fake_model: FakeModel, redos: int
 ) -> None:
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(redos)],
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
+    made(producer, draw(picks=[{"library_item": 1, "take": "Copy the shape and glaze."}]))
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    endings = []
+    for _ in range(redos + 1):
+        made(producer, end_picture())
+        reply = recent_results(fake_model)[-1]
+        end = ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).latest("pk")
+        assert [(image.label, image.key) for image in reply.pictures] == [
+            (f"Starting picture {start.pk}", start.file),
+            (f"End picture {end.pk}", end.file),
+        ]
+        assert str(PICTURE_PASSES["product_same"]["says"]) in reply.text
+        assert end.made_from_id == start.pk
+        endings.append(end)
 
-    request = [r for r in fake_model.turns_taken if r.purpose == "scene_agent"][-1]
-    answers = [
-        item
-        for item in request.handoff.conversation
-        if isinstance(item, ToolUse) and item.tool == "make_end_picture"
-    ]
-    answer = answers[-1]
-    assert len(answer.pictures) == 2, results_of("make_end_picture")
-    start, end = [image.key for image in answer.pictures]
-    assert answer.pictures[0].label.startswith("Starting picture")
-    assert answer.pictures[1].label.startswith("End picture")
-    assert "The product matches." in answer.result
-    assert "only that changed" in answer.result
-    assert "product or hand" in answer.result
-    assert "starting picture" in answer.result
-    # Each end picture also gets the starting picture's product photos, never the room.
-    drawn = ProducedItem.objects.get(kind="starting_picture", file=start)
-    assert drawn.sent is not None
-    # Photo 2, unpicked, goes again as an extra view, added afresh to each edit (#516).
-    [photo, view, _room] = drawn.sent["photos"]
-    assert [edit["pictures"] for edit in handoffs("make_end_picture")] == [
-        [start, photo["file"], view["file"]]
-    ] * (redos + 1)
-    for edit in handoffs("make_end_picture"):
-        assert "Image 2: Copy the shape and glaze." in edit["prompt"]
-        assert "room" not in edit["prompt"].split("Keep everything else")[1]
-    assert len({item.pictures[1].key for item in answers}) == redos + 1
-    assert handoffs("make_broll_clip")[0].get("end_picture") is None
-    filmed = handoffs("make_broll_clip")[1]
-    assert filmed["starting_picture"] == start
-    assert filmed["end_picture"] == end
-    assert "End picture" in results_of("film")[-1]
+    edits = handoffs("make_end_picture")
+    assert len(edits) == redos + 1
+    assert len({end.file for end in endings}) == redos + 1
+    for edit in edits:
+        assert edit["pictures"][0] == start.file
+        assert "Copy the shape and glaze." in edit["prompt"]
+    made(producer, film(end_picture=endings[0].pk))
+    [sent] = handoffs("make_broll_clip")
+    assert (sent["starting_picture"], sent["end_picture"]) == (start.file, endings[0].file)
 
 
-def test_end_picture_check_keeps_the_edited_starting_pictures_evidence(
-    fake_model: FakeModel,
-    sage_green_plan: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+def test_an_end_picture_check_keeps_the_edited_starting_pictures_page_evidence(
+    producer: ScriptedProducer,
 ) -> None:
-    from gateway.models import ModelCall
-    from jobs.models import ProducedItem
-
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [
-                            {"item": 1, "take": "Copy the shape."},
-                            {"item": 2, "take": "Copy the handle."},
-                        ],
-                    },
-                )
+    producer.told(
+        "Use a wooden table by the window.",
+        ("set_place", {"scene": 1, "new_place": "A wooden table by a bright kitchen window."}),
+        turn(),
+    )
+    room = ProducedItem.objects.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    made(
+        producer,
+        draw(
+            picks=[
+                {"library_item": 1, "take": "Copy the glaze."},
+                {"library_item": 2, "take": "Copy the handle."},
+                {"picture": room.pk, "take": "Use the setting."},
             ]
         ),
-        turn(calls=[("film", FILM)]),
-        turn(
-            calls=[
-                (
-                    "edit_starting_picture",
-                    {
-                        **END_PICTURE,
-                        "change": "Show the handle more clearly",
-                        "picks": [{"item": 2, "take": "Copy the handle's curve."}],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "The pair is ready to film."})]),
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-
+    made(producer, edit_picture())
+    made(producer, end_picture())
     original, edited = ProducedItem.objects.filter(
-        kind="starting_picture", scene__number=2
-    ).order_by("version")
-    end = ProducedItem.objects.get(kind="end_picture", scene__number=2)
-    assert original.sent is not None
-    a, b, shared = [p["file"] for p in original.sent["photos"]]
-    # The end picture gets the whole chain's product photos; the edit's re-pick of photo 2
-    # replaces the first draw's line for it, and the room picture stays out.
+        kind=ProducedItem.Kind.STARTING_PICTURE
+    ).order_by("pk")
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    expected = {
+        ref["library_number"]: ref["file"]
+        for ref in (original.sent or {})["photos"]
+        if ref.get("library_number") is not None
+    }
+    assert set(expected) == {1, 2}
     [edit] = handoffs("make_end_picture")
-    assert edit["pictures"] == [edited.file, a, b]
-    assert "Image 2: Copy the shape. Image 3: Copy the handle's curve." in edit["prompt"]
-    assert "Copy the handle." not in edit["prompt"]
-    assert "same look and light" not in edit["prompt"]
-    assert end.sent is not None
-    assert [p["library_number"] for p in end.sent["photos"]] == [1, 2]
-    check = ModelCall.objects.filter(purpose="check_scene_picture").order_by("created_at", "pk")[2]
-    assert [image["key"] for image in check.images] == [end.file, edited.file, a, b, shared]
-    assert check.handoff["photos"] == [
-        "Image 1: Copy the shape." + PAGE_SAYS,
-        f"Image 2: Copy the handle's curve. (The page photo shows: {FRONT}, side: front; sent "
-        "recoloured to sage-green.)",
-        "Image 3 shows the room alone.",
-    ]
+    assert edit["pictures"][0] == edited.file
+    assert set(edit["pictures"][1:]) == set(expected.values())
+    assert {ref["library_number"] for ref in (end.sent or {})["photos"]} == {1, 2}
+    checked = ModelCall.objects.filter(purpose="check_scene_picture").latest("pk")
+    assert [image["key"] for image in checked.images[:2]] == [end.file, edited.file]
+    assert {image["key"] for image in checked.images[2:]} == {*expected.values(), room.file}
 
 
-@pytest.mark.parametrize("edit", [False, True])
-def test_new_starting_picture_drops_its_old_end_picture(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    edit: bool,
+@pytest.mark.parametrize("edit", [False, True], ids=["draw", "edit"])
+def test_a_new_starting_picture_cannot_use_the_old_starting_pictures_end(
+    producer: ScriptedProducer, edit: bool
 ) -> None:
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    replacement = (
-        (
-            "edit_starting_picture",
-            {
-                **END_PICTURE,
-                "change": "The mug is closer to the camera",
-                "picks": PICTURE_FORM["picks"],
-            },
-        )
-        if edit
-        else ("draw_starting_picture", {**PICTURE_FORM, "camera": "Closer to the mug"})
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[replacement]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert "end picture was dropped" in results_of(replacement[0])[-1]
-    filmed = handoffs("make_broll_clip")
-    assert len(filmed) == 2
-    assert filmed[-1]["starting_picture"] != filmed[0]["starting_picture"]
-    assert "end_picture" not in filmed[-1]
+    made(producer, draw())
+    made(producer, end_picture())
+    old_end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    made(producer, edit_picture() if edit else draw(description="Closer to the mug."))
+    new_start = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
+    assert old_end.made_from_id != new_start.pk
+
+    producer.told("Try the earlier ending.", film(end_picture=old_end.pk), turn())
+    assert "Choose an end picture made from this starting picture" in results_of("film")[-1]
+    assert not producer.steps.held
+    assert not handoffs("make_broll_clip")
+
+    made(producer, film())
+    [sent] = handoffs("make_broll_clip")
+    assert sent["starting_picture"] == new_start.file
+    assert sent.get("end_picture") is None
 
 
-def test_h3_refusal_of_an_end_picture_is_told_to_agent_and_recorded_for_developer(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
+def test_h3_refusal_of_an_end_picture_reaches_the_producer_and_developer(
+    producer: ScriptedProducer, fake_model: FakeModel, api: APIClient
 ) -> None:
-    failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
+    failed = {**END_PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
     fake_model.respond("check_scene_picture", PICTURE_PASSES, failed)
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    fake_model.respond("make_clip", {}, ClipFailed("The end image is refused"))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The end picture was refused."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert "H3 refused" in results_of("film")[-1]
-    assert any("H3 refused" in text for _, text in recorded(api, session_id))
+    fake_model.respond("make_clip", ClipFailed("The end image is refused"))
+    made(producer, draw())
+    made(producer, end_picture())
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    made(producer, film(end_picture=end.pk))
+
+    assert "H3 refused" in recent_results(fake_model)[-1].text
+    assert any("H3 refused" in text for _, text in recorded(api, producer.session_id))
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).exists()
     assert all(
         warning["kind"] != "failed_end_picture_filmed"
-        for warning in api.get(f"/api/sessions/{session_id}/warnings/").json()
+        for warning in api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
     )
     assert not any(
         "H3 refused" in message["text"]
-        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
+        for message in api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     )
 
 
-@pytest.mark.parametrize("edit", [False, True], ids=["draws", "edits"])
-def test_five_starting_picture_tries_leave_six_end_picture_tries(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    edit: bool,
+@pytest.mark.parametrize("edit", [False, True], ids=["draw", "edit"])
+def test_starting_and_end_pictures_have_independent_six_picture_budgets(
+    producer: ScriptedProducer, edit: bool
 ) -> None:
-    from .test_scene_pictures import PICTURE_PASSES
-
-    failed = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The object floats."}}
-    fake_model.respond("check_scene_picture", *([failed] * 4), PICTURE_PASSES)
-    starting = (
-        ("edit_starting_picture", {**END_PICTURE, "picks": PICTURE_FORM["picks"]})
-        if edit
-        else ("draw_starting_picture", PICTURE_FORM)
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        *[turn(calls=[starting]) for _ in range(4)],
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(7)],
-        turn(calls=[starting]),
-        turn(calls=[starting]),
-        turn(calls=[("give_up", {"reason": "Both picture budgets are used."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert paid_for().count("make_end_picture") == 6
-    assert len(results_of("make_end_picture")) == 7
+    made(producer, draw())
+    run = SceneAgentRun.objects.get()
+    SceneAgentRun.objects.filter(pk=run.pk).update(starting_pictures=5, end_pictures=5)
+    made(producer, end_picture())
+    producer.told("Try another ending.", end_picture(), turn())
     assert "All 6 end-picture tries" in results_of("make_end_picture")[-1]
-    assert ProducedItem.objects.filter(kind="starting_picture", scene__number=2).count() == 6
-    assert "All 6 starting-picture tries" in results_of(starting[0])[-1]
-    assert "6 end-picture tries" in results_of("make_end_picture")[0]
+    assert len(handoffs("make_end_picture")) == 1
+
+    call = edit_picture() if edit else draw(description="Closer to the mug.")
+    made(producer, call)
+    producer.told("Try another start.", call, turn())
+    assert "All 6 starting-picture tries" in results_of(call[0])[-1]
+    assert not producer.steps.held
+    run.refresh_from_db()
+    assert (run.starting_pictures, run.end_pictures) == (6, 6)
 
 
-def test_missing_start_and_failed_end_picture_are_explained_without_swapping_the_start(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
+def test_missing_start_and_failed_end_are_explained_and_leave_the_start_available(
+    producer: ScriptedProducer, fake_model: FakeModel, api: APIClient
 ) -> None:
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
+    producer.told("Make the ending now.", end_picture(), turn())
+    assert "Draw or fit a starting picture" in results_of("make_end_picture")[-1]
+    assert not producer.steps.held
+
+    made(producer, draw())
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     fake_model.respond("make_end_picture", BlockedBySafetyFilter("The edit is refused"))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
+    made(producer, end_picture())
+    assert (
+        SceneStep.objects.get(kind=SceneStep.Kind.END_SCENE_PICTURE).status
+        == SceneStep.Status.FAILED
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    answers = results_of("make_end_picture")
-    assert "no starting picture" in answers[0]
-    assert "safety filter refused" in answers[1]
-    # Recorded once, by the loop, naming the scene: not a second time by the tool itself.
-    failed = [text for _, text in recorded(api, session_id) if "make_end_picture" in text]
-    assert len(failed) == 1
-    assert failed[0].startswith(
-        "The scene_agent's make_end_picture tool failed on scene 2 (BlockedBySafetyFilter: "
-    )
-    # With no end picture made, both clips are filmed from the starting picture alone.
-    assert all("end_picture" not in sent for sent in handoffs("make_broll_clip"))
+    assert "safety filter" in recent_results(fake_model)[-1].text
+    assert recorded(api, producer.session_id)
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).exists()
+
+    made(producer, film())
+    [sent] = handoffs("make_broll_clip")
+    assert sent["starting_picture"] == start.file and sent.get("end_picture") is None
 
 
-def test_an_end_picture_that_cant_be_checked_is_recorded_with_its_scene(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
+def test_an_unchecked_end_is_saved_and_its_notice_names_the_scene(
+    producer: ScriptedProducer, fake_model: FakeModel, api: APIClient
 ) -> None:
-    from gateway.types import UnusableReply
-
-    from .test_scene_pictures import PICTURE_PASSES
-
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
     fake_model.respond(
         "check_scene_picture",
         PICTURE_PASSES,
         UnusableReply("No answer", input_tokens=0, output_tokens=0),
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "The end picture went unchecked."})]),
+    made(producer, draw())
+    made(producer, end_picture())
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert (end.ruling or {})["status"] == "unchecked"
+    assert '"status": "unchecked"' in recent_results(fake_model)[-1].text
+    assert any(
+        "Scene 1's end picture could not be checked" in text
+        for _, text in recorded(api, producer.session_id)
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    assert (
-        "problem",
-        "Scene 2's end picture could not be checked; the scene agent must inspect it.",
-    ) in recorded(api, session_id)
-
-
-def test_only_the_starting_picture_check_asks_if_the_product_is_ready_for_the_action(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    from .test_scene_pictures import END_PICTURE_PASSES, PICTURE_PASSES
-
-    # Readiness belongs to the first frame, so an end picture ignores that finding.
-    would_fail = {
-        **END_PICTURE_PASSES,
-        "product_ready": {"passes": False, "says": "The pack is sealed."},
-    }
-    fake_model.respond("check_scene_picture", PICTURE_PASSES, would_fail)
-    fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-
-    starting, end = [r for r in fake_model.asked if r.purpose == "check_scene_picture"]
-    assert starting.handoff.model_dump()["scene_action"] == Scene.objects.get(number=2).shows
-    assert "scene_kind" not in end.handoff.model_dump()
-    assert STARTING_PICTURE_CONTEXT in starting.instructions
-    assert STARTING_PICTURE_CONTEXT not in end.instructions
-    assert set(starting.output.model_fields) == {"product_same", "physics", "product_ready"}
-    assert set(end.output.model_fields) == {"product_same", "physics"}
-    made = ProducedItem.objects.get(kind="end_picture")
-    assert made.ruling == {"status": "passed", "answers": END_PICTURE_PASSES}
 
 
 @pytest.mark.parametrize("start", ["passed", "failed", "unchecked"])
-def test_end_picture_check_fails_only_what_changed_from_a_passed_start(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    start: str,
+def test_end_checks_compare_only_with_a_passed_start_and_ignore_readiness(
+    producer: ScriptedProducer, fake_model: FakeModel, start: str
 ) -> None:
-    from gateway.models import ModelCall
-    from gateway.types import UnusableReply
-
-    from .test_scene_pictures import END_PICTURE_PASSES, PICTURE_PASSES
-
-    failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The cap is plain."}}
+    failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is plain."}}
     checks: dict[str, dict[str, Any] | BaseException] = {
         "passed": PICTURE_PASSES,
         "failed": failed,
         "unchecked": UnusableReply("no answer", input_tokens=1, output_tokens=1),
     }
-    fake_model.respond("check_scene_picture", checks[start], END_PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "The pair is ready to film."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-
-    drawn = ProducedItem.objects.get(kind="starting_picture", scene__number=2)
-    assert drawn.ruling is not None and drawn.ruling["status"] == start
-    end = ProducedItem.objects.get(kind="end_picture", scene__number=2)
+    end_with_readiness = {
+        **END_PICTURE_PASSES,
+        "product_ready": {"passes": False, "says": "The pack is sealed."},
+    }
+    fake_model.respond("check_scene_picture", checks[start], end_with_readiness)
+    made(producer, draw())
+    made(producer, end_picture())
+    original = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert (original.ruling or {})["status"] == start
     assert end.ruling == {"status": "passed", "answers": END_PICTURE_PASSES}
-    first, check = ModelCall.objects.filter(purpose="check_scene_picture").order_by(
-        "created_at", "pk"
-    )
-    # The end check keeps the starting picture's product photos, views and room.
-    photos = sorted(image["key"] for image in first.images[1:])
-    keys = [image["key"] for image in check.images]
-    assert check.system_prompt is not None
-    told = check.system_prompt.instructions
-    if start == "passed":
-        # The passed starting picture goes beside the end picture, and only changes fail.
-        assert keys[:2] == [end.file, drawn.file]
-        assert sorted(keys[2:]) == photos
-        assert check.images[0]["label"].startswith("The end picture to check")
-        assert "starting picture it was edited from" in check.images[1]["label"]
-        assert END_PICTURE_FROM_PASSED_START in told
-    else:
-        # A failed or unchecked start gives nothing to compare with: the end is judged whole.
-        assert keys[0] == end.file
-        assert sorted(keys[1:]) == photos
-        assert check.images[0]["label"].startswith("The end picture to check")
-        assert END_PICTURE_FROM_PASSED_START not in told
+
+    start_request, end_request = [r for r in fake_model.asked if r.purpose == "check_scene_picture"]
+    assert start_request.handoff.model_dump()["scene_action"] == Scene.objects.get(number=1).shows
+    assert "scene_kind" not in end_request.handoff.model_dump()
+    assert set(start_request.output.model_fields) == {"product_same", "physics", "product_ready"}
+    assert set(end_request.output.model_fields) == {"product_same", "physics"}
+    first_check, end_check = ModelCall.objects.filter(purpose="check_scene_picture").order_by("pk")
+    expected = [end.file, original.file] if start == "passed" else [end.file]
+    assert [image["key"] for image in end_check.images[: len(expected)]] == expected
+    assert {image["key"] for image in end_check.images[len(expected) :]} == {
+        image["key"] for image in first_check.images[1:]
+    }

@@ -136,22 +136,19 @@ def _scene(folder: Path) -> SavedScene:
     return SavedScene(number=number, folder=folder, **values)
 
 
-def as_plan_scene(scene: SavedScene) -> dict[str, Any]:
-    """Put a saved scene's speech and action on the checked plan form."""
+def as_plan_scene(scene: SavedScene, *, presenter: str, narrator: str) -> dict[str, Any]:
+    """Put a saved scene's speech and action in the Producer's free plan."""
     from jobs.pace import h3_clip_seconds
 
-    if scene.talking:
-        on_screen = "talking"
-        sound = "speaking"
-    else:
-        on_screen = "using"
-        sound = "voice_over" if scene.line else "music"
+    shows = scene.shows or "The presenter talks to the camera."
+    visible = scene.talking or scene.person_shown == "has face"
+    speaker = narrator if visible and not scene.talking else presenter
     return {
-        "on_screen": on_screen,
-        "starts_from": "drawn",
-        "sound": sound,
+        "purpose": shows,
+        "shows": shows,
+        "people": [presenter] if visible else [],
+        "speaker": speaker if scene.line else None,
         "seconds": h3_clip_seconds(len(scene.line.split())),
-        "shows": scene.shows or "The presenter talks to the camera.",
-        "saved_person_in_shot": scene.talking or scene.person_shown == "has face",
         "line": scene.line or None,
+        "text_only": False,
     }

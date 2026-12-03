@@ -67,7 +67,7 @@ def test_speaking_clips_are_matched_before_the_mix(tmp_path: Path) -> None:
 @pytest.mark.django_db
 @pytest.mark.real_ffmpeg
 def test_named_speakers_share_one_voice_level_in_the_finished_ad(tmp_path: Path) -> None:
-    session = Session.objects.create(one_agent=True)
+    session = Session.objects.create()
     job = Job.start(session, product_url="https://shop.example/mug")
     call = ToolCall.objects.create(
         session=session, job=job, agent="producer", tool="film", call_id="film-clips", arguments={}

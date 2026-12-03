@@ -23,8 +23,7 @@ pytestmark = [
 
 
 @pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
+def checks_off(settings: Settings) -> None:
     settings.QUALITY_CHECKS = False
 
 

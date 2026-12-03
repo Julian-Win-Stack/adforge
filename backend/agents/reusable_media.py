@@ -7,7 +7,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from chat.models import Session
-from jobs import cast, cut_and_send, scene_references, stale, work
+from jobs import cast, cut_and_send, scene_pictures, scene_references, stale, work
 from jobs.library import library_of
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.plan_form import EARLIER_PRESENTER
@@ -34,11 +34,7 @@ def pictures(session_id: UUID) -> QuerySet[ProducedItem]:
     return (
         ProducedItem.objects.filter(job__session_id=session_id, kind__in=PICTURE_NAMES)
         .filter(Q(scene__isnull=True) | Q(scene__job__session_id=session_id))
-        .filter(
-            Q(step__isnull=True)
-            | Q(step__status=SceneStep.Status.FINISHED)
-            | Q(step__kind=SceneStep.Kind.SCENE_AGENT)
-        )
+        .filter(Q(step__isnull=True) | scene_pictures.SAVED_PICTURE_STEP)
         .exclude(file="")
     )
 

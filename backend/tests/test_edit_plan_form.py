@@ -1,22 +1,39 @@
-"""Edit a checked plan through the Producer and read the resulting scene cards."""
+"""Edit a free-scene plan through the Producer and read the resulting scene cards."""
 
 from typing import Any
 
 import pytest
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
-from agents.scene_tools import start_pending_note
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
+from jobs.library import SentList
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.work import scene_speech
 
-from .conftest import ScriptedProducer, facts_ok, handoffs, results_of
-from .test_scene_agent_changes import change
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .conftest import ScriptedProducer, results_of
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import MIXED_SCENES, free_scene_from, plan, write_through_chat
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+
+def filming_receipt(scene: Scene) -> dict[str, Any]:
+    """A kept clip records the voice it was sent, including silence."""
+    words, _, _ = scene_speech(scene)
+    return SentList(
+        colour="green",
+        pictures=[],
+        pieces=[],
+        left_out=[],
+        recolours=[],
+        prompt="Film the planned scene.",
+        voice_words=words,
+    ).model_dump(mode="json")
 
 
 def _keep_a_clip(scene: Scene) -> ProducedItem:
@@ -32,31 +49,17 @@ def _keep_a_clip(scene: Scene) -> ProducedItem:
         **SceneStep.snapshot(scene),
     )
     return scene.produced.create(
-        job=scene.job, step=step, kind=ProducedItem.Kind.CLIP, file=f"scene-{scene.number}.mp4"
+        job=scene.job,
+        step=step,
+        kind=ProducedItem.Kind.CLIP,
+        file=f"scene-{scene.number}.mp4",
+        sent=filming_receipt(scene),
     )
 
 
 def _cards(api: APIClient, session_id: str) -> list[dict[str, Any]]:
     cards: list[dict[str, Any]] = api.get(f"/api/sessions/{session_id}/scenes/").json()
     return cards
-
-
-def _have_checked_scenes() -> None:
-    job = Job.objects.get()
-    job.scenes.update(fact_checked=True)
-    job.produced.create(kind=ProducedItem.Kind.PORTRAIT, file="presenter.png")
-
-
-def _start_scene(producer: ScriptedProducer, number: int) -> SceneStep:
-    producer.told(
-        "Go ahead with this shot.",
-        (
-            "start_scene_agent",
-            {"scene": number, "instruction": "Film the shot.", "quotes": ["Go ahead"]},
-        ),
-        "I started the scene.",
-    )
-    return SceneStep.objects.select_related("scene").get(kind=SceneStep.Kind.SCENE_AGENT)
 
 
 def test_a_talking_scene_can_become_a_product_voice_over_without_reusing_its_clip(
@@ -72,7 +75,7 @@ def test_a_talking_scene_can_become_a_product_voice_over_without_reusing_its_cli
 
     producer.told(
         "Open on the mug with her voice over it.",
-        ("edit_scene", {"scene": 1, "scene_plan": MIXED_SCENES[1]}),
+        ("edit_scene", {"scene": 1, "scene_plan": free_scene_from(MIXED_SCENES[1])}),
         "I'll check the new shot before making it.",
     )
 
@@ -105,7 +108,7 @@ def test_add_remove_and_reorder_a_product_scene_without_replacing_the_kept_clips
 
     producer.told(
         "Add a silent product shot between those two.",
-        ("add_scene", {"at": 2, "scene_plan": product}),
+        ("add_scene", {"at": 2, "scene_plan": free_scene_from(product)}),
         "I added the product shot.",
     )
     assert results_of("add_scene")[-1].startswith("Changed the plan:")
@@ -145,13 +148,9 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     write_through_chat(producer, fake_model, product_page_url, plan())
     job = Job.objects.get()
     before = list(job.scenes.order_by("number").values())
-    changes = {
-        **MIXED_SCENES[1],
-        "on_screen": "text",
-        "seconds": None,
-        "starts_from": "real_photo",
+    changes = free_scene_from(MIXED_SCENES[1]) | {
+        "seconds": 0,
         "start_photo": 90,
-        "saved_person_in_shot": True,
     }
 
     producer.told(
@@ -161,11 +160,8 @@ def test_a_refused_edit_returns_all_problems_and_leaves_the_plan_unchanged(
     )
 
     (refused,) = results_of("edit_scene")
-    assert "Scene 1: Give the scene a length in seconds." in refused
-    assert "Scene 1: A shot of only the product or text cannot show the saved person." in refused
-    assert "Scene 1: An only-text scene has no starting photo." in refused
-    assert "Scene 1: The library has no picture 90." in refused
-    assert "Scene 1: Only-text scenes cannot have a voice-over." in refused
+    assert "Choose a cut above zero and at most 15 seconds" in refused
+    assert "The library has no picture 90." in refused
     assert list(job.scenes.order_by("number").values()) == before
 
 
@@ -187,7 +183,7 @@ def test_changing_only_the_length_makes_the_old_clip_stale_but_keeps_its_facts(
 
     producer.told(
         "Give the product shot another half second.",
-        ("edit_scene", {"scene": 2, "scene_plan": {**product, "seconds": 5.5}}),
+        ("edit_scene", {"scene": 2, "scene_plan": free_scene_from(product) | {"seconds": 5.5}}),
         "I changed its length.",
     )
 
@@ -196,98 +192,32 @@ def test_changing_only_the_length_makes_the_old_clip_stale_but_keeps_its_facts(
     assert scene.seconds == 5.5
     assert scene.fact_checked
     [card] = _cards(api, producer.session_id)
+    assert card["scene"] == 2
     [earlier] = card["versions"]
     assert earlier["clip"] == clip.pk
     assert not earlier["in_ad"]
 
 
-def test_the_scene_agent_can_check_new_words_for_a_shared_action_but_cannot_change_its_path(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    action = "The whole mug sits beside the window."
-    talking, product = ({**each, "shows": action} for each in MIXED_SCENES[:2])
-    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[talking, product]))
-    _have_checked_scenes()
-    _start_scene(producer, 2)
-    line = "The smooth glaze catches the light when morning comes through the window."
-    new_action = "Two whole mugs sit beside the window."
-    finding = "Scene 1 shows one mug."
-    fake_model.respond("fact_check", facts_ok(2), facts_ok(2))
-    fake_model.respond("check_scene_cohesion", {"decision": "mismatch", "reason": finding})
-
-    def finish() -> Turn:
-        scene = Scene.objects.get(number=2)
-        assert (scene.shows, scene.person_shown) == (new_action, Scene.PersonShown.NO_FACE)
-        return turn(
-            calls=[("give_up", {"reason": "A new shot still needs the Producer's go-ahead."})]
-        )
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[change(line=line, shows=action, kind="talking", person_shown="has face")]),
-        turn(
-            calls=[
-                change(
-                    line=line,
-                    shows=action,
-                    kind_why="The close view lets us see the glaze.",
-                    person_shown="has face",
-                )
-            ]
-        ),
-        turn(calls=[change(line=line, shows=new_action, person_shown="has face")]),
-        finish,
-    )
-
-    producer.steps_run()
-
-    refused, accepted, changed_action = results_of("change_scene")
-    assert "change this scene's filming path in the plan" in refused
-    assert "The scene row changed: line." in accepted
-    assert "product" in accepted and "voice over" in accepted and "saved person: no" in accepted
-    assert f"Cohesion check: {finding}" in changed_action
-    assert f"Shows: {new_action}" in changed_action and "saved person: no" in changed_action
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
-
-
-def test_a_pending_note_reopens_the_same_scene_after_it_moves(
+def test_a_running_draw_stays_with_its_scene_after_reordering(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan())
-    _have_checked_scenes()
-    step = _start_scene(producer, 2)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw scene two.", draw(2), "It is underway.")
+    step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+    assert step.status == SceneStep.Status.RUNNING
 
     producer.told(
-        "Keep the mug in the light and open with this scene.",
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": "Keep the mug in the light.",
-                        "quotes": ["Keep the mug in the light"],
-                    }
-                ]
-            },
-        ),
+        "Open with this scene.",
         ("reorder_scenes", {"order": [2, 1, 3]}),
-        "I moved the scene and passed on the note.",
+        "I moved it to the opening.",
     )
+
     assert "Nothing made for the ad is stale" in results_of("reorder_scenes")[-1]
-
-    # The worker loaded the step before the reorder. Its finished clip commits before
-    # it can reopen the note, which arrived just as that work was ending.
-    step.status = SceneStep.Status.FINISHED
-    step.finished_at = timezone.now()
-    step.save(update_fields=["status", "finished_at"])
-    fixing = step.agent_fix
-    fixing.finished_at = fixing.scene_runs.get(number=1).created_at
-    fixing.save(update_fields=["finished_at"])
-    assert step.scene.number == 2
     assert Scene.objects.get(pk=step.scene_id).number == 1
-
-    assert start_pending_note(step)
-
-    follow_up = ToolCall.objects.get(tool="pass_note").scene_steps.get()
-    assert (follow_up.scene_id, follow_up.scene.number) == (step.scene_id, 1)
+    producer.steps.run_next()
+    step.refresh_from_db()
+    assert step.status == SceneStep.Status.FINISHED
+    assert step.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE).scene_id == step.scene_id
+    assert recent_results(fake_model)[-1].pictures

@@ -19,6 +19,8 @@ from gateway.fake import FakeModel, turn
 from gateway.types import RefusedForMoney
 from jobs.notices import warnings_for_ad
 
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_regression_full_runner import script_render
 from .test_regression_runner import saved_scenario  # noqa: F401
 
@@ -58,11 +60,22 @@ def fixes(fake_model: FakeModel, scene: int, note: str) -> None:
         "produce",
         turn(
             calls=[
-                ("pass_note", {"scenes": [{"scene": scene, "instruction": note, "quotes": [note]}]})
+                (
+                    "file_scene_change",
+                    {
+                        "scene": scene,
+                        "instruction": note,
+                        "quotes": [note],
+                        "new_asked_change": note,
+                    },
+                ),
+                draw(scene, description="Show the product with its actual outline in soft light."),
             ]
         ),
         turn(says="Working on it."),
-        turn(calls=[("assemble_ad", {})]),
+        turn(calls=[film(scene, owner_asked=True)]),
+        turn(says="Filming the corrected reference."),
+        turn(calls=[keep(scene), ("assemble_ad", {})]),
         turn(says="Your new ad is ready."),
     )
 

@@ -1,44 +1,38 @@
 """Existing scene runs keep each kind's consumed tries across the budget split."""
 
-from collections.abc import Callable
-
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-from gateway.fake import FakeModel, turn
-from jobs.models import SceneAgentRun
+from chat.models import Session
+from jobs.models import Job, ProducedItem, SceneAgentRun
 
-from .conftest import HeldSteps
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .archived_cards import saved_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("ends", [0, 2])
-def test_existing_picture_tries_are_split_without_losing_paid_work(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    ends: int,
-) -> None:
-    fake_model.respond(
-        "scene_agent",
-        *[turn(calls=[("draw_starting_picture", PICTURE_FORM)]) for _ in range(3)],
-        *[turn(calls=[("make_end_picture", END_PICTURE)]) for _ in range(ends)],
-        turn(calls=[("give_up", {"reason": "Keep these pictures."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
+def test_existing_picture_tries_are_split_without_losing_paid_work(ends: int) -> None:
+    job = Job.start(Session.objects.create())
+    scene = job.scenes.create(number=1, shows="A hand pours water into the mug.")
+    step, fix = saved_run(scene)
+    run = fix.scene_runs.get()
+    run.starting_pictures, run.end_pictures = 3, ends
+    run.save(update_fields=["starting_pictures", "end_pictures"])
+    for kind, count in (
+        (ProducedItem.Kind.STARTING_PICTURE, 3),
+        (ProducedItem.Kind.END_PICTURE, ends),
+    ):
+        for version in range(1, count + 1):
+            job.produced.create(
+                scene=scene,
+                step=step,
+                kind=kind,
+                version=version,
+                file=f"archive/{kind}-{version}.png",
+                sent={"run": run.pk},
+            )
 
     before = [("jobs", "0092_produced_end_card")]
     after = [("jobs", "0093_separate_picture_tries")]
@@ -46,11 +40,14 @@ def test_existing_picture_tries_are_split_without_losing_paid_work(
     try:
         executor.migrate(before)
         old = executor.loader.project_state(before).apps.get_model("jobs", "SceneAgentRun")
-        assert old.objects.get().pictures == 3 + ends
+        assert old.objects.get(pk=run.pk).pictures == 3 + ends
         MigrationExecutor(connection).migrate(after)
     finally:
         # Back to every migration, so later tests on this database see today's tables.
         latest = MigrationExecutor(connection)
         latest.migrate(latest.loader.graph.leaf_nodes())
-    kept = SceneAgentRun.objects.get()
+    kept = SceneAgentRun.objects.get(pk=run.pk)
     assert (kept.starting_pictures, kept.end_pictures) == (3, ends)
+    assert list(job.produced.order_by("id").values_list("sent__run", flat=True)) == [run.pk] * (
+        3 + ends
+    )

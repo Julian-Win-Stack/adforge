@@ -1,10 +1,6 @@
-"""The side picker and true crops (#524): a scene agent's pick that isn't the product alone
-goes to the image model and both checks as a crop of the page photo at the picker's box, cut
-in code from the photo's real pixels, never as a redrawn cut-out. Outside services faked."""
+"""A Producer pick can use a crop of the page photo's real pixels at the side picker's box."""
 
 import io
-import json
-from collections.abc import Callable
 from typing import Any
 
 import PIL.Image
@@ -14,24 +10,28 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.types import BlockedBySafetyFilter
 from jobs import library_sheets, side_photos
 from jobs.cut_and_send import ad_colour, colour_reference
 from jobs.library import OwnerPhoto, PagePhoto, add_to_library, library_of
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto
 
-from .conftest import HeldSteps, handoffs, paid_for, photo, recorded
-from .library_photos import label
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_face_swap import (
-    FACE_PASSES,
-    checked_scene_two,
-    scene_two_with_presenter,  # noqa: F401
+from .conftest import (
+    ScriptedProducer,
+    handoffs,
+    paid_for,
+    photo,
+    plan_for_scenes,
+    recorded,
+    results_of,
 )
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .library_photos import label
+from .test_page_views_to_the_judge import page_draw, page_views_plan  # noqa: F401
+from .test_picture_check_every_fault import END_FRAME
+from .test_producer_broll import BROLL_PLAN
+from .test_scene_face_swap import FACE_PASSES
+from .test_write_plan import free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -74,28 +74,14 @@ def picker_answer(number: int, box: dict[str, float] | None = BOX) -> dict[str, 
     }
 
 
-def draw(
-    fake_model: FakeModel,
-    steps: HeldSteps,
-    say: Callable[..., None],
-    number: int,
-    *then: Any,
-) -> None:
-    """Scene 2's agent draws a starting picture from product photo 1 and photo `number`,
-    takes the turns `then`, then gives up."""
-    picks = [{"item": 1, "take": "Copy the shape."}, {"item": number, "take": "Copy the grip."}]
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        *then,
-        turn(calls=[("give_up", {"reason": "Need another angle."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show use.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
+def draw_from(producer: ScriptedProducer, number: int, *, scene: int = 2) -> None:
+    """Draw from both the ad's product photo and the chosen photo."""
+    picks = [
+        {"library_item": 1, "take": "Copy the shape."},
+        {"library_item": number, "take": "Copy the grip."},
+    ]
+    producer.told("Draw from these photos.", page_draw(scene, picks=picks))
+    producer.steps.run_held()
 
 
 def asked(fake_model: FakeModel, purpose: str) -> list[Any]:
@@ -114,14 +100,12 @@ def sent_files() -> list[str]:
 
 def test_a_held_photo_goes_to_the_image_model_and_the_check_as_its_true_crop(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     number = held_photo()
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     crop = crop_of(number)
     original = LibraryItem.objects.get(number=number)
     sent = handoffs("draw_scene_picture")[0]["pictures"]
@@ -131,32 +115,29 @@ def test_a_held_photo_goes_to_the_image_model_and_the_check_as_its_true_crop(
     with PIL.Image.open(io.BytesIO(file_store.read(original.file))) as whole:
         expected = whole.convert("RGB").crop(CROP)
     assert cut.size == (464, 580)
-    assert list(cut.getdata()) == list(expected.getdata())
+    assert cut.tobytes() == expected.tobytes()
     assert "make_product_only" not in paid_for()
     assert "pick_cut_out_helpers" not in paid_for()
     (check,) = asked(fake_model, "check_scene_picture")
     assert crop.file in [image.key for image in check.images]
     assert sent_files() == sent
-    # The picker is shown every page photo one by one, each named, with the ad's colour.
+    # Each page photo is shown once with its own page label and colour.
     (picker,) = asked(fake_model, "pick_side_photos")
-    page = [item.file for item in LibraryItem.objects.order_by("number")[:number]]
-    assert [image.key for image in picker.images] == page
+    page = LibraryItem.objects.filter(source__came_from="page_photo").order_by("number")
+    assert [image.key for image in picker.images] == list(page.values_list("file", flat=True))
     assert all(image.label.startswith("Photo ") for image in picker.images)
-    assert ad_colour(Job.objects.get()) in picker.handoff.model_dump_json()
+    assert original.colour in picker.handoff.model_dump_json()
 
 
 def test_the_picker_is_asked_once_per_ad(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     number = held_photo()
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number)
-    # A second run, as after a restart or by another scene: nothing is asked or cut again.
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
+    draw_from(producer, number, scene=1)
     assert len(asked(fake_model, "pick_side_photos")) == 1
     assert paid_for().count("pick_side_photos") == 1
     assert LibraryItem.objects.filter(source__came_from="true_crop").count() == 1
@@ -166,15 +147,13 @@ def test_the_picker_is_asked_once_per_ad(
 
 def test_a_box_covering_most_of_the_photo_sends_it_whole(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     number = held_photo()
     most = {"left": 0.05, "top": 0.05, "right": 0.95, "bottom": 0.9}
     fake_model.respond("pick_side_photos", picker_answer(number, most))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     original = LibraryItem.objects.get(number=number)
     assert original.file in handoffs("draw_scene_picture")[0]["pictures"]
     assert not LibraryItem.objects.filter(source__came_from="true_crop").exists()
@@ -191,10 +170,8 @@ def test_a_box_covering_most_of_the_photo_sends_it_whole(
 )
 def test_a_pick_with_no_usable_crop_goes_whole_with_a_developer_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
     box: dict[str, float] | None,
@@ -202,7 +179,7 @@ def test_a_pick_with_no_usable_crop_goes_whole_with_a_developer_notice(
 ) -> None:
     number = held_photo()
     fake_model.respond("pick_side_photos", picker_answer(number, box))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     original = LibraryItem.objects.get(number=number)
     assert original.file in handoffs("draw_scene_picture")[0]["pictures"]
     assert "make_product_only" not in paid_for()
@@ -218,10 +195,8 @@ def test_a_pick_with_no_usable_crop_goes_whole_with_a_developer_notice(
 )
 def test_a_failed_picker_keeps_the_redraw_and_is_not_asked_again(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
     failure: Exception,
@@ -231,13 +206,19 @@ def test_a_failed_picker_keeps_the_redraw_and_is_not_asked_again(
     down = isinstance(failure, OutsideServiceDown)
     tries = len(settings.RETRY_DELAYS_SECONDS) + 1 if down else 1
     fake_model.respond("pick_side_photos", *[failure] * tries)
-    edit = {
-        "keep": ["the product"],
-        "change": "Show the grip more clearly",
-        "anything_else": "not needed here",
-        "picks": [{"item": number, "take": "Copy the grip."}],
-    }
-    draw(fake_model, steps, say, number, turn(calls=[("edit_starting_picture", edit)]))
+    producer.told(
+        "Keep the grip photo among the scene's references.",
+        ("set_references", {"scene": 2, "pictures": [{"number": number, "for": "in-use"}]}),
+    )
+    draw_from(producer, number)
+    producer.told(
+        "Show the grip more clearly.",
+        (
+            "edit_scene_picture",
+            {"scene": 2, "keep": ["the product"], "change": "Show the grip more clearly"},
+        ),
+    )
+    producer.steps.run_held()
     # The edit's pick is never asked again: what is asked is only what was scripted.
     assert len(asked(fake_model, "pick_side_photos")) == tries
     assert paid_for().count("make_product_only") == 1
@@ -251,17 +232,14 @@ def test_a_failed_picker_keeps_the_redraw_and_is_not_asked_again(
 
 def test_an_other_colour_picks_crop_is_recoloured(
     fake_model: FakeModel,
-    page_read: str,
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
-    checked_scene_two(fake_model, say)
     job = Job.objects.get()
     assert job.product_photos == [1] and not job.colour_photo_positions
     number = held_photo(colour="black")
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     crop = crop_of(number)
     (recolour,) = handoffs("recolour_picture")
     assert recolour["pictures"] == [crop.file, job.product.library.get(number=1).file]
@@ -269,7 +247,12 @@ def test_an_other_colour_picks_crop_is_recoloured(
     assert painted.file in handoffs("draw_scene_picture")[0]["pictures"]
     # A version of a crop is the crop's photo's too: never shown as an item to pick.
     assert painted.number not in library_sheets.sheets_of(job, drawn=False).entries
-    assert f"\n{painted.number}. " not in told_to_the_scene_agent(fake_model)
+    producer.told(
+        "Try picking the recoloured crop.",
+        page_draw(picks=[{"library_item": painted.number, "take": "Show its shape."}]),
+    )
+    assert "Choose existing photos" in results_of("draw_scene_picture")[-1]
+    assert not producer.steps.held
     assert job.session is not None
     other = Job.start(job.session)
     other.product_colour = job.product_colour
@@ -280,15 +263,18 @@ def test_an_other_colour_picks_crop_is_recoloured(
 
 def test_a_strangers_face_is_swapped_on_the_crop(
     fake_model: FakeModel,
-    scene_two_with_presenter: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
+    scene = plan_for_scenes(BROLL_PLAN)["scenes"][1] | {"saved_person_in_shot": True}
+    producer.told(
+        "Show our presenter in scene 2.",
+        ("edit_scene", {"scene": 2, "scene_plan": free_scene_from(scene)}),
+    )
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     number = held_photo(face=True)
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     crop = crop_of(number)
     (swap,) = handoffs("swap_face")
     assert swap["pictures"][0] == crop.file
@@ -298,56 +284,51 @@ def test_a_strangers_face_is_swapped_on_the_crop(
 
 def test_an_end_pictures_edit_carries_the_crop_of_a_pick(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     number = held_photo()
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number, turn(calls=[("make_end_picture", END_PICTURE)]))
+    draw_from(producer, number)
+    producer.told("Make the last frame.", END_FRAME)
+    producer.steps.run_held()
     crop = crop_of(number)
     assert crop.file in handoffs("make_end_picture")[0]["pictures"]
     checks = asked(fake_model, "check_scene_picture")
     assert crop.file in [image.key for image in checks[-1].images]
 
 
-def test_a_crop_is_never_in_the_library_the_scene_agent_is_shown(
+def test_a_crop_is_never_offered_as_a_direct_library_pick(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     number = held_photo()
     fake_model.respond("pick_side_photos", picker_answer(number))
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     crop = crop_of(number)
-    told = told_to_the_scene_agent(fake_model)
-    assert f"\\n{number}. " in told
-    assert f"\\n{crop.number}. " not in told
+    producer.told(
+        "Try picking the crop.",
+        page_draw(picks=[{"library_item": crop.number, "take": "Use the crop."}]),
+    )
+    [started, refused] = results_of("draw_scene_picture")
+    assert started.startswith("Started")
+    assert "Choose existing photos" in refused
+    assert not producer.steps.held
     sheets = library_sheets.sheets_of(Job.objects.get(), drawn=False)
     assert crop.number not in sheets.entries and number in sheets.entries
 
 
-def told_to_the_scene_agent(fake_model: FakeModel) -> str:
-    """What the scene agent's last turn was told, as JSON text."""
-    last = fake_model.turns_taken[-1]
-    return json.dumps(last.instructions) + last.handoff.model_dump_json()
-
-
 def test_a_held_owner_photo_keeps_the_redraw_and_is_never_shown_to_the_picker(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    page_views_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
 ) -> None:
     job = Job.objects.get()
     file = file_store.save(f"jobs/{job.pk}/owner.png", photo(77, width=WIDE, height=HIGH))
     held = label("side", "front", ad_colour(job), "The mug held in a hand.", alone="no")
     number = add_to_library(job, file, held, OwnerPhoto(original=file)).number
-    draw(fake_model, steps, say, number)
+    draw_from(producer, number)
     # The picker is asked for the page views (#525), shown only the page's photos.
     (picker,) = asked(fake_model, "pick_side_photos")
     assert file not in [image.key for image in picker.images]

@@ -32,8 +32,8 @@ def test_colours_come_from_the_list_and_a_real_photo_keeps_its_colour() -> None:
         check_plan(form, library, listed_colours=["green", "sage-green"]) for form in plans
     ]
 
-    assert unknown.problems == ['Choose one of the listed product colours. The plan names "Ochre".']
-    assert wrong_photo.problems == [
+    assert unknown.warnings == ['Choose one of the listed product colours. The plan names "Ochre".']
+    assert wrong_photo.warnings == [
         'Scene 3: Library picture 2 shows the product in "sage-green". '
         'Choose a shop photo in "green" for this shot.'
     ]
@@ -43,21 +43,23 @@ def test_colours_come_from_the_list_and_a_real_photo_keeps_its_colour() -> None:
 def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     made = photo(2, "green").model_copy(update={"source": Made(references=[1])})
     form = PlanForm.model_validate(plan())
-    assert check_plan(form, [photo(1, "green"), made]).problems == [
-        "Product photos: Library picture 2 does not show the actual product.",
-        "Scene 3: Library picture 2 is not an original shop photo.",
+    checked = check_plan(form, [photo(1, "green"), made])
+    assert checked.warnings == [
+        "Product photos: Library picture 2 does not show the actual product."
     ]
+    [problem] = checked.problems
+    assert problem.startswith("Scene 3: Library picture 2 is not an original shop photo.")
 
 
 def test_free_scene_checks_separate_source_length_from_the_planned_cut() -> None:
     shot = {**MIXED_SCENES[0], "seconds": 3.5}
     form = PlanForm.model_validate(plan(scenes=[shot]))
-    checked = check_plan(form, [photo(1, "green"), photo(2, "green")], free_scenes=True)
+    checked = check_plan(form, [photo(1, "green"), photo(2, "green")])
     assert not checked.problems
     assert any("cannot fit in 3.5 seconds" in warning for warning in checked.warnings)
 
     longer = PlanForm.model_validate(plan(scenes=[{**shot, "seconds": 10}]))
-    checked = check_plan(longer, [photo(1, "green"), photo(2, "green")], free_scenes=True)
+    checked = check_plan(longer, [photo(1, "green"), photo(2, "green")])
     assert not checked.problems
     assert any("Shorten the planned cut" in warning for warning in checked.warnings)
 
@@ -72,7 +74,7 @@ def test_a_free_scene_refuses_a_derived_starting_picture_with_a_fix(
     scene = {**MIXED_SCENES[2], "seconds": 5}
     form = PlanForm.model_validate(plan(scenes=[scene], product_photos=[1]))
 
-    checked = check_plan(form, [photo(1, "green"), made], free_scenes=True)
+    checked = check_plan(form, [photo(1, "green"), made])
 
     assert checked.problems == [
         "Scene 1: Library picture 2 is not an original shop photo. "
@@ -90,12 +92,12 @@ def test_product_free_pictures_cannot_ground_an_ad(kind: str, colour: str) -> No
     missing = check_plan(form, [item])
 
     assert missing.needs_product_photo
-    assert missing.problems == [
+    assert missing.warnings == [
         "The library has no usable shop photo of this product. Ask for a clear product photo."
     ]
     named = check_plan(PlanForm.model_validate(plan()), [photo(1, "green"), item])
     assert not named.needs_product_photo
-    assert named.problems == [
+    assert named.warnings == [
         "Product photos: Library picture 2 does not show the actual product.",
         "Scene 3: Library picture 2 does not show the actual product.",
     ]
@@ -105,9 +107,10 @@ def test_a_photo_can_fail_the_option_source_and_colour_checks_together() -> None
     made = photo(2, "pink").model_copy(update={"source": Made(references=[1]), "option": "Large"})
     form = PlanForm.model_validate(plan(product_photos=[1], product_option="Small"))
     checked = check_plan(form, [photo(1, "green"), made], listed_options=["Small", "Large"])
-    assert checked.problems == [
+    [problem] = checked.problems
+    assert problem.startswith("Scene 3: Library picture 2 is not an original shop photo.")
+    assert checked.warnings == [
         'Scene 3: Library picture 2 does not show the chosen option, "Small".',
-        "Scene 3: Library picture 2 is not an original shop photo.",
         'Scene 3: Library picture 2 shows the product in "pink". '
         'Choose a shop photo in "green" for this shot.',
     ]
@@ -122,10 +125,10 @@ def test_photos_of_several_options_need_an_explicit_choice() -> None:
     all_options = mixed.model_copy(update={"product_option": "all"})
 
     listed = ["Small", "Large"]
-    assert check_plan(mixed, library, listed_options=listed).problems == [
+    assert check_plan(mixed, library, listed_options=listed).warnings == [
         "The product photos show different options. Choose one product option."
     ]
-    assert check_plan(all_options, library, listed_options=listed).problems == [
+    assert check_plan(all_options, library, listed_options=listed).warnings == [
         "Choose one product option. The shop owner can choose all options."
     ]
     for form in [mixed, all_options]:
@@ -146,7 +149,7 @@ def test_an_option_without_pictures_only_needs_the_owner_when_they_chose_it() ->
     listed = ["Small", "Large"]
 
     unapproved = check_plan(form, library, listed_options=listed)
-    assert unapproved.problems == [
+    assert unapproved.warnings == [
         'No usable shop photo shows "Large". Choose an option with a clear product photo.'
     ]
     assert not unapproved.needs_product_photo
@@ -162,7 +165,7 @@ def test_a_spoken_cut_cannot_outlast_the_clip_h3_will_film(scene_index: int, sec
     ]
     form = PlanForm.model_validate(plan(scenes=scenes))
     checked = check_plan(form, [photo(1, "green"), photo(2, "green")])
-    assert checked.problems == [
+    assert checked.warnings == [
         f"Scene {scene_index + 1}: This line makes a {seconds - 1}-second clip. "
         "Shorten the planned cut or give the scene a longer line."
     ]
@@ -190,4 +193,5 @@ def test_a_short_line_is_usable_and_the_h3_maximum_still_applies() -> None:
     ]
     form = PlanForm.model_validate(plan(scenes=both))
     checked = check_plan(form, [photo(1, "green"), photo(2, "cream")])
-    assert checked.problems == ["Scene 2: The line takes more than 14 seconds to say."]
+    [problem] = checked.problems
+    assert problem.startswith("Scene 2: The line takes more than 14 seconds to say.")

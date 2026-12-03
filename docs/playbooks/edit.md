@@ -73,7 +73,6 @@ Read the words-page findings before joining. Fix a missing end-card product phot
 ## Cutting
 
 - Stay within the clean seconds reported by the clip check.
-  <!-- Old path: - Stay within the clean seconds the scene agent reported. -->
 - Start when things are already moving. Skip the moments when a hand or camera is getting going.
 - End when the action lands, before it drifts. Slide the trim window to keep the key moment on screen before moving a cut or refilming.
 - Use at least 2 clean seconds per shot. Use 1.5 seconds only for the opening hook.
@@ -83,9 +82,7 @@ Read the words-page findings before joining. Fix a missing end-card product phot
 - When a clip's clean part is shorter than planned, work in this order.
   1. Play the shot shorter and let a neighbour with spare clean footage play longer. Use this when the short shot still has 2 clean seconds and enough time to read its text once.
   2. If no neighbour has spare footage, use `add_scene` and film a different view that serves the ad's reason to buy. Use a view the ad does not already show.
-     <!-- Old path:   2. If no neighbour has spare footage, use `add_scene` and have its scene agent film a different view that serves the ad's reason to buy. Use a view the ad does not already show. -->
   3. Refilm as the last resort. Go straight to refilming if the problem falls in the moment the shot exists for, the product looks wrong, the shot or its text would play too briefly, or the fix would need several quick cuts.
-     <!-- Old path:   3. Film again with `start_scene_agent` as the last resort. Go straight to it if the problem falls in the moment the shot exists for, the product looks wrong, the shot or its text would play too briefly, or the fix would need several quick cuts. -->
 - After the owner's go, make the edit decisions and report them once with the finished videos. Finish at the ad's planned length by adjusting the shots within their clean seconds. Keep the end card at its chosen length.
 
 ## Music and timing

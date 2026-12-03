@@ -46,6 +46,22 @@ _TOOL_COST = {
     "read_ad": re.compile(rf"^Its finished work cost {_AMOUNT}\.\n?", re.MULTILINE),
 }
 _EARLIER_CALL = re.compile(r"Your (\w+) call answered:")
+_OLD_OWNER_QUESTION_HANDOFF = re.compile(
+    r"If they answer with a photo or a video, call pass_note for scene \d+ "
+    r"with its instruction and checked owner quotes\."
+)
+_OLD_PAUSED_HANDOFF = re.compile(
+    r"then waits for you to carry it on with pass_note for scene (\d+), "
+    r"with your instruction and checked owner quotes"
+)
+_OLD_STEP_HANDOFF = re.compile(
+    r"After the shop owner's message, call pass_note for scene (\d+) to carry it on, or leave it\."
+)
+_OLD_RESTART_HANDOFF = re.compile(r"Start it again with start_scene_agent for scene (\d+),")
+_OLD_RECOVERY_INSTRUCTION = (
+    " Give this scene one different idea through pass_note, owner_asked false; "
+    "after its one extra run, finish with the clip or the automatic talking recovery."
+)
 _SALE_FACT_SECTION = re.compile(
     r"(\nRating:\n[^\n]*)\nSale price ends:\n.*?"
     r"(?=\n(?:Shop logo:|Reviews \(buyers' words,|The page's videos are still being watched\."
@@ -70,6 +86,19 @@ _OLD_SYSTEM_NOTES: dict[str, dict[str, str]] = {
         ),
         "Cancelled before a worker took them, so nothing was made or paid for: ": (
             "Cancelled before a worker took them: "
+        ),
+    },
+    SystemNote.Kind.NOTE_PHOTO: {
+        "hand each scene its note with pass_note.": (
+            "name each photo's library item in draw_scene_picture picks for its scene."
+        ),
+        "hand any photo's scene its note with pass_note.": (
+            "name each photo's library item in draw_scene_picture picks for its scene."
+        ),
+    },
+    SystemNote.Kind.NOTE_WAITING: {
+        "then pass it again with pass_note yourself.": (
+            "then use file_scene_change to record the owner's change before drawing or filming."
         ),
     },
     SystemNote.Kind.VERSION_USED: {
@@ -117,17 +146,35 @@ def agent_reply(text: str) -> str:
 
 def system_note(note: SystemNote) -> str:
     text = note.text
+    if note.kind == SystemNote.Kind.AGENT_ASKED:
+        return _OLD_OWNER_QUESTION_HANDOFF.sub(
+            "If they answer with a photo or a video, use add_to_library to save the reference. "
+            "If the owner requests a specific change, use file_scene_change before making it.",
+            text.replace(", and keeps filming its tries meanwhile", ""),
+        )
     for old, new in _OLD_SYSTEM_NOTES.get(note.kind, {}).items():
         text = text.replace(old, new)
+    if note.kind == SystemNote.Kind.PAUSED:
+        text = _OLD_PAUSED_HANDOFF.sub(
+            r"then waits for the owner to resume before you continue work on scene \1", text
+        )
     return text
 
 
 def step_answer(text: str) -> str:
-    return _STEP_COST.sub("", _try_guidance(text)).replace(
+    text = _STEP_COST.sub("", _try_guidance(text)).replace(
         "Respect the owner’s pause and paid-change consent; otherwise continue",
         "Respect the owner’s pause and ask for agreement before changing the voice or "
         "refilming an old version. Otherwise continue",
     )
+    text = text.replace(_OLD_RECOVERY_INSTRUCTION, "").replace(
+        "new one with start_scene_agent.", "new one with the Producer's scene tools."
+    )
+    text = _OLD_STEP_HANDOFF.sub(
+        r"When the owner resumes, continue with the current scene tools for scene \1, or leave it.",
+        text,
+    )
+    return _OLD_RESTART_HANDOFF.sub(r"Use the current tools to make scene \1 again,", text)
 
 
 def _try_guidance(text: str) -> str:

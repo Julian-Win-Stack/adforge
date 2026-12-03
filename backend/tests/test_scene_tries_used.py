@@ -1,28 +1,30 @@
-"""Picture and clip tools report the tries used in the active scene run."""
+"""Picture and clip results report the tries used in the current Producer run."""
 
 from collections.abc import Callable
 
 import pytest
 
 from gateway.fake import FakeModel, turn
+from jobs.models import Scene, SceneAgentRun
 
-from .conftest import HeldSteps, results_of
+from .conftest import HeldSteps
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import FLOATS, failing
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES, picture_checked  # noqa: F401
+from .test_scene_end_pictures import end_picture
+from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-START = ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]})
-DRAW = ("draw_starting_picture", PICTURE_FORM)
-END = ("make_end_picture", END_PICTURE)
-FILM_IT = ("film", FILM)
-GIVE_UP = turn(calls=[("give_up", {"reason": "Could not make the shot."})])
 FAILED_PICTURE = {**PICTURE_PASSES, "physics": {"passes": False, "says": "The mug floats."}}
+
+
+def used(starting: int, end: int, clips: int) -> str:
+    return (
+        f"Used in this run: starting pictures {starting} of 6, end pictures {end} of 6, "
+        f"clips {clips} of 4."
+    )
 
 
 def test_every_picture_and_film_result_says_the_tries_the_run_has_used(
@@ -40,81 +42,70 @@ def test_every_picture_and_film_result_says_the_tries_the_run_has_used(
         PICTURE_PASSES,
     )
     fake_model.respond("check_clip_product", failing(FLOATS))
-    edit = ("edit_starting_picture", {**END_PICTURE, "picks": PICTURE_FORM["picks"]})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[DRAW]),
-        turn(calls=[edit]),
-        turn(calls=[END]),
-        turn(calls=[END]),
-        turn(calls=[FILM_IT]),
-        turn(calls=[DRAW]),
-        GIVE_UP,
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    edit = (
+        "edit_scene_picture",
+        {"scene": 2, "change": "Set it on the table", "keep": ["The mug"]},
     )
-    calling(fake_model, say, START)
-    run(fake_model, steps)
-
-    def used(starting: int, end: int, clips: int) -> str:
-        return (
-            f"Used in this run: starting pictures {starting} of 6, end pictures {end} of 6, "
-            f"clips {clips} of 2."
-        )
-
-    told = {
-        tool: results_of(tool)
-        for tool in ("draw_starting_picture", "edit_starting_picture", "make_end_picture", "film")
-    }
-    assert used(1, 0, 0) in told["draw_starting_picture"][0]
-    assert used(2, 0, 0) in told["edit_starting_picture"][0]
-    assert used(2, 1, 0) in told["make_end_picture"][0]
-    assert used(2, 2, 0) in told["make_end_picture"][1]
-    assert used(2, 2, 1) in told["film"][0]
-    assert used(3, 2, 1) in told["draw_starting_picture"][1]
+    for call, count in (
+        (draw(2), used(1, 0, 0)),
+        (edit, used(2, 0, 0)),
+        (end_picture(2), used(2, 1, 0)),
+        (end_picture(2), used(2, 2, 0)),
+        (film(2), used(2, 2, 1)),
+        (draw(2), used(3, 2, 1)),
+    ):
+        calling(fake_model, say, call)
+        run(fake_model, steps)
+        assert count in recent_results(fake_model)[-1].text
 
 
-def test_a_try_a_note_superseded_mid_render_reports_the_new_runs_tries(
+def test_the_current_owner_request_uses_its_own_budget_after_an_in_flight_clip(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    words = "Show its handle."
+
     def note_during_render() -> dict[str, object]:
         fake_model.respond(
             "produce",
             turn(
                 calls=[
                     (
-                        "pass_note",
+                        "file_scene_change",
                         {
-                            "scenes": [
-                                {
-                                    "scene": 2,
-                                    "instruction": "Keep the handle in view.",
-                                    "quotes": ["Show its handle"],
-                                }
-                            ]
+                            "scene": 2,
+                            "instruction": "Frame its handle.",
+                            "quotes": [words],
+                            "new_asked_change": words,
                         },
                     )
                 ]
             ),
-            turn(says="I passed it on."),
+            turn(),
         )
-        say("Show its handle")
+        say(words)
         return {"state": "working"}
 
-    fake_model.respond("collect_clip", note_during_render)
-    fake_model.respond(
-        "scene_agent", turn(calls=[DRAW]), turn(calls=[FILM_IT]), turn(calls=[FILM_IT]), GIVE_UP
+    fake_model.answer_unscripted(
+        "transcribe_line", lambda _: {"text": Scene.objects.get(number=2).line}
     )
-    calling(fake_model, say, START)
-    fake_model.answer_unscripted("produce", lambda _: turn(says="The scene is ready."))
-    steps.run_held()
+    fake_model.respond("collect_clip", note_during_render)
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    calling(fake_model, say, film(2))
+    run(fake_model, steps)
+    assert used(1, 0, 1) in recent_results(fake_model)[-1].text
+    calling(fake_model, say, keep(2))
 
-    superseded, new_run = results_of("film")
-    # The note's new run has used nothing yet: the old run's clip isn't counted to it.
-    nothing_used = "Used in this run: starting pictures 0 of 6, end pictures 0 of 6, clips 0 of 2."
-    assert nothing_used in superseded
-    # Filming again belongs to the new run; the old clip is not counted to it.
-    assert "clips 1 of 2" in new_run
-    assert "starting pictures 0 of 6, end pictures 0 of 6" in new_run
+    calling(fake_model, say, film(2, owner_asked=True, description="Frame its handle."))
+    run(fake_model, steps)
+
+    assert used(0, 0, 1) in recent_results(fake_model)[-1].text
+    earlier, owner_run = SceneAgentRun.objects.order_by("pk")
+    assert earlier.asked_filing_id is None
+    assert owner_run.quotes[0]["text"] == words
+    assert (earlier.clips, owner_run.clips) == (1, 1)

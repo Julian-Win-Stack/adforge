@@ -4,19 +4,16 @@ from typing import Any
 
 import pytest
 from django.utils import timezone
-from pytest_django import Settings
 
-from agents.scene_agent import NO_USABLE_CLIP
 from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
-from .test_free_scene_plan import free_from_checked
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("one_agent", "producer_starts_page_read"),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 IDEA = "  A quiet household moment turns into an invitation to slow down.  "
@@ -25,22 +22,19 @@ PURPOSES = (
     "Show how the light reveals the finish.",
     "Show what the product feels like to hold.",
 )
-FREE_SCENES = [free_from_checked(scene) for scene in MIXED_SCENES]
-
-
-@pytest.fixture
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
+FREE_SCENES = [free_scene_from(scene) for scene in MIXED_SCENES]
 
 
 def a_plan() -> dict[str, Any]:
-    return plan(
-        idea=IDEA,
-        key_moment=1,
-        scenes=[
-            dict(scene, purpose=purpose)
-            for scene, purpose in zip(FREE_SCENES, PURPOSES, strict=True)
-        ],
+    return free_plan_from(
+        plan(
+            idea=IDEA,
+            key_moment=1,
+            scenes=[
+                dict(scene, purpose=purpose)
+                for scene, purpose in zip(FREE_SCENES, PURPOSES, strict=True)
+            ],
+        )
     )
 
 
@@ -123,11 +117,11 @@ def test_the_purpose_can_change_after_the_recorded_filming_failures(
     scene = job.scenes.get(number=1)
     for _ in range(3):
         scene.steps.create(
-            kind=SceneStep.Kind.SCENE_AGENT,
+            kind="scene_agent",
             tool_call=job.tool_calls.get(tool="write_plan"),
             status=SceneStep.Status.FINISHED,
             finished_at=timezone.now(),
-            result=NO_USABLE_CLIP,
+            result="The scene has no usable clip and stays in the plan.",
         )
     purpose = "Make the opening feel like the viewer's own routine."
 
@@ -145,18 +139,21 @@ def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, a_plan())
+    job = Job.objects.get()
+    scene_ids = list(job.scenes.order_by("number").values_list("pk", flat=True))
     new_idea = "Start with the familiar gesture and reveal the lasting detail."
     kept = [
         dict(scene, same_as=number, purpose=None) for number, scene in enumerate(FREE_SCENES, 1)
     ]
     producer.told(
         "Keep the same shots and change how they fit together.",
-        ("write_plan", plan(idea=new_idea, scenes=kept)),
+        ("write_plan", a_plan() | {"idea": new_idea, "scenes": kept}),
         ("read_ad", {"scene": None}),
         "The plan now follows the new idea.",
     )
 
     assert "kept earlier scene 1" in results_of("write_plan")[-1]
+    assert list(job.scenes.order_by("number").values_list("pk", flat=True)) == scene_ids
     (read,) = results_of("read_ad")
     snapshot = handoffs("produce")[-1]["snapshot"]
     for answer in (read, snapshot):

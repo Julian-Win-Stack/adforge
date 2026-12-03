@@ -11,8 +11,8 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn, TurnRequest
-from jobs.models import Job
+from gateway.types import BlockedBySafetyFilter, ModelRequest
+from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
@@ -20,6 +20,7 @@ from .conftest import (
     READABLE,
     HeldSteps,
     OpenAIText,
+    ScriptedProducer,
     chat,
     checked_plan,
     openai_turn,
@@ -27,8 +28,10 @@ from .conftest import (
     results_of,
 )
 from .test_fact_check_safety_filter import checking_facts
-from .test_producer_broll import calling, run
+from .test_one_agent_recovery import _approved_plan
+from .test_one_agent_scene_pictures import draw
 from .test_safety_filter_split import five_photos_page, refused_over_picture  # noqa: F401
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -53,20 +56,7 @@ def test_azure_refused_fact_check_is_answered_on_openai(
         fake_model,
         product_page_url,
         checked_plan(product_photos=[1]),
-        after_checks=[
-            turn(
-                calls=[
-                    (
-                        "start_scene_agent",
-                        {
-                            "scene": 2,
-                            "instruction": "Make the planned scene.",
-                            "quotes": [product_page_url],
-                        },
-                    )
-                ]
-            )
-        ],
+        after_checks=[turn(calls=[draw(2)])],
     )
     fake_model.respond("fact_check", BlockedBySafetyFilter(reason), provider="azure")
     fake_model.respond("fact_check", FACTS_OK, provider="openai")
@@ -74,6 +64,7 @@ def test_azure_refused_fact_check_is_answered_on_openai(
     say(product_page_url)
 
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
+    assert results_of("draw_scene_picture")[0].startswith("Started scene 2's starting picture")
     assert len(steps.held) == 1
     calls = list(ModelCall.objects.filter(purpose="fact_check"))
     assert [(call.provider, call.outcome) for call in calls] == [
@@ -287,50 +278,42 @@ def test_without_azure_a_block_keeps_the_existing_openai_path(
     assert not any(event["tags"]["kind"] == "text_on_openai" for event in sentry_events)
 
 
-def test_one_scenes_refused_turn_does_not_change_another_scenes_provider(
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_one_scenes_refused_picture_check_does_not_change_another_scenes_provider(
     fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    say: Callable[..., None],
+    planned: None,
+    producer: ScriptedProducer,
     settings: Settings,
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
     fake_model.respond(
-        "scene_agent",
+        "check_scene_picture",
         BlockedBySafetyFilter("scene 1 blocked"),
-        turn(calls=[("give_up", {"reason": "Prepare another view."})]),
+        PICTURE_PASSES,
         provider="azure",
     )
-
-    def refused(_: TurnRequest) -> Turn:
-        raise BlockedBySafetyFilter("scene 1 blocked")
-
-    fake_model.answer_unscripted("scene_agent", refused, provider="openai")
+    fake_model.respond(
+        "check_scene_picture", BlockedBySafetyFilter("scene 1 blocked"), provider="openai"
+    )
     fake_model.answer_unscripted("produce", lambda _: turn("The scene work settled."))
-    calling(
-        fake_model,
-        say,
-        *[
-            ("start_scene_agent", {"scene": scene, "instruction": "Show it.", "quotes": ["Go on"]})
-            for scene in (1, 2)
-        ],
-    )
+    producer.told("Draw both scenes.", [draw(1), draw(2)])
+    producer.steps.run_held()
 
-    run(fake_model, steps)
-
-    first = list(
-        ModelCall.objects.filter(purpose="scene_agent", tool_call__agent_fix__step__scene__number=1)
-    )
-    second = list(
-        ModelCall.objects.filter(purpose="scene_agent", tool_call__agent_fix__step__scene__number=2)
-    )
-    assert [(call.provider, call.outcome) for call in first[:2]] == [
+    checks = ModelCall.objects.filter(purpose="check_scene_picture").order_by("id")
+    first = list(checks.filter(tool_call__scene_steps__scene__number=1))
+    second = list(checks.filter(tool_call__scene_steps__scene__number=2))
+    assert [(call.provider, call.outcome) for call in first] == [
         ("azure-openai", "failed"),
         ("openai", "failed"),
     ]
     assert first[0].images == first[1].images
-    assert all(call.provider == "openai" and call.outcome == "failed" for call in first[2:])
+    assert first[0].handoff == first[1].handoff
     assert [(call.provider, call.outcome) for call in second] == [("azure-openai", "succeeded")]
+    pictures = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert list(pictures.order_by("scene__number").values_list("ruling__status", flat=True)) == [
+        "unchecked",
+        "passed",
+    ]
     notices = [
         warning
         for warning in warnings_for_ad(Job.objects.get())

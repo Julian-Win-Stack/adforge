@@ -19,13 +19,11 @@ from .conftest import (
     photo,
     results_of,
 )
-from .part_scene import part_scene_agent, script_part_picture  # noqa: F401
+from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
 from .test_producer_broll import (
     DOES_A_JOB,
-    calling,
     checked,  # noqa: F401 (a fixture)
     made_ready,
-    run,
 )
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
@@ -247,16 +245,8 @@ def test_three_corrections_use_the_latest_part_without_a_yes(
     number = part_item().number
     for colour in ["pink", "blue", "green"]:
         corrected(fake_model, steps, say, f"A round {colour} lid with a small knob on top.")
-    script_part_picture(fake_model, part_item().number)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-    run(fake_model, steps)
+    draw_part_scene(fake_model, steps, say, item=part_item().number)
+    film_part_scene(fake_model, steps, say)
     assert part_item().number == number
     assert len(handoffs("make_part_picture")) == 4
     assert clips_of(2) == 1
@@ -277,15 +267,8 @@ def test_a_scene_with_no_owner_part_is_made_as_before(
     Scene.objects.filter(number=2).update(owner_part=None)
     made_ready(fake_model, steps, say, (2,))
 
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-    run(fake_model, steps)
+    draw_part_scene(fake_model, steps, say)
+    film_part_scene(fake_model, steps, say)
 
     assert clips_of(2) == 1
     assert not Message.objects.filter(role="notice", text__contains="Say yes").exists()
@@ -314,17 +297,8 @@ def test_a_correction_naming_a_photo_the_chat_hasnt_got_is_refused(
 def test_a_drawn_part_films_without_an_owner_approval_message(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
-    script_part_picture(fake_model, part_item().number)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-        ),
-    )
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    run(fake_model, steps)
+    draw_part_scene(fake_model, steps, say, item=part_item().number)
+    film_part_scene(fake_model, steps, say)
     assert clips_of(2) == 1
     assert not ToolCall.objects.filter(tool="approve_owner_part").exists()
     assert not Message.objects.filter(role="notice", text__contains="Say yes").exists()

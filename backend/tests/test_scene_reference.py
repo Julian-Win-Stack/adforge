@@ -6,11 +6,21 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
-from agents.scene_forms import REFERENCE_END, REFERENCE_START
+from agents.scene_prompts import REFERENCE_START
 from gateway.fake import FakeModel, turn
-from jobs.models import Job
+from gateway.types import ClipFailed
+from jobs.models import Job, Scene
 
-from .conftest import NO_CHOICES, READABLE, HeldSteps, facts_ok, handoffs
+from .conftest import (
+    NO_CHOICES,
+    READABLE,
+    HeldSteps,
+    facts_ok,
+    handoffs,
+    paid_for,
+    recorded,
+    results_of,
+)
 from .legacy_ads import save_legacy_ad
 from .test_broll_sent_list_end_to_end import (
     PICKED,
@@ -20,12 +30,12 @@ from .test_broll_sent_list_end_to_end import (
     page_with_a_video,  # noqa: F401
     watched,
 )
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_picker_labels import labelled_page  # noqa: F401
-from .test_producer_broll import calling, run
+from .test_producer_broll import calling
 from .test_product_videos import picks_videos  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -37,7 +47,6 @@ pytestmark = [
 def video_scene_ready(
     fake_model: FakeModel,
     page_with_a_video: str,  # noqa: F811
-    steps: HeldSteps,
     say: Callable[..., None],
     request: pytest.FixtureRequest,
 ) -> None:
@@ -77,6 +86,30 @@ def video_scene_ready(
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+
+
+REFERENCE_MOVE = "Copy the pump pressing movement."
+
+
+def _make(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    call: tuple[str, dict[str, Any]],
+) -> None:
+    calling(fake_model, say, call)
+    assert results_of(call[0])[-1].startswith("Started"), results_of(call[0])
+    steps.run_held()
+
+
+def _example() -> int:
+    return item_of(Job.objects.get(), "I104")
+
+
+def _film(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
+    # These archived plans predate the stored clip length.
+    return film(scene, seconds=6, **details)
 
 
 @pytest.mark.parametrize("remove_piece", [False, True])
@@ -92,38 +125,21 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
     api: APIClient,
     session_id: str,
 ) -> None:
-    from jobs.models import Scene
-
-    from .conftest import paid_for, results_of
-
     if legacy:
         # Earlier talking scenes have no stored action; the kind still says talking.
         Scene.objects.filter(number=3).update(shows="")
         calling(fake_model, say, ("set_references", {"scene": 3, "exclude": [1]}))
-        assert "Refused:" in results_of("set_references")[-1]
-    calling(
-        fake_model,
-        say,
-        ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}),
-    )
-    assert "Refused:" not in results_of("set_references")[-1]
+        assert results_of("set_references")[-1].startswith("Refused:")
+    calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
+    assert "Video moment: video 1, moment 1." in results_of("set_references")[-1]
     if remove_piece:
         calling(fake_model, say, ("set_references", {"scene": 3, "no_piece": True}))
         assert "No video moment." in results_of("set_references")[-1]
-
-    reference_film = {"form": {**FILM["form"], "video_for": "Copy the pressing movement."}}
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM if remove_piece else reference_film)]),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 3, "instruction": "Show the use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+        _make(fake_model, steps, say, draw(3))
+        _make(fake_model, steps, say, _film(3))
+    else:
+        _make(fake_model, steps, say, _film(3, examples=[_example()]))
+    calling(fake_model, say, keep(3))
 
     assert paid_for().count("make_broll_clip") == 1, results_of("film")
     (sent,) = handoffs("make_broll_clip")
@@ -145,140 +161,89 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
         assert len(sent["reference_videos"]) == 1
 
 
-@pytest.mark.without_end_card_rules
-def test_page_video_scene_sends_its_starting_picture_and_the_piece_only(
-    fake_model: FakeModel,
-    video_scene_ready: None,
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    filming = turn(
-        calls=[("film", {"form": {**FILM["form"], "video_for": "Copy the pump pressing movement"}})]
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        filming,
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-    sent = handoffs("make_broll_clip")[-1]
-    assert sent["starting_picture"] is None
-    assert len(sent["example_pictures"]) == 1
-    assert len(sent["reference_videos"]) == 1
-    assert REFERENCE_START in sent["prompt"]
-    assert "Copy the pump pressing movement" in sent["prompt"]
-    assert sent["prompt_enhancement"] is False
-    assert "black" in handoffs("draw_scene_picture")[-1]["prompt"]
-    assert handoffs("check_scene_picture")[-1]["product_colour"] == "black"
-
-
 @pytest.mark.parametrize("refused", [False, True])
 @pytest.mark.without_end_card_rules
-def test_page_video_scene_sends_its_end_picture_as_image_two(
+def test_page_video_scene_uses_an_example_with_its_watched_moment(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
     refused: bool,
-    api: Any,
-    session_id: str,
 ) -> None:
-    from gateway.types import ClipFailed, ToolUse
-
-    from .conftest import recorded, results_of
-    from .test_clip_judge import product
-
-    reference_film = {"form": {**FILM["form"], "video_for": "Copy the pressing movement"}}
-    fake_model.respond("check_clip_product", product("fail", "The result stays unchanged."))
+    _make(fake_model, steps, say, draw(2))
+    example = _example()
     if refused:
-        fake_model.respond("make_clip", {}, ClipFailed("H3 rejected the picture pair"))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", reference_film)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", reference_film)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+        fake_model.respond("make_clip", ClipFailed("H3 rejected the example and movement"))
+    _make(fake_model, steps, say, _film(2, examples=[example], description=REFERENCE_MOVE))
 
-    request = [request for request in fake_model.turns_taken if request.purpose == "scene_agent"][
-        -1
-    ]
-    answer = next(
-        item
-        for item in request.handoff.conversation
-        if isinstance(item, ToolUse) and item.tool == "make_end_picture"
-    )
-    start, end = [picture.key for picture in answer.pictures]
-    sent = handoffs("make_broll_clip")[-1]
-    assert sent["example_pictures"] == [start, end]
+    (sent,) = handoffs("make_broll_clip")
     assert sent["starting_picture"] is None
-    assert "end_picture" not in sent
+    assert len(sent["example_pictures"]) == 1
     assert len(sent["reference_videos"]) == 1
-    assert REFERENCE_END in sent["prompt"]
+    assert REFERENCE_START not in sent["prompt"]
+    assert REFERENCE_MOVE in sent["prompt"]
+    assert sent["prompt_enhancement"] is False
+    assert "black" in handoffs("draw_scene_picture")[-1]["prompt"]
+    assert handoffs("check_scene_picture")[-1]["product_colour"] == "black"
     if refused:
-        assert "H3 refused" in results_of("film")[-1]
-        assert any("H3 refused" in text for _, text in recorded(api, session_id))
+        assert not Scene.objects.get(number=2).produced.filter(kind="clip").exists()
+        assert "H3 rejected the example and movement" in recent_results(fake_model)[-1].text
     else:
-        assert "Image 1:" in results_of("film")[-1]
-        assert "Image 2:" in results_of("film")[-1]
+        clip = Scene.objects.get(number=2).produced.get(kind="clip")
+        assert clip.sent is not None
+        assert [picture["library_number"] for picture in clip.sent["pictures"]] == [example]
+        assert [(piece["video"], piece["moment"]) for piece in clip.sent["pieces"]] == [(1, 1)]
 
 
-@pytest.mark.parametrize("video_scene_ready", [True], indirect=True)
+@pytest.mark.parametrize("with_examples", [False, True])
 @pytest.mark.without_end_card_rules
-def test_a_piece_too_short_to_send_falls_back_to_start_frame_with_a_notice(
+def test_a_watched_moment_cannot_be_combined_with_exact_end_frames(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
-    api: object,
+    with_examples: bool,
+) -> None:
+    _make(fake_model, steps, say, draw(2))
+    _make(
+        fake_model,
+        steps,
+        say,
+        ("make_end_picture", {"scene": 2, "change": "Press the pump down", "keep": ["the bottle"]}),
+    )
+    end = Scene.objects.get(number=2).produced.get(kind="end_picture")
+    before = paid_for().count("make_broll_clip")
+
+    examples = [_example()] if with_examples else []
+    calling(fake_model, say, _film(2, end_picture=end.pk, examples=examples))
+
+    answer = results_of("film")[-1]
+    assert answer.startswith("Refused:")
+    needed = "either example pictures" if with_examples else "remove the video reference"
+    assert needed in answer
+    assert paid_for().count("make_broll_clip") == before
+    assert not steps.held
+
+
+@pytest.mark.parametrize("video_scene_ready", [True], indirect=True)
+@pytest.mark.without_end_card_rules
+def test_a_piece_too_short_to_send_is_left_out_of_reference_filming_with_a_notice(
+    fake_model: FakeModel,
+    video_scene_ready: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
     session_id: str,
 ) -> None:
-    from typing import cast
+    _make(fake_model, steps, say, _film(2, examples=[_example()], description=REFERENCE_MOVE))
 
-    from rest_framework.test import APIClient
-
-    from .conftest import recorded
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(
-            calls=[
-                ("film", {"form": {**FILM["form"], "video_for": "Copy the pump pressing movement"}})
-            ]
-        ),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-    sent = handoffs("make_broll_clip")[-1]
-    assert sent["starting_picture"]
-    assert sent["example_pictures"] == []
+    (sent,) = handoffs("make_broll_clip")
+    assert sent["starting_picture"] is None
+    assert len(sent["example_pictures"]) == 1
     assert sent.get("reference_videos", []) == []
-    assert "Image 1" not in sent["prompt"]
+    assert REFERENCE_START not in sent["prompt"]
     assert any(
-        "isn't sent" in text and "piece of video 1" in text
-        for _, text in recorded(cast(APIClient, api), session_id)
+        "isn't sent" in text and "piece of video 1" in text for _, text in recorded(api, session_id)
     )
 
 
@@ -289,26 +254,14 @@ def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from .conftest import paid_for
+    _make(fake_model, steps, say, _film(2, examples=[_example()]))
 
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
     assert paid_for().count("make_broll_clip") == 1
     (sent,) = handoffs("make_broll_clip")
     assert sent["starting_picture"] is None
     assert len(sent["example_pictures"]) == 1
     assert len(sent["reference_videos"]) == 1
-    assert REFERENCE_START in sent["prompt"]
+    assert REFERENCE_START not in sent["prompt"]
 
 
 @pytest.mark.parametrize("video_scene_ready", ["colours"], indirect=True)
@@ -321,86 +274,38 @@ def test_changing_the_planned_video_colour_requires_a_new_current_colour_picture
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from jobs.models import ProducedItem
-
-    from .conftest import paid_for, results_of
-
-    reference_film = {"form": {**FILM["form"], "video_for": "Copy the pressing movement."}}
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", reference_film)]),
-    )
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show its use.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    run(fake_model, steps)
+    _make(fake_model, steps, say, draw(2))
+    _make(fake_model, steps, say, _film(2, examples=[_example()]))
+    calling(fake_model, say, keep(2))
     assert handoffs("check_scene_picture")[-1]["product_colour"] == "red"
     update = {"no_piece": True} if remove_piece else {"piece": {"video": 2, "moment": 1}}
     calling(fake_model, say, ("set_references", {"scene": 2, **update}))
     assert "starting picture and clip are stale" in results_of("set_references")[-1]
     before = paid_for().count("make_broll_clip")
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("film", reference_film)]),
-        *(
-            []
-            if remove_piece
-            else [turn(calls=[("look_at_library", {"item": None, "video": 2, "moment": 1})])]
-        ),
-        turn(
-            calls=[
-                (
-                    "edit_starting_picture",
-                    {
-                        "keep": ["the room"],
-                        "change": "Match the current product colour.",
-                        "anything_else": "not needed here",
-                        "picks": [],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM if remove_piece else reference_film)]),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
-    )
+
     calling(
         fake_model,
         say,
         (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": "Use the new movement reference.",
-                        "quotes": ["Go on"],
-                    }
-                ]
-            },
+            "edit_scene_picture",
+            {"scene": 2, "keep": ["the room"], "change": "Match the new colour"},
         ),
     )
-    run(fake_model, steps)
-    assert "out of date" in results_of("film")[-2]
+    assert "out of date" in results_of("edit_scene_picture")[-1]
+    _make(fake_model, steps, say, draw(2, description="Show the new product colour"))
+    _make(fake_model, steps, say, _film(2, examples=[] if remove_piece else [_example()]))
+
     assert paid_for().count("make_broll_clip") == before + 1
     colour = "amber" if remove_piece else "blue"
     assert handoffs("check_scene_picture")[-1]["product_colour"] == colour
-    picture = ProducedItem.objects.filter(kind="starting_picture", scene__number=2).latest("pk")
+    picture = Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk")
     assert picture.sent is not None
     assert picture.sent["planned_colour"] == colour
     sent = handoffs("make_broll_clip")[-1]
     if remove_piece:
         assert sent["starting_picture"] == picture.file
+        assert not sent.get("reference_videos")
     else:
-        assert sent["example_pictures"] == [picture.file]
+        assert sent["starting_picture"] is None
+        assert len(sent["example_pictures"]) == 1
         assert len(sent["reference_videos"]) == 1

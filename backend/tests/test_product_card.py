@@ -34,10 +34,12 @@ from .conftest import (
     recorded,
     results_of,
 )
+from .test_one_agent_scene_pictures import draw
 from .test_page_panel import FRONT, PASTE, paste, unreadable  # noqa: F401 (fixtures)
 from .test_producer_page import reading
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
-from .test_write_plan import MIXED_SCENES, plan
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import MIXED_SCENES, free_plan_from, plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -110,7 +112,7 @@ def test_the_page_read_replies_before_its_card_is_ready(
     assert ModelCall.objects.filter(purpose="check_page").count() == 1
 
 
-def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_started(
+def test_a_real_photo_can_be_fitted_while_the_product_card_is_queued(
     fake_model: FakeModel,
     product_page_url: str,
     producer: ScriptedProducer,
@@ -120,8 +122,8 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
     fake_model.respond("check_page", READABLE)
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
     fake_model.respond("fact_check", facts_ok(1))
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Try a new shot."})]))
-    real_photo = plan(scenes=[MIXED_SCENES[2]], person=None, voice=None)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    real_photo = free_plan_from(plan(scenes=[MIXED_SCENES[2]], person=None, voice=None))
     with ThreadPoolExecutor(max_workers=1) as worker:
         worker.submit(release.wait)
         monkeypatch.setattr(product_card, "_reading", worker)
@@ -132,24 +134,18 @@ def test_a_real_photo_scene_gets_the_card_when_the_background_read_has_not_start
                 ("write_plan", real_photo),
                 ("run_planning_checks", NO_CHOICES),
                 ("create_music", {"mood": "calm warm piano"}),
-                (
-                    "start_scene_agent",
-                    {
-                        "scene": 1,
-                        "instruction": "Film the planned shot.",
-                        "quotes": [product_page_url],
-                    },
-                ),
+                ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "crop"}),
             )
             assert not Job.objects.get().product.product_name
-            producer.steps_run()
+            producer.woken("The original shop photo is fitted.")
+            assert Job.objects.get().scenes.get().current_picture() is not None
         finally:
             release.set()
 
-    (scene_turn,) = handoffs("scene_agent")
-    given = scene_turn["conversation"][0]["text"]
+    card = product_card.card_of(_written())
+    producer.told("What do you know about the product?", "I can see the product card.")
+    given = handoffs("produce")[-1]["snapshot"]
     assert all(value in given for value in MUG_CARD.values() if isinstance(value, str))
-    card = product_card.card_of(Job.objects.get())
     assert card.estimated and card.size_words in given
     assert card.name == "Stoneware Mug"
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
@@ -185,22 +181,18 @@ def test_the_owners_size_correction_reaches_the_producer_and_the_next_scene(
     }
 
     fake_model.respond("fact_check", facts_ok(1))
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Try a new shot."})]))
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     go = "Go ahead and make the ad."
     producer.told(
         go,
-        ("write_plan", plan(scenes=[MIXED_SCENES[2]], person=None, voice=None)),
+        ("write_plan", free_plan_from(plan(scenes=[MIXED_SCENES[2]], person=None, voice=None))),
         ("run_planning_checks", NO_CHOICES),
-        ("create_music", {"mood": "calm warm piano"}),
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Film the planned shot.", "quotes": [go]},
-        ),
+        draw(description=f"A hand holds the mug, {corrected_size}, against the window light."),
     )
-    producer.steps_run()
+    producer.woken("The corrected proportions are in the new picture.")
 
-    (scene_turn,) = handoffs("scene_agent")
-    given = scene_turn["conversation"][0]["text"]
+    (sent,) = handoffs("draw_scene_picture")
+    given = sent["prompt"]
     assert corrected_size in given and MUG_CARD["real_size"] not in given
 
 

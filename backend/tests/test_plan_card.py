@@ -48,10 +48,18 @@ def an_idea(title: str, *, seconds: int = 20, kind: str = "Product in use") -> d
     }
 
 
+def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **idea,
+        "who_is_on_screen": "No one. No spoken lines.",
+        "feeling": "It feels easy to choose what fits.",
+    }
+
+
 IDEAS = [
-    an_idea("Hot all morning"),
-    an_idea("Fits the cup holder", kind="Daily routine"),
-    an_idea("Ten-year guarantee", kind="Comparison"),
+    _card_idea(an_idea("Hot all morning")),
+    _card_idea(an_idea("Fits the cup holder", kind="Daily routine")),
+    _card_idea(an_idea("Ten-year guarantee", kind="Comparison")),
 ]
 
 CARD: dict[str, Any] = {
@@ -110,7 +118,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
                     {
                         "opening": "Here are three directions for your mug.",
                         "buy": "A considered buy because it needs to fit their routine.",
-                        "ideas": ideas,
+                        "ideas": [_card_idea(idea) for idea in ideas],
                         "ideas_pick": 2,
                         "pick_why": "Fit is the main buying question.",
                         "questions": questions,
@@ -167,7 +175,9 @@ def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     difference = "A cut from the presenter to the mug replaces the split screen."
-    copy = {**an_idea("Follow your video", kind="Reference ad"), "different_from_video": difference}
+    copy = _card_idea(
+        {**an_idea("Follow your video", kind="Reference ad"), "different_from_video": difference}
+    )
     _card_shown(
         producer,
         product_page_url,
@@ -202,7 +212,6 @@ def test_the_producer_is_told_to_answer_each_owner_question_in_one_short_point(
     card_tool = next(tool for tool in offering.tools if tool.name == "show_plan_card")
     opening = card_tool.arguments.model_json_schema()["properties"]["opening"]
     assert opening["description"] == plan_card.OPENING_GUIDANCE
-    assert plan_card.OPENING_GUIDANCE in offering.instructions
     shown = _the_card(api, session_id)
     assert shown["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(session_id=session_id).card["opening"] == POINTS_OPENING
@@ -212,11 +221,17 @@ def _kinds(*names: str) -> list[str]:
     return [w["kind"] for w in warnings_for_ad(Job.objects.get()) if w.get("kind") in names]
 
 
+def _write_plan(**changes: Any) -> tuple[str, dict[str, Any]]:
+    from .test_write_plan import free_plan_from
+
+    return "write_plan", free_plan_from(checked_plan(**changes))
+
+
 def test_planning_tools_are_not_locked_by_an_unanswered_card(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    producer.told("What is happening?", ("write_plan", checked_plan()), "The plan is ready.")
+    producer.told("What is happening?", _write_plan(), "The plan is ready.")
 
     assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert _the_card(api, session_id)["state"] == "open"
@@ -281,7 +296,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     ]
     card = {
         **CARD,
-        "ideas": ideas,
+        "ideas": [_card_idea(idea) for idea in ideas],
         "questions": [
             {"asks": "Show a hand?", "choices": ["Yes", "No"], "pick": 2, "product_options": None}
         ],
@@ -439,13 +454,16 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
 ) -> None:
     card = {
         **CARD,
-        "ideas": [*IDEAS[:2], an_idea("Ten-year guarantee", seconds=25, kind="Comparison")],
+        "ideas": [
+            *IDEAS[:2],
+            _card_idea(an_idea("Ten-year guarantee", seconds=25, kind="Comparison")),
+        ],
     }
     _card_shown(producer, product_page_url, card=card)
     card_id = _the_card(api, session_id)["id"]
     producer.fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", checked_plan(why="Answered."))]),
+        turn(calls=[_write_plan()]),
         turn(says="Here's the plan."),
     )
 
@@ -507,7 +525,7 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
             "take_owners_idea",
             {"idea": None, "idea_number": None, "option_named": "", "question_answers": answers},
         ),
-        ("write_plan", checked_plan()),
+        _write_plan(),
         "Planned.",
     )
 
@@ -673,7 +691,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
                 ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""})
             ]
         ),
-        turn(calls=[("write_plan", checked_plan())]),
+        turn(calls=[_write_plan()]),
         turn(says="Here's the plan."),
     )
 
@@ -748,15 +766,15 @@ def _with_options(options: list[str]) -> dict[str, Any]:
 
 
 def _option_card(
-    option: dict[str, Any] | None, named: str = "", *, one_agent: bool = False
+    option: dict[str, Any] | None, named: str = "", *, one_agent: bool = True
 ) -> dict[str, Any]:
     card = {**CARD, "questions": [option] if option else [], "option_named": named}
-    if one_agent:
+    if not one_agent:
         card["ideas"] = [
             {
-                **idea,
-                "who_is_on_screen": "No one. No spoken lines.",
-                "feeling": "It feels easy to choose what fits.",
+                key: value
+                for key, value in idea.items()
+                if key not in {"who_is_on_screen", "feeling"}
             }
             for idea in card["ideas"]
         ]
@@ -938,17 +956,14 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert end_photo is not None and end_photo.option in ("", "Jade")
 
 
-@pytest.mark.parametrize("one_agent", [False, True])
 def test_all_of_the_options_narrows_nothing(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,  # noqa: F811
-    one_agent: bool,
 ) -> None:
     from jobs import library_items
 
-    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     _read_with_options(
         producer,
         labelled_page,
@@ -957,7 +972,7 @@ def test_all_of_the_options_narrows_nothing(
             calls=[
                 (
                     "show_plan_card",
-                    {**_option_card(WHICH_STONE, one_agent=one_agent), "why": "Read."},
+                    {**_option_card(WHICH_STONE, one_agent=True), "why": "Read."},
                 )
             ]
         ),
@@ -992,7 +1007,22 @@ def test_a_page_with_multiple_options_needs_no_fixed_option_question(
     assert [q["key"] for q in card["questions"]] == ["plan"]
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
-    photos = _numbers(library_items.originals(Job.objects.get()))
+    job = Job.objects.get()
+    assert not job.product_option
+    assert "The jade pendant from the front." in _numbers(library_items.originals(job))
+    if named:
+        assert job.chosen_plan is not None and job.chosen_plan["product_option"] == named
+
+    producer.told(
+        "Save the plan.",
+        _write_plan(product_colour=None),
+        "Here is the plan.",
+    )
+
+    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
+    job.refresh_from_db()
+    assert job.product_option == named
+    photos = _numbers(library_items.originals(job))
     assert "The rose quartz pendant from the back." in photos
     assert ("The jade pendant from the front." in photos) == (not named)
 
@@ -1041,17 +1071,14 @@ def test_adapting_the_owners_idea_preserves_the_option_they_answered_on_the_card
     )
 
 
-@pytest.mark.parametrize("one_agent", [False, True])
 @pytest.mark.parametrize("named", [False, True], ids=["question choice", "decided option"])
 def test_the_ideas_card_checks_which_versions_are_in_the_photos(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,  # noqa: F811 (the fixture)
-    one_agent: bool,
     named: bool,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     choices = {
         "asks": "Which version should we feature?",
         "choices": ["Set of two in jade", "One in rose quartz"],
@@ -1059,16 +1086,14 @@ def test_the_ideas_card_checks_which_versions_are_in_the_photos(
         "pick": 1,
     }
     wrong = (
-        _option_card(None, "Set of two", one_agent=one_agent)
+        _option_card(None, "Set of two", one_agent=True)
         if named
-        else _option_card(choices, one_agent=one_agent)
+        else _option_card(choices, one_agent=True)
     )
     corrected = (
-        _option_card(None, "jade", one_agent=one_agent)
+        _option_card(None, "jade", one_agent=True)
         if named
-        else _option_card(
-            {**choices, "product_options": ["jade", "Rose quartz"]}, one_agent=one_agent
-        )
+        else _option_card({**choices, "product_options": ["jade", "Rose quartz"]}, one_agent=True)
     )
 
     def check_refusal() -> None:
@@ -1096,16 +1121,13 @@ def test_the_ideas_card_checks_which_versions_are_in_the_photos(
         assert stored["questions"][1]["product_options"][0].casefold() == "jade"
 
 
-@pytest.mark.parametrize("one_agent", [False, True])
 def test_a_typed_option_no_photo_shows_is_told_and_a_new_card_shown_with_nothing_made(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,  # noqa: F811 (the fixture)
-    one_agent: bool,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
-    card = _option_card(WHICH_STONE, one_agent=one_agent)
+    card = _option_card(WHICH_STONE, one_agent=True)
     _read_with_options(
         producer,
         labelled_page,
@@ -1191,17 +1213,14 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
     assert draft.chosen_plan and draft.chosen_plan["product_option"] == "Rose quartz"
 
 
-@pytest.mark.parametrize("one_agent", [False, True])
 def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,
-    one_agent: bool,
 ) -> None:
     from jobs import library_items
 
-    Session.objects.filter(pk=session_id).update(one_agent=one_agent)
     # Sizes that look alike: the picker labels every photo as all of them.
     sizes = _with_options(["Small", "Large"])
     sizes["pictures"] = [{**picture, "option": "all"} for picture in sizes["pictures"]]
@@ -1216,9 +1235,7 @@ def test_a_product_whose_photos_show_no_single_option_is_never_held_for_one(
     producer.told(
         f"Make an ad for {labelled_page}",
         ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
-        turn(
-            calls=[("show_plan_card", {**_option_card(which, one_agent=one_agent), "why": "Read."})]
-        ),
+        turn(calls=[("show_plan_card", {**_option_card(which, one_agent=True), "why": "Read."})]),
     )
     card = _the_card(api, session_id)
     producer.fake_model.respond("produce", turn(says="On it."))

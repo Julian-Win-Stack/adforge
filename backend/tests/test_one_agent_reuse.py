@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from agents.one_agent_scenes import DrawScenePicture
-from agents.scene_forms import REFERENCE_END
+from agents.scene_prompts import REFERENCE_END
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import colours, stale, work
@@ -31,8 +31,7 @@ pytestmark = [
 
 
 @pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
+def checks_off(settings: Settings) -> None:
     settings.QUALITY_CHECKS = False
 
 

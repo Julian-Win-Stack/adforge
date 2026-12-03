@@ -220,7 +220,7 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
     if "review" not in saved:
         raise _RedrawNeeded(job, timeline, inspect_only=True)
-    if findings := findings_for(job, saved["review"], timeline):
+    if findings := findings_for(job, saved["review"]):
         notices.post_notice(
             job,
             notices.WORDS_PAGE_FINDINGS,
@@ -387,31 +387,7 @@ def _shows_price(texts: Sequence[str], known: set[Decimal], without_currency: se
     return False
 
 
-def _has_retained_speech(scene: int, timeline: AdTimeline) -> bool:
-    for cut, words in zip(timeline.cuts, timeline.heard, strict=True):
-        if cut.scene != scene:
-            continue
-        if any(
-            max(cut.start, caption.start) < min(cut.end, caption.end)
-            for caption in timeline.captions
-        ):
-            return True
-        if cut.sounded:
-            shift = cut.voice_start - cut.voice_clip_start
-            first = max(cut.start, cut.voice_start)
-            last = min(cut.end, cut.voice_end)
-            return any(
-                max(first, start + shift) < min(last, end + shift)
-                for word in words
-                for start, end in [(word.get("start"), word.get("end"))]
-                if isinstance(start, (int, float)) and isinstance(end, (int, float))
-            )
-    return False
-
-
-def findings_for(
-    job: Job, review: words_page.ReviewRecord | None, timeline: AdTimeline
-) -> list[str]:
+def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
     """Find gaps in the rendered page without judging or changing the ad."""
     if review is None:
         return []
@@ -421,12 +397,6 @@ def findings_for(
     known, without_currency = _product_prices(job)
     if known and not _shows_price(review["card_text"], known, without_currency):
         findings.append("The end card has no price matching the product information.")
-    if job.session is None or not job.session.one_agent:
-        findings.extend(
-            f"Scene {number} has no text over its filmed shot and no speech."
-            for number in review["scenes_without_text"]
-            if not _has_retained_speech(number, timeline)
-        )
     findings.extend(
         f"“{text[:120]}” has no entrance animation." for text in review["text_without_entrance"]
     )

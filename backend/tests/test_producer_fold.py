@@ -49,6 +49,7 @@ from .conftest import (
 )
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401 (fixtures)
 from .test_producer_restarts import WorkerStopped, the_worker_stops
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -141,9 +142,16 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
     assert after[newest_look["call_id"]] == newest_look
     assert not ToolCall.objects.exclude(fold_line="").exists()
 
-    # The duplicate library picture was already omitted. It cannot delay the text fold.
+    # Once a plan is saved, the duplicate library picture cannot delay the text fold.
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
+        turn(says="I have both photos in mind."),
+    )
+    say("Plan the ad.")
+    assert call("write_plan").answer == "made"
     fold_past(settings, 1)
-    fake_model.respond("produce", turn(says="I have both photos in mind."))
+    fake_model.respond("produce", turn(says="The plan is ready."))
     say("Can you keep going?")
     assert call("read_page").fold_line
 
@@ -227,8 +235,18 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     fake_model: FakeModel,
     session_id: str,
     say: Callable[..., None],
-    past_the_fold_point: int,
+    checked: None,
+    sized: None,
+    settings: Settings,
 ) -> None:
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_ad", {"scene": 1}), ("read_ad", {"scene": None})]),
+        turn(says="Here are the saved scenes."),
+    )
+    say("What is in the plan?")
+    point = last_turn_tokens()
+    fold_past(settings, point)
     before = chat(api, session_id)
     fake_model.respond("produce", turn(says="The script is checked and ready."))
 
@@ -241,12 +259,14 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     assert "\n" not in folded.fold_line
     assert "$0.0126" not in folded.fold_line
     assert folded.cost_usd() == Decimal("0.0126")
-    assert call("write_plan").fold_line.startswith("write_plan: made")
+    checks = call("run_planning_checks")
+    assert checks.fold_line.startswith("run_planning_checks: made")
     # Nothing is deleted: the row keeps its whole answer.
     assert "Kept 2 product photos" in folded.result
-    # Newest kept whole.
+    # Advice from the saved plan still matters while the scenes are being made.
+    assert call("write_plan").fold_line == ""
     assert call("create_person").fold_line == ""
-    assert call("run_planning_checks").fold_line == ""
+    assert not ToolCall.objects.filter(tool="read_ad").exclude(fold_line="").exists()
 
     fake_model.respond("produce", turn(says="Nothing yet."))
     say("Anything new?")
@@ -255,13 +275,14 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"] == folded.result
     assert len(read["pictures"]) == 1
-    assert snapshot_given(producer_turns()).count(playbooks.read("planning")) == 1
+    (given_checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
+    assert given_checks["result"].startswith(checks.fold_line)
     (plan,) = [each for each in given if each.get("tool") == "write_plan"]
-    assert plan["result"].startswith(call("write_plan").fold_line)
+    assert plan["result"] == call("write_plan").result
     (person,) = [each for each in given if each.get("tool") == "create_person"]
     assert person["result"] == call("create_person").result
     # The turn after the fold fits, so nothing more is folded.
-    assert last_turn_tokens() < past_the_fold_point
+    assert last_turn_tokens() < point
     assert call("create_person").fold_line == ""
     # The shop owner sees nothing of it.
     assert chat(api, session_id) == [
@@ -273,7 +294,7 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     ]
 
 
-def test_a_folded_page_keeps_one_copy_of_each_planning_playbook_while_planning(
+def test_the_page_answer_keeps_one_copy_of_each_planning_tip_until_a_plan_is_saved(
     fake_model: FakeModel,
     page_read: str,
     sized: None,
@@ -283,15 +304,27 @@ def test_a_folded_page_keeps_one_copy_of_each_planning_playbook_while_planning(
     fold_past(settings, 1)
     fake_model.respond("produce", turn(says="The mug works as a gift."))
     say("What idea do you have?")
-    assert call("read_page").fold_line
+    assert not call("read_page").fold_line
 
     fake_model.respond("produce", turn(says="A product close-up would show the finish."))
     say("How would it open?")
-    given = snapshot_given(producer_turns())
-    assert given.count(playbooks.read("planning")) == 1
-    assert given.count(playbooks.read("starting-guide")) == 1
-    assert given.count(playbooks.read("ad-types")) == 1
-    assert playbooks.read("edit") not in given
+    given = given_to_the_producer(producer_turns())
+    (read,) = [each for each in given if each.get("tool") == "read_page"]
+    assert read["result"] == call("read_page").result
+    books: tuple[playbooks.Playbook, ...] = ("planning", "starting-guide", "ad-types")
+    for book in books:
+        assert read["result"].count(playbooks.read(book)) == 1
+        assert playbooks.read(book) not in snapshot_given(producer_turns())
+    assert playbooks.read("edit") not in read["result"]
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
+        turn(says="The plan is ready."),
+    )
+    say("Make that plan.")
+    assert call("write_plan").answer == "made"
+    assert call("read_page").fold_line
 
 
 def test_a_producer_that_folded_replied_then_died_takes_no_turn_when_started_again(
@@ -343,15 +376,17 @@ def test_a_turn_paid_for_past_the_fold_point_before_the_worker_stopped_isnt_paid
     assert producer_turns() == turns + 2
     assert chat(api, session_id)[-1] == ("agent", "Scene 2 is planned.")
     assert len(results_of("read_ad")) == 1
-    # Folded once, for the turn kept: the oldest half of the four calls it was given whole.
+    # The old page and checks folded once while the scene advice stays in view.
     assert list(
         ToolCall.objects.exclude(fold_line="").order_by("id").values_list("tool", flat=True)
-    ) == ["read_page", "write_plan"]
-    given = given_to_the_producer(turns + 2)
+    ) == ["read_page", "run_planning_checks"]
+    fake_model.respond("produce", turn(says="The plan is still ready."))
+    say("Anything else?")
+    given = given_to_the_producer(turns + 3)
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"] == call("read_page").result
-    (plan,) = [each for each in given if each.get("tool") == "write_plan"]
-    assert plan["result"].startswith(call("write_plan").fold_line)
+    (checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
+    assert checks["result"].startswith(call("run_planning_checks").fold_line)
 
 
 def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_changed_the_ad(
@@ -369,9 +404,9 @@ def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_ch
     with turn_paid_for, pytest.raises(WorkerStopped):
         say("What is scene 2?")
     # Work running in the background changes the ad meanwhile, as a fix filming scene 2
-    # again with a new line does, so the ad as it stands is not what the paid turn was given.
+    # again with a new shot does, so the ad as it stands is not what the paid turn was given.
     given = snapshot_given(producer_turns())
-    Scene.objects.filter(number=2).update(line="A new line for scene two, filmed again.")
+    Scene.objects.filter(number=2).update(shows="The mug rocks gently on its saucer.")
     a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
     # Only the turn after it is scripted: paying for the stopped turn again would take this.
     fake_model.respond("produce", turn(says="Scene 2 is being filmed again."))
@@ -384,7 +419,7 @@ def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_ch
     assert len(results_of("read_ad")) == 1
     # The turn after it is given the ad as it stands now.
     assert snapshot_given(producer_turns()) != given
-    assert "A new line for scene two, filmed again." in snapshot_given(producer_turns())
+    assert "The mug rocks gently on its saucer." in snapshot_given(producer_turns())
 
 
 def snapshot_given(number: int) -> str:
@@ -398,7 +433,11 @@ def snapshot_given(number: int) -> str:
 def sent(clipped: None) -> None:  # noqa: F811 (the fixture imported above)
     """Scene 1's clip carries the sent list its video API got."""
     clip = Job.objects.get().produced.get(kind=ProducedItem.Kind.CLIP, scene__number=1)
-    keep_sent_list(clip, sent_list_in_the_store())
+    filmed = clip.sent or {}
+    sent = sent_list_in_the_store().model_copy(
+        update={"voice_words": filmed.get("voice_words"), "scene_run": filmed.get("scene_run")}
+    )
+    keep_sent_list(clip, sent)
 
 
 def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
@@ -413,14 +452,12 @@ def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
     say("Where are we?")
 
     snapshot = snapshot_given(producer_turns())
-    # The plan: each scene's line.
-    for line in Job.objects.get().scenes.values_list("line", flat=True):
-        assert line in snapshot
-    # Per scene its versions and what its clip was sent.
-    assert "Scene 1" in snapshot and "v1 first version" in snapshot
-    assert "library items 14, 4, 9, 11, 12, 13, the person in the room, 2, 3" in snapshot
-    assert "left out: library item 5" in snapshot
-    assert "Scene 2: no version yet." in snapshot
+    job = Job.objects.get()
+    for purpose in job.scenes.values_list("purpose", flat=True):
+        assert purpose and purpose in snapshot
+    clip = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=1)
+    assert f"Clip {clip.pk}." in snapshot
+    assert "library items 14, 4, 9, 11, 12, 13" not in snapshot
     assert "It cost" not in snapshot and "Spent in this chat" not in snapshot
     # Not in the conversation itself, which stays as it happened.
     assert snapshot.splitlines()[0] not in json.dumps(given_to_the_producer(producer_turns()))
@@ -436,11 +473,17 @@ def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
 
 
 def test_a_folded_calls_whole_answer_is_read_again_by_its_call_id(
-    fake_model: FakeModel, say: Callable[..., None], past_the_fold_point: int
+    fake_model: FakeModel, say: Callable[..., None], past_the_fold_point: int, settings: Settings
 ) -> None:
-    fake_model.respond("produce", turn(says="The script is checked and ready."))
+    fold_past(settings, 1)
+    fake_model.respond(
+        "produce", turn(says="The script is checked."), turn(says="The plan is ready.")
+    )
     say("How is it going?")
-    folded = call("write_plan")
+    say("Can we film it?")
+    fold_past(settings, catalog.max_input_tokens(catalog.PRODUCER_MODEL))
+    folded = call("run_planning_checks")
+    assert folded.fold_line
     fake_model.respond(
         "produce",
         turn(calls=[("read_earlier_call", {"call_id": folded.call_id})]),
@@ -452,11 +495,11 @@ def test_a_folded_calls_whole_answer_is_read_again_by_its_call_id(
     (read,) = [
         each
         for each in given_to_the_producer(producer_turns() - 1)
-        if each.get("tool") == "write_plan"
+        if each.get("tool") == folded.tool
     ]
     assert folded.call_id in read["result"]
     assert ToolCall.objects.get(tool="read_earlier_call").result == (
-        f"Your write_plan call answered:\n{folded.result}"
+        f"Your {folded.tool} call answered:\n{folded.result}"
     )
 
 
@@ -466,7 +509,7 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     product_page_url: str,
     say: Callable[..., None],
 ) -> None:
-    form = checked_plan(why=DEFAULT_WHY)
+    form = free_plan_from(checked_plan(why=DEFAULT_WHY))
     page = {"link": product_page_url, "target_seconds": None, "why": DEFAULT_WHY}
     openai_server(
         openai_turn("", ("call_1", "read_page", page)),
@@ -491,8 +534,9 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     *_, given = turns[-1]["input"]
     assert given.get("role") == "developer"
     assert given["content"].startswith("From the app, not the shop owner: the ad as it stands")
-    assert form["scenes"][0]["line"] in given["content"]
-    assert all("ad as it stands" not in json.dumps(each) for each in turns[0]["input"])
+    assert form["idea"] in given["content"]
+    assert form["scenes"][0]["purpose"] in given["content"]
+    assert all(form["idea"] not in json.dumps(each) for each in turns[0]["input"])
 
 
 @pytest.mark.parametrize(

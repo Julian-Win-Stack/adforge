@@ -13,6 +13,7 @@ from gateway.fake import FakeModel
 from jobs.models import AgentFix, Job, ProducedItem
 
 from .conftest import HeldSteps
+from .test_eval_code_tests import checked_demo  # noqa: F401 (fixture)
 from .test_producer_assemble import assemble, finish
 from .test_session_copy import fix_scene_2
 
@@ -21,7 +22,7 @@ from .test_session_copy import fix_scene_2
 @pytest.mark.parametrize("historical", ["none", "first_clip", "try"])
 def test_a_chat_created_ad_gets_every_code_answer_and_its_clip_counts(
     fake_model: FakeModel,
-    checked: None,
+    checked_demo: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     historical: str,
@@ -90,7 +91,9 @@ def test_a_chat_created_ad_gets_every_code_answer_and_its_clip_counts(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_missing_full_ad_fails_but_unrequested_stages_are_not_reached(checked: None) -> None:
+def test_a_missing_full_ad_fails_but_unrequested_stages_are_not_reached(
+    checked_demo: None,  # noqa: F811
+) -> None:
     job = Job.objects.get()
     assert (
         answer_job(job, scenario="mug", run="failed")["answers"]["ad_finishes"]["verdict"] == "fail"
@@ -118,7 +121,7 @@ def test_a_missing_full_ad_fails_but_unrequested_stages_are_not_reached(checked:
 @pytest.mark.django_db(transaction=True)
 def test_a_real_note_on_a_copy_protects_the_other_scenes(
     fake_model: FakeModel,
-    checked: None,
+    checked_demo: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,

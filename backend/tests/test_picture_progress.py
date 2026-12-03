@@ -13,10 +13,11 @@ from gateway.types import EDITING_FOR, Picture, PictureQuality
 from jobs.models import Job
 
 from .conftest import HeldSteps
+from .test_one_agent_scene_pictures import draw as draw_scene
 from .test_one_agent_scene_pictures import saved_plan  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -208,17 +209,11 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
 
     monkeypatch.setattr(fake_model, "edit", edit_while_polling)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Another view is needed."})]),
-    )
     calling(
         fake_model,
         say,
-        (
-            "start_scene_agent",
-            {"ad": job.number, "scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]},
+        draw_scene(
+            2, ad=job.number, picks=[{"library_item": 1, "take": "Show the mug while pouring."}]
         ),
     )
     run(fake_model, steps)
@@ -241,7 +236,6 @@ def test_direct_scene_progress_keeps_its_key_until_the_picture_lands(
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=True)
     job = Job.objects.get(session_id=session_id)
     job.product_photos = []
     job.save(update_fields=["product_photos"])
@@ -292,7 +286,6 @@ def test_direct_picture_with_references_reopens_progress_after_worker_restart(
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=True)
     path = f"/api/sessions/{session_id}/messages/"
     edit = fake_model.edit
 

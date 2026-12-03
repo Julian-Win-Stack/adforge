@@ -69,17 +69,13 @@ export function SceneCardView({
   const autoPreview = !requested && picked === null && live !== null && inAd !== null;
   const onShow = requested
     ? (watchedVersion ?? null)
-    : ((autoPreview ? live : versionOnShow(versions, previewing)) ??
-      (card.busy || work.oneAgent ? newest : null) ??
-      null);
+    : ((autoPreview ? live : versionOnShow(versions, previewing)) ?? newest ?? null);
   const preview = onShow !== null && !onShow.in_ad && onShow.number === previewing ? onShow : null;
   const latest = waitingForClip ? null : (card.clips.at(-1) ?? null);
   const inFlight = isLiveClip(onShow);
   const justKept = onShow?.status === "kept" && !card.beingRemade;
-  const showClipStrip =
-    versions.length > 1 ||
-    isLiveClip(newest) ||
-    (work.oneAgent && newest !== undefined && !newest.in_ad);
+  const availableChoice = newest && !newest.in_ad && (newest.free || Boolean(newest.refilm));
+  const showClipStrip = versions.length > 1 || isLiveClip(newest) || availableChoice;
   const onlyClipLabel =
     !showClipStrip && newest?.status !== undefined
       ? `Clip ${newest.number}${newest.status === "kept" ? " · Kept" : ""}`

@@ -1,6 +1,6 @@
 """The round 6 dead ends (decisions/dead-ends-root-cause.md): each left an ad that nothing in
-the app could finish. Historical clip checkpoints remain explicit fixtures; current
-retries use the scene agent. Each test checks the ad gets out."""
+the app could finish. Historical clip checkpoints remain explicit fixtures, and the
+Producer's current tools recover the affected scenes."""
 
 import dataclasses
 import io
@@ -18,10 +18,11 @@ from agents import tasks
 from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import plan_edits, work
+from jobs import work
 from jobs.ad_photos import photos_for_ad
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import (
+    HISTORICAL_SCENE_WORK,
     AgentFix,
     Job,
     ProducedItem,
@@ -30,28 +31,35 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
-from jobs.notices import warnings_for_ad
 from jobs.product_videos import save_videos
 
+from .archived_cards import edit_scene_fields
 from .conftest import (
     MUG_FRONT,
     REFERENCES_ENOUGH,
+    REVIEW_FIRST_AD,
     HeldSteps,
     ScriptedProducer,
+    handoffs,
     recorded,
-    scripted_turns,
 )
 from .legacy_ads import archived_broll_checked, archived_planned  # noqa: F401
-from .legacy_records import historical_snapshot, seed_legacy_clip, seed_legacy_fix
-from .scene_script import script_scene_agents
-from .test_producer_auto_fix import legacy_clip_of_scene_2 as clip_of_scene_2
+from .legacy_records import (
+    historical_snapshot,
+    legacy_clip_of_scene_2,
+    seed_legacy_clip,
+    seed_legacy_fix,
+)
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import (
     calling,
     checked,  # noqa: F401 (a fixture)
-    made_ready,
+    picture_of,
     run,
 )
 from .test_producer_scenes import step_messages
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -81,7 +89,7 @@ def recorded_clip_waiting_for_worker(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
 ) -> SceneStep:
     """An old clip was saved before its worker stopped, but has not been judged yet."""
-    step = clip_of_scene_2(fake_model, steps, say, prepared=True, run_step=False)
+    step = legacy_clip_of_scene_2(fake_model, steps, say, prepared=True, run_step=False)
     seed_legacy_clip(step)
     # The old producer made Scribe words before it queued filming. Restore that authentic
     # stored transcript so a free keep also keeps captions without asking Scribe again.
@@ -118,116 +126,46 @@ def recorded_clip_waiting_for_worker(
 )
 def test_a_clip_step_that_stops_after_its_first_clip_leaves_its_scene_to_make_again(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    clipped_but_2: None,
     steps: HeldSteps,
     say: Callable[..., None],
     stop: str,
 ) -> None:
-    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
-    made_ready(fake_model, steps, say, (1, 2, 3))
-    script_scene_agents(fake_model, scenes=2)
-    calling(
-        fake_model,
-        say,
-        *[
-            (
-                "start_scene_agent",
-                {"scene": n, "instruction": "Film the planned action.", "quotes": ["Go on"]},
-            )
-            for n in (1, 3)
-        ],
-    )
-    run(fake_model, steps)
-
-    # The stored old clip remains readable; its retired worker never runs the old judge.
     old = recorded_clip_waiting_for_worker(fake_model, steps, say)
+    calls = old.tool_call.model_calls.count()
+    fake_model.respond("produce", turn(says="The old clip stopped."))
     if stop == "worker_restart":
         steps.held.remove(old.pk)
         SceneStep.objects.filter(pk=old.pk).update(taken_at=timezone.now())
-        fake_model.respond("produce", turn(says="The clip stopped."))
         tasks.carry_on_after_the_worker_starts()
     else:
-        fake_model.respond("produce", turn(says="The old step was retired."))
         steps.run_next()
-    assert not ModelCall.objects.filter(
-        tool_call=old.tool_call, purpose__startswith="check_clip"
-    ).exists()
-
-    failed = SceneStep.objects.filter(kind="clip", scene__number=2).latest("id")
-    assert failed.status == "failed"
+    old.refresh_from_db()
+    assert old.status == SceneStep.Status.FAILED
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
-    # The producer is told its ways on, as a tool's can't (spec #247 point 8).
-    assert (
-        "Its clip (version 1) was made before the step ended, but scene 2 isn't finished with "
-        "it: keep it with keep_try for scene 2, try 0, or make a new one with start_scene_agent."
-    ) in failed.result
+    saved = old.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert work.kept_before_it_failed(old.scene) == saved
+    assert f"version {saved.version}" in old.result
+    assert "keep_try" in old.result
+    assert "start_scene_agent" not in old.result
+    assert old.tool_call.model_calls.count() == calls
 
-    # Assembly says plainly scene 2 isn't finished, and its clip can be made again.
     calling(fake_model, say, ("assemble_ad", {}))
     assert "scene 2 isn't finished" in last_result("assemble_ad")
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Make the scene after its old step stopped.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    assert last_result("start_scene_agent").startswith("Started scene 2's agent")
+    picture_of(fake_model, steps, say, 2)
+    calling(fake_model, say, film(2, seconds=7))
+    assert last_result("film").startswith("Started filming scene 2"), last_result("film")
     run(fake_model, steps)
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    calling(fake_model, say, ("assemble_ad", {}))
-    assert ProducedItem.objects.filter(kind="finished_ad").exists(), last_result("assemble_ad")
-
-
-def test_a_clip_kept_before_its_step_ended_can_be_kept_for_nothing(
-    fake_model: FakeModel,
-    archived_broll_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
-    made_ready(fake_model, steps, say, (1, 2, 3))
-    script_scene_agents(fake_model, scenes=2)
-    calling(
-        fake_model,
-        say,
-        *[
-            (
-                "start_scene_agent",
-                {"scene": n, "instruction": "Film the planned action.", "quotes": ["Go on"]},
-            )
-            for n in (1, 3)
-        ],
-    )
-    run(fake_model, steps)
-    recorded_clip_waiting_for_worker(fake_model, steps, say)
-
-    fake_model.respond("produce", turn(says="The old step was retired."))
-    steps.run_next()
-    kept = ProducedItem.objects.get(kind="clip", scene__number=2)
-    paid = ModelCall.objects.count()
-
-    calling(fake_model, say, ("keep_try", {"scene": 2, "try_number": 0}))
-
-    assert last_result("keep_try") == (
-        f"Scene 2's clip (version {kept.version}), made before its step ended, is the scene's "
-        "clip now. Scene 2 is finished."
-    )
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    # Only the agents' own turns were paid.
-    assert set(ModelCall.objects.order_by("id")[paid:].values_list("purpose", flat=True)) <= {
-        "produce",
-    }
-    calling(fake_model, say, ("assemble_ad", {}))
-    (ad,) = ProducedItem.objects.filter(kind="finished_ad")
-    assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [kept.pk]
-    assert ad.captions
+    calling(fake_model, say, keep(2))
+    assert last_result("keep_clip").startswith("Kept try 1"), last_result("keep_clip")
+    calling(fake_model, say, ("assemble_ad", {}), REVIEW_FIRST_AD)
+    ad = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [
+        Scene.objects.get(number=2)
+        .produced.filter(kind=ProducedItem.Kind.CLIP)
+        .latest("version")
+        .pk
+    ]
 
 
 # --- The worker-start cleanup survives a try killed mid-judge ------------------------------
@@ -239,18 +177,21 @@ def killed_mid_judge_of_try_1(
     say: Callable[..., None],
 ) -> SceneStep:
     """Read an old unfinished try whose worker stopped while its clip was judged."""
-    step = clip_of_scene_2(fake_model, steps, say)
+    step = legacy_clip_of_scene_2(fake_model, steps, say)
+    step.kind = HISTORICAL_SCENE_WORK
+    step.status = SceneStep.Status.RUNNING
+    step.finished_at = None
+    step.save(update_fields=["kind", "status", "finished_at"])
     fixing = seed_legacy_fix(step, tries=1, finished=False)
     tried = fixing.tries.get()
     assert tried.clip is not None
     ProducedItem.objects.filter(pk=tried.clip.pk).update(ruling={"pictures": {}})
-    SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.RUNNING, finished_at=None)
     return step
 
 
 def test_a_try_killed_mid_judge_is_cleaned_up_as_the_worker_starts(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
+    archived_broll_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -269,107 +210,16 @@ def test_a_try_killed_mid_judge_is_cleaned_up_as_the_worker_starts(
     assert AgentFix.objects.get().finished_at is not None
 
 
-def test_a_step_whose_fixing_cant_be_ended_is_still_failed_with_a_red_notice(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    first, second = [
-        clip_of_scene_2(fake_model, steps, say, prepared=True, run_step=False, scene_number=n)
-        for n in (1, 3)
-    ]
-    steps.held.clear()  # The old worker stopped before running either recorded checkpoint.
-    ending = work.end_the_agents_fixing
-
-    def broken_for_the_first(step: SceneStep) -> None:
-        if step.pk == first.pk:
-            raise KeyError("something unforeseen")
-        ending(step)
-
-    monkeypatch.setattr(tasks, "end_the_agents_fixing", broken_for_the_first)
-    fake_model.respond("produce", turn(says="Scene 3 stopped."))
-    tasks.carry_on_after_the_worker_starts()
-
-    first.refresh_from_db()
-    second.refresh_from_db()
-    assert first.status == SceneStep.Status.FAILED
-    assert second.status == SceneStep.Status.FAILED
-    assert any(
-        warning["level"] == "problem"
-        and warning["text"].startswith("Scene 1's clip stopped partway, and the fixing agent")
-        for warning in warnings_for_ad(Job.objects.get())
-    )
-
-
 # --- A step whose worker was killed is failed once its heartbeat stops ---------------------
 
 
-def started_scene_agent_of_scene_2(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], *, prepared: bool = False
-) -> SceneStep:
-    """Scene 2's current agent step, queued through the producer and waiting for a worker."""
-    if not prepared:
-        made_ready(fake_model, steps, say, (2,))
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
+def queued_film(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> SceneStep:
+    picture_of(fake_model, steps, say, 2)
+    calling(fake_model, say, film(2, seconds=7))
+    assert last_result("film").startswith("Started filming scene 2"), last_result("film")
     (step_id,) = steps.held
     steps.held.clear()
     return SceneStep.objects.get(pk=step_id)
-
-
-def test_a_step_whose_worker_was_killed_is_failed_and_its_scene_made_again(
-    api: APIClient,
-    session_id: str,
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    step = started_scene_agent_of_scene_2(fake_model, steps, say)
-    # A worker took it, then was killed (out of memory): its heartbeat stopped 6 minutes ago.
-    long_ago = timezone.now() - timedelta(minutes=6)
-    SceneStep.objects.filter(pk=step.pk).update(taken_at=long_ago, seen_at=long_ago)
-
-    fake_model.respond("produce", turn(says="Scene 2's clip stopped."))
-    tasks.fail_dead_steps()
-
-    step.refresh_from_db()
-    assert step.status == SceneStep.Status.FAILED
-    assert step.result == (
-        "Background step failed: scene 2's scene agent couldn't be made: "
-        "Its work stopped partway, and "
-        "it was never heard from again. The scene has no usable clip and stays in the plan. "
-        "Offer to film it again or remove it, and wait for the owner's choice."
-    )
-    # Recorded in red, the scene's card told with no words (spec #272), and the run goes on:
-    # the producer took its turn on it.
-    assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
-        api, session_id
-    )
-    assert ("", {"ad": 1, "scene": 2, "kind": "clip", "state": "not_made"}) in [
-        (text, step) for _, _, text, step in step_messages(api, session_id)
-    ]
-    assert ToolCall.objects.filter(tool="start_scene_agent").count() == 1
-    # The producer was told, and the scene's clip can be made again.
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Make the scene after its old step stopped.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    assert last_result("start_scene_agent").startswith("Started scene 2's agent")
 
 
 def test_a_live_or_waiting_step_is_never_failed_as_dead(
@@ -378,18 +228,18 @@ def test_a_live_or_waiting_step_is_never_failed_as_dead(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    step = started_scene_agent_of_scene_2(fake_model, steps, say)
+    step = queued_film(fake_model, steps, say)
     long_ago = timezone.now() - timedelta(minutes=30)
-    # Waiting for a worker for long, as behind other work: no worker took it, so its
-    # heartbeat says nothing yet.
+    # Queued even for a long time is safe: no worker has taken the step.
     SceneStep.objects.filter(pk=step.pk).update(seen_at=long_ago)
     tasks.fail_dead_steps()
     assert SceneStep.objects.get(pk=step.pk).status == SceneStep.Status.RUNNING
 
-    # Working for long, as on a slow paid render, its heartbeat still beating.
+    # A worker finishing a slow render has a current heartbeat.
     SceneStep.objects.filter(pk=step.pk).update(taken_at=long_ago, seen_at=timezone.now())
     tasks.fail_dead_steps()
     assert SceneStep.objects.get(pk=step.pk).status == SceneStep.Status.RUNNING
+    assert not handoffs("make_broll_clip")
 
 
 def test_a_step_failed_as_dead_that_finishes_after_all_stays_failed(
@@ -399,34 +249,25 @@ def test_a_step_failed_as_dead_that_finishes_after_all_stays_failed(
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    made_ready(fake_model, steps, say, (1,))
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Film the planned action.", "quotes": ["Go on"]},
-        ),
-    )
+    calling(fake_model, say, draw())
     (step_id,) = steps.held
-    fake_model.respond(
-        "scene_agent", turn(calls=[("give_up", {"reason": "No useful picture could be made."})])
-    )
-    making = tasks.STEP_WORK[SceneStep.Kind.SCENE_AGENT].make
+    making = tasks.STEP_WORK[SceneStep.Kind.DRAW_SCENE_PICTURE].make
 
     def silent_for_long(step: SceneStep) -> ProducedItem | None:
         # Its heartbeat stopped for longer than the limit while it worked, so it was failed.
         made = making(step)
         long_ago = timezone.now() - timedelta(minutes=6)
         SceneStep.objects.filter(pk=step.pk).update(seen_at=long_ago)
-        fake_model.respond("produce", turn(says="Scene 1's clip stopped."))
+        fake_model.respond("produce", turn(says="Scene 1's starting picture stopped."))
         tasks.fail_dead_steps()
         return made
 
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.SCENE_AGENT,
-        dataclasses.replace(tasks.STEP_WORK[SceneStep.Kind.SCENE_AGENT], make=silent_for_long),
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
+        dataclasses.replace(
+            tasks.STEP_WORK[SceneStep.Kind.DRAW_SCENE_PICTURE], make=silent_for_long
+        ),
     )
     steps.run_next()
 
@@ -444,28 +285,20 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    made_ready(fake_model, steps, say, (1,))
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Film the planned action.", "quotes": ["Go on"]},
-        ),
-    )
+    calling(fake_model, say, draw())
     (step_id,) = steps.held
 
     def failed_as_dead_then_raises(step: SceneStep) -> ProducedItem | None:
         SceneStep.objects.filter(pk=step.pk).update(seen_at=timezone.now() - timedelta(minutes=6))
-        fake_model.respond("produce", turn(says="Scene 1's clip stopped."))
+        fake_model.respond("produce", turn(says="Scene 1's starting picture stopped."))
         tasks.fail_dead_steps()
         raise RuntimeError("the video service broke too")
 
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.SCENE_AGENT,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         dataclasses.replace(
-            tasks.STEP_WORK[SceneStep.Kind.SCENE_AGENT], make=failed_as_dead_then_raises
+            tasks.STEP_WORK[SceneStep.Kind.DRAW_SCENE_PICTURE], make=failed_as_dead_then_raises
         ),
     )
     steps.run_next()
@@ -477,9 +310,9 @@ def test_a_step_failed_as_dead_whose_work_then_fails_says_so_once(
     ended = [
         step for _, _, _, step in step_messages(api, session_id) if step["state"] == "not_made"
     ]
-    assert ended == [{"ad": 1, "scene": 1, "kind": "clip", "state": "not_made"}]
+    assert ended == [{"ad": 1, "scene": 1, "kind": "starting_picture", "state": "not_made"}]
     not_made = [text for _, text in recorded(api, session_id) if "couldn't be made" in text]
-    assert not_made == ["Scene 1's clip couldn't be made: it was stopped partway."]
+    assert not_made == ["Scene 1's starting picture couldn't be made: it was stopped partway."]
 
 
 # --- A page read again only adds photos -----------------------------------------------------
@@ -594,8 +427,7 @@ def test_a_colour_photo_beyond_the_old_models_photo_limit_can_be_picked_explicit
     assert made.sent["photos"][0]["library_number"] == 55
     asked = ModelCall.objects.get(purpose="draw_scene_picture")
     assert asked.handoff["pictures"][0] == front.file
-    # The explicit product pick, page views filling the image model's room (#516), then her
-    # portrait and the room alone (a talking scene): 16 pictures, the model's most.
+    # Automatic page views can fill the remaining slots without displacing the explicit pick.
     assert len(asked.handoff["pictures"]) == 16
 
 
@@ -624,36 +456,15 @@ def test_a_starting_picture_is_made_with_no_photo_marked_in_the_ads_colour(
 def draw_picture_from(
     fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], number: int
 ) -> None:
-    """The scene agent picks a library reference, draws, and leaves its checked picture."""
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
+    """The Producer explicitly selects a library reference for the starting picture."""
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [{"item": number, "take": "Copy this view of the glaze."}],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("give_up", {"reason": "The picture is ready for a later filming run."})]),
-    )
     calling(
         fake_model,
         say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 1,
-                "instruction": "Draw the mug from its selected reference.",
-                "quotes": ["Go on"],
-            },
-        ),
+        draw(1, picks=[{"library_item": number, "take": "Copy this view of the glaze."}]),
+    )
+    assert last_result("draw_scene_picture").startswith("Started"), last_result(
+        "draw_scene_picture"
     )
     run(fake_model, steps)
 
@@ -677,23 +488,10 @@ def clipped_but_2(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    """Every scene ready, its music made, and scenes 1 and 3 clipped; scene 2, which shows
-    the mug, has no clip yet."""
+    """Open an older ad with the music and scenes 1 and 3 already saved."""
     calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
-    made_ready(fake_model, steps, say, (1, 2, 3))
-    script_scene_agents(fake_model, scenes=2)
-    calling(
-        fake_model,
-        say,
-        *[
-            (
-                "start_scene_agent",
-                {"scene": n, "instruction": "Film the planned action.", "quotes": ["Go on"]},
-            )
-            for n in (1, 3)
-        ],
-    )
-    run(fake_model, steps)
+    for number in (1, 3):
+        legacy_clip_of_scene_2(fake_model, steps, say, prepared=True, scene_number=number)
 
 
 def test_dead_end_a_clip_from_a_failed_step_is_kept_or_made_again_on_the_producers_say(
@@ -704,30 +502,48 @@ def test_dead_end_a_clip_from_a_failed_step_is_kept_or_made_again_on_the_produce
     clipped_but_2: None,
     session_id: str,
 ) -> None:
-    recorded_clip_waiting_for_worker(fake_model, producer.steps, say)
+    old = recorded_clip_waiting_for_worker(fake_model, producer.steps, say)
+    kept = old.produced.get(kind=ProducedItem.Kind.CLIP)
+    paid = ModelCall.objects.count()
 
-    # Retiring the queued old step leaves its clip available to the producer's free keep.
     producer.woken(("keep_try", {"scene": 2, "try_number": 0}), "Scene 2 keeps its clip.")
 
-    # The step failed, its answer giving the ways on, recorded in red; kept now, it is done.
-    failed = SceneStep.objects.filter(kind="clip", scene__number=2).latest("id")
-    assert failed.result.startswith("Background step failed: scene 2's clip")
-    assert "keep it with keep_try for scene 2, try 0, or make a new one with start_scene_agent" in (
-        failed.result
-    )
-    assert failed.status == SceneStep.Status.FINISHED
+    old.refresh_from_db()
+    assert old.result.startswith("Background step failed: scene 2's clip")
+    assert old.status == SceneStep.Status.FINISHED
     assert ("problem", "Scene 2's clip couldn't be made: the video model couldn't make it.") in (
         recorded(api, session_id)
     )
-    kept = ProducedItem.objects.get(kind="clip", scene__number=2)
-    assert last_result("keep_try").startswith(f"Scene 2's clip (version {kept.version})")
+    assert last_result("keep_try") == (
+        f"Scene 2's clip (version {kept.version}), made before its step ended, is the scene's "
+        "clip now. Scene 2 is finished."
+    )
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-
-    # The ad is made with it.
-    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
-    (ad,) = ProducedItem.objects.filter(kind="finished_ad")
+    assert set(ModelCall.objects.order_by("id")[paid:].values_list("purpose", flat=True)) <= {
+        "produce",
+    }
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
+    ad = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [kept.pk]
     assert ad.captions
+
+
+def test_a_saved_clip_that_no_longer_matches_the_scene_cannot_be_kept(
+    fake_model: FakeModel,
+    archived_broll_checked: None,  # noqa: F811
+    producer: ScriptedProducer,
+    say: Callable[..., None],
+) -> None:
+    old = recorded_clip_waiting_for_worker(fake_model, producer.steps, say)
+    calls = old.tool_call.model_calls.count()
+    producer.woken("Scene 2's old work stopped.")
+    Scene.objects.filter(pk=old.scene_id).update(shows="The mug is carried out to the garden.")
+
+    producer.told("Use the clip you saved.", ("keep_try", {"scene": 2, "try_number": 0}), turn())
+
+    assert "changed since that clip was made for it" in last_result("keep_try")
+    assert SceneStep.objects.get(pk=old.pk).status == SceneStep.Status.FAILED
+    assert old.tool_call.model_calls.count() == calls
 
 
 def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
@@ -738,48 +554,38 @@ def test_a_step_with_no_heartbeat_can_restart_after_the_owner_chooses(
     clipped_but_2: None,
     session_id: str,
 ) -> None:
-    step_id = started_scene_agent_of_scene_2(fake_model, producer.steps, say, prepared=True).pk
-    # A worker took it and was killed: its heartbeat stopped 6 minutes ago.
-    producer.steps.held.clear()
+    dead = queued_film(fake_model, producer.steps, say)
+    paid = len(handoffs("make_broll_clip"))
+    # A worker took it before submitting a clip and stopped six minutes ago.
     long_ago = timezone.now() - timedelta(minutes=6)
-    SceneStep.objects.filter(pk=step_id).update(taken_at=long_ago, seen_at=long_ago)
+    SceneStep.objects.filter(pk=dead.pk).update(taken_at=long_ago, seen_at=long_ago)
 
     fake_model.respond("produce", turn(says="Scene 2 stopped. Film it again or remove it?"))
     tasks.fail_dead_steps()
-    assert fake_model.left("produce") == 0
 
-    dead = SceneStep.objects.get(pk=step_id)
+    dead.refresh_from_db()
+    assert fake_model.left("produce") == 0
     assert dead.status == SceneStep.Status.FAILED
-    assert "wait for the owner's choice" in dead.result
-    assert ToolCall.objects.filter(tool="start_scene_agent", arguments__scene=2).count() == 1
+    assert "Its work stopped partway, and it was never heard from again." in dead.result
+    assert "possibly billed request" in dead.result
+    assert ToolCall.objects.filter(tool="film", arguments__scene=2).count() == 1
+    assert len(handoffs("make_broll_clip")) == paid
     assert ("problem", "Scene 2's clip couldn't be made: it was stopped partway.") in recorded(
         api, session_id
     )
+    assert ("", {"ad": 1, "scene": 2, "kind": "clip", "state": "not_made"}) in [
+        (text, signal) for _, _, text, signal in step_messages(api, session_id)
+    ]
 
-    script_scene_agents(fake_model)
-    fake_model.respond(
-        "produce",
-        *scripted_turns(
-            (
-                "start_scene_agent",
-                {
-                    "scene": 2,
-                    "instruction": "Make the scene after its old step stopped.",
-                    "quotes": ["Film scene 2 again"],
-                },
-            ),
-            "Scene 2's clip stopped; I started it again.",
-        ),
-    )
-    say("Film scene 2 again")
-    assert fake_model.left("produce") == 0
-    assert last_result("start_scene_agent").startswith("Started scene 2's agent")
-
-    # Started again, it finishes, and the ad is made.
+    producer.told("Film scene 2 again", film(2, seconds=7), "I started scene 2 again.")
+    assert last_result("film").startswith("Started filming scene 2"), last_result("film")
     producer.steps_run()
+    producer.told("Keep the new clip.", keep(2), "I kept it.")
+    assert last_result("keep_clip").startswith("Kept try 1"), last_result("keep_clip")
     assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
-    producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
-    assert ProducedItem.objects.filter(kind="finished_ad").exists(), last_result("assemble_ad")
+    assert len(handoffs("make_broll_clip")) == paid + 1
+    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
 
 
 ON_SALE = "Yours today for just $19.00 from Kiln & Co, now on sale."
@@ -798,12 +604,12 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
         content_type="text/html",
     )
     checked_before = ModelCall.objects.filter(purpose="fact_check").count()
-    closing = plan_edits.scene_plan(Scene.objects.get(number=3)).model_dump()
+    closing = edit_scene_fields(Scene.objects.get(number=3), line=ON_SALE)
     producer.told(
         f"Add my teapot too ({other_product}), and have scene 3 say it's on sale for $19.",
         [
             ("read_page", {"link": other_product, "target_seconds": None}),
-            ("edit_scene", {"scene": 3, "scene_plan": {**closing, "line": ON_SALE}}),
+            ("edit_scene", {"scene": 3, "scene_plan": closing}),
         ],
         "Scene 3 now says it's on sale. The teapot needs an ad of its own: start a new ad for it.",
     )
@@ -822,38 +628,24 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     assert ModelCall.objects.filter(purpose="fact_check").count() == checked_before
 
 
-NO_PICTURE_9 = "There's no picture 9 in the library."
-
-
-def test_a_scene_step_a_producer_tool_runs_at_once_never_asks_its_models_again(
+def test_a_film_that_runs_at_once_is_not_paid_or_judged_again_on_redelivery(
     fake_model: FakeModel,
     checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    made_ready(fake_model, steps, say, (2,))
-    # The eager worker runs the scene agent inside the producer tool; its judge must keep
-    # its own retry policy even though the producer call is running again.
+    picture_of(fake_model, steps, say, 2)
     monkeypatch.setattr(tasks.run_scene_step, "delay", tasks.run_scene_step)
     fake_model.respond("check_clip_references", {**REFERENCES_ENOUGH, "verdict": "maybe"})
-    # However often the finished step wakes the producer, it has nothing more to do.
     fake_model.answer_unscripted("produce", lambda _: turn(says="Scene 2's clip is made."))
 
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show the planned action.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
+    calling(fake_model, say, film(2, seconds=7))
+    step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE, scene__number=2)
+    assert step.status == SceneStep.Status.FINISHED, step.result
+    tasks.run_scene_step(step.pk)
 
+    assert len(handoffs("make_broll_clip")) == 1
     judged = [asked for asked in fake_model.asked if asked.purpose == "check_clip_references"]
     # Asked twice, by the judge's own ask-again, and never told the rule its answer broke.
     assert len(judged) == 2

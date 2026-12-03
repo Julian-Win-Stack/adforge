@@ -2,10 +2,9 @@
 The producer's model and every outside service are faked at the gateway, the shop is served
 on this machine, and ffmpeg runs for real on tiny clips.
 
-The mug's first ad: what scene 2 shows fails the fact check and is rewritten, the shop owner
-has the script shortened to their target, and every scene is made and assembled. Its second
-ad has two B-roll scenes made by scene agents from checked starting pictures, between
-talking scenes. A one-link case starts all scene agents before any runs."""
+The Producer revises a plan after a fact and length check, draws and films its scenes, and
+delivers the finished ad. Other cases exercise scene-specific pictures, narration, and the
+first-message flow."""
 
 import importlib.util
 from collections.abc import Callable
@@ -16,20 +15,21 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge.file_store import read
-from agents.models import ToolCall
+from agents.models import SystemNote, ToolCall
+from agents.scene_prompts import REFERENCE_START
 from agents.snapshot import AD_AS_IT_STANDS
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
 from jobs import assembly
 from jobs.assembly import website_of
 from jobs.card_parts import CardParts, PartKind
-from jobs.library import SentList
-from jobs.models import Job
+from jobs.library import SentList, library_of
+from jobs.models import Job, Scene, SceneStep
 from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
     NO_CHOICES,
     READABLE,
+    REVIEW_FIRST_AD,
     HeldSteps,
     ScriptedProducer,
     broll,
@@ -47,12 +47,14 @@ from .conftest import (
     shows_the_end_card,
     video,
 )
-from .legacy_ads import open_legacy_ad
-from .scene_script import script_scene_agents
 from .test_h3_planning import h3_plan
-from .test_producer_broll import BROLL_PLAN
+from .test_h3_switch import first_h3_ad, script_h3_scenes
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 from .test_producer_fold import fold_past, last_turn_tokens
 from .test_producer_fold import sized as sized  # a fixture
+from .test_write_plan import free_plan_from
 
 # The lines of the mug's plan with scene 2 showing the mug.
 BROLL_LINES = [scene["line"] for scene in BROLL_PLAN["plan"]["scenes"]]
@@ -67,8 +69,6 @@ pytestmark = [
 POUR = "tea poured from a teapot into the mug"
 TURNED = "the mug turned slowly in a hand"
 
-# Scene 2's original and shortened lines both fit the shared H3 speech limits.
-SAID_OVER = h3_plan()["plan"]["scenes"][1]["line"]
 EDITED_LINE = "This hand-thrown mug holds your favourite hot drink at home every day."
 
 # The original script exceeds the owner's 15-second target.
@@ -99,48 +99,6 @@ EDITED_LINES = (
     "Enjoy your mug at home and order from Kiln & Co today.",
 )
 
-# Historical helper data retained for importing fixture modules.
-TALKING: dict[str, Any] = {
-    "photo": 1,
-    "photo_reason": "The front of the mug shows its glaze.",
-    "prompt": "She holds the mug up beside her face in her sunny workshop.",
-    "prompt_reason": "Holding it by her face shows the mug off.",
-}
-
-
-def every_scene(tool: str, scenes: int = 3, **arguments: Any) -> list[tuple[str, dict[str, Any]]]:
-    """A call of `tool` for each of the ad's `scenes` scenes."""
-    return [(tool, {"scene": scene, **arguments}) for scene in range(1, scenes + 1)]
-
-
-def clip_calls(
-    broll_scenes: tuple[int, ...], *, scenes: int = 3, quote: str = "Keep going"
-) -> list[tuple[str, dict[str, Any]]]:
-    return [
-        (
-            "start_scene_agent",
-            {"scene": n, "instruction": "Film the planned scene.", "quotes": [quote]},
-        )
-        for n in range(1, scenes + 1)
-    ]
-
-
-def chat_and_run(
-    fake_model: FakeModel,
-    say: Callable[..., None],
-    steps: HeldSteps,
-    message: str,
-    *answer: Turn | Callable[[], Turn],
-) -> None:
-    """The shop owner says `message`, and the producer answers with the turns in `answer`.
-    Then every scene step it started runs, as a worker would, and the producer tells the
-    shop owner once the last of them finishes."""
-    fake_model.respond("produce", *answer)
-    say(message)
-    if steps.held:
-        fake_model.respond("produce", turn(says="That part's ready."))
-    steps.run_held()
-
 
 @pytest.fixture
 def ad_made_through_the_chat(
@@ -148,43 +106,49 @@ def ad_made_through_the_chat(
     product_page_url: str,
     say: Callable[..., None],
     steps: HeldSteps,
+    producer: ScriptedProducer,
 ) -> None:
-    """An older ad whose Producer addresses the fact and length findings before filming."""
-
-    def chatting(message: str, *answer: Turn | Callable[[], Turn]) -> None:
-        chat_and_run(fake_model, say, steps, message, *answer)
-
+    """The Producer addresses fact and length findings before filming."""
+    plan = free_plan_from(plan_for_scenes(PLANNED))
     fake_model.respond("check_page", READABLE)
     fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(1, 2, 3))
-    chatting(
+    producer.told(
         product_page_url,
-        turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 15})]),
-        open_legacy_ad(PLANNED),
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(
-            calls=[
-                ("edit_scene", {"scene": 1, "line": EDITED_LINES[0]}),
-                ("edit_scene", {"scene": 2, "line": EDITED_LINES[1], "shows": TURNED}),
-                ("edit_scene", {"scene": 3, "line": EDITED_LINES[2]}),
-            ]
-        ),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="I’ve fixed the action and shortened the lines."),
+        ("read_page", {"link": product_page_url, "target_seconds": 15}),
+        ("write_plan", plan),
+        ("run_planning_checks", NO_CHOICES),
+        "The pour claim and the length need an edit.",
     )
-
-    script_scene_agents(fake_model, scenes=3)
-    chatting(
-        "Looks good, go ahead",
-        turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]),
-        turn(calls=clip_calls((2,), quote="Looks good, go ahead")),
-        turn(says="The music is made, and every scene is on its way."),
+    assert "over the 15-second target" in results_of("write_plan")[-1]
+    assert "doesn't mention tea" in results_of("run_planning_checks")[-1]
+    producer.told(
+        "Please make that change and shorten the script.",
+        [
+            (
+                "edit_scene",
+                {
+                    "scene": number,
+                    "scene_plan": {
+                        **scene,
+                        "line": line,
+                        "shows": TURNED if number == 2 else scene["shows"],
+                        "seconds": 5,
+                    },
+                },
+            )
+            for number, (scene, line) in enumerate(
+                zip(plan["scenes"], EDITED_LINES, strict=True), 1
+            )
+        ],
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {}),
+        "I’ve fixed the action and shortened the lines.",
     )
-    chatting("Put it together", turn(calls=[("assemble_ad", {})]), turn(says="Here's your ad!"))
+    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    assemble_through_the_chat(fake_model, steps, say)
     # Asking for an already assembled ad again reuses every paid scene.
-    chatting(
-        "Put it together again", turn(calls=[("assemble_ad", {})]), turn(says="Here's your ad!")
-    )
+    producer.told("Put it together again", ("assemble_ad", {}), "Here's your ad!")
 
 
 def test_the_b_roll_scene_plays_in_its_turn_with_the_voice_heard_over_it(
@@ -199,14 +163,17 @@ def test_the_b_roll_scene_plays_in_its_turn_with_the_voice_heard_over_it(
     heard = read(ad.file)
     assert colour_at(heard, 7) == "lime"
     assert loudness(heard, "voice", between=(6, 7)) > -40
+    assert " ".join(caption["text"] for caption in ad.captions if 5 <= caption["start"] < 10) == (
+        EDITED_LINE
+    )
 
 
-def test_the_scene_agent_gets_the_producers_edited_action_and_line(
+def test_the_producer_films_the_edited_action_and_line(
     ad_made_through_the_chat: None,
 ) -> None:
-    shown = "\n".join(part.get("text", "") for part in handoffs("scene_agent")[2]["conversation"])
-    assert EDITED_LINE in shown
-    assert "the mug turned slowly in a hand" in shown
+    sent = handoffs("make_broll_clip")[1]
+    assert f"<d>[English] {EDITED_LINE}</d>" in sent["prompt"]
+    assert TURNED in sent["prompt"] and POUR not in sent["prompt"]
     assert handoffs("write_first_send_prompt") == []
     assert sorted(
         Job.objects.get()
@@ -262,36 +229,29 @@ BOTH_WAYS["plan"]["scenes"][3]["product_state"] = "in use"
 
 @pytest.fixture
 def ad_made_with_needs(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    producer: ScriptedProducer,
 ) -> None:
-    """A chat that took the mug's 4-scene ad, with two B-roll scenes, one of which needs a
-    photo of the handle, from the shop owner's first message to the finished ad."""
-
-    def chatting(message: str, *answer: Turn | Callable[[], Turn]) -> None:
-        chat_and_run(fake_model, say, steps, message, *answer)
-
+    """Make the four-scene ad with a dedicated handle photo in scene 3."""
     fake_model.respond("check_page", READABLE)
     fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
-    chatting(
+    producer.told(
         f"Make an ad for {product_page_url}",
-        turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("write_plan", plan_for_scenes(BOTH_WAYS))]),
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="Here's your script. Shall I make it?"),
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", free_plan_from(plan_for_scenes(BOTH_WAYS))),
+        ("create_person", {}),
+        ("run_planning_checks", NO_CHOICES),
+        ("set_references", {"scene": 3, "pictures": HANDLE_PICTURES}),
+        "Here is the plan with the handle photo for the close-up.",
     )
-
-    script_scene_agents(fake_model, scenes=4)
-    chatting(
-        "Looks good, go ahead",
-        turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]),
-        turn(calls=clip_calls((2, 3), scenes=4, quote="Looks good, go ahead")),
-        turn(says="Every scene is on its way."),
-    )
-    chatting("Put it together", turn(calls=[("assemble_ad", {})]), turn(says="Here's your ad!"))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    assemble_through_the_chat(fake_model, steps, say)
 
 
-def test_every_broll_clip_is_sent_only_its_agents_checked_starting_picture(
+def test_every_clip_is_sent_only_its_own_checked_starting_picture(
     ad_made_with_needs: None,
 ) -> None:
     job = Job.objects.get()
@@ -308,6 +268,8 @@ def test_every_broll_clip_is_sent_only_its_agents_checked_starting_picture(
         for n in (1, 2, 3, 4)
     ]
     assert sorted(pictures) == [1, 2, 3, 4]
+    handle = next(item for item in library_of(job) if item.number == 2)
+    assert handle.file in handoffs("draw_scene_picture")[2]["pictures"]
     for clip in job.produced.filter(kind="clip", scene__number__in=[2, 3]):
         sent = SentList.model_validate(clip.sent)
         assert sent.mode == "start_frame" and sent.pictures == []
@@ -315,7 +277,7 @@ def test_every_broll_clip_is_sent_only_its_agents_checked_starting_picture(
         assert clip.scene is not None
         assert sent.starting_picture.file == pictures[clip.scene.number]
         assert f"<d>[English] {clip.scene.line}</d>" in sent.prompt
-        assert "Image 1" not in sent.prompt
+        assert REFERENCE_START in sent.prompt
     assert handoffs("write_first_send_prompt") == []
 
 
@@ -346,7 +308,6 @@ def test_the_ad_with_a_scene_needing_a_photo_pays_for_each_thing_once(
         assert paid_for().count(purpose) == 4
     # A clip no owner complained about gets no description (#673).
     assert "check_clip_motion" not in paid_for()
-    assert paid_for().count("make_person_in_room") == 1
     assert paid_for().count("draw_person") == 1
 
 
@@ -375,8 +336,6 @@ def test_each_clip_in_the_chat_carries_what_it_was_sent(
 
 
 def first_ad_from_one_link(producer: ScriptedProducer, fake_model: FakeModel, link: str) -> None:
-    from .test_h3_switch import first_h3_ad
-
     first_h3_ad(producer, fake_model, link)
 
 
@@ -463,7 +422,7 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
     producer.told(
         f"{product_page_url} Show me the plan before you make anything.",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", plan_for_scenes(BROLL_PLAN)),
+        ("write_plan", free_plan_from(plan_for_scenes(BROLL_PLAN))),
         lambda: turn(says="Here's the plan:\n" + "\n".join(lines())),
     )
 
@@ -481,7 +440,7 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
         "Looks good, make it",
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
-        clip_calls((2,), quote="Looks good, make it"),
+        [draw(n) for n in (1, 2, 3)],
     )
     assert "draw_person" in paid_for()
     assert len(producer.steps.held) == 3
@@ -500,11 +459,30 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # settled conversation is the baseline for modelling half the window.
     producer.told("Is my ad ready?", "Your ad is ready.")
     point = last_turn_tokens()
+    settings.FOLD_SHARE_OF_CALLS = 1
     fold_past(settings, point)
     said_before = producer.said()
 
     producer.told("Does it include three scenes?", "Yes, it includes three scenes.")
-    producer.told("Does it have music?", "Yes, it has music.")
+    # Older pictures leave the active context before the text of tool answers folds.
+    assert (
+        SceneStep.objects.filter(pictures_hidden=True).exists()
+        or ToolCall.objects.filter(pictures_hidden=True).exists()
+    )
+    assert not ToolCall.objects.exclude(fold_line="").exists()
+    # Hiding an answer can reveal older pictures that were outside the picture budget.
+    # Allow one pass per remaining visual answer, then a pass that can fold text.
+    visual_answers = sum(
+        model.objects.filter(pictures_hidden=False).exclude(pictures=[]).count()
+        for model in (ToolCall, SystemNote, SceneStep)
+    )
+    fold_past(settings, 1)
+    replies = []
+    for _ in range(visual_answers + 1):
+        producer.told("Does it have music?", "Yes, it has music.")
+        replies.append("Yes, it has music.")
+        if ToolCall.objects.exclude(fold_line="").exists():
+            break
 
     # The oldest calls folded to one line each, kept on the row: the page read and the plan
     # among them.
@@ -515,6 +493,8 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     # Nothing is deleted: the row keeps its whole answer.
     assert len(read_page.result) > len(read_page.fold_line)
     # The latest library stays visible. The plan still folds, and the snapshot comes last.
+    fold_past(settings, point)
+    producer.told("Is this the finished edit?", "Yes, this is the finished edit.")
     given = {
         each["tool"]: each["result"]
         for each in given_to_the_producer(producer_turns())
@@ -530,7 +510,8 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     assert producer.said() == [
         *said_before,
         "Yes, it includes three scenes.",
-        "Yes, it has music.",
+        *replies,
+        "Yes, this is the finished edit.",
     ]
 
 
@@ -569,37 +550,46 @@ def test_nothing_of_the_old_path_remains_a_note_after_the_ad_is_the_producers_to
     assert all("plan" not in message for message in messages)
 
 
-def test_one_product_link_starts_all_scene_agents_together_and_finishes_with_a_talking_scene(
+def test_one_product_link_queues_independent_draws_and_films_and_finishes_with_a_talking_scene(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
 ) -> None:
-    from jobs.models import SceneStep
-
     plan = h3_plan()
     fake_model.respond("check_page", READABLE)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    script_scene_agents(fake_model, scenes=3)
+    script_h3_scenes(fake_model, [scene["line"] for scene in plan["plan"]["scenes"]])
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", plan_for_scenes(plan)),
+        ("write_plan", free_plan_from(plan_for_scenes(plan))),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "light upbeat lo-fi"}),
-        clip_calls((2,), quote=product_page_url),
+        [draw(n) for n in (1, 2, 3)],
         "Making your ad.",
     )
-    pending = SceneStep.objects.filter(pk__in=producer.steps.held, kind="scene_agent")
+    pending = SceneStep.objects.filter(
+        pk__in=producer.steps.held, kind=SceneStep.Kind.DRAW_SCENE_PICTURE
+    )
     assert sorted(pending.values_list("scene__number", flat=True)) == [1, 2, 3]
     producer.finished_meanwhile()
     producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), "Here is your ad.")
+    producer.woken([film(n) for n in (1, 2, 3)], "The scenes are filming.")
+
+    pending = SceneStep.objects.filter(pk__in=producer.steps.held, kind=SceneStep.Kind.FILM_SCENE)
+    assert sorted(pending.values_list("scene__number", flat=True)) == [1, 2, 3]
+    producer.finished_meanwhile()
+    producer.finished_meanwhile()
+    producer.woken(
+        [keep(n) for n in (1, 2, 3)], ("assemble_ad", {}), REVIEW_FIRST_AD, "Here is your ad."
+    )
     job = Job.objects.get()
     assert job.produced.filter(kind="finished_ad").exists(), results_of("assemble_ad")
+    assert job.scenes.get(number=3).kind == Scene.Kind.TALKING
     assert job.produced.filter(kind="clip").count() == 3
     assert paid_for().count("make_broll_clip") == 3
-    assert paid_for().count("make_person_in_room") == 1
+    assert paid_for().count("draw_person") == 1
     assert paid_for().count("check_clip_pass_through") == 3
     assert "check_clip_motion" not in paid_for()
     assert not ToolCall.objects.filter(tool="ask_owner").exists()

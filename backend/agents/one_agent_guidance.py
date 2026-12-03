@@ -1,4 +1,4 @@
-"""The one Producer's additions to tool descriptions shared with the old path."""
+"""The Producer's guidance for the tools it can call."""
 
 from .first_reply import QUESTION_RULES
 from .producer_words import WORDS_PAGE_RULES

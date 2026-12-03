@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 from rest_framework.test import APIClient
 
-from agents import producer
 from agents.current_limits import current_limits
 from agents.hard_limits import hard_limits
 from agents.models import ToolCall
@@ -25,12 +24,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_the_one_agents_chat_turn_has_short_system_instructions(
-    api: APIClient, fake_model: FakeModel, one_agent_session_id: str
+    api: APIClient, fake_model: FakeModel, session_id: str
 ) -> None:
     fake_model.respond("produce", turn(says="Send the product page when you're ready."))
-    response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/", {"text": "I'd like an ad."}
-    )
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
     assert response.status_code == 201, response.json()
 
     (request,) = fake_model.turns_taken
@@ -41,23 +38,9 @@ def test_the_one_agents_chat_turn_has_short_system_instructions(
     assert "pass_note" not in references.description
 
 
-def test_the_legacy_producer_still_uses_its_full_instructions_and_tool_definitions(
-    api: APIClient, fake_model: FakeModel, session_id: str
-) -> None:
-    fake_model.respond("produce", turn(says="Send the product page when you're ready."))
-    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
-    assert response.status_code == 201, response.json()
-
-    (request,) = fake_model.turns_taken
-    assert request.instructions == producer.PRODUCER.instructions
-    assert request.tools == tuple(
-        tool.spec(asks_why=producer.PRODUCER.asks_why) for tool in producer.PRODUCER.tools
-    )
-
-
 @pytest.mark.usefixtures("producer_starts_page_read")
 def test_the_one_agent_shows_ideas_before_it_makes_the_ad(
-    api: APIClient, fake_model: FakeModel, one_agent_session_id: str, product_page_url: str
+    api: APIClient, fake_model: FakeModel, session_id: str, product_page_url: str
 ) -> None:
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
@@ -74,25 +57,21 @@ def test_the_one_agent_shows_ideas_before_it_makes_the_ad(
             ),
         ),
     )
-    response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/", {"text": product_page_url}
-    )
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": product_page_url})
     assert response.status_code == 201, response.json()
 
-    assert PlanCard.objects.get(session_id=one_agent_session_id).answer is None
-    assert not Job.objects.get(session_id=one_agent_session_id).scenes.exists()
+    assert PlanCard.objects.get(session_id=session_id).answer is None
+    assert not Job.objects.get(session_id=session_id).scenes.exists()
 
     fake_model.respond(
         "produce", turn(calls=[draw()]), turn(says="The Ideas card can wait for your choice.")
     )
-    response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/", {"text": "Can I choose tomorrow?"}
-    )
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Can I choose tomorrow?"})
     assert response.status_code == 201, response.json()
 
     (early_draw,) = results_of("draw_scene_picture")
     assert early_draw.startswith("Refused:")
-    assert PlanCard.objects.get(session_id=one_agent_session_id).answer is None
+    assert PlanCard.objects.get(session_id=session_id).answer is None
     assert not {"draw_person", "draw_scene_picture", "make_music", "make_broll_clip"} & set(
         paid_for()
     )
@@ -100,9 +79,9 @@ def test_the_one_agent_shows_ideas_before_it_makes_the_ad(
 
 @pytest.mark.usefixtures("producer_starts_page_read")
 def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
-    api: APIClient, fake_model: FakeModel, one_agent_session_id: str, product_page_url: str
+    api: APIClient, fake_model: FakeModel, session_id: str, product_page_url: str
 ) -> None:
-    endpoint = f"/api/sessions/{one_agent_session_id}/messages/"
+    endpoint = f"/api/sessions/{session_id}/messages/"
     fake_model.respond("check_page", READABLE)
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
     fake_model.respond(
@@ -148,11 +127,11 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
 def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
     api: APIClient,
     fake_model: FakeModel,
-    one_agent_session_id: str,
+    session_id: str,
     product_page_url: str,
     steps: HeldSteps,
 ) -> None:
-    endpoint = f"/api/sessions/{one_agent_session_id}/messages/"
+    endpoint = f"/api/sessions/{session_id}/messages/"
     first = free_scene(line="Take it with you in the morning.")
     second = free_scene(line="Set it down by the window.")
     fake_model.respond("check_page", READABLE)
@@ -169,7 +148,7 @@ def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
     assert response.status_code == 201, response.json()
 
     def pause() -> None:
-        response = api.post(f"/api/sessions/{one_agent_session_id}/pause/", {})
+        response = api.post(f"/api/sessions/{session_id}/pause/", {})
         assert response.status_code == 200, response.json()
 
     fake_model.answer_unscripted("produce", lambda _: turn())
@@ -189,7 +168,7 @@ def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
 def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_page(
     api: APIClient,
     fake_model: FakeModel,
-    one_agent_session_id: str,
+    session_id: str,
     product_links: list[str],  # noqa: F811
 ) -> None:
     first, _, second = product_links
@@ -209,16 +188,16 @@ def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_p
         ),
     )
     response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/",
+        f"/api/sessions/{session_id}/messages/",
         {"text": f"Pick a product and make some ideas.\n{first}\n{second}"},
     )
     assert response.status_code == 201, response.json()
 
     (comparison,) = results_of("compare_product_pages")
     assert first in comparison and second in comparison
-    assert Job.objects.get(session_id=one_agent_session_id).product.product_url == first
-    assert PlanCard.objects.filter(session_id=one_agent_session_id).exists()
-    shown = api.get(f"/api/sessions/{one_agent_session_id}/messages/").json()
+    assert Job.objects.get(session_id=session_id).product.product_url == first
+    assert PlanCard.objects.filter(session_id=session_id).exists()
+    shown = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert any(message["role"] == "agent" and message["text"] == pick for message in shown)
 
     fake_model.respond(
@@ -229,13 +208,13 @@ def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_p
         ),
     )
     response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/",
+        f"/api/sessions/{session_id}/messages/",
         {"text": f"How does the first compare with {second}?"},
     )
     assert response.status_code == 201, response.json()
     _, late_comparison = results_of("compare_product_pages")
     assert second in late_comparison and "read_page" not in late_comparison
-    assert Job.objects.get(session_id=one_agent_session_id).product.product_url == first
+    assert Job.objects.get(session_id=session_id).product.product_url == first
 
 
 @pytest.mark.real_ffmpeg
@@ -243,7 +222,7 @@ def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_p
 def test_the_one_agent_uses_an_attached_reference_to_shape_the_ideas_card(
     api: APIClient,
     fake_model: FakeModel,
-    one_agent_session_id: str,
+    session_id: str,
     product_page_url: str,
     two_shots: Path,  # noqa: F811
 ) -> None:
@@ -252,9 +231,7 @@ def test_the_one_agent_uses_an_attached_reference_to_shape_the_ideas_card(
         "produce",
         *scripted_turns(("read_page", {"link": product_page_url, "target_seconds": None})),
     )
-    response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/", {"text": product_page_url}
-    )
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": product_page_url})
     assert response.status_code == 201, response.json()
 
     fake_model.respond(LABEL, answer())
@@ -263,12 +240,10 @@ def test_the_one_agent_uses_an_attached_reference_to_shape_the_ideas_card(
         turn(calls=[("break_down_reference_ad", {"video": 1})]),
         turn(calls=[("show_plan_card", {**CARD, "ideas": _directions(), "reference_video": 1})]),
     )
-    send_video(api, one_agent_session_id, "Make an ad like this.", two_shots.read_bytes())
+    send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
 
-    assert ReferenceAdBreakdown.objects.filter(session_id=one_agent_session_id).exists()
-    card = PlanCard.objects.get(session_id=one_agent_session_id)
-    breakdown = ToolCall.objects.get(
-        session_id=one_agent_session_id, tool="break_down_reference_ad"
-    )
+    assert ReferenceAdBreakdown.objects.filter(session_id=session_id).exists()
+    card = PlanCard.objects.get(session_id=session_id)
+    breakdown = ToolCall.objects.get(session_id=session_id, tool="break_down_reference_ad")
     assert card.card.get("reference_ad") == breakdown.call_id
-    assert not Job.objects.get(session_id=one_agent_session_id).scenes.exists()
+    assert not Job.objects.get(session_id=session_id).scenes.exists()

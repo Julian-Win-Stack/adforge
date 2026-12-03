@@ -5,7 +5,6 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
-from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
@@ -74,7 +73,6 @@ def test_an_idea_missing_a_box_keeps_the_card_out_of_chat(
     producer: ScriptedProducer,
     product_page_url: str,
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=True)
     ideas = _directions()
     del ideas[1][missing]
     producer.fake_model.answer_unscripted("produce", lambda _: turn())
@@ -91,7 +89,6 @@ def test_an_idea_missing_a_box_keeps_the_card_out_of_chat(
 def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     api: APIClient, session_id: str, producer: ScriptedProducer, product_page_url: str
 ) -> None:
-    Session.objects.filter(pk=session_id).update(one_agent=True)
     ideas = _directions()
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
@@ -133,14 +130,12 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
         {key: value for key, value in idea.items() if key not in {"who_is_on_screen", "feeling"}}
         for idea in _directions()
     ]
-    Session.objects.filter(pk=session_id).update(one_agent=False)
-    _card_shown(producer, product_page_url, card={**CARD, "ideas": plain_ideas})
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
+    saved = PlanCard.objects.get(session_id=session_id)
+    saved.card["questions"][0]["choices"] = plain_ideas
+    saved.save(update_fields=["card"])
     card = _the_card(api, session_id)
-    assert (
-        PlanCard.objects.get(session_id=session_id).card["questions"][0]["choices"] == plain_ideas
-    )
 
-    Session.objects.filter(pk=session_id).update(one_agent=True)
     producer.fake_model.respond("produce", turn(says="I have the choice."))
     answer = _answer(api, session_id, card["id"], choices={"plan": 1})
 

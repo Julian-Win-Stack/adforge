@@ -152,6 +152,8 @@ def test_the_producer_gets_whole_page_blocks_in_order_with_buyers_words_separate
 def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach_the_check(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     bundle = "Buy 2 get 1 free, $79.98"
     guarantee = "60-day money-back guarantee"
     review = "I use the L_Regular mug every morning."
@@ -181,7 +183,7 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     reading(
         fake_model,
         link,
-        ("write_plan", checked_plan()),
+        ("write_plan", free_plan_from(checked_plan())),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
     )
@@ -408,6 +410,8 @@ def test_the_page_text_and_the_html_exactly_as_served_are_kept(
 def test_a_long_page_still_hands_the_models_its_product_data(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     # A page with 203,000 characters of reviews: more than the models are sent. The stock
     # is only in the structured data, which the page text puts after all the words.
     reviews = "<p>" + "Lovely mug, would buy again. " * 7_000 + "</p>"
@@ -422,7 +426,7 @@ def test_a_long_page_still_hands_the_models_its_product_data(
         MUG_SIDE, content_type="image/png"
     )
     link = httpserver.url_for("/products/long-mug")
-    reading(fake_model, link, ("write_plan", checked_plan()))
+    reading(fake_model, link, ("write_plan", free_plan_from(checked_plan())))
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {link}")
@@ -460,6 +464,8 @@ def test_only_visible_and_declared_descriptions_reach_the_producer(
     body: str,
     declared: str,
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     described = PRODUCT_PAGE.format(side="/cdn/mug-side.png").replace("</head>", f"{head}</head>")
     if body:
         described = described.replace("</body>", f"<p>{body}</p></body>")
@@ -477,7 +483,7 @@ def test_only_visible_and_declared_descriptions_reach_the_producer(
         MUG_SIDE, content_type="image/png"
     )
     link = httpserver.url_for("/products/described-mug")
-    reading(fake_model, link, ("write_plan", checked_plan()))
+    reading(fake_model, link, ("write_plan", free_plan_from(checked_plan())))
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {link}")
@@ -2035,6 +2041,8 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
     product_page_url: str,
     say: Callable[..., None],
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     read_page = {"link": product_page_url, "target_seconds": None, "why": DEFAULT_WHY}
     openai_server(
         openai_turn("", ("call_1", "read_page", read_page)),
@@ -2045,7 +2053,7 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
         # Each declared photo is labelled for the library.
         openai_answer(LABELLED),
         openai_answer(LABELLED),
-        openai_turn("", ("call_2", "write_plan", checked_plan(why=DEFAULT_WHY))),
+        openai_turn("", ("call_2", "write_plan", free_plan_from(checked_plan(why=DEFAULT_WHY)))),
         openai_turn("Here's the plan."),
     )
 
@@ -2075,7 +2083,8 @@ def test_the_real_openai_code_sends_the_page_and_reads_back_the_judgement(
         for item in producer["input"]
         if item.get("type") == "function_call_output" and item["call_id"] == "call_2"
     ]
-    assert "Saved 3 scenes with a total scene length of 15 seconds." in planned
+    assert isinstance(planned, str)
+    assert planned.startswith("Saved 3 scenes with a total scene length of 15 seconds.")
     assert check["model"] == "gpt-5-mini"
     assert json.loads(check["input"])["page_url"] == product_page_url
     assert "Stoneware Mug" in json.loads(check["input"])["page_text"]

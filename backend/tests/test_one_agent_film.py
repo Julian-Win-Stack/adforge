@@ -11,15 +11,20 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
-from agents.producer import producer_for
-from agents.scene_forms import LIP_SYNC_LINE, NO_SILENT_VOCALS, PRODUCT_DESIGN_LINE, REFERENCE_START
-from chat.models import Session
+from agents.producer import PRODUCER
+from agents.scene_prompts import (
+    LIP_SYNC_LINE,
+    NO_SILENT_VOCALS,
+    PRODUCT_DESIGN_LINE,
+    REFERENCE_START,
+)
 from gateway import call_observer
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.pace import h3_clip_seconds
+from jobs.plan_form import MUSIC_FROM_FEELING
 
 from .conftest import (
     CLIP_PRODUCT_OK,
@@ -43,11 +48,6 @@ pytestmark = [
 
 ACTION = "The camera arcs slowly while the light crosses the handle."
 SOUNDS = "Quiet room ambience and a soft tap on the table"
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
@@ -101,16 +101,12 @@ def write_through_chat(
 
 
 def test_the_direct_producer_uses_its_own_look_and_music_boxes() -> None:
-    direct = {tool.name: tool for tool in producer_for(Session(one_agent=True)).tools}
-    legacy = {tool.name: tool for tool in producer_for(Session(one_agent=False)).tools}
-    direct_plan = direct["write_plan"].model_fields
-    legacy_plan = legacy["write_plan"].model_fields
-    direct_music = direct["create_music"].model_fields["mood"].description
-    legacy_music = legacy["create_music"].model_fields["mood"].description
+    tools = {tool.name: tool for tool in PRODUCER.tools}
+    plan = tools["write_plan"].model_fields
+    music = tools["create_music"].model_fields["mood"].description
 
-    assert direct_plan["music_mood"].description == direct_music
-    assert direct_music != legacy_music
-    assert direct_plan["look"].description != legacy_plan["look"].description
+    assert plan["music_mood"].description == music == MUSIC_FROM_FEELING
+    assert not plan["look"].is_required()
 
 
 def test_the_direct_producer_passes_the_saved_look_and_full_music_brief_to_services(

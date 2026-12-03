@@ -74,7 +74,7 @@ def append_to(call: ToolCall) -> None:
     fresh = [name for name in wanted if name not in already]
     if fresh:
         call.result += "\n\nAdvice for the step starting now\n\n" + "\n\n".join(
-            playbooks.read(name, one_agent=True) for name in fresh
+            playbooks.read(name) for name in fresh
         )
         call.tip_files = fresh
 

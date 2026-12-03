@@ -20,7 +20,7 @@ from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
 from .scene_agent.silent import PhotoFit
-from .scene_forms import PRODUCT_DESIGN_LINE, EditForm
+from .scene_prompts import PictureEdit
 
 DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
@@ -124,10 +124,10 @@ class ChangeScenePicture(AdTool):
     change: str = Field(description="The one visible change to make.")
     keep: list[str] = Field(description="What stays as it is in the original picture.")
 
-    def edit(self) -> EditForm:
+    def edit(self) -> PictureEdit:
         if not self.change.strip():
             raise Refused("Say what one thing to change in the picture.")
-        return EditForm(change=self.change, keep=self.keep, anything_else=PRODUCT_DESIGN_LINE)
+        return PictureEdit(change=self.change, keep=self.keep)
 
     def source(self, scene: Scene) -> ProducedItem:
         picture = one_agent_scenes.starting_picture(scene, self.picture)

@@ -1,12 +1,9 @@
 """The model provider for the owner-notes run: every call the app makes goes through it.
 
-Two phases. While the FIRST version of an ad is made again, the saved round 4 ad is
-replayed: the Producer's plan form gets round 4's scenes, and each scene agent's starting
-picture and B-roll clip come from round 4's saved files. The shop owner's notes therefore
-land on the ad that was made and graded. Then, while the shop owner's NOTES are worked
-on, every text model is real (the producer, the prompt writers and the picture judge),
-and so is every picture, at most one at a time and PICTURE_GAP_SECONDS apart, under the
-picture model's limit.
+First, the Producer's plan gets the saved round 4 scenes. Its pictures and clips come from
+the same archive, so the shop owner's notes land on the ad that was graded. While the
+notes are processed, the Producer and picture checks use real text models. Pictures also
+use real models, at most one at a time and PICTURE_GAP_SECONDS apart.
 
 Video is never paid for: every clip is made by the test fake, a plain clip as long as asked,
 and the clip judge, which can't judge a fake clip, passes it. Voices, transcripts and music
@@ -38,6 +35,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .saved_ads import SavedAd, as_plan_scene
 
@@ -123,6 +121,25 @@ class OwnerNotesProvider:
             return None
         if request.purpose == "check_clip_pass_through":
             return {"answer": "no", "seconds": [], "what": "(video faked: not judged)"}
+        if request.purpose == "check_clip_references":
+            return {
+                "references_show": "Recorded replay references.",
+                "clip_shows": "Recorded replay or a synthetic clip.",
+                "verdict": "enough",
+                "references_never_show": None,
+            }
+        if request.purpose == "check_clip_product":
+            return {
+                "product_from_references": "Recorded replay references.",
+                "frames": [],
+                "verdict": "pass",
+                "compared_against": None,
+                "clip_shows": None,
+                "real_product_shows": None,
+                "fault_frame_times": [],
+                "fault": None,
+                "references_never_show": None,
+            }
         if self.phase == "first" and request.purpose == "check_starting_picture":
             return PICTURE_OK
         if self.phase == "first" and request.purpose == "check_scene_picture":
@@ -166,21 +183,29 @@ class OwnerNotesProvider:
         return replace(reply, turn=replace(reply.turn, calls=calls))
 
     def _replay_plan(self, proposed: dict[str, Any]) -> dict[str, Any]:
-        scenes = [as_plan_scene(scene) for scene in self.ad.scenes]
-        shows_person = any(scene["saved_person_in_shot"] for scene in scenes)
-        has_speech = any(scene["sound"] != "music" for scene in scenes)
-        # The archive supplies the actual presenter and voice in its media. Fill the
-        # required descriptions if the Producer originally proposed a music-only ad.
-        person = proposed.get("person") or {
-            "looks": "The presenter shown in the archived ad.",
-            "gender": "woman",
-        }
-        voice = proposed.get("voice") or "The voice in the archived ad."
+        person = next(iter(proposed.get("cast") or ()), None) or proposed.get("person") or {}
+        presenter = person.get("name") or EARLIER_PRESENTER
+        narrator = "off-camera narrator" if presenter.casefold() == "narrator" else "narrator"
+        scenes = [
+            as_plan_scene(scene, presenter=presenter, narrator=narrator) for scene in self.ad.scenes
+        ]
+        visible = {name for scene in scenes for name in scene["people"]}
+        speakers = {scene["speaker"] for scene in scenes if scene["speaker"]}
+        looks = person.get("looks") or "The presenter shown in the archived ad."
+        voice = person.get("voice") or proposed.get("voice") or "The voice in the archived ad."
         return {
             **proposed,
             "scenes": scenes,
-            "person": person if shows_person else None,
-            "voice": voice if has_speech else None,
+            "cast": [
+                {
+                    "name": name,
+                    "gender": person.get("gender", "woman"),
+                    "looks": looks if name in visible else "",
+                    "voice": voice if name in speakers else "",
+                }
+                for name in (presenter, narrator)
+                if name in visible or name in speakers
+            ],
         }
 
     # Pictures.
@@ -194,6 +219,12 @@ class OwnerNotesProvider:
         on_azure: bool = False,
     ) -> Picture:
         if self.phase == "first":
+            if _running_tool() == "draw_scene_picture":
+                return Picture(
+                    data=self.ad.scene(_running_scene()).picture,
+                    input_tokens=0,
+                    output_tokens=0,
+                )
             # The portrait: round 4's first talking scene's picture shows the person. The
             # before-picture: its first B-roll scene's shows the place.
             portrait = _running_tool() == "create_person"
@@ -245,6 +276,12 @@ class OwnerNotesProvider:
     # Voices, transcripts and music: the fake's.
 
     def transcribe(self, *, model: str, audio: bytes) -> Transcription:
+        if (
+            self.phase == "first"
+            and _running_tool() == "film"
+            and not self.fake.left("transcribe_line")
+        ):
+            self.fake.respond("transcribe_line", {"text": self.ad.scene(_running_scene()).line})
         return self.fake.transcribe(model=model, audio=audio)
 
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
