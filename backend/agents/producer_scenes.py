@@ -845,9 +845,11 @@ class SetReferences(AdTool):
 
 
 class SetOneAgentReferences(SetReferences):
-    """Choose drawing references and a watched video moment for a scene. Film a video
-    moment with example library pictures. Use no_piece to go back to an exact starting
-    frame. Keep the owner's photo exclusions in exclude."""
+    """Choose a scene's drawing references and watched video moment. Keep the owner's
+    exclusions in exclude. Film a video moment with example library pictures, or remove it
+    with no_piece to return to an exact starting picture. Changes make dependent
+    work stale. For a change the owner requested, use file_scene_change before drawing or
+    filming for it."""
 
 
 def _refuse_unknown_references(

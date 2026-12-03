@@ -15,6 +15,7 @@ from adforge.retry import OutsideServiceDown, with_retries
 from chat.models import Session
 from gateway.types import Image
 from jobs import firecrawl, notices, page, page_source, page_text, picker_grids, step_lines
+from jobs.models import Product
 
 from .loop import Refused, Tool, ToolResult
 from .models import COMPARE_PRODUCT_PAGES, ToolCall
@@ -60,10 +61,31 @@ class CompareProductPages(Tool):
             ]
             results = [read.result() for read in pending]
 
-        return ToolResult(
-            "\n\n".join(result.text for result in results),
-            [photo for result in results for photo in result.pictures],
-        )
+        text = "\n\n".join(result.text for result in results)
+        if call.session.one_agent:
+            text += "\n\nTell the owner which links could not be read and why."
+            if Product.objects.filter(session=call.session).exclude(page_html_key="").exists():
+                text += (
+                    " Use the comparison to answer their question. Keep this chat's ads on "
+                    "the product whose page you already read."
+                )
+            else:
+                text += (
+                    " If all links failed, ask for working links. Otherwise pick a product from "
+                    "what you could read using the prices, offers, stock, reviews and photos. "
+                    "If the owner asked you to choose, say your pick and why in a short reply and "
+                    "call read_page for that link in the same turn. Keep any questions for the "
+                    "Ideas card. Otherwise mark your pick, recommend a colour or version, "
+                    "describe three directions for the ad and why they fit, and ask which product "
+                    "to use. Wait for their choice before reading the page for their ad."
+                )
+        return ToolResult(text, [photo for result in results for photo in result.pictures])
+
+
+class OneAgentCompareProductPages(CompareProductPages):
+    """Compare two to five links from the owner, with page text, buying facts and photo sheets.
+    When a product is already in use for the ad, answer the comparison question with these
+    facts. A comparison never replaces the product already read for the ad."""
 
 
 def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
