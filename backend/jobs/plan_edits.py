@@ -430,23 +430,26 @@ def remove_scene(scene: Scene) -> Edited:
                 "still being made. You'll be told when it's ready; remove the scene then."
             )
         number = scene.number
+        remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
+        warnings: list[str] = []
         if scene.on_screen:
-            remaining = list(job.scenes.exclude(pk=scene.pk).order_by("number"))
-            checked = _check_form(job, [scene_plan(each) for each in remaining])
-            take_out(job, [scene])
-            renumber(job, remaining)
-            return Edited(changed={number: ["removed"]}, warnings=checked.warnings)
+            warnings = _check_form(job, [scene_plan(each) for each in remaining]).warnings
+        if remaining and job.key_moment_id == scene.pk and job.session and job.session.one_agent:
+            warnings.append(
+                "The removed scene was the key moment. Choose a new key moment with write_plan."
+            )
         take_out(job, [scene])
-        renumber(job, list(job.scenes.order_by("number")))
-        edited = Edited(changed={number: ["removed"]})
-    return edited
+        renumber(job, remaining)
+        return Edited(changed={number: ["removed"]}, warnings=warnings)
 
 
 def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     """Take scenes out of the plan, within the caller's job lock, and detach their cards."""
-    Scene.objects.filter(pk__in=[scene.pk for scene in scenes], job=job).update(
-        removed_at=timezone.now()
-    )
+    removed = [scene.pk for scene in scenes]
+    Scene.objects.filter(pk__in=removed, job=job).update(removed_at=timezone.now())
+    if job.key_moment_id in removed:
+        job.key_moment_id = None
+        job.save(update_fields=["key_moment"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 

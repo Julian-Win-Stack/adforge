@@ -36,6 +36,7 @@ def one_agent(settings: Settings) -> None:
 def a_plan() -> dict[str, Any]:
     return plan(
         idea=IDEA,
+        key_moment=1,
         scenes=[
             dict(scene, purpose=purpose)
             for scene, purpose in zip(FREE_SCENES, PURPOSES, strict=True)

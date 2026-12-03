@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from django.db import transaction
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_validator
 
 from chat.models import Message
 from jobs import cast as ad_cast
@@ -102,7 +102,12 @@ class WritePlan(_PlanTarget, PlanForm):
         return self.save_plan(call)
 
     def save_plan(
-        self, call: ToolCall, *, idea: str | None = None, cast: list[CastMember] | None = None
+        self,
+        call: ToolCall,
+        *,
+        idea: str | None = None,
+        cast: list[CastMember] | None = None,
+        key_moment: int | None = None,
     ) -> str:
         free_scenes = idea is not None
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
@@ -160,16 +165,50 @@ class WritePlan(_PlanTarget, PlanForm):
             kept = self._scenes_to_keep(
                 job, old, checked, {item.number: item for item in library}, cast=cast
             )
-            if free_scenes and needs_watch:
-                checked.warnings.append(page_video_watch.READ_THE_WATCH)
+            if free_scenes:
+                key_moment = self._key_moment(job, kept, checked, key_moment)
+                if needs_watch:
+                    checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
-                return self._save(call, job, checked, old, kept, target, idea=idea, cast=cast)
+                return self._save(
+                    call,
+                    job,
+                    checked,
+                    old,
+                    kept,
+                    target,
+                    idea=idea,
+                    cast=cast,
+                    key_moment=key_moment,
+                )
         if checked.needs_product_photo and not free_scenes:
             _ask_for_product_photo(call, job)
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
             report += "\n" + checked.length_finding
         raise Refused(report)
+
+    def _key_moment(
+        self, job: Job, kept: dict[int, Scene], checked: CheckedPlan, proposed: int | None
+    ) -> int | None:
+        if proposed is not None:
+            if 1 <= proposed <= len(self.scenes):
+                return proposed
+            if not self.scenes:
+                checked.problems.append("Add a scene and choose it as the key moment.")
+                return None
+            choices = (
+                "scene 1" if len(self.scenes) == 1 else f"a scene from 1 to {len(self.scenes)}"
+            )
+            checked.problems.append(f"Key moment: Choose {choices} in this plan.")
+        else:
+            for number, scene in kept.items():
+                if scene.pk == job.key_moment_id:
+                    return number
+            checked.problems.append(
+                "Choose the key moment. Give the number of the scene where the ad's feeling lands."
+            )
+        return None
 
     def _scenes_to_keep(
         self,
@@ -284,6 +323,7 @@ class WritePlan(_PlanTarget, PlanForm):
         *,
         idea: str | None,
         cast: list[CastMember] | None,
+        key_moment: int | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -296,8 +336,8 @@ class WritePlan(_PlanTarget, PlanForm):
             for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
             if number not in kept
         )
+        by_position = kept | dict(zip(new_numbers, new, strict=True))
         if old:
-            by_position = kept | dict(zip(new_numbers, new, strict=True))
             plan_edits.renumber(
                 job,
                 [by_position[number] for number in range(1, len(self.scenes) + 1)],
@@ -345,9 +385,13 @@ class WritePlan(_PlanTarget, PlanForm):
             "target_seconds",
             "status",
         ]
+        key_scene = None
         if idea is not None:
+            assert key_moment is not None
+            key_scene = by_position[key_moment]
             job.idea = idea
-            updated.append("idea")
+            job.key_moment = key_scene
+            updated.extend(("idea", "key_moment"))
         if cast is not None:
             job.cast = [member.model_dump() for member in cast]
             updated.append("cast")
@@ -367,8 +411,14 @@ class WritePlan(_PlanTarget, PlanForm):
                 f"\n{checked.length_finding} Adjust the plan or tell the owner its length "
                 "before making the ad."
             )
-        if idea is not None:
+        if key_scene is not None:
+            assert key_moment is not None
             result += advice(checked.warnings) + PLAN_QUESTIONS
+            purpose = " ".join(key_scene.purpose.split())
+            result += (
+                f"\nKey moment: scene {key_moment} ({purpose}). "
+                "Keep it on screen long enough for the feeling to land."
+            )
             result += (
                 "\n\nOnce the owner has given the go for this plan, run the planning checks. "
                 "When ready, start the music and any cast photos still needed. Draw starting "
@@ -409,6 +459,13 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         description="The ad's idea in one sentence, in your own words. Name who is on screen "
         "and the feeling the ad leaves with the viewer. Follow the idea the owner chose."
     )
+    key_moment: StrictInt | None = Field(
+        default=None,
+        description="The number in this plan of the scene where the feeling lands. With people, "
+        "show someone visibly feeling it through their face or body. Otherwise choose the scene "
+        "the ad is about. Give it in a first plan or when replacing the previous key moment. "
+        "On a replan, leave it null to keep the same scene using same_as.",
+    )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[CastMember] = Field(default_factory=list, description="The named people in the ad.")
 
@@ -444,10 +501,12 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
 
     def run(self, call: ToolCall) -> str:
         normalized = WritePlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes", "cast"})
+            self.model_dump(exclude={"idea", "scenes", "cast", "key_moment"})
             | {"scenes": [scene.for_storage() for scene in self.scenes]}
         )
-        return normalized.save_plan(call, idea=self.idea, cast=self.cast)
+        return normalized.save_plan(
+            call, idea=self.idea, cast=self.cast, key_moment=self.key_moment
+        )
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

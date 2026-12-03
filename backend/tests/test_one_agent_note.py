@@ -121,6 +121,17 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
 
 
 @pytest.mark.django_db
+def test_the_scene_line_marks_only_the_saved_key_moment(ad: Job) -> None:
+    _plan(ad)
+    moment = _plan(ad, 2, purpose="Show the hands relax as the task gets easier.")
+    ad.key_moment = moment
+    ad.save(update_fields=["key_moment"])
+
+    (marked,) = [line for line in _note(ad).splitlines() if "[key moment]" in line]
+    assert marked.startswith("2 [key moment]") and moment.purpose in marked
+
+
+@pytest.mark.django_db
 def test_the_note_names_the_saved_presenter_and_their_available_picture(ad: Job) -> None:
     ad.person_looks = "A presenter with dark curls"
     ad.save(update_fields=["person_looks"])

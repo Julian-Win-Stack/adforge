@@ -99,6 +99,7 @@ def test_the_producer_uses_named_portraits_and_speaker(
         shot(["host", "guest"]),
         shot(["guest"], "narrator", "Watch what happens next."),
         cast=cast,
+        key_moment=4,
         look=look,
     )
     write_through_chat(producer, fake_model, product_page_url, plan)
@@ -113,6 +114,7 @@ def test_the_producer_uses_named_portraits_and_speaker(
     )
     job = Job.objects.get()
     assert job.look == look
+    assert job.key_moment_id == job.scenes.get(number=4, speaker="narrator").pk
     portraits = dict(
         job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")
     )

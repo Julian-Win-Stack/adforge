@@ -83,9 +83,10 @@ def for_ad(
 
 
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
+    key = " [key moment]" if scene.pk == scene.job.key_moment_id else ""
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    return f"{scene.number}{purpose}{shown} {' '.join(states)}"
+    return f"{scene.number}{key}{purpose}{shown} {' '.join(states)}"
 
 
 def latest_run(scene: Scene) -> SceneAgentRun | None:

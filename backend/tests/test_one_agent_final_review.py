@@ -76,6 +76,9 @@ def test_scene_changes_only_get_the_whole_ad_reminder_after_go(
         ("write_plan", approved),
     )
 
+    plan_result, _ = results_of("write_plan")[-1].rsplit("\n\n", 1)
+    assert f"Key moment: scene 1 ({PURPOSE})" in plan_result
+
     for tool in (
         "edit_scene",
         "add_scene",

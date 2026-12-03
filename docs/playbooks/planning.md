@@ -69,6 +69,10 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## From the idea to the script
 
+- Give the ad a shape. A build, a turn or a release gives the shots a reason to follow each other.
+- When people are in the ad, give the product a shot that fills the screen so it stays easy to see.
+- Hold a small, detailed product still and move the camera. A moving hand can blur the detail.
+- Choose how long each shot plays, how fast it moves and the tempo of the music together. Give a tender moment room to breathe and a joke a quicker pace.
 - Write the idea and the one feeling or reason to buy it should leave. Pick the ending first, where the product makes the payoff happen. Then pick the hook for the first one to three seconds. Use one or two scenes in the middle to lead from the hook to the payoff.
 - Borrow a familiar structure when it fits the idea. Adapt it to the real photos, the time the words take to read and the music.
 - Take the words from the page and give each scene one line to carry. Fit the scene lengths to the action, the real photos you have and the time each text card needs to be read. When the music gives you a useful beat, put the cut on it. Keep the cut where the idea and action need it when they matter more than the beat.

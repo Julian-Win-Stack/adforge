@@ -149,6 +149,9 @@ _Avoid_: Option, concept
 **Plan form**:
 The Producer's way to save the ad after the owner's go. It keeps the idea, look, cast, music and product choices. The ordered scenes say what each needs to show, who appears and speaks, where its first picture comes from and how long it plays.
 
+**Key moment**:
+The scene where the ad's feeling lands, or the scene the ad is about when no people appear. The Producer names it in the plan. It follows the same scene when the plan is reordered, and the note marks it until a replan names its replacement.
+
 **Saved person**:
 A named cast member whose looks and voice words are kept for the ad. The plan says who appears in a scene and which one person speaks. A speaker outside the scene's visible people is heard off camera.
 
