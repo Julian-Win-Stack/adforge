@@ -74,7 +74,13 @@ def current_clip(scene: Scene) -> ProducedItem | None:
         )
         # The Producer's example-led take never used the drawn starting frame.
         examples = Q(picture__isnull=True, sent__mode="reference", step__tool_call__tool="film")
-        clips = clips.filter(same_picture | examples)
+        # The Producer explicitly kept footage that did not use a starting picture.
+        reused_without_picture = Q(
+            picture__isnull=True,
+            step__made_from__kind=ProducedItem.Kind.CLIP,
+            step__tool_call__tool="reuse_clip",
+        )
+        clips = clips.filter(same_picture | examples | reused_without_picture)
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)
     return next(

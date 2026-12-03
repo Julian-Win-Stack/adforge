@@ -130,7 +130,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
-from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
+from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip, ReuseSceneClip
 from .one_agent_pictures import (
     EditScenePicture,
     MakeSceneEndPicture,
@@ -728,6 +728,7 @@ ONE_AGENT_PRODUCER = replace(
         ShowSceneCloseFrame,
         FilmScene,
         KeepSceneClip,
+        ReuseSceneClip,
         GiveUpScene,
         ReadTips,
     ],

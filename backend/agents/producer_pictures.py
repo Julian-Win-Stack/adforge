@@ -156,7 +156,13 @@ def _check_standalone_request(call: ToolCall, quote: str) -> None:
         raise Refused("quote the owner's latest request for a picture exactly.") from wrong
 
 
-def library_ancestry(job: Job, library: dict[int, LibraryEntry], files: set[str]) -> list[int]:
+def library_ancestry(
+    job: Job,
+    library: dict[int, LibraryEntry],
+    files: set[str],
+    *,
+    include_page_views: bool = False,
+) -> list[int]:
     """Find library inputs of reused scene pictures, including nested references."""
     found = {number for number, item in library.items() if item.file in files}
     produced = ProducedItem.objects.filter(
@@ -170,9 +176,9 @@ def library_ancestry(job: Job, library: dict[int, LibraryEntry], files: set[str]
         seen.update(picture.pk for picture in pending)
         earlier: set[int] = set()
         for picture in pending:
-            inputs = evidence_photos(picture)
+            inputs = evidence_photos(picture, include_page_views=include_page_views)
             if picture.kind == ProducedItem.Kind.END_PICTURE and picture.made_from is not None:
-                inputs += evidence_photos(picture.made_from)
+                inputs += evidence_photos(picture.made_from, include_page_views=include_page_views)
             found.update(
                 photo.library_number
                 for photo in inputs
