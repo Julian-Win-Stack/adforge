@@ -27,6 +27,7 @@ from .library_photos import label, page_photo
 from .test_broll_sent_list_end_to_end import page_with_a_video  # noqa: F401
 from .test_free_scene_plan import free_plan
 from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_film import write_through_chat as write_from_checked_plan
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_owner_video_purpose import send_video
 from .test_picker_labels import labelled_page  # noqa: F401
@@ -57,8 +58,8 @@ def one_agent(settings: Settings) -> None:
 
 
 @pytest.fixture
-def planned(page_read: str, fake_model: FakeModel, say: Callable[..., None]) -> None:
-    calling(fake_model, say, ("write_plan", product_plan()))
+def planned(producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str) -> None:
+    write_from_checked_plan(producer, fake_model, product_page_url, product_plan())
     assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
 
 
@@ -107,7 +108,7 @@ def test_an_attached_reference_ad_can_supply_a_filming_moment(
     api: APIClient,
     speaking_ad: bytes,  # noqa: F811
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_from_checked_plan(producer, fake_model, product_page_url, product_plan())
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond(TRANSCRIBE, {"text": "", "words": []})
     fake_model.respond(LABEL, answer())
@@ -132,7 +133,7 @@ def test_an_attached_reference_ad_can_supply_a_filming_moment(
 def test_the_part_drawn_from_the_owners_words_goes_to_every_scene_that_shows_it(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_from_checked_plan(producer, fake_model, product_page_url, product_plan())
     part = {
         "what": "the lid",
         "source": "owner's words",
@@ -162,7 +163,7 @@ def test_the_part_drawn_from_the_owners_words_goes_to_every_scene_that_shows_it(
 def test_restart_does_not_submit_an_owner_part_draw_with_no_receipt_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_from_checked_plan(producer, fake_model, product_page_url, product_plan())
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("make_part_picture", WorkerStopped())
     producer.told(
@@ -194,7 +195,7 @@ def test_an_example_led_take_can_be_kept_and_joined_after_a_draw(
     settings.QUALITY_CHECKS = False
     proposed = product_plan()
     proposed["scenes"] = proposed["scenes"][:1]
-    write_through_chat(producer, fake_model, product_page_url, proposed)
+    write_from_checked_plan(producer, fake_model, product_page_url, proposed)
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw the frame first.", draw())
     producer.steps.run_held()
