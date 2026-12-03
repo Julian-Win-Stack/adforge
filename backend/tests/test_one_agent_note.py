@@ -211,6 +211,13 @@ def test_the_next_try_comes_from_the_saved_run_not_the_chat(
 def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) -> None:
     scene = _plan(ad)
     run = _run(scene, 2)
+    picture = _media(
+        ad,
+        ProducedItem.Kind.STARTING_PICTURE,
+        "window.png",
+        scene=scene,
+        step=run.agent_fix.step,
+    )
     call = _call(ad, "film", number=2, scene_run=run)
     step = _stage(scene, SceneStep.Kind.CLIP, call)
     fault = "The lid moves past the handle."
@@ -220,6 +227,7 @@ def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) ->
         "window.mp4",
         scene=scene,
         step=step,
+        picture=picture,
         remake=2,
         ruling={
             "verdict": "fail",
@@ -234,18 +242,22 @@ def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) ->
 
     run.kept = clip
     run.save(update_fields=["kept"])
-    ad.produced.create(
+    kept = ad.produced.create(
         kind=ProducedItem.Kind.CLIP,
         file=clip.file,
         version=2,
         scene=scene,
         step=step,
+        picture=picture,
         ruling=clip.ruling,
     )
     scene.status = Scene.Status.FINISHED
     scene.save(update_fields=["status"])
 
-    assert "Kept try 2. Check: failed: The lid moves past the handle." in _note(ad)
+    note = _note(ad)
+    assert "Kept try 2. Check: failed: The lid moves past the handle." in note
+    assert f"Clip {kept.pk}." in note
+    assert f"Picture {picture.pk}." in note
     scene.shows = "The mug tilts against the light."
     scene.save(update_fields=["shows"])
     rewritten = _note(ad)

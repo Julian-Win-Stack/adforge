@@ -103,16 +103,19 @@ def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
         return ["Words only.", *([given_up] if given_up else [])], _SceneWork.READY
+    picture = scene.current_picture()
     if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
         number = _kept_try(scene, clip)
         selected = f"Kept try {number}." if number is not None else "Clip kept."
         return [
             selected,
             f"Check: {_clip_finding(clip)}.",
+            f"Clip {clip.pk}.",
+            *([f"Picture {picture.pk}."] if picture is not None else []),
             *([given_up] if given_up else []),
         ], _SceneWork.READY
     states = []
-    if picture := scene.current_picture():
+    if picture is not None:
         states.append(f"Picture {picture.pk}.")
         if status := (picture.ruling or {}).get("status"):
             states.append(f"Picture check: {status}.")
