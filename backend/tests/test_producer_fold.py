@@ -273,8 +273,11 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
 
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"] == folded.result
-    assert len(read["pictures"]) == 1
+    assert read["result"].startswith(folded.fold_line)
+    assert all(
+        playbooks.read(book) in read["result"] for book in ("product-shot", "setting-the-scene")
+    )
+    assert not read.get("pictures")
     (given_checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
     assert given_checks["result"].startswith(checks.fold_line)
     (plan,) = [each for each in given if each.get("tool") == "write_plan"]

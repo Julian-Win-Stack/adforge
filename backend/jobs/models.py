@@ -708,6 +708,7 @@ PLAN_CHOICES = (
     "silent",
 )
 PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person_in_shot")
+PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
 
 
 class Scene(models.Model):
@@ -775,6 +776,16 @@ class Scene(models.Model):
     purpose = models.TextField(
         blank=True, help_text="What this scene must show for the ad's idea to work."
     )
+    product_setting = models.TextField(blank=True, help_text="Place and light for a product shot.")
+    distance = models.CharField(
+        max_length=6, blank=True, help_text="Product shot framing: wide, close or detail."
+    )
+    plain_photo_reason = models.TextField(blank=True)
+    owner_shot_quote = models.TextField(
+        blank=True, help_text="Verified owner request for this shot."
+    )
+    owner_shot_permissions = models.PositiveSmallIntegerField(default=0, db_default=0)
+    reused_product_view = models.BooleanField(default=False, db_default=False)
     silent = models.JSONField(
         null=True,
         blank=True,
@@ -1063,6 +1074,9 @@ class Scene(models.Model):
     def plan_choices(self) -> dict[str, Any]:
         """The checked form's inputs, separate from the old style's filming fields."""
         choices = {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
+        choices.update(
+            {field: value for field in PRODUCT_FRAME_CHOICES if (value := getattr(self, field))}
+        )
         if self.people is not None:
             from .cast import portrait_keys
 
@@ -1463,6 +1477,12 @@ class SceneStep(models.Model):
                     for field in PICTURE_PLAN_CHOICES
                 }
             )
+            for field in PRODUCT_FRAME_CHOICES:
+                key = f"{through}plan_choices__{field}"
+                if field in choices:
+                    made_for[key] = choices[field]
+                else:
+                    made_for[f"{key}__isnull"] = True
         # No owner part or piece is SQL NULL, which an exact None doesn't match in a JSON
         # field.
         for field in ("owner_part", "piece"):

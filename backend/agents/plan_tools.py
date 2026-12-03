@@ -7,11 +7,11 @@ from django.db import transaction
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from jobs import cast as ad_cast
-from jobs import colours, plan_edits, product_options, work
+from jobs import colours, plan_edits, product_options, stale, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
-from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene
+from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene, product_shot_problems
 from jobs.plan_form import (
     EARLIER_PRESENTER,
     MUSIC_FROM_FEELING,
@@ -25,7 +25,7 @@ from jobs.plan_form import (
     SceneWithPurpose,
 )
 
-from . import page_video_watch
+from . import page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
@@ -58,9 +58,9 @@ class OneAgentReplannedScene(FreeScenePlan):
             raise ValueError("give this scene a purpose")
         return self
 
-    def for_storage(self) -> _StoredReplannedScene:
+    def for_storage(self, *, owner_shot_permissions: int = 0) -> _StoredReplannedScene:
         return _StoredReplannedScene(
-            **super().for_storage().model_dump(),
+            **super().for_storage(owner_shot_permissions=owner_shot_permissions).model_dump(),
             same_as=self.same_as,
             owner_text_only_quote=self.owner_text_only_quote,
         )
@@ -104,12 +104,12 @@ class _SavedPlan(_PlanTarget, PlanForm):
     def save_plan(
         self,
         call: ToolCall,
+        job: Job,
         *,
         idea: str,
         cast: list[CastMember],
         key_moment: int | None,
     ) -> str:
-        job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
         )
@@ -171,10 +171,35 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
                 if refusal := text_only_refusal(call, quote):
                     checked.problems.append(f"Scene {number}: {refusal}")
+            new = set(range(1, len(self.scenes) + 1)) - kept.keys()
+            reused_views = {
+                number
+                for number, scene in kept.items()
+                if scene.on_screen == "product"
+                and (
+                    scene.reused_product_view
+                    or scene.current_picture() is not None
+                    or stale.current_clip(scene) is not None
+                )
+            }
+            checked.problems.extend(
+                product_shot_problems(
+                    [
+                        plan_edits.scene_plan(kept[number]) if number in kept else scene
+                        for number, scene in enumerate(self.scenes, 1)
+                    ],
+                    library,
+                    checking=new,
+                    reused=reused_views,
+                )
+            )
             key_moment = self._key_moment(job, kept, checked, key_moment)
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
+                Scene.objects.filter(pk__in=[kept[number].pk for number in reused_views]).update(
+                    reused_product_view=True
+                )
                 return self._save(
                     call,
                     job,
@@ -275,6 +300,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
             changed = [
                 description for name, description in _SAME_FIELDS if proposed[name] != fields[name]
             ]
+            if isinstance(requested, _StoredReplannedScene):
+                if (
+                    requested.product_setting
+                    and requested.product_setting != previous.product_setting
+                ):
+                    changed.append("the product setting")
+                if requested.distance and requested.distance != previous.distance:
+                    changed.append("the shot distance")
             if cast is not None and isinstance(requested, _StoredReplannedScene):
                 if requested.people != ad_cast.visible(previous):
                     changed.append("the people on screen")
@@ -505,12 +538,26 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         return value
 
     def run(self, call: ToolCall) -> str:
+        job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         normalized = _SavedPlan.model_validate(
             self.model_dump(exclude={"idea", "scenes", "cast", "key_moment"})
-            | {"scenes": [scene.for_storage() for scene in self.scenes]}
+            | {
+                "scenes": [
+                    scene.for_storage(
+                        owner_shot_permissions=product_shot_request.checked(
+                            call,
+                            scene.owner_shot_quote,
+                            job=job,
+                            scene=number,
+                            photo=scene.start_photo,
+                        )
+                    )
+                    for number, scene in enumerate(self.scenes, 1)
+                ]
+            }
         )
         return normalized.save_plan(
-            call, idea=self.idea, cast=self.cast, key_moment=self.key_moment
+            call, job, idea=self.idea, cast=self.cast, key_moment=self.key_moment
         )
 
 

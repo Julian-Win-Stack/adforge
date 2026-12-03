@@ -1,5 +1,6 @@
 """The moments when the one agent gets advice, and how long it stays in view."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -16,15 +17,18 @@ PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
 PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene", "remove_scene"))
 SCENE_END_TOOLS = frozenset(("keep_clip", "give_up", "reuse_clip"))
 TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS
+_ADVICE_HEADING = "\n\nAdvice for the step starting now\n\n"
+EARLY_SCENE_ADVICE: tuple[playbooks.Playbook, ...] = ("product-shot", "setting-the-scene")
 
 PAGE: tuple[playbooks.Playbook, ...] = (
     "planning",
     "starting-guide",
     "ad-types",
     "choosing-the-person",
+    *EARLY_SCENE_ADVICE,
 )
-PLANNED: tuple[playbooks.Playbook, ...] = ("setting-the-scene", "checking")
-SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("product-shot", "people", "talking-scene")
+PLANNED: tuple[playbooks.Playbook, ...] = ("checking",)
+SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("people", "talking-scene")
 EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
 
 
@@ -32,8 +36,6 @@ def _plan_tips(scenes: list[Scene]) -> list[playbooks.Playbook]:
     filmed = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
     people = [scene for scene in filmed if one_agent_note.shows_person(scene)]
     names: list[playbooks.Playbook] = []
-    if len(people) < len(filmed):
-        names.append("product-shot")
     if people:
         names.append("people")
     if any(scene.line for scene in filmed):
@@ -73,10 +75,25 @@ def append_to(call: ToolCall) -> None:
     }
     fresh = [name for name in wanted if name not in already]
     if fresh:
-        call.result += "\n\nAdvice for the step starting now\n\n" + "\n\n".join(
-            playbooks.read(name) for name in fresh
-        )
+        call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
+
+
+def has_early_scene_advice(call: ToolCall) -> bool:
+    return any(name in EARLY_SCENE_ADVICE for name in call.tip_files)
+
+
+def early_scene_advice(call: ToolCall) -> str:
+    """Keep only these original files in a folded answer while the scene work needs them."""
+    _, separator, appendix = call.result.rpartition(_ADVICE_HEADING)
+    if not separator:
+        return ""
+    books = [piece.strip() for piece in re.split(r"(?m)(?=^# )", appendix) if piece.strip()]
+    if len(books) != len(call.tip_files):
+        return ""
+    return "\n\n".join(
+        book for name, book in zip(call.tip_files, books, strict=True) if name in EARLY_SCENE_ADVICE
+    )
 
 
 @dataclass(frozen=True)
@@ -86,6 +103,7 @@ class FoldProtection:
     planning: bool
     making_scenes: bool
     shown_ads: dict[UUID, datetime]
+    product_shots: bool
 
     def protects(self, call: ToolCall) -> bool:
         files = set(call.tip_files)
@@ -100,10 +118,9 @@ class FoldProtection:
 def fold_protection(session: Session) -> FoldProtection:
     jobs = session.jobs.all()
     started = jobs.filter(~Q(idea="") | Q(scenes__removed_at__isnull=True, scenes__isnull=False))
-    making = any(
-        not one_agent_note.scene_settled(scene)
-        for scene in Scene.objects.filter(job__session=session).exclude(kind=Scene.Kind.TEXT)
-    )
+    filmed = list(Scene.objects.filter(job__session=session).exclude(kind=Scene.Kind.TEXT))
+    making = any(not one_agent_note.scene_settled(scene) for scene in filmed)
+    product_shots = any(one_agent_note.shows_product_only(scene) for scene in filmed)
     ads = dict(
         ProducedItem.objects.filter(
             job__session=session, kind=ProducedItem.Kind.FINISHED_AD
@@ -117,4 +134,4 @@ def fold_protection(session: Session) -> FoldProtection:
         .order_by("message__created_at")
         .values_list("file", "message__created_at")
     }
-    return FoldProtection(not started.exists(), making, shown)
+    return FoldProtection(not started.exists(), making, shown, product_shots)

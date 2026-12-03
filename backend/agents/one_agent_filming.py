@@ -35,6 +35,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import SIDE_RULE
+from jobs.plan_form import ShotPermission
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
 
@@ -42,8 +43,10 @@ from . import (
     execution_boundary,
     hard_list,
     one_agent_changes,
+    one_agent_note,
     one_agent_pictures,
     one_agent_scenes,
+    product_shot_request,
     reusable_media,
     scene_agent,
     step_signals,
@@ -61,7 +64,13 @@ from .scene_agent.film import (
 )
 from .scene_agent.keep_clip import KeepClip, _keep, _tries, restore_earlier
 from .scene_agent.reference import pieces_for, refuse_page_video
-from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
+from .scene_prompts import (
+    PULL_BACK,
+    ClipMove,
+    pinned_product_motion,
+    product_clip_direction,
+    prose_video_prompt,
+)
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
@@ -146,6 +155,16 @@ class FilmScene(AdTool):
         "the words page, never in this description."
     )
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
+    product_movement: str = Field(
+        default="",
+        description="For a product shot, name what visibly moves besides the camera while the "
+        "product stays still. In a pinned push in or pull back, describe only movement in the "
+        "light or background.",
+    )
+    owner_shot_quote: str = Field(
+        default="",
+        description="Quote the owner's exact instruction if they requested this specific shot.",
+    )
     picture: int | None = Field(
         default=None,
         description="Starting picture number in this chat. Null uses this scene's last draw.",
@@ -195,6 +214,27 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
+                if one_agent_note.shows_product_only(scene):
+                    permission = (
+                        product_shot_request.checked(
+                            call,
+                            self.owner_shot_quote,
+                            job=scene.job,
+                            scene=scene.number,
+                            photo=scene.start_photo,
+                        )
+                        | scene.owner_shot_permissions
+                    )
+                    movement = self.product_movement.strip()
+                    if not movement and not permission & ShotPermission.STILL_MOTION:
+                        raise Refused(
+                            "Fill product_movement with what visibly moves besides the camera."
+                        )
+                    if movement and self.move != "action" and not pinned_product_motion(movement):
+                        raise Refused(
+                            "For a pinned move, put movement in the light or background. "
+                            "Use an action shot if anything in the foreground moves."
+                        )
                 if scene.people is not None and scene.line and speaker(scene) is None:
                     raise Refused(
                         "Name the one speaker for this line with edit_scene before filming."
@@ -421,6 +461,10 @@ def film(step: SceneStep) -> ProducedItem:
         execution_boundary.before_film(call, fixing, picture, end)
         pieces = pieces_for(scene)
         description = tool.description
+        if one_agent_note.shows_product_only(scene) and (
+            tool.product_movement.strip() or tool.move != "action"
+        ):
+            description += f" {product_clip_direction(tool.move, tool.product_movement)}"
         session_id = scene.job.session_id
         if pieces and session_id is not None:
             video = scene.job.product.videos.get(position=pieces[0].video)

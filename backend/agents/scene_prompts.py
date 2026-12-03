@@ -13,24 +13,37 @@ REFERENCE_START = "The clip starts exactly like Image 1."
 REFERENCE_END = "Image 1 is the first frame and Image 2 is the last frame."
 BROLL_SOUND = "Sound: room tone, the action's sounds and the presenter's voice. No music."
 
-# A planned still shot is filmed as a small camera move between the starting picture and a
-# crop of it (agents/scene_agent/still_shot.py). Code's line says only the camera moves.
+# A pinned shot moves the camera between the starting picture and its crop.
 ClipMove = Literal["action", "pull back", "push in"]
 StillShot = Literal["not a still shot", "pull back", "push in"]
 NOT_STILL: StillShot = "not a still shot"
 PULL_BACK: StillShot = "pull back"
 PUSH_IN: StillShot = "push in"
-_NOTHING_ELSE_MOVES = (
-    "The product and everything around it are part of the fixed scene and stay exactly where "
-    "they are; nothing opens, slides, turns or lifts."
-)
 STILL_SHOT_CAMERA: dict[StillShot, str] = {
     NOT_STILL: "",
-    PULL_BACK: "Only the camera moves: it pulls back from a close view of the product to the "
-    "whole scene of the last frame. " + _NOTHING_ELSE_MOVES,
-    PUSH_IN: "Only the camera moves: it pushes in from the whole scene to a close view of the "
-    "detail in the last frame. " + _NOTHING_ELSE_MOVES,
+    PULL_BACK: "The camera pulls back from a close view of the product to the whole scene "
+    "of the last frame.",
+    PUSH_IN: "The camera pushes in from the whole scene to a close view of the detail "
+    "in the last frame.",
 }
+PRODUCT_STAYS_STILL = "The product stays still and keeps its exact shape."
+_PLACED_MOTION = re.compile(
+    r"\b(?:light|lighting|sunlight|shadow|shadows|reflection|reflections|glint|glints|"
+    r"glare|background|backdrop|behind|in the distance)\b",
+    re.IGNORECASE,
+)
+_MOVING_PRODUCT = re.compile(
+    r"\b(?:product|item)\s+(?:(?:itself|visibly|slowly)\s+)?"
+    r"(?:moves?|turns?|opens?|lifts?|slides?|tilts?|rotates?|falls?)\b|"
+    r"\b(?:lifts?|moves?|turns?|opens?|slides?|tilts?|rotates?|picks? up)\s+(?:the\s+)?"
+    r"(?:product|item)\b",
+    re.IGNORECASE,
+)
+_FOREGROUND_ACTOR = re.compile(
+    r"\b(?:hands?|fingers?|person|people|arms?)\s+(?:\w+ly\s+)?"
+    r"(?:lifts?|reaches?|touches?|holds?|grabs?|picks? up)\b",
+    re.IGNORECASE,
+)
 NOT_NEEDED = re.compile(r"^\s*not needed( here)?\s*\.?\s*$", re.IGNORECASE)
 QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|(?<!\w)\'.+?\'(?!\w)|(?<!\w)‘.+?’(?!\w)', re.DOTALL)
 
@@ -47,6 +60,22 @@ def _box(text: str) -> str:
         return ""
     text = text[0].upper() + text[1:]
     return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def product_clip_direction(move: ClipMove, event: str) -> str:
+    """Direct the product and the movement around it with the same pinned frame choices."""
+    camera = STILL_SHOT_CAMERA[move] if move != "action" else ""
+    area = "Movement in the light or background" if camera else "Visible event"
+    action = f"{area}: {event.strip()}" if event.strip() else ""
+    return " ".join(part for part in (camera, PRODUCT_STAYS_STILL, action) if part)
+
+
+def pinned_product_motion(event: str) -> bool:
+    return bool(
+        _PLACED_MOTION.search(event)
+        and not _MOVING_PRODUCT.search(event)
+        and not _FOREGROUND_ACTOR.search(event)
+    )
 
 
 @dataclass(frozen=True)

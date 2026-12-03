@@ -4,7 +4,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Five reminders
 
-- Start from the shop photo when it already gives you the shot.
+- Draw the product in its real setting. Start from a shop photo that shows the place or preserves a detail that matters.
 - Keep the product large enough to read its label.
 - Check the starting picture against the real product before filming.
 - Describe a visible camera move that plays through the clip.
@@ -12,9 +12,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Making a product shot
 
-- Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
+- Draw the product where it is used, with the shop's photos as product references. Start from a shop photo when it already shows that place or the original pixels are the point.
 - Start the clip with one picture so the camera, people and background can move. Use an end picture only for a product-alone zoom to a real detail, an ending that must be exact, or a retry after the product changed shape or drifted near the end.
-- When pinning a zoom with `film_silent`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.
+- When pinning a zoom with `film`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.
 - Name what moves as plain visible events. Light travels in a named direction over a named part of the product, or the background visibly moves on its own. Keep any person moving naturally and the product's shape exact. Leave out restrained, faint, subtle, barely, slight, modest and minimal. Describe a camera move as slowly or smoothly when it fits.
 - The model tends to invent unseen packaging and open parts, so use a photo of the box or open product when showing it that way. If you only have a closed view, pick a shot that works with it.
 - Never show a side or part no photo shows. The model tends to invent what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen.
@@ -53,7 +53,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 ## When the product is in view
 
 - Keep made footage from passing as the shop's own place, staff or customers.
-- Use the shop photo as the first frame when it already gives you the shot.
+- Use a shop photo as the first frame when it shows the place of use or preserves the real pixels of a detail the audience needs to see.
 - Extend a flat background with its own colour. Have the picture model extend a textured background.
 - For a product in a new place, give the product photo first when drawing the starting picture.
 - Describe each part of the product and its printed words in the drawing prompt, ending with "Do not alter the product design."

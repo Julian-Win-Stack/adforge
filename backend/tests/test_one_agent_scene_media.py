@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.scene_prompts import PUSH_IN, REFERENCE_END
+from agents.scene_prompts import PRODUCT_STAYS_STILL, PUSH_IN, REFERENCE_END, STILL_SHOT_CAMERA
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -17,7 +17,8 @@ from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
 from .conftest import ScriptedProducer, a_video, handoffs, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
-from .test_one_agent_film import film, keep, product_plan, write_through_chat
+from .test_free_scene_plan import free_scene
+from .test_one_agent_film import MOVEMENT, film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
@@ -34,18 +35,35 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     write_through_chat(producer, fake_model, product_page_url, product_plan())
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    Job.objects.get().product.library.filter(number=2).update(alone="yes")
+    fit = (
+        "use_shop_photo",
+        {
+            "scene": 1,
+            "library_item": 2,
+            "method": "extend",
+            "continues_above": "Continue the plain wall.",
+            "continues_below": "Continue the tabletop.",
+        },
+    )
     producer.told(
         "Use the shop photo for the scene.",
+        fit,
+        "The plan needs to name the photo first.",
+    )
+    assert "edit_scene" in results_of("use_shop_photo")[-1]
+    producer.told(
+        "Plan the shot around the original detail.",
         (
-            "use_shop_photo",
+            "edit_scene",
             {
                 "scene": 1,
-                "library_item": 2,
-                "method": "extend",
-                "continues_above": "Continue the plain wall.",
-                "continues_below": "Continue the tabletop.",
+                "scene_plan": free_scene(
+                    start_photo=2, plain_photo_reason="Keep the stamped detail."
+                ),
             },
         ),
+        fit,
         "The photo is being fitted.",
     )
     assert len(producer.steps.held) == 1
@@ -73,11 +91,21 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     assert whole.key == start.key and close.key != start.key
     reference = int(preview.result.split()[2])
     producer.told(
-        "Film the push in.", film(move=PUSH_IN, close_frame=reference), "The clip is filming."
+        "Film the push in.",
+        film(move=PUSH_IN, close_frame=reference, product_movement="A hand lifts the product."),
+        film(move=PUSH_IN, close_frame=reference),
+        "The clip is filming.",
     )
+    refused, started = results_of("film")[:2]
+    assert refused.startswith("Refused:") and "light or background" in refused
+    assert started.startswith("Started filming")
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
+    assert all(
+        line in sent["prompt"]
+        for line in (STILL_SHOT_CAMERA[PUSH_IN], PRODUCT_STAYS_STILL, MOVEMENT)
+    )
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()

@@ -1,6 +1,7 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
 from collections.abc import Sequence
+from enum import IntFlag
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -15,6 +16,13 @@ from pydantic import (
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
+type ShotDistance = Literal["wide", "close", "detail"]
+
+
+class ShotPermission(IntFlag):
+    SETTING = 1
+    REPEAT_VIEW = 2
+    STILL_MOTION = 4
 
 
 def _not_blank(words: str) -> str:
@@ -71,15 +79,38 @@ class ScenePlan(BaseModel):
     )
 
 
-class SceneWithPurpose(ScenePlan):
+class ProductShotChoices(BaseModel):
+    product_setting: str = Field(
+        default="",
+        description="For a product shot, where it happens, what surface the product sits on, "
+        "where its light comes from and what is nearer and farther away.",
+    )
+    distance: ShotDistance | None = Field(
+        default=None,
+        description="For a product shot, wide shows it in its setting, close fills the frame with "
+        "the product, and detail fills the frame with one part.",
+    )
+    plain_photo_reason: str = Field(
+        default="",
+        description="Why the shot needs a plain shop photo: the studio look is the idea, "
+        "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
+    )
+    owner_shot_quote: str = Field(
+        default="",
+        description="If the owner requested this specific shot, quote their exact instruction.",
+    )
+
+
+class SceneWithPurpose(ScenePlan, ProductShotChoices):
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
     )
     people: list[str] | None = None
     speaker: str = ""
+    owner_shot_permissions: int = 0
 
 
-class FreeScenePlan(BaseModel):
+class FreeScenePlan(ProductShotChoices):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     purpose: PlanWords | None = Field(
@@ -118,7 +149,7 @@ class FreeScenePlan(BaseModel):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
 
-    def for_storage(self) -> SceneWithPurpose:
+    def for_storage(self, *, owner_shot_permissions: int = 0) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
         starts: StartsFrom = "real_photo" if self.start_photo is not None else "drawn"
         if self.text_only:
@@ -141,6 +172,11 @@ class FreeScenePlan(BaseModel):
             on_screen=on_screen,
             starts_from=starts,
             sound=sound,
+            product_setting=self.product_setting,
+            distance=self.distance,
+            plain_photo_reason=self.plain_photo_reason,
+            owner_shot_quote=self.owner_shot_quote if owner_shot_permissions else "",
+            owner_shot_permissions=owner_shot_permissions,
         )
 
 

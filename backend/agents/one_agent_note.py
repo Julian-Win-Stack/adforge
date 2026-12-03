@@ -105,7 +105,11 @@ def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     key = " [key moment]" if scene.pk == scene.job.key_moment_id else ""
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    return f"{scene.number}{key}{purpose}{shown} {' '.join(states)}"
+    distance = f" ({scene.distance})" if scene.distance else ""
+    setting = (
+        f" Setting{distance}: {scene.product_setting.rstrip('.')}." if scene.product_setting else ""
+    )
+    return f"{scene.number}{key}{purpose}{shown}{setting} {' '.join(states)}"
 
 
 def latest_run(scene: Scene) -> SceneAgentRun | None:
@@ -338,6 +342,10 @@ def shows_person(scene: Scene) -> bool:
         or scene.person_shown == Scene.PersonShown.HAS_FACE
         or scene.kind == Scene.Kind.TALKING
     )
+
+
+def shows_product_only(scene: Scene) -> bool:
+    return scene.kind != Scene.Kind.TEXT and not shows_person(scene)
 
 
 def _short(value: str, *, words: int) -> str:

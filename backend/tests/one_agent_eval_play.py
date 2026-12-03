@@ -192,6 +192,14 @@ class Chat:
                 "people": [CAST[number - 1]["name"]] if speaking else [],
                 "speaker": CAST[number - 1]["name"] if speaking else None,
                 "line": (line if number == 1 else LINE) if speaking else None,
+                **(
+                    {
+                        "product_setting": "On a table in side light, with a shelf behind.",
+                        "distance": "close",
+                    }
+                    if not speaking
+                    else {}
+                ),
             }
             for number in (1, 2)
         ]
@@ -242,6 +250,7 @@ class Chat:
                         "scene": number,
                         "description": "Move the camera as a hand reaches for the mug.",
                         "sounds": "Quiet room tone",
+                        "product_movement": "A reflection crosses the near edge.",
                     },
                 ),
             )

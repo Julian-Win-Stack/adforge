@@ -66,6 +66,7 @@ def films(*scenes: int, end_pictures: dict[int, int] | None = None) -> Turn:
                     "scene": number,
                     "description": "The view moves towards the mug as it is used.",
                     "sounds": "Quiet room tone",
+                    "product_movement": "A reflection crosses the near edge.",
                     **({"end_picture": end_pictures[number]} if end_pictures else {}),
                 },
             )
@@ -173,6 +174,8 @@ def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_f
             "shows": "The shampoo bottle sits on the counter.",
             "purpose": "Show the bottle's shape clearly.",
             "text_only": False,
+            "product_setting": "On a counter lit from the side, with a shelf behind.",
+            "distance": "close",
         }
     script_render(fake_model, scenario, plan=plan)
     ledger = SpendLedger(store.run_dir("pictures") / "spend.json", Decimal("25"), pacing=False)

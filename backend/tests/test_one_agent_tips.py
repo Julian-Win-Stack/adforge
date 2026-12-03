@@ -13,6 +13,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
+from gateway.types import ToolUse
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import ScriptedProducer, results_of
@@ -31,8 +32,10 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "starting-guide",
     "ad-types",
     "choosing-the-person",
+    "product-shot",
+    "setting-the-scene",
 )
-PRODUCT: tuple[playbooks.Playbook, ...] = ("setting-the-scene", "checking", "product-shot")
+PRODUCT: tuple[playbooks.Playbook, ...] = ("checking",)
 EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
 
 
@@ -60,7 +63,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     assert_ends_with_books(page.result, *PAGE)
     [plan] = results_of("write_plan")
     assert_ends_with_books(plan, *PRODUCT)
-    assert plan.index(PLAN_QUESTIONS) < plan.index(playbooks.read("setting-the-scene"))
+    assert plan.index(PLAN_QUESTIONS) < plan.index(playbooks.read("checking"))
 
     job = Job.objects.get()
     assert job.session is not None
@@ -130,6 +133,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     job = Job.objects.get()
     assert job.session is not None
     plan = job.session.tool_calls.get(tool="write_plan")
+    page = job.session.tool_calls.get(tool="read_page")
     fake_model.answer_unscripted("produce", lambda _: turn())
 
     producer.told("Draw the scenes.", [draw(), draw(2)], "The pictures are underway.")
@@ -140,12 +144,22 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     last.input_tokens = fold.fold_point("produce") + 1
     last.save(update_fields=["input_tokens"])
     _ = fold.fold_if_past(job.session, "producer", "produce")
+    _ = fold.fold_if_past(job.session, "producer", "produce")
+    page.refresh_from_db()
+    assert page.fold_line
     plan.refresh_from_db()
     assert plan.fold_line == ""
     assert books_in(plan.result) == PRODUCT
 
     if not give_up:
         producer.told("Film the scenes.", [film(), film(2)], "The clips are underway.")
+        [early] = [
+            each
+            for each in fake_model.turns_taken[-1].handoff.conversation
+            if isinstance(each, ToolUse) and each.call_id == page.call_id
+        ]
+        assert books_in(early.result) == ("product-shot", "setting-the-scene")
+        assert not early.pictures and PAGE_HEADING not in early.result
         producer.steps.run_held()
 
     def finish(number: int) -> tuple[str, dict[str, object]]:
@@ -229,7 +243,7 @@ def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
     )
     settle(PRODUCER, call, restarted=True, counted=False)
     call.refresh_from_db()
-    assert_ends_with_books(call.result, "setting-the-scene", "checking", "people")
+    assert_ends_with_books(call.result, "checking", "people")
 
 
 @pytest.mark.parametrize("change", ["edit_scene", "remove_scene"])

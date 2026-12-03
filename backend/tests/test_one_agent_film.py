@@ -48,10 +48,17 @@ pytestmark = [
 
 ACTION = "The camera arcs slowly while the light crosses the handle."
 SOUNDS = "Quiet room ambience and a soft tap on the table"
+MOVEMENT = "Light moves along its near edge."
 
 
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
-    return "film", {"scene": scene, "description": ACTION, "sounds": SOUNDS, **details}
+    return "film", {
+        "scene": scene,
+        "description": ACTION,
+        "sounds": SOUNDS,
+        "product_movement": MOVEMENT,
+        **details,
+    }
 
 
 def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
