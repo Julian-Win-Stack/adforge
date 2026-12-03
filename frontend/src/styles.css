@@ -41,6 +41,7 @@
   --accent-soft: rgba(255, 122, 69, 0.26);
   --accent-ink: #1a0d06;
   --accent-ground: linear-gradient(140deg, #ff9a5c, #ff5f3a);
+  --accent-fix-outline: #ff5f3a;
   --accent-tint: rgba(255, 122, 69, 0.1);
   --accent-tint-edge: rgba(255, 122, 69, 0.34);
   --accent-pill: rgba(255, 122, 69, 0.16);
@@ -3577,6 +3578,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 .mark-fix-thumbnail {
   position: relative;
+  position: relative;
   width: 30px;
   aspect-ratio: 9 / 16;
   flex: none;
@@ -5037,4 +5039,90 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   object-fit: cover;
   border-radius: var(--radius-6);
   border: 1px solid var(--border-strong);
+}
+
+.mark-fix-box-tool {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mark-fix-box-buttons {
+  display: flex;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.mark-fix-box-buttons button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.mark-fix-box-buttons button[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.mark-fix-box-buttons button:disabled {
+  opacity: 0.45;
+}
+
+.mark-fix-box-tool.drawing {
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mark-fix-box-marks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mark-fix-box-marks.faded {
+  opacity: 0.55;
+}
+
+.mark-fix-box {
+  position: absolute;
+  border: 2px solid var(--accent-fix-outline);
+}
+
+.mark-fix-box::before,
+.mark-fix-box::after {
+  position: absolute;
+  border: 1px solid white;
+  content: "";
+}
+
+.mark-fix-box::before {
+  inset: -3px;
+}
+
+.mark-fix-box::after {
+  inset: 0;
+}
+
+.mark-fix-thumbnail .mark-fix-box {
+  border-width: 1px;
+}
+
+.mark-fix-thumbnail-picture {
+  position: absolute;
+  inset: 0;
+}
+
+.mark-fix-thumbnail .mark-fix-box::before {
+  inset: -2px;
 }

@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import type { FixesRequest, FixVideo, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
 import { CloseIcon, ImageIcon, PlayIcon } from "./icons";
+import { MarkFixBoxes, MarkFixBoxMarks, MAX_MARK_FIX_BOXES, type MarkFixBox } from "./MarkFixBoxes";
+import { pictureArea } from "./markedVideoBoxes";
 import { sceneAt, stepTime, timelineParts } from "./markFixTimeline";
 import { attachmentPreviewUrl, pastedPhotos, PHOTO_TYPES, Thumb } from "./photos";
 import { MOST_NOTE_PHOTOS } from "./sceneWork";
@@ -44,6 +46,7 @@ export function MarkFixPanel({
   const keepMarking = useRef<HTMLButtonElement>(null);
   const beforeConfirm = useRef<HTMLElement | null>(null);
   const player = useRef<HTMLVideoElement>(null);
+  const lastAt = useRef(source.initialTime ?? 0);
   const picker = useRef<HTMLInputElement>(null);
   const photoPreviews = useRef(new Set<string>());
   const nextId = useRef(0);
@@ -54,12 +57,16 @@ export function MarkFixPanel({
   const [playing, setPlaying] = useState(false);
   const [seeking, setSeeking] = useState(false);
   const [words, setWords] = useState("");
+  const [drawingBoxes, setDrawingBoxes] = useState(true);
+  const [boxes, setBoxes] = useState<MarkFixBox[]>([]);
+  const [shownBoxes, setShownBoxes] = useState<readonly MarkFixBox[]>([]);
   const [draftPhotos, setDraftPhotos] = useState<MarkFixPhoto[]>([]);
   const [marked, setMarked] = useState<MarkedFix[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const unsent = marked.length > 0 || words.trim().length > 0 || draftPhotos.length > 0;
+  const unsent =
+    marked.length > 0 || words.trim().length > 0 || boxes.length > 0 || draftPhotos.length > 0;
   const atLimit = marked.length >= MOST_FIXES;
   const photosFull = draftPhotos.length >= MOST_NOTE_PHOTOS;
   const scene = source.scene ?? sceneAt(source.sceneTimes, at);
@@ -116,7 +123,19 @@ export function MarkFixPanel({
   }
 
   function readTime() {
-    if (player.current) setAt(player.current.currentTime);
+    const video = player.current;
+    if (!video) return;
+    const time = video.currentTime;
+    if (time !== lastAt.current) {
+      lastAt.current = time;
+      clearBoxes();
+    }
+    setAt(time);
+  }
+
+  function clearBoxes() {
+    setBoxes((draft) => (draft.length ? [] : draft));
+    setShownBoxes((shown) => (shown.length ? [] : shown));
   }
 
   function readMetadata() {
@@ -130,13 +149,15 @@ export function MarkFixPanel({
     if (video.videoWidth && video.videoHeight) setShape(`${video.videoWidth}/${video.videoHeight}`);
   }
 
-  function seek(time: number) {
+  function seek(time: number, show: readonly MarkFixBox[] = []) {
     const video = player.current;
     if (!video || duration <= 0) return;
     video.pause();
+    clearBoxes();
     video.currentTime = Math.max(0, Math.min(time, duration));
     setSeeking(video.seeking);
     readTime();
+    setShownBoxes(show);
   }
 
   function togglePlayback() {
@@ -203,12 +224,13 @@ export function MarkFixPanel({
       id: ++nextId.current,
       at: video.currentTime,
       words,
-      boxes: [],
+      boxes,
       preview: snapshot(video),
       photos: draftPhotos,
     };
     setMarked((items) => [...items, fix].sort((left, right) => left.at - right.at));
     setWords("");
+    clearBoxes();
     setDraftPhotos([]);
   }
 
@@ -270,9 +292,25 @@ export function MarkFixPanel({
                 readTime();
                 setSeeking(false);
               }}
-              onPlay={() => setPlaying(true)}
+              onPlay={() => {
+                clearBoxes();
+                setPlaying(true);
+              }}
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
+            />
+            <MarkFixBoxes
+              player={player}
+              enabled={drawingBoxes && !seeking && !sending}
+              boxes={boxes}
+              shown={seeking ? [] : shownBoxes}
+              onStart={() => {
+                player.current?.pause();
+                setShownBoxes([]);
+              }}
+              onBox={(box) => {
+                setBoxes((draft) => (draft.length < MAX_MARK_FIX_BOXES ? [...draft, box] : draft));
+              }}
             />
           </div>
           <div className="mark-fix-controls">
@@ -338,14 +376,24 @@ export function MarkFixPanel({
                 const number = source.scene ?? sceneAt(source.sceneTimes, fix.at);
                 return (
                   <li className="mark-fix-row" key={fix.id}>
-                    <button type="button" className="mark-fix-jump" onClick={() => seek(fix.at)}>
-                      <span
-                        className="mark-fix-thumbnail"
-                        aria-hidden="true"
-                        ref={(frame) => {
-                          if (frame && fix.preview) frame.replaceChildren(fix.preview);
-                        }}
-                      />
+                    <button
+                      type="button"
+                      className="mark-fix-jump"
+                      onClick={() => seek(fix.at, fix.boxes)}
+                    >
+                      <span className="mark-fix-thumbnail" aria-hidden="true">
+                        <span
+                          className="mark-fix-thumbnail-picture"
+                          style={thumbnailPicture(fix.preview)}
+                        >
+                          <span
+                            ref={(frame) => {
+                              if (frame && fix.preview) frame.replaceChildren(fix.preview);
+                            }}
+                          />
+                          <MarkFixBoxMarks boxes={fix.boxes} />
+                        </span>
+                      </span>
                       <span className="mark-fix-words">
                         <span className="mark-fix-row-time">
                           {number === null ? clock(fix.at) : `Scene ${number} · ${clock(fix.at)}`}
@@ -418,6 +466,27 @@ export function MarkFixPanel({
               <p className="mark-fix-limit">Up to {MOST_NOTE_PHOTOS} pictures per fix.</p>
             )}
             <div className="mark-fix-note-tools">
+              <div className="mark-fix-box-buttons">
+                <button
+                  type="button"
+                  aria-label="Draw a box"
+                  title="Draw a box"
+                  aria-pressed={drawingBoxes}
+                  disabled={sending}
+                  onClick={() => setDrawingBoxes((active) => !active)}
+                >
+                  <span aria-hidden="true">□</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Undo the last box"
+                  title="Undo the last box"
+                  disabled={sending || boxes.length === 0}
+                  onClick={() => setBoxes((draft) => draft.slice(0, -1))}
+                >
+                  <span aria-hidden="true">↶</span>
+                </button>
+              </div>
               <input
                 ref={picker}
                 type="file"
@@ -450,6 +519,11 @@ export function MarkFixPanel({
               </button>
             </div>
             {atLimit && <p className="mark-fix-limit">10 fixes is the most for one send.</p>}
+            {boxes.length >= MAX_MARK_FIX_BOXES && (
+              <p className="mark-fix-limit" role="status">
+                Three boxes is the most for one fix.
+              </p>
+            )}
           </div>
           <div className="mark-fix-send-row">
             {failed && <p role="alert">Couldn’t send your fixes. Try again.</p>}
@@ -493,6 +567,20 @@ export function MarkFixPanel({
     </dialog>,
     document.body,
   );
+}
+
+function thumbnailPicture(preview: HTMLCanvasElement | null) {
+  if (!preview) return undefined;
+  const { left, top, width, height } = pictureArea(
+    { left: 0, top: 0, width: 9, height: 16 },
+    preview,
+  );
+  return {
+    left: `${(left / 9) * 100}%`,
+    top: `${(top / 16) * 100}%`,
+    width: `${(width / 9) * 100}%`,
+    height: `${(height / 16) * 100}%`,
+  };
 }
 
 function snapshot(video: HTMLVideoElement): HTMLCanvasElement | null {

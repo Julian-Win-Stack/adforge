@@ -70,6 +70,7 @@ const brandMarks = new Set([
   ".mark-fix-row-time", // the moment of a saved fix
   ".mark-fix-dot", // a saved fix on the timeline
   '.mark-fix-part[data-active="true"]', // the current scene's text and underline
+  ".mark-fix-box", // the owner's box on a video
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
   ".passage-mark", // the soft ground on words picked to reply to
