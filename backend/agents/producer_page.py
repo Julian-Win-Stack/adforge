@@ -4,9 +4,8 @@ import re
 from contextlib import nullcontext
 from functools import partial
 from typing import Literal
+from urllib.parse import urlsplit
 
-from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -53,6 +52,7 @@ from .producer_common import (
     listed_numbers,
     normalised_note,
 )
+from .producer_comparison import MOST_LINKS, kept_page
 
 # What the chat shows the shop owner when the product page can't be read: plain words, as
 # the technical reason is the producer's, in its tool's result.
@@ -169,17 +169,6 @@ class CorrectProductCard(Tool):
             )
 
 
-def product_link(link: str) -> str:
-    """Validate a product-page URL with the same limits before either kind of read."""
-    if len(link) > 2000:
-        raise ValueError("it is over 2,000 characters, too long to be stored")
-    try:
-        URLValidator(schemes=["http", "https"])(link)
-    except ValidationError:
-        raise ValueError(f'"{link}" isn\'t a link to a web page') from None
-    return link
-
-
 _WEB_LINK = re.compile(
     r"https?://(?:(?!,https?://|\)\[[^\]\n]*\]\(https?://)[^\s<>\"'])+", re.IGNORECASE
 )
@@ -200,37 +189,49 @@ def _unpunctuated_link(link: str) -> str:
 
 
 def start_owner_link(session: Session) -> ToolCall | None:
-    """Start reading a single link straight from chat, with the session row locked."""
-    selected = Product.objects.filter(session=session).exclude(
-        product_url="", page_html_key="", page_text=""
-    )
-    if session.paused_at is not None or selected.exists():
+    """Read or compare the owner's links straight from chat, with the session row locked."""
+    products = Product.objects.filter(session=session)
+    if session.paused_at is not None or products.exclude(page_html_key="", page_text="").exists():
         return None
     said = session.messages.filter(
         role=Message.Role.USER, seq__gt=session.producer_read_up_to, pasted_page=False
     )
+    comparisons = session.tool_calls.filter(tool=COMPARE_PRODUCT_PAGES)
     for message in said.order_by("-seq"):
         links = owner_web_links(message.text)
         if not links:
             continue
-        # Leave a message with multiple links to the Producer's comparison flow.
-        if len(links) != 1:
-            return None
-        if session.tool_calls.filter(tool=COMPARE_PRODUCT_PAGES, answer="made").exists():
-            # The Producer decides whether a follow-up link is a choice or another comparison.
+        if len(links) > MOST_LINKS:
             return None
         try:
-            link = product_link(links[0])
+            links = [page.product_link(link) for link in links]
         except ValueError:
             return None
+        arguments: dict[str, object]
+        if len(links) == 1:
+            # The Producer decides whether a follow-up link is a product choice.
+            if (
+                products.exclude(product_url="").exists()
+                or comparisons.filter(answer="made").exists()
+            ):
+                return None
+            tool = ReadPage.name
+            arguments = {"link": links[0], "target_seconds": None}
+            why = "I’m reading the product link the owner sent."
+        else:
+            if comparisons.exists() or len({page.site_of(urlsplit(link)) for link in links}) != 1:
+                return None
+            tool = COMPARE_PRODUCT_PAGES
+            arguments = {"links": links}
+            why = "I’m comparing the product links the owner sent."
         call, new = ToolCall.objects.get_or_create(
             session=session,
             call_id=f"{AUTOMATIC_PAGE_CALL}{message.seq}",
             defaults={
                 "agent": "producer",
-                "tool": ReadPage.name,
-                "arguments": {"link": link, "target_seconds": None},
-                "why": "I’m reading the product link the owner sent.",
+                "tool": tool,
+                "arguments": arguments,
+                "why": why,
                 "read_up_to": message.seq,
             },
         )
@@ -259,7 +260,7 @@ class ReadPage(Tool):
     @field_validator("link")
     @classmethod
     def _a_link_to_a_page(cls, link: str) -> str:
-        return product_link(link)
+        return page.product_link(link)
 
     @field_validator("target_seconds")
     @classmethod
@@ -355,6 +356,7 @@ class ReadPage(Tool):
                     job,
                     self.link,
                     on_usable=partial(reply, job) if reply is not None else None,
+                    compared_page=kept_page(call.session, self.link),
                 )
         except page.PageUnreadable as error:
             post_notice(

@@ -170,13 +170,33 @@ def name_if_automatic(locked: Session, name: str) -> None:
     """Give the session `name` while it still has the automatic one, made from the owner's
     first words (or blank before any), never over a name the owner typed or a copy's name.
     The caller holds the Session lock."""
-    if _is_automatic(locked.name, _first_words(_said(locked))):
+    if _is_first_words_name(locked, _first_words(_said(locked))):
         locked.name = name
-        locked.save(update_fields=["name"])
+        locked.name_source = Session.NameSource.PRODUCT
+        locked.save(update_fields=["name", "name_source"])
 
 
-def _is_automatic(name: str, first_words: str) -> bool:
-    return name == name_from(first_words)
+def name_for_idea(locked: Session, title: str, more_ideas: int) -> None:
+    """Add the first accepted idea to the automatic name with the session lock held."""
+    if locked.name_source != Session.NameSource.PRODUCT and not _is_first_words_name(
+        locked, _first_words(_said(locked))
+    ):
+        return
+    title = " ".join(title.split())
+    if len(title) > 40:
+        head = title[:41]
+        title = head.rpartition(" ")[0] or title[:40]
+    if title:
+        suffix = f" + {more_ideas} more" if more_ideas else ""
+        locked.name = f"{locked.name} · {title}{suffix}" if locked.name else f"{title}{suffix}"
+    locked.name_source = Session.NameSource.IDEA
+    locked.save(update_fields=["name", "name_source"])
+
+
+def _is_first_words_name(session: Session, first_words: str) -> bool:
+    return session.name_source == Session.NameSource.FIRST_WORDS and session.name == name_from(
+        first_words
+    )
 
 
 def _said(session: Session) -> QuerySet[Message]:
@@ -191,7 +211,7 @@ def _refresh_automatic_name(session: Session, seq: int, before: str) -> None:
     said = _said(session)
     other = said.exclude(seq=seq).order_by("seq").values_list("seq", "text").first()
     previous = before if before and (other is None or seq < other[0]) else other[1] if other else ""
-    if _is_automatic(session.name, previous):
+    if _is_first_words_name(session, previous):
         session.name = name_from(_first_words(said))
         session.save(update_fields=["name"])
 

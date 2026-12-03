@@ -155,7 +155,12 @@ def add(
                 passage.message = message
             Passage.objects.bulk_create(replying_to)
         # A user who started with only photos gets the name from the first words they type.
-        if role == Message.Role.USER and text and not locked.name:
+        if (
+            role == Message.Role.USER
+            and text
+            and not locked.name
+            and locked.name_source == Session.NameSource.FIRST_WORDS
+        ):
             locked.name = name_from(text)
             locked.save(update_fields=["name"])
     return message

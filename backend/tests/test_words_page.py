@@ -1,12 +1,17 @@
 import io
 import subprocess
+import sys
 from pathlib import Path
+from random import Random
 
 import pytest
 from django.conf import settings
 from PIL import Image
+from pytest_django import Settings
 
 from jobs.words_page import (
+    DRAW_LIMIT_BYTES,
+    DRAW_LIMIT_SECONDS,
     Cut,
     RecoveredCut,
     draw_words_draft,
@@ -94,6 +99,170 @@ def _picture(png: bytes | None) -> Image.Image:
         return picture.convert("RGBA")
 
 
+def _movie_frames(movie: Path) -> int:
+    return int(
+        subprocess.check_output(
+            [
+                settings.FFPROBE,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=nb_frames",
+                "-of",
+                "csv=p=0",
+                str(movie),
+            ],
+            timeout=20,
+        )
+    )
+
+
+@pytest.mark.real_words_page
+def test_a_full_screen_gradient_can_move_under_the_disk_limit(tmp_path: Path) -> None:
+    # A raster gradient keeps rows identical regardless of browser dithering.
+    row = bytes(component for x in range(256) for component in (x, 80, 255 - x))
+    with io.BytesIO() as image:
+        Image.frombytes("RGB", (256, 1), row).save(image, format="PNG")
+        gradient = image.getvalue()
+    html = """
+      <style>
+        @keyframes shift { to { background-position:128px 0 } }
+        div { position:absolute; inset:0; background:url('gradient.png') repeat-x;
+              background-size:256px 100%; animation:shift 1s linear both; }
+      </style>
+      <div></div>
+    """
+    output = tmp_path / "gradient.mov"
+    drawing = draw_words_page(
+        html,
+        seconds=1,
+        output=output,
+        files={"gradient.png": gradient},
+        byte_limit=12 * 1024 * 1024,
+    )
+    assert drawing.value == output, drawing.problems
+    assert _movie_frames(output) == 25
+    assert _frame(output, 0).getpixel((540, 960)) != _frame(output, 0.8).getpixel((540, 960))
+
+
+@pytest.mark.real_words_page
+def test_a_short_encoder_output_is_never_published(tmp_path: Path, settings: Settings) -> None:
+    partial = tmp_path / "one-frame.mov"
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:size=64x32:rate=25",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "qtrle",
+            str(partial),
+        ],
+        check=True,
+        timeout=20,
+    )
+    encoder = tmp_path / "short-encoder"
+    encoder.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "from shutil import copyfile\n"
+        "sys.stdin.buffer.read()\n"
+        f"copyfile({str(partial)!r}, sys.argv[-1])\n"
+    )
+    encoder.chmod(0o700)
+    settings.FFMPEG = str(encoder)
+
+    output = tmp_path / "words.mov"
+    drawing = draw_words_page("<p>Words</p>", seconds=0.2, output=output)
+    assert drawing.value is None
+    assert drawing.technical_failure
+    assert not output.exists()
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize(
+    "stretches", [(3,), (6,), (3, 3)], ids=["three-seconds", "six-seconds", "two-photos"]
+)
+def test_detailed_full_screen_photos_with_moving_words_fit_the_drawing_budget(
+    tmp_path: Path, stretches: tuple[int, ...]
+) -> None:
+    output = tmp_path / "words.mov"
+    css = """
+        <style>
+          @keyframes slide { to { transform: translateX(420px) } }
+          img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+          p { position:absolute; top:560px; left:20px; font:bold 80px Inter; color:white;
+              animation:slide var(--length) linear both; }
+        </style>
+    """
+    assets, cuts, sections = {}, [], []
+    seconds = sum(stretches)
+    # A longer stretch can exceed the old budget with a less detailed photo.
+    detail_height = 900 if seconds == 3 else 320
+    start = 0
+    for number, length in enumerate(stretches, start=1):
+        asset = f"picture-{number}.png"
+        with io.BytesIO() as image:
+            detail = Image.frombytes(
+                "RGB", (1080, detail_height), Random(number).randbytes(1080 * detail_height * 3)
+            )
+            photo = Image.new("RGB", (1080, 1920), (30, 40 * number, 70))
+            photo.paste(detail.point([value // 2 for value in range(256)] * 3), (0, 420))
+            photo.save(image, format="PNG")
+            assets[asset] = image.getvalue()
+        end = start + length
+        words = f"Bring it along {number}"
+        cuts.append(Cut(start, end))
+        if seconds == 3:
+            captions = f'<p style="--length:{length}s">{words}</p>'
+        else:
+            # Timed moves keep the words moving through the whole stretch and let the
+            # renderer reuse each screenshot during its short hold.
+            steps = length * 8
+            captions = "".join(
+                f'<p data-start="{start + index / 8}" data-end="{start + (index + 1) / 8}" '
+                f'style="animation:none;left:{20 + 420 * index / steps}px">{words}</p>'
+                for index in range(steps)
+            )
+        sections.append(
+            f'<section data-start="{start}" data-end="{end}">'
+            f'<img src="{asset}">{captions}</section>'
+        )
+        start = end
+
+    drawing = draw_words_page(
+        css + "".join(sections),
+        seconds=seconds,
+        output=output,
+        cuts=cuts,
+        files=assets,
+        # Let the highest-detail disk regression finish on a busy test runner.
+        time_limit=360 if seconds == 3 else DRAW_LIMIT_SECONDS,
+    )
+    assert drawing.value == output, drawing.problems
+    assert output.stat().st_size < DRAW_LIMIT_BYTES
+    assert _movie_frames(output) == seconds * 25
+    for cut, data in zip(cuts, assets.values(), strict=True):
+        middle = _frame(output, (cut.start + cut.end) / 2)
+        assert middle.size == (1080, 1920)
+        assert (
+            middle.crop((1040, 1800, 1080, 1920)).tobytes()
+            == _picture(data).crop((1040, 1800, 1080, 1920)).tobytes()
+        )
+        words_area = (20, 580, 950, 800)
+        middle_words = middle.crop(words_area)
+        assert (255, 255, 255, 255) in middle_words.get_flattened_data()
+        early = _frame(output, cut.start + 0.25)
+        assert early.crop(words_area).tobytes() != middle_words.tobytes()
+
+
 @pytest.mark.real_words_page
 def test_the_words_only_cover_the_video_during_their_time(tmp_path: Path) -> None:
     output = tmp_path / "words.mov"
@@ -104,22 +273,7 @@ def test_the_words_only_cover_the_video_during_their_time(tmp_path: Path) -> Non
     )
     assert not drawing.problems
     assert drawing.value == output
-    frames = subprocess.check_output(
-        [
-            settings.FFPROBE,
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=nb_frames",
-            "-of",
-            "csv=p=0",
-            str(output),
-        ],
-        timeout=20,
-    )
-    assert frames.strip() == b"100"
+    assert _movie_frames(output) == 100
     assert _frame(output, 0.5).getbbox() is None
     visible = _frame(output, 2)
     assert visible.size == (1080, 1920)
