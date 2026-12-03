@@ -56,6 +56,11 @@ def fold_if_past(session: Session, agent: str, purpose: str) -> list[ToolCall]:
             "id"
         )
     )
+    if session.one_agent and any(call.tip_files for call in whole):
+        from .producer_tips import fold_protection
+
+        protected = fold_protection(session)
+        whole = [call for call in whole if not protected.protects(call)]
     share: float = settings.FOLD_SHARE_OF_CALLS
     # The oldest share of the calls that are shorter folded: a call with a one-sentence answer
     # given as its line would only grow, so it stays whole, and it never holds back a longer

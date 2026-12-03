@@ -115,7 +115,7 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, snapshot
+from . import note_photos, playbooks, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
@@ -674,6 +674,25 @@ _ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
 }
+
+
+class ReadTips(Tool):
+    """Read a named advice file for your current step again."""
+
+    name = "read_tips"
+    runs_while_paused = True
+    book: str = Field(
+        alias="name", description="The advice file name from " + ", ".join(playbooks.names()) + "."
+    )
+
+    def run(self, call: ToolCall) -> str:
+        names = playbooks.names()
+        for name in names:
+            if name == self.book:
+                return playbooks.read(name, one_agent=True)
+        raise Refused("choose a tip file from " + ", ".join(names) + ".")
+
+
 ONE_AGENT_PRODUCER = replace(
     PRODUCER,
     tools=[
@@ -686,6 +705,7 @@ ONE_AGENT_PRODUCER = replace(
         FilmScene,
         KeepSceneClip,
         GiveUpScene,
+        ReadTips,
     ],
     instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
     .replace(ASSEMBLY_RULES, DIRECT_ASSEMBLY_RULES)

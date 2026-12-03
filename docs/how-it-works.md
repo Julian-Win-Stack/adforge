@@ -65,6 +65,26 @@ Its tool modules under `backend/agents/` are `producer_page.py`, `producer_perso
 
 **How the checks look.** The clip judge's product check is told to describe the product in its reference photos, then in each frame, before its verdict. A product fault (its shape or colour changed, or an extra piece appeared) or something passing through a body or a solid object fails a clip, for first clips and note remakes alike (`backend/jobs/clip_judge.py`). Every clip is transcribed for timing; captions always show the scene's script line. The picture check reports whether the product matches the references and whether the picture breaks physics. For a starting picture it also reports whether the product is visibly ready for the action. It names every wrong part it sees.
 
+## Tips in one-agent chats
+
+The Producer gets each file once per chat at the end of the tool reply. A saved plan gives
+its findings and four questions before any new tips. When the Producer needs a file again,
+it calls `read_tips` with the name. The note's NOW section names the current work and
+keeps its short reminders.
+
+| Moment | Tool | Tip files |
+| --- | --- | --- |
+| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person |
+| A plan is saved | `write_plan` | Setting the scene and checking. Product-shot tips for scenes with no visible person, people tips for visible cast, and speaking tips for a line. |
+| An edit or addition introduces a new kind of scene | `edit_scene` or `add_scene` | The relevant scene tips the chat has yet to receive |
+| The last scene is kept, reused or given up | `keep_clip`, `reuse_clip` or `give_up` | Editing and sound |
+| A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing and sound |
+
+Replies that carry tips stay whole in the conversation while that work is active.
+Page tips stay until a plan is saved. Scene tips stay until the scenes in work are
+kept or given up. Editing and sound tips stay until the finished ad appears in the
+chat. The [tip table](../backend/agents/producer_tips.py) sets these rules.
+
 ## Asked changes
 
 An **asked change** is one result the shop owner wants. The producer files a scene note with the
