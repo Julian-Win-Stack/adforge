@@ -8,8 +8,7 @@ from rest_framework.test import APIClient
 
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.gateway import EDITING_FOR
-from gateway.types import Picture
+from gateway.types import EDITING_FOR, Picture
 from jobs.models import Job
 
 from .conftest import HeldSteps
@@ -33,7 +32,7 @@ def test_poll_names_the_picture_only_from_drawing_to_landing(
     captured = []
 
     def draw(*, model: str, prompt: str, on_azure: bool = False) -> Picture:
-        response = api.get(path, {"picture_progress": 1})
+        response = api.get(path, {"picture_progress": "1"})
         [active] = json.loads(response[headers])["active"]
         assert (active["width"], active["height"]) == (720, 1280)
         assert active["usual_seconds"] == 30
@@ -60,9 +59,9 @@ def test_poll_names_the_picture_only_from_drawing_to_landing(
 
     say("Please make a picture of a yellow mug.")
 
-    fresh_tab = api.get(path, {"picture_progress": 1})
+    fresh_tab = api.get(path, {"picture_progress": "1"})
     assert json.loads(fresh_tab[headers]) == {"active": [], "landed": []}
-    response = api.get(path, {"picture_progress": 1, "picture_keys": ",".join(captured)})
+    response = api.get(path, {"picture_progress": "1", "picture_keys": ",".join(captured)})
     [posted] = [message for message in response.json() if message["attachments"]]
     assert [picture["kind"] for picture in posted["attachments"]] == ["picture"]
     assert json.loads(response[headers]) == {
@@ -80,7 +79,7 @@ def test_refused_picture_has_no_frame(
         turn(says="I need something to draw."),
     )
     say("Could you make a picture?")
-    response = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": 1})
+    response = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": "1"})
     assert json.loads(response["X-Picture-Progress"]) == {"active": [], "landed": []}
     assert all(not message["attachments"] for message in response.json())
 
@@ -95,7 +94,7 @@ def test_failed_draw_disappears_and_keeps_the_existing_notice(
     from gateway.types import BlockedBySafetyFilter
 
     def refuse(**_: object) -> Picture:
-        during = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": 1})
+        during = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": "1"})
         assert len(json.loads(during["X-Picture-Progress"])["active"]) == 1
         raise BlockedBySafetyFilter("No picture was returned")
 
@@ -106,7 +105,7 @@ def test_failed_draw_disappears_and_keeps_the_existing_notice(
         turn(says="I couldn't make the picture."),
     )
     say("Please make a picture of a yellow mug.")
-    response = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": 1})
+    response = api.get(f"/api/sessions/{session_id}/messages/", {"picture_progress": "1"})
     assert json.loads(response["X-Picture-Progress"]) == {"active": [], "landed": []}
     assert any("couldn't make that picture" in message["text"] for message in response.json())
 
@@ -132,11 +131,11 @@ def test_pause_hides_a_picture_that_was_already_drawing(
     drawing = fake_model.draw
 
     def pause_while_drawing(*, model: str, prompt: str, on_azure: bool = False) -> Picture:
-        during = api.get(path + "messages/", {"picture_progress": 1})
+        during = api.get(path + "messages/", {"picture_progress": "1"})
         assert len(json.loads(during["X-Picture-Progress"])["active"]) == 1
         stopped = api.post(path + "pause/")
         assert stopped.status_code == 200
-        paused = api.get(path + "messages/", {"picture_progress": 1})
+        paused = api.get(path + "messages/", {"picture_progress": "1"})
         assert json.loads(paused["X-Picture-Progress"])["active"] == []
         captured.append(True)
         return drawing(model=model, prompt=prompt, on_azure=on_azure)
@@ -177,7 +176,7 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
         size: str,
         on_azure: bool = False,
     ) -> Picture:
-        during = api.get(path, {"picture_progress": 1})
+        during = api.get(path, {"picture_progress": "1"})
         named = json.loads(during["X-Picture-Progress"])["active"]
         if EDITING_FOR.get() == "draw_scene_picture":
             [active] = named
@@ -206,7 +205,7 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
         ),
     )
     run(fake_model, steps)
-    response = api.get(path, {"picture_progress": 1, "picture_keys": ",".join(keys)})
+    response = api.get(path, {"picture_progress": "1", "picture_keys": ",".join(keys)})
     progress = json.loads(response["X-Picture-Progress"])
     assert progress["active"] == [] and len(keys) == 1
     [replacement] = progress["landed"]
@@ -233,8 +232,11 @@ def test_restart_hides_the_old_worker_then_reuses_a_live_draw_key(
     )
     path = f"/api/sessions/{session_id}/messages/"
 
-    def poll():
-        return json.loads(api.get(path, {"picture_progress": 1})["X-Picture-Progress"])["active"]
+    def poll() -> list[picture_progress.ActivePicture]:
+        status: picture_progress.Progress = json.loads(
+            api.get(path, {"picture_progress": "1"})["X-Picture-Progress"]
+        )
+        return status["active"]
 
     first_claim = uuid4()
     Session.objects.filter(pk=session_id).update(

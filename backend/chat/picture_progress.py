@@ -57,7 +57,7 @@ def start(call: ToolCall, size: str, *, step: SceneStep | None = None) -> None:
                     "producer_copy": claim,
                     "width": width,
                     "height": height,
-                    "usual_seconds": lambda: _recent_usual(scene=step is not None),
+                    "usual_seconds": _recent_usual(scene=step is not None),
                 },
             )
             if not new and drawing.stopped_at is not None and drawing.landing_id is None:
