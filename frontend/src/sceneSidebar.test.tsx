@@ -72,6 +72,7 @@ function Panel({
       shown={ad}
       onChoose={() => {}}
       onClose={() => {}}
+      onMarkFix={() => {}}
       ask={{ ad: 1, scene, clip: null, request: scene }}
       earlier={null}
     />

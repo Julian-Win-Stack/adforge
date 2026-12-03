@@ -3223,12 +3223,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 .ads-panel-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
 }
 
 .ads-panel-download,
-.ads-panel-earlier-button {
+.ads-panel-earlier-button,
+.ads-panel-mark-fix {
   padding: 6px 14px;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-13);
@@ -3246,14 +3248,472 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--main-button-hover);
 }
 
-.ads-panel-earlier-button {
+.ads-panel-earlier-button,
+.ads-panel-mark-fix {
   background: var(--surface-2);
   color: var(--text);
 }
 
+.ads-panel-mark-fix:hover,
 .ads-panel-earlier-button:hover,
 .ads-panel-earlier-button[aria-expanded="true"] {
   background: var(--surface-3);
+}
+
+.mark-fix-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(1180px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg-sidebar);
+  color: var(--text);
+  box-shadow: var(--shadow-box);
+}
+
+.mark-fix-dialog::backdrop,
+.mark-fix-leave-backdrop {
+  background: color-mix(in srgb, var(--bg) 73%, transparent);
+}
+
+.mark-fix-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  max-height: calc(100dvh - 34px);
+  overflow: auto;
+}
+
+.mark-fix-video-area,
+.mark-fix-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+}
+
+.mark-fix-video-area {
+  background: var(--bg);
+}
+
+.mark-fix-video-area h2,
+.mark-fix-leave h3 {
+  margin: 0;
+  font: 700 var(--font-size-20) / 1.2 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.mark-fix-frame {
+  position: relative;
+  height: min(58dvh, 540px);
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  align-self: center;
+  overflow: hidden;
+  border-radius: var(--radius-12);
+  background: #000;
+}
+
+.mark-fix-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.mark-fix-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mark-fix-step,
+.mark-fix-play {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  font-size: var(--font-size-15);
+}
+
+.mark-fix-step {
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+}
+
+.mark-fix-step:hover {
+  background: var(--surface-3);
+}
+
+.mark-fix-play {
+  border-radius: 50%;
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.mark-fix-play:hover {
+  background: var(--main-button-hover);
+}
+
+.mark-fix-clock {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mark-fix-track {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding-block: 5px;
+  border-radius: var(--radius-8);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.mark-fix-part {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 28px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.mark-fix-part[data-active="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.mark-fix-playhead,
+.mark-fix-dot {
+  position: absolute;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.mark-fix-playhead {
+  inset-block: 0;
+  width: 2px;
+  background: var(--text);
+}
+
+.mark-fix-dot {
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.mark-fix-sidebar h3 {
+  margin: 0;
+  font-size: var(--font-size-15);
+  line-height: 1.6;
+}
+
+.mark-fix-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  z-index: 1;
+}
+
+.mark-fix-close,
+.mark-fix-remove {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border-radius: var(--radius-8);
+  color: var(--text-3);
+}
+
+.mark-fix-close:hover,
+.mark-fix-remove:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.mark-fix-list,
+.mark-fix-empty {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+}
+
+.mark-fix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 1px;
+  list-style: none;
+}
+
+.mark-fix-empty {
+  display: grid;
+  place-items: center;
+  padding-inline: 12px;
+  color: var(--text-3);
+  font-size: var(--font-size-14);
+  text-align: center;
+}
+
+.mark-fix-row,
+.mark-fix-jump {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-8);
+}
+
+.mark-fix-row {
+  background: var(--surface);
+  padding-right: 4px;
+}
+
+.mark-fix-jump {
+  gap: 10px;
+  flex: 1;
+  padding: 6px 8px;
+  font-size: var(--font-size-14);
+  text-align: left;
+}
+
+.mark-fix-jump:hover {
+  background: var(--surface-2);
+}
+
+.mark-fix-thumbnail {
+  position: relative;
+  width: 30px;
+  aspect-ratio: 9 / 16;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-6);
+  background: var(--surface-2);
+}
+
+.mark-fix-thumbnail canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.mark-fix-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mark-fix-row-time,
+.mark-fix-chip {
+  color: var(--accent-text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.mark-fix-row-time {
+  display: block;
+}
+
+.mark-fix-note {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-18);
+  background: var(--box-ground);
+}
+
+.mark-fix-note:focus-within {
+  border-color: var(--border-focus);
+}
+
+.mark-fix-chip {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pill);
+  font-variant-numeric: tabular-nums;
+}
+
+.mark-fix-note textarea {
+  width: 100%;
+  min-height: 54px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-15);
+  line-height: 1.5;
+  resize: none;
+}
+
+.mark-fix-note textarea,
+.mark-fix-note textarea:focus,
+.mark-fix-note textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.mark-fix-note textarea::placeholder {
+  color: var(--text-3);
+}
+
+.mark-fix-note-tools,
+.mark-fix-leave-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mark-fix-add,
+.mark-fix-leave-actions button {
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+.mark-fix-add {
+  margin-left: auto;
+}
+
+.mark-fix-add:hover:not(:disabled),
+.mark-fix-leave-actions button:hover {
+  background: var(--surface-3);
+}
+
+.mark-fix-send-row {
+  display: grid;
+  gap: 6px;
+  flex: none;
+}
+
+.mark-fix-send-row p,
+.mark-fix-limit {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.mark-fix-send,
+.mark-fix-leave-actions button:last-child {
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.mark-fix-send:hover:not(:disabled),
+.mark-fix-leave-actions button:last-child:hover {
+  background: var(--main-button-hover);
+}
+
+.mark-fix-send:disabled,
+.mark-fix-add:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.mark-fix-leave-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.mark-fix-leave {
+  width: min(100%, 360px);
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg-sidebar);
+  box-shadow: var(--shadow-box);
+}
+
+.mark-fix-leave p {
+  margin: 8px 0 16px;
+  color: var(--text-2);
+}
+
+.mark-fix-leave-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .mark-fix-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .mark-fix-sheet {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: none;
+  }
+
+  .mark-fix-video-area,
+  .mark-fix-sidebar {
+    padding: 12px;
+  }
+
+  .mark-fix-frame {
+    height: min(41dvh, 400px);
+  }
+
+  .mark-fix-sidebar {
+    flex: 1 1 0;
+    height: 0;
+  }
+
+  .mark-fix-empty {
+    min-height: 42px;
+  }
+
+  .mark-fix-list {
+    min-height: 62px;
+  }
+
+  .mark-fix-send-row {
+    position: sticky;
+    bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg-sidebar);
+  }
 }
 
 /* The ad's older videos, newest first, each to play and keep. */

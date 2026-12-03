@@ -30,6 +30,8 @@ const circles = new Set([
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".ads-panel-tab-noted", // an ad with notes
+  ".mark-fix-play", // the video play button
+  ".mark-fix-dot", // a marked moment on the timeline
   ".scene-status-ring", // clip progress
   ".scene-thumb-badge", // mark over a shot thumbnail
   ".notice-list-item::before", // list bullet
@@ -63,6 +65,10 @@ const brandMarks = new Set([
   '.ad-bar-part[aria-pressed="true"]', // the open scene
   ".ad-bar-part.noted::after", // a scene's note mark
   ".ads-panel-tab-noted", // an ad's note mark
+  ".mark-fix-chip", // the moment being marked
+  ".mark-fix-row-time", // the moment of a saved fix
+  ".mark-fix-dot", // a saved fix on the timeline
+  '.mark-fix-part[data-active="true"]', // the current scene's text and underline
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
   ".passage-mark", // the soft ground on words picked to reply to
@@ -85,7 +91,13 @@ const raisedOverlays = new Set([
   ".passage-pop", // the reply popup floats over the chat
 ]);
 
-const raisedBoxes = new Set([".composer", ".plan-card-form", ".plan-card-form:not([hidden])"]);
+const raisedBoxes = new Set([
+  ".composer",
+  ".plan-card-form",
+  ".plan-card-form:not([hidden])",
+  ".mark-fix-dialog",
+  ".mark-fix-leave",
+]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
   [".picture-progress-fill::before", "var(--shadow-ember-picture-edge)"],
@@ -172,6 +184,31 @@ test("forced colors disable both decorative layers behind the chat", () => {
     });
   });
   expect([...layers]).toEqual([]);
+});
+
+test("the marked fix text field has no outline or focus ring of its own", () => {
+  const css = parse(readFileSync(resolve("src/styles.css"), "utf8"));
+  const states = new Set([
+    ".mark-fix-note textarea",
+    ".mark-fix-note textarea:focus",
+    ".mark-fix-note textarea:focus-visible",
+  ]);
+  const unringed = new Set<string>();
+  css.walkRules((rule) => {
+    const matched = rule.selectors.filter((selector) => states.has(selector));
+    if (!matched.length) return;
+    const declarations = new Map<string, string>();
+    rule.walkDecls((declaration) => {
+      declarations.set(declaration.prop, declaration.value);
+    });
+    for (const property of ["outline", "box-shadow"]) {
+      if (declarations.has(property)) expect(declarations.get(property)).toBe("none");
+    }
+    if (declarations.get("outline") === "none" && declarations.get("box-shadow") === "none") {
+      matched.forEach((selector) => unringed.add(selector));
+    }
+  });
+  expect(unringed).toEqual(states);
 });
 
 test("checks browser aliases and the actual size in a font shorthand", () => {

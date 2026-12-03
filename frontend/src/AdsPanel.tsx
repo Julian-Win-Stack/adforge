@@ -2,6 +2,7 @@ import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 import type { Attachment, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
 import { CloseIcon } from "./icons";
+import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 
@@ -12,7 +13,7 @@ export type PanelAd = {
   ad: number;
   label: string;
   work: SceneWork;
-  videos: Attachment[];
+  videos: { attachment: Attachment; message: number }[];
   cut: boolean;
 };
 
@@ -40,6 +41,7 @@ export function AdsPanel({
   shown,
   onChoose,
   onClose,
+  onMarkFix,
   ask,
   earlier,
 }: {
@@ -48,6 +50,7 @@ export function AdsPanel({
   shown: PanelAd;
   onChoose: (ad: number) => void;
   onClose: () => void;
+  onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
 }) {
@@ -139,6 +142,7 @@ export function AdsPanel({
         <AdView
           key={`${shown.ad}:${shown.work.revision}`}
           entry={shown}
+          onMarkFix={onMarkFix}
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
         />
@@ -153,10 +157,12 @@ function AdView({
   entry,
   ask,
   earlier,
+  onMarkFix,
 }: {
   entry: PanelAd;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
+  onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
 }) {
   const { work, videos, label } = entry;
   const video = useRef<HTMLVideoElement>(null);
@@ -173,7 +179,7 @@ function AdView({
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const isNewest = showing === newest;
   // The scene times of the video playing; the newest one's only while they match the scenes.
-  const times = showing && (!isNewest || entry.cut) ? (showing.scene_times ?? []) : [];
+  const times = showing && (!isNewest || entry.cut) ? (showing.attachment.scene_times ?? []) : [];
   // One part per scene of the video, numbered as the video's cut numbers it; `scene` is the
   // scene it is now, or null for one a replan retired, which still plays in this video.
   const parts: { number: number; scene: number | null; time: SceneTime | null }[] =
@@ -214,11 +220,11 @@ function AdView({
         <>
           <video
             ref={video}
-            key={showing.url}
+            key={showing.attachment.url}
             className="ads-panel-video"
             controls
             playsInline
-            src={showing.url}
+            src={showing.attachment.url}
             autoPlay={!isNewest}
             aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
             onPlay={() => setPlaying(true)}
@@ -235,9 +241,29 @@ function AdView({
             </p>
           )}
           <div className="ads-panel-actions">
-            <a className="ads-panel-download" href={newest?.url} download>
+            <a className="ads-panel-download" href={newest?.attachment.url} download>
               Download
             </a>
+            <button
+              type="button"
+              className="ads-panel-mark-fix"
+              onClick={(event) => {
+                const player = video.current;
+                player?.pause();
+                onMarkFix(
+                  {
+                    label,
+                    url: showing.attachment.url,
+                    video: { message: showing.message, position: showing.attachment.position },
+                    sceneTimes: showing.attachment.scene_times ?? [],
+                    initialTime: player?.currentTime ?? 0,
+                  },
+                  event.currentTarget,
+                );
+              }}
+            >
+              Mark a fix
+            </button>
             {older.length > 0 && (
               <button
                 type="button"
@@ -255,7 +281,7 @@ function AdView({
                 .map((one, index) => ({ one, index }))
                 .reverse()
                 .map(({ one, index }) => (
-                  <li key={one.url} aria-current={showing === one ? "true" : undefined}>
+                  <li key={one.attachment.url} aria-current={showing === one ? "true" : undefined}>
                     <span>Version {index + 1}</span>
                     <button
                       type="button"
@@ -264,7 +290,11 @@ function AdView({
                     >
                       Play
                     </button>
-                    <a href={one.url} download aria-label={`Download version ${index + 1}`}>
+                    <a
+                      href={one.attachment.url}
+                      download
+                      aria-label={`Download version ${index + 1}`}
+                    >
                       Download
                     </a>
                   </li>
