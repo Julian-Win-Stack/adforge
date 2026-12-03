@@ -8,6 +8,7 @@ message clears it (`clear`)."""
 import json
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from chat import messages
@@ -16,6 +17,7 @@ from jobs.models import AgentFix, SceneStep
 
 from . import page_video_watch, step_signals
 from .models import SystemNote
+from .one_agent_scenes import MAKING_STEPS
 from .producer import STEP_NAMES, producer_for
 
 # What the chat shows as the pause takes hold, before the producer's own line.
@@ -50,9 +52,9 @@ def pause(session: Session, *, wake: bool = True) -> None:
         # earlier pause) has its clip in the ad already: cancelling it would drop that clip.
         # It is kept, and its fix parks before its next try, as a fix the worker took does.
         queued = list(
-            running.filter(taken_at__isnull=True, agent_fix__isnull=True).values_list(
-                "pk", flat=True
-            )
+            running.filter(
+                Q(agent_fix__isnull=True) | Q(kind__in=MAKING_STEPS), taken_at__isnull=True
+            ).values_list("pk", flat=True)
         )
         now = timezone.now()
         cancelled_ids = [
@@ -138,7 +140,11 @@ def _what_it_was_for(step: SceneStep, *, running: bool) -> str:
     if running and step.taken_at is None:
         # Kept though no worker has it: queued again to carry its fix on, so nothing is filming.
         fixing = f", whose fix was carried on: it stops before its next try, {carry_on}"
-    elif running and (step.fixes_a_note or (fix is not None and fix.finished_at is None)):
+    elif (
+        running
+        and step.kind not in MAKING_STEPS
+        and (step.fixes_a_note or (fix is not None and fix.finished_at is None))
+    ):
         fixing = f", whose scene agent finishes the try it is filming, {carry_on}"
     else:
         fixing = ""
