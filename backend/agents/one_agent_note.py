@@ -5,7 +5,7 @@ from enum import Enum, auto
 
 from django.db.models import Q
 
-from jobs import auto_fix, product_card, script_words, stale, work
+from jobs import auto_fix, cast, product_card, script_words, stale, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
@@ -37,12 +37,8 @@ def for_ad(
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
     if job.idea:
         lines.append(f"IDEA: {job.idea}")
-    if job.person_looks:
-        person = f"People: {_short(job.person_looks, words=10)}"
-        portrait = work.latest(job, ProducedItem.Kind.PORTRAIT)
-        if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:
-            person += f" (picture {number})"
-        lines.append(f"{person}.")
+    if people := _people(job, chat_pictures):
+        lines.append(f"People: {', '.join(people)}.")
     lines.extend(("", "SCENES"))
     unmade = []
     ready = bool(scenes)
@@ -272,6 +268,17 @@ def _price(job: Job) -> str:
         ),
         "",
     )
+
+
+def _people(job: Job, chat_pictures: Mapping[str, int]) -> list[str]:
+    people = []
+    for member in cast.members(job):
+        person = _short(member.looks, words=8) if job.cast is None and member.looks else member.name
+        portrait = cast.portrait(job, member.name)
+        if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:
+            person += f" (picture {number})"
+        people.append(person)
+    return people
 
 
 def _reminder_steps(

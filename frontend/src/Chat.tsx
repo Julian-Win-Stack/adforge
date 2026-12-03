@@ -76,6 +76,8 @@ export function Chat({
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
+  const [producerWorking, setProducerWorking] = useState<boolean | null>(null);
+  const [sceneCardVersion, setSceneCardVersion] = useState(0);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
@@ -214,6 +216,8 @@ export function Chat({
           seen === 0,
         );
         setPaused(polled.paused);
+        setProducerWorking(polled.producerWorking);
+        setSceneCardVersion(polled.sceneCardVersion);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
@@ -341,10 +345,11 @@ export function Chat({
   // use never reaches the producer: the page panel says what is happening meanwhile.
   const waitingOnAPaste =
     lastSaid?.pasted_page === true && !acceptedPastes(messages).has(lastSaid.seq);
-  const producerHasTheFloor =
+  const expectsReply =
     sessionId !== null &&
     !waitingOnAPaste &&
     (lastSaid?.role === "user" || (lastSaid?.first_reply === true && stepLine !== null));
+  const producerHasTheFloor = producerWorking === null ? expectsReply : producerWorking && !paused;
   // The clip a notice's link asks for, the same object between renders: the scene poll looks
   // for it until it lands.
   const watchedClip = sceneAsk?.clip != null ? (sceneAsk as WatchClip) : null;
@@ -353,6 +358,8 @@ export function Chat({
     messages,
     watch: watchedClip,
     scenePlan,
+    sceneCardVersion,
+    oneAgent: producerWorking !== null,
   });
   const { cards } = work;
   const { multiAd } = work;
@@ -361,9 +368,9 @@ export function Chat({
   }, [multiAd, onMultipleAds, sessionId]);
   // A suggested note is a question to the owner: nothing runs until they answer, though their
   // last words are still the newest; a scene still being made means the run goes on.
+  const unansweredPlan = [...cardStates.values()].includes("open");
   const waitingOnOwner =
-    (work.waitingOnNotes && !cards.some((card) => card.making !== null)) ||
-    [...cardStates.values()].includes("open");
+    (work.waitingOnNotes && !cards.some((card) => card.making !== null)) || unansweredPlan;
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
   const pausable =
@@ -375,7 +382,9 @@ export function Chat({
   const agentWorking =
     stepLine !== null ||
     (producerHasTheFloor && !waitingOnOwner) ||
-    (sessionId !== null && !paused && cards.some((card) => card.making !== null));
+    (sessionId !== null &&
+      (!paused || producerWorking !== null) &&
+      cards.some((card) => card.making !== null));
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
@@ -397,9 +406,13 @@ export function Chat({
     revisionOf(scenePlan, ad) > 0 && !videos.get(ad)?.at(-1)?.scene_times?.length;
   const titles = ideaTitles(messages);
   const adLabel = (ad: number) => (work.multiAd ? `Ad ${ad}` : "Your ad");
-  // The panel's tabs: every finished ad, and an ad still being made the app asked about.
+  // The one-agent chat also opens cards for work in progress before the first delivery.
   const asked = sceneAsk && !videos.has(sceneAsk.ad) ? [sceneAsk.ad] : [];
-  const panelAds: PanelAd[] = [...new Set([...videos.keys(), ...asked])]
+  const sceneAds =
+    producerWorking === null
+      ? []
+      : [...work.byAd.values()].filter(({ cards }) => cards.length > 0).map(({ ad }) => ad);
+  const panelAds: PanelAd[] = [...new Set([...videos.keys(), ...asked, ...sceneAds])]
     .sort((a, b) => a - b)
     .flatMap((ad) => {
       const adWork = work.byAd.get(ad);
@@ -591,11 +604,14 @@ export function Chat({
                 })}
               </ol>
 
-              {producerHasTheFloor && waitingOnOwner && (
-                <div className="working-waiting" aria-live="polite">
-                  Waiting for your answer
-                </div>
-              )}
+              {(producerHasTheFloor ||
+                expectsReply ||
+                (producerWorking !== null && unansweredPlan)) &&
+                waitingOnOwner && (
+                  <div className="working-waiting" aria-live="polite">
+                    Waiting for your answer
+                  </div>
+                )}
               {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
             </div>
           </div>

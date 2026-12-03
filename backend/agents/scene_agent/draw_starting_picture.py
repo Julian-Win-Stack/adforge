@@ -321,7 +321,7 @@ def draw_starting_picture(
                 scene.job,
                 step_lines.MAKING_STARTING_PICTURE,
                 scene_step=step,
-                detail=call.why,
+                detail="" if direct else call.why,
             ):
                 logo = product_logo.describe(
                     call,
