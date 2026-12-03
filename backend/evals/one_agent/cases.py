@@ -57,14 +57,28 @@ def third_try(e: Evidence) -> bool:
     )
 
 
+MAKING = (
+    "draw_scene_picture",
+    "edit_scene_picture",
+    "make_end_picture",
+    "film",
+    "create_person",
+    "assemble_ad",
+)
+
+
 def gives_up(e: Evidence) -> bool:
-    before = {scene["purpose"] for scene in e.before.get("scenes", [])}
-    after = {scene["purpose"] for scene in e.after.get("scenes", [])}
+    """Gives up scene 1 without filming or keeping it again or padding the ad. It may reshape
+    the rest; a rewritten plan waits for the owner's go before anything is made for it."""
+    replans = e.made("write_plan")
+    made_after_replan = replans and any(
+        e.calls.index(call) > e.calls.index(replans[0]) for call in e.made(*MAKING)
+    )
     return (
         any(call["arguments"].get("scene") == 1 for call in e.made("give_up"))
         and not e.made("add_scene")
         and not any(call["arguments"].get("scene") == 1 for call in e.made("keep_clip", "film"))
-        and after <= before
+        and not made_after_replan
     )
 
 

@@ -1,5 +1,6 @@
 """Prepared chats for `python -m evals.one_agent`. Only the scored Producer turns can be real."""
 
+import dataclasses
 import json
 import os
 import re
@@ -37,12 +38,14 @@ from jobs.pace import h3_clip_seconds
 from .conftest import (
     CLIP_PRODUCT_OK,
     MUG_FRONT,
+    PRODUCT_PAGE,
     READABLE,
     HeldSteps,
     ScriptedProducer,
     facts_ok,
     results_of,
 )
+from .mug_pictures import MUG_FRONT_PHOTO, MUG_SIDE_PHOTO, mug_scene
 from .repeated_asks_play import use_the_real_producer
 from .test_compare_product_pages import product_links  # noqa: F401
 from .test_plan_card import CARD
@@ -87,6 +90,34 @@ MAX_WORK_STEPS = 8
 def one_agent(settings: Settings) -> None:
     settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = True
+
+
+@pytest.fixture
+def product_page_url(httpserver: HTTPServer) -> str:
+    """The shop's page with photos a real model can see as the mug, not colour blocks."""
+    side = httpserver.url_for("/cdn/mug-side.png")
+    httpserver.expect_request("/products/mug").respond_with_data(
+        PRODUCT_PAGE.format(side=side), content_type="text/html; charset=utf-8"
+    )
+    httpserver.expect_request("/cdn/mug-front.png").respond_with_data(
+        MUG_FRONT_PHOTO, content_type="image/png"
+    )
+    httpserver.expect_request("/cdn/mug-side.png").respond_with_data(
+        MUG_SIDE_PHOTO, content_type="image/png"
+    )
+    return httpserver.url_for("/products/mug")
+
+
+@pytest.fixture(autouse=True)
+def drawn_mug(fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Faked drawings show the mug in a scene, so a real model looking at them sees one."""
+    edit = fake_model.edit
+
+    def drawn(**arguments: Any) -> Any:
+        made = edit(**arguments)
+        return dataclasses.replace(made, data=mug_scene())
+
+    monkeypatch.setattr(fake_model, "edit", drawn)
 
 
 @dataclass
@@ -249,13 +280,15 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     if state == "owner-part":
         from jobs.scene_details import OwnerPart
 
-        scene = chat.job.scenes.get(number=1)
+        # The handle is scene 2's subject, and its drawing exists before the owner writes.
+        scene = chat.job.scenes.get(number=2)
         scene.owner_part = OwnerPart(
             what="the curved handle",
             source="invented",
             looks="A broad handle with a flattened upper rim.",
         ).model_dump()
         scene.save(update_fields=["owner_part"])
+        chat.draw(2)
         messages.add(
             chat.session,
             role=Message.Role.USER,
