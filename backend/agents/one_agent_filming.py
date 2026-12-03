@@ -7,11 +7,33 @@ from pydantic import Field, StrictInt
 from chat import messages
 from chat.models import Attachment, Message
 from gateway.models import ModelCall
-from jobs import colours, cut_and_send, library, notices, pace, script_words, work
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs import (
+    colours,
+    cut_and_send,
+    face_swap,
+    library,
+    library_items,
+    notices,
+    owner_parts,
+    pace,
+    product_only,
+    product_options,
+    scene_references,
+    script_words,
+    work,
+)
+from jobs.models import ProducedItem, ReferenceAdBreakdown, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
+from jobs.recolour import recolour
 
-from . import execution_boundary, one_agent_pictures, one_agent_scenes, scene_agent, step_signals
+from . import (
+    execution_boundary,
+    hard_list,
+    one_agent_pictures,
+    one_agent_scenes,
+    scene_agent,
+    step_signals,
+)
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -31,8 +53,9 @@ def submitted_films() -> QuerySet[ModelCall]:
 
 class FilmScene(AdTool):
     __doc__ = (
-        "Film from the scene's starting picture in the background. Describe what happens "
-        "from the first frame to the last. Code adds the reference, product lock and the "
+        "Film from the scene's starting picture or example library pictures in the background. "
+        "A video moment chosen with set_references goes with example pictures. Describe what "
+        "happens from the first frame to the last. Code adds the reference, product lock and the "
         "scene's speech or no-speech instructions. Start independent films in one turn. "
         f"You'll see the frames, checks and words heard as each clip finishes. {SIDE_RULE}"
     )
@@ -44,6 +67,11 @@ class FilmScene(AdTool):
     picture: int | None = Field(
         default=None,
         description="Starting picture number from this scene. Null uses the last draw.",
+    )
+    examples: list[StrictInt] = Field(
+        default_factory=list,
+        description="Library picture numbers for example-based filming. Use up to 9, "
+        "without a starting picture, end picture or close frame.",
     )
     seconds: StrictInt | None = Field(
         default=None,
@@ -69,8 +97,10 @@ class FilmScene(AdTool):
                 if run is not None and lifecycle.clips_used_up(run):
                     raise Refused(lifecycle.CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
-                picture = self.starting_picture(scene)
-                self.frames(call, picture)
+                self.example_items(scene)
+                picture = None if self.examples else self.starting_picture(scene)
+                if picture is not None:
+                    self.frames(call, picture)
                 one_agent_scenes.start_making_step(
                     call,
                     scene,
@@ -105,6 +135,47 @@ class FilmScene(AdTool):
 
     def starting_picture(self, scene: Scene) -> ProducedItem:
         return one_agent_scenes.starting_picture(scene, self.picture)
+
+    def example_items(self, scene: Scene) -> list[library.LibraryEntry]:
+        if self.examples and (
+            self.picture is not None
+            or self.end_picture is not None
+            or self.close_frame is not None
+            or self.move != "action"
+        ):
+            raise Refused("Choose either example pictures or a starting picture with its frames.")
+        if len(self.examples) > library.VIDEO_API_MOST_PICTURES:
+            raise Refused(
+                f"Use at most {library.VIDEO_API_MOST_PICTURES} example pictures. "
+                "Remove some picks."
+            )
+        if not self.examples:
+            if scene.piece is not None:
+                raise Refused(
+                    "Add example pictures or remove the video reference with set_references "
+                    "before filming from a starting picture."
+                )
+            return []
+        if len(set(self.examples)) != len(self.examples):
+            raise Refused("List each example picture once.")
+        by_number = {item.number: item for item in library.library_of(scene.job)}
+        if missing := sorted(set(self.examples) - by_number.keys()):
+            raise Refused(f"No library pictures {missing}. Choose pictures from this ad's library.")
+        if scene_references.excluded_among(scene, self.examples):
+            raise Refused("The owner excluded an example picture. Choose another library picture.")
+        hard_list.refuse_part_picture_elsewhere(scene, self.examples)
+        hard_list.refuse_how_to_photo(scene.job, self.examples)
+        items = [by_number[number] for number in self.examples]
+        if len(product_options.usable(scene.job, items)) != len(items):
+            raise Refused("Choose example pictures for the product option planned for this ad.")
+        if (
+            len(items) == library.VIDEO_API_MOST_PICTURES
+            and scene.owner_part is not None
+            and (part := owner_parts.part_picture(scene)) not in items
+            and (part is not None or not execution_boundary.defer_owner_parts(scene.job))
+        ):
+            raise Refused("Remove an example picture to make room for the owner's part.")
+        return items
 
     def frames(
         self, call: ToolCall, picture: ProducedItem
@@ -144,39 +215,116 @@ class FilmScene(AdTool):
         return picture.file, end.file, end
 
 
+def _examples(
+    scene: Scene, items: list[library.LibraryEntry], colour: str
+) -> tuple[list[library.SentPicture], list[library.Recolour]]:
+    """Prepare the selected photos as the existing cut-out and recolour flows do for clips."""
+    sent: list[library.SentPicture] = []
+    recolours: list[library.Recolour] = []
+    job = scene.job
+    own_colour = cut_and_send.in_their_own_colour(job, items)
+    reference: int | None = None
+    looked_for_reference = False
+    for item in items:
+        prepared = product_only.for_clip(job, item)
+        if isinstance(prepared, product_only.Unusable):
+            raise Refused(
+                f"Library picture {item.number} could not be cut out. Choose a different example."
+            )
+        if prepared.alone == "no":
+            prepared = face_swap.for_scene(scene, prepared)
+        needs_colour = (
+            prepared.colour not in (colour, colours.NONE)
+            and colour != colours.NONE
+            and item.number not in own_colour
+        )
+        if needs_colour and not looked_for_reference:
+            originals = [item for item in library_items.originals(job) if item.kind != "how-to"]
+            source_video = scene.piece["video"] if scene.piece is not None else None
+            reference = cut_and_send.colour_reference(
+                job, originals, source_video, in_ad_colour=colour == cut_and_send.ad_colour(job)
+            )
+            looked_for_reference = True
+        if needs_colour and reference is None:
+            notices.post_once(
+                job,
+                notices.NO_COLOUR_REFERENCE,
+                f"Scene {scene.number}: library item {item.number} kept its original colour "
+                "because there was no colour reference.",
+            )
+        elif (
+            needs_colour
+            and reference is not None
+            and reference not in (item.number, prepared.number)
+        ):
+            changed = recolour(
+                job, prepared.number, colour, reference=reference, scene=scene.number
+            )
+            recolours.append(changed.record)
+            prepared = changed.picture
+        sent.append(
+            library.SentPicture(
+                image=len(sent) + 1,
+                tier=2,
+                label=prepared.label,
+                file=prepared.file,
+                library_number=item.number,
+                drawn=None,
+                for_=None,
+            )
+        )
+    return sent, recolours
+
+
 def film(step: SceneStep) -> ProducedItem:
     call = step.tool_call
     run = call.scene_run
-    assert run is not None and step.picture is not None
+    assert run is not None
     fixing = run.agent_fix
     row = fixing.tries.filter(tool_call=call).first()
     if row is None:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
         voice = work.voice_words(scene.job) if scene.line else ""
-        first, last, end = tool.frames(call, picture)
+        first, last, end = tool.frames(call, picture) if picture is not None else (None, None, None)
+        execution_boundary.before_film(call, fixing, picture, end)
+        pieces = pieces_for(scene)
+        description = tool.description
+        session_id = scene.job.session_id
+        if pieces and session_id is not None:
+            video = scene.job.product.videos.get(position=pieces[0].video)
+            if ReferenceAdBreakdown.objects.filter(session_id=session_id, file=video.file).exists():
+                description += (
+                    " Use Video 1 for movement and camera direction. Use the product and branding "
+                    "from the example pictures. Do not copy the video's people, words or brand."
+                )
         prompt = prose_video_prompt(
-            tool.description,
+            description,
             tool.sounds,
             line=scene.line,
             on_camera=scene.sound == "speaking",
             voice_words=voice,
             gender=scene.job.person_gender,
             has_end=last is not None,
+            has_start=first is not None,
         )
-        execution_boundary.before_film(call, fixing, picture, end)
         colour = cut_and_send.planned_colour(scene)
-        # H3's example-video request cannot pin first and last frames.
-        pieces = pieces_for(scene) if last is None else []
+        examples = tool.example_items(scene)
+        if examples:
+            one_agent_scenes.prepare_owner_part(scene)
+            part = owner_parts.part_picture(scene)
+            if part is not None and all(item.number != part.number for item in examples):
+                examples.append(part)
+        references, recolours = _examples(scene, examples, colour) if examples else ([], [])
         sent = library.SentList(
             colour=colour or colours.NONE,
-            pictures=[],
+            pictures=references,
             pieces=pieces,
             left_out=[],
-            recolours=[],
+            recolours=recolours,
             prompt=prompt,
-            mode="reference" if pieces else "start_frame",
-            starting_picture=library.StartingPicture(file=first),
+            mode="reference" if references else "start_frame",
+            starting_picture=library.StartingPicture(file=first) if first else None,
             end_picture=library.StartingPicture(file=last) if last else None,
             keep_final_frame=last is not None,
             failed_end_picture_id=(
@@ -185,7 +333,7 @@ def film(step: SceneStep) -> ProducedItem:
             scene_run=run.pk,
             voice_words=voice,
             seconds=tool.clip_seconds(scene),
-            picture_photos=judge_picture_references(scene, picture, colour),
+            picture_photos=judge_picture_references(scene, picture, colour) if picture else [],
         )
         row = submit_try(fixing, call, run, picture, prompt, sent, background_step=step)
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():

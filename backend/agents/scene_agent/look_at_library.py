@@ -15,6 +15,7 @@ from jobs import (
     library_items,
     product_videos,
 )
+from jobs.models import Job
 from jobs.sent_labels import PIECE_LABEL
 
 from . import lifecycle, media
@@ -55,26 +56,23 @@ class LookAtLibrary(Tool):
                 ),
             )
         assert self.video is not None and self.moment is not None
-        video, _, moment = media._moment(job, self.video, self.moment)
-        named = f"Page video {self.video}, moment {self.moment}"
-        part = product_videos.cut_part(video.file, moment.start, moment.end, sound=False)
-        # Each frame at its second in the video, so it reads as the moment's seconds do.
-        frames = [
-            {**frame, "times": [round(moment.start + t, 3) for t in frame["times"]]}
-            for frame in clip_judge.piece_frames(part)
-        ]
-        return _within_the_room(
-            call,
-            ToolResult(
-                f"{named}, {moment.start:g} s to {moment.end:g} s: {moment.happens} On screen: "
-                f"{moment.on_screen} Its frames, each at its second in the video, "
-                f"{PIECE_LABEL}.",
-                [
-                    Image(label=each.label, key=each.key)
-                    for each in media._four_to_a_picture(frames, named)
-                ],
-            ),
-        )
+        return _within_the_room(call, watched_moment(job, self.video, self.moment))
+
+
+def watched_moment(job: Job, video_number: int, moment_number: int) -> ToolResult:
+    """Show time-labelled evidence for a video moment from the ad's library."""
+    video, _, moment = media._moment(job, video_number, moment_number)
+    named = f"Page video {video_number}, moment {moment_number}"
+    part = product_videos.cut_part(video.file, moment.start, moment.end, sound=False)
+    frames = [
+        {**frame, "times": [round(moment.start + t, 3) for t in frame["times"]]}
+        for frame in clip_judge.piece_frames(part)
+    ]
+    return ToolResult(
+        f"{named}, {moment.start:g} s to {moment.end:g} s: {moment.happens} On screen: "
+        f"{moment.on_screen} Its frames, each at its second in the video, {PIECE_LABEL}.",
+        [Image(label=each.label, key=each.key) for each in media._four_to_a_picture(frames, named)],
+    )
 
 
 def _within_the_room(call: ToolCall, opened: ToolResult) -> ToolResult:
