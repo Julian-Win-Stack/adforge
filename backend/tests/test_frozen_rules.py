@@ -60,6 +60,7 @@ def test_end_picture_guidance_stays_in_the_end_picture_tool() -> None:
 
 
 def test_the_scene_forms_keep_product_reference_requirements() -> None:
+    from agents.one_agent_scenes import DrawScenePicture
     from agents.scene_agent.instructions import INSTRUCTIONS
     from agents.scene_forms import PictureForm, VideoForm
     from jobs.picture_rules import OPEN_RULE, SIDE_RULE
@@ -68,6 +69,8 @@ def test_the_scene_forms_keep_product_reference_requirements() -> None:
     assert SIDE_RULE in (PictureForm.model_fields["pose"].description or "")
     assert SIDE_RULE in (VideoForm.model_fields["camera"].description or "")
     assert SIDE_RULE in " ".join(INSTRUCTIONS.split())
+    assert OPEN_RULE in DrawScenePicture.spec().description
+    assert SIDE_RULE in DrawScenePicture.spec().description
 
 
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:

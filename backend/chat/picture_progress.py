@@ -60,11 +60,17 @@ def start(call: ToolCall, size: str, *, step: SceneStep | None = None) -> None:
                     "usual_seconds": _recent_usual(scene=step is not None),
                 },
             )
-            if not new and drawing.stopped_at is not None and drawing.landing_id is None:
-                # Only a fresh draw reaches this hook. Keep the same key, time and estimate.
-                drawing.producer_copy = claim
-                drawing.stopped_at = None
-                drawing.save(update_fields=["producer_copy", "stopped_at"])
+            if not new and drawing.landing_id is None:
+                changes: dict[str, object] = {}
+                if drawing.stopped_at is not None:
+                    # Only a fresh draw reaches this hook. Keep its key, time and estimate.
+                    changes.update(producer_copy=claim, stopped_at=None)
+                if (drawing.width, drawing.height) != (width, height):
+                    changes.update(width=width, height=height)
+                if changes:
+                    PictureProgress.objects.filter(pk=drawing.pk, landing__isnull=True).update(
+                        **changes
+                    )
     except Exception as error:
         _failed(call.session, "start", error)
 

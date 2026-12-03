@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -1124,9 +1124,10 @@ def held_by_the_step_limit(session: Session) -> bool:
 def _calls_since_the_user_spoke(session: Session, *, up_to: ToolCall | None = None) -> int:
     """How many tools every agent has called since the user's last message: all of them, or
     those up to and including `up_to`. The fixing agent's calls are code's work on a scene,
-    not an answer to the message, so they never count."""
+    not an answer to the message, so they never count. The Producer's own making calls count
+    even when the work is recorded against a scene run."""
     calls = (
-        session.tool_calls.filter(agent_fix__isnull=True)
+        session.tool_calls.filter(Q(agent_fix__isnull=True) | Q(agent="producer"))
         .exclude(call_id__startswith=AUTOMATIC_PAGE_CALL)
         .exclude(agent="app")
     )

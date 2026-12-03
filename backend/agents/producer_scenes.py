@@ -833,6 +833,7 @@ class ReadAd(AdTool):
 STEP_NAMES = {
     SceneStep.Kind.SCENE_AGENT: "scene agent",
     SceneStep.Kind.STARTING_PICTURE: "starting picture",
+    SceneStep.Kind.DRAW_SCENE_PICTURE: "starting picture",
     SceneStep.Kind.LINE_AUDIO: "line's audio",
     SceneStep.Kind.TRANSCRIPT: "transcript",
     SceneStep.Kind.CLIP: "clip",
@@ -875,7 +876,7 @@ def _start_step(
     owner_note: str = "",
     fix_goal: str = "",
     look_words: str = "",
-) -> None:
+) -> SceneStep:
     """Start a scene step in the background, from the scene's line, what it shows and its
     B-roll labels as they stand, unless one of its kind is already running for the scene:
     then refuse, saying `busy`. Never while the shop owner's pause holds: the tool was let
@@ -913,6 +914,7 @@ def _start_step(
     from .tasks import run_scene_step
 
     transaction.on_commit(lambda: run_scene_step.delay(step.pk))
+    return step
 
 
 def _the_plan(job: Job) -> str:

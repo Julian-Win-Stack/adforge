@@ -100,9 +100,7 @@ class MakePicture(Tool):
         chat_references = [(number, attached[number].file) for number in self.chat_pictures]
         ancestry = []
         if library_job is not None and chat_references:
-            ancestry = _library_ancestry(
-                library_job, library, {file for _, file in chat_references}
-            )
+            ancestry = library_ancestry(library_job, library, {file for _, file in chat_references})
         if library_job is not None:
             hard_list.refuse_how_to_photo(library_job, [*self.references, *ancestry])
         try:
@@ -160,24 +158,32 @@ def _check_standalone_request(call: ToolCall, quote: str) -> None:
         raise Refused("quote the owner's latest request for a picture exactly.") from wrong
 
 
-def _library_ancestry(job: Job, library: dict[int, LibraryEntry], files: set[str]) -> list[int]:
-    """Keep the library ancestry when a posted picture is reused as a whole chat picture."""
+def library_ancestry(job: Job, library: dict[int, LibraryEntry], files: set[str]) -> list[int]:
+    """Find library inputs of reused scene pictures, including nested references."""
     found = {number for number, item in library.items() if item.file in files}
     produced = ProducedItem.objects.filter(
-        job=job,
-        file__in=files,
+        job__product_id=job.product_id,
         scene__isnull=False,
         kind__in=(ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE),
     ).select_related("made_from")
-    for picture in produced:
-        inputs = evidence_photos(picture)
-        if picture.kind == ProducedItem.Kind.END_PICTURE and picture.made_from is not None:
-            inputs += evidence_photos(picture.made_from)
-        found.update(
-            photo.library_number
-            for photo in inputs
-            if photo.library_number is not None and photo.library_number in library
-        )
+    pending = list(produced.filter(file__in=files))
+    seen: set[int] = set()
+    while pending:
+        seen.update(picture.pk for picture in pending)
+        earlier: set[int] = set()
+        for picture in pending:
+            inputs = evidence_photos(picture)
+            if picture.kind == ProducedItem.Kind.END_PICTURE and picture.made_from is not None:
+                inputs += evidence_photos(picture.made_from)
+            found.update(
+                photo.library_number
+                for photo in inputs
+                if photo.library_number is not None and photo.library_number in library
+            )
+            earlier.update(
+                photo.scene_picture for photo in inputs if photo.scene_picture is not None
+            )
+        pending = list(produced.filter(pk__in=earlier - seen))
     return sorted(found)
 
 

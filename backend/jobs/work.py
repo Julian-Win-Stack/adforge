@@ -3628,6 +3628,7 @@ def _try_to_use(clip: ProducedItem) -> int:
     if scene.steps.filter(
         kind__in=[
             SceneStep.Kind.STARTING_PICTURE,
+            SceneStep.Kind.DRAW_SCENE_PICTURE,
             SceneStep.Kind.CLIP,
             SceneStep.Kind.SCENE_AGENT,
         ],
@@ -3697,6 +3698,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
         if scene.steps.filter(
             kind__in=[
                 SceneStep.Kind.STARTING_PICTURE,
+                SceneStep.Kind.DRAW_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.SCENE_AGENT,
             ],
@@ -4081,6 +4083,8 @@ def versions(scene: Scene, *, landing: Sequence[ProducedItem] = ()) -> list[Vers
     """The scene's versions, oldest first: each starting picture it was shown and each clip
     kept, in the order made, a clip joining the version of its picture until that has one. A
     step still running has shown nothing yet, but `landing`, what a step is about to show."""
+    from . import scene_pictures
+
     shown = [
         made
         for made in scene.produced.filter(
@@ -4100,8 +4104,7 @@ def versions(scene: Scene, *, landing: Sequence[ProducedItem] = ()) -> list[Vers
         if made.kind == ProducedItem.Kind.STARTING_PICTURE
         and made.pk in filmed_pictures
         and made.back_to is None
-        and made.step is not None
-        and made.step.kind == SceneStep.Kind.SCENE_AGENT
+        and scene_pictures.from_agent(made)
     }
     found: list[Version] = []
     for made in shown:
@@ -4167,10 +4170,13 @@ def _was_shown(made: ProducedItem) -> bool:
     step = made.step
     if step is None:
         return True
-    if made.kind == ProducedItem.Kind.STARTING_PICTURE and step.kind == SceneStep.Kind.SCENE_AGENT:
+    if made.kind == ProducedItem.Kind.STARTING_PICTURE:
         from . import scene_pictures
 
-        return scene_pictures.visible(made)
+        if scene_pictures.from_agent(made):
+            return (
+                step.kind == SceneStep.Kind.SCENE_AGENT or step.status == SceneStep.Status.FINISHED
+            ) and scene_pictures.visible(made)
     if step.status != SceneStep.Status.FINISHED:
         return False
     remakes = _old_remakes(step) if made.kind == ProducedItem.Kind.CLIP else []
@@ -4265,6 +4271,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
         if scene.steps.filter(
             kind__in=[
                 SceneStep.Kind.STARTING_PICTURE,
+                SceneStep.Kind.DRAW_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.SCENE_AGENT,
             ],

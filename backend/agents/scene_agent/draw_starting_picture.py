@@ -11,6 +11,7 @@ from agents import hard_list
 from agents.loop import Refused, Tool, ToolResult
 from agents.models import ToolCall
 from agents.scene_forms import (
+    PRODUCT_DESIGN_LINE,
     EditForm,
     PictureForm,
     SilentPictureForm,
@@ -20,7 +21,8 @@ from agents.scene_forms import (
 )
 from chat import messages, picture_progress
 from chat.models import Attachment, Message
-from gateway.gateway import EDIT_SIZE, edit_picture
+from gateway.catalog import DRAW_SIZE
+from gateway.gateway import EDIT_SIZE, draw_picture, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -34,7 +36,7 @@ from jobs import (
     work,
 )
 from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto
-from jobs.models import ProducedItem, Scene, SceneAgentRun
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.presenter_words import presenter_words
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
@@ -47,6 +49,7 @@ from .picture_check import check
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
+DRAW_PURPOSE = "draw_scene_picture"
 _SHOP_MODEL_REFUSAL = "Draw the same shot with a hand or a faceless person"
 
 
@@ -72,6 +75,20 @@ class DrawStartingPicture(PictureForm, Tool):
         return make_picture(call, self, self.picks)
 
 
+class ProsePicture(BaseModel):
+    description: str
+
+
+class DrawRequestInterrupted(Refused):
+    """The worker stopped with no receipt for a picture request it might have paid for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The picture request was interrupted before its result was saved. "
+            "The request may have been billed. A redraw needs a new call."
+        )
+
+
 def refused_shop_models(window: SceneAgentRun) -> set[int]:
     """The whole references the filter refused earlier in this run, including after a restart."""
     calls = lifecycle._calls(window.agent_fix).filter(
@@ -94,30 +111,44 @@ def make_picture(
     picks: list[Pick],
     editing: ProducedItem | None = None,
 ) -> ToolResult:
+    return result(draw_starting_picture(call, form, picks, editing=editing))
+
+
+def draw_starting_picture(
+    call: ToolCall,
+    form: PictureForm | EditForm | SilentPictureForm | ProsePicture,
+    picks: list[Pick],
+    *,
+    editing: ProducedItem | None = None,
+    step: SceneStep | None = None,
+    earlier: tuple[tuple[ProducedItem, str], ...] = (),
+) -> ProducedItem:
+    """Run the shared drawing and check, using the producer's own step when it has one."""
     from . import current_run
 
     assert call.agent_fix is not None
-    window = (call.scene_run if isinstance(form, SilentPictureForm) else None) or current_run(
-        call.agent_fix
-    )
+    direct = step is not None
+    step = step or call.agent_fix.step
+    window = (
+        call.scene_run if direct or isinstance(form, SilentPictureForm) else None
+    ) or current_run(call.agent_fix)
     old = ProducedItem.objects.filter(
-        step=call.agent_fix.step,
+        step=step,
         kind=ProducedItem.Kind.STARTING_PICTURE,
         sent__call=str(call.pk),
     ).first()
     if old is not None:
-        return result(old)
-    scene = call.agent_fix.step.scene
+        return old
+    scene = step.scene
     if window.starting_pictures >= window.starting_picture_limit:
         raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
     previous_picture = editing or current_picture(call)
     originals = {item.number: item for item in library_items.originals(scene.job)}
     photos: list[SelectedPhoto] = []
-    if len(picks) > MOST_EDIT_PHOTOS:
-        raise Refused(
-            f"{MOST_EDIT_PHOTOS} at most, {len(picks) - MOST_EDIT_PHOTOS} left to remove "
-            "from your picks."
-        )
+    pick_limit = page_views.MOST_PICTURES if direct else MOST_EDIT_PHOTOS
+    used = len(picks) + len(earlier)
+    if used > pick_limit:
+        raise Refused(f"{pick_limit} at most, {used - pick_limit} left to remove from your picks.")
     if scene_references.excluded_among(scene, (pick.item for pick in picks)):
         raise Refused("An owner-excluded photo cannot be picked; choose another photo.")
     if any(pick.item not in originals or not pick.take.strip() for pick in picks):
@@ -147,13 +178,13 @@ def make_picture(
     if editing is None:
         _note_missing_product_photos(scene, originals)
     packaging = _packaging_photo(scene, originals, picks)
-    if packaging is not None and len(picks) >= MOST_EDIT_PHOTOS:
+    if packaging is not None and used >= pick_limit:
         raise Refused(
-            f"{MOST_EDIT_PHOTOS} at most, counting the packaging photo code adds; "
+            f"{pick_limit} at most, counting the packaging photo code adds; "
             "remove one of your picks."
         )
     # Her talking adds two pictures, her portrait and the room alone.
-    talking = work.talking_portrait_and_room(scene) if editing is None else None
+    talking = work.talking_portrait_and_room(scene) if editing is None and not direct else None
     if talking is not None and len(picks) + (packaging is not None) > MOST_EDIT_PHOTOS - 1:
         raise Refused(
             presenter_words(scene.job.person_gender).render(
@@ -194,7 +225,7 @@ def make_picture(
         else []
     )
     # Silent scenes, shop model redraws and their substitutes set the location in the draw.
-    if editing is None and not is_silent(scene) and not shop_models and not fallback:
+    if editing is None and not direct and not is_silent(scene) and not shop_models and not fallback:
         drawn, shared = work.scene_place(scene, scene.person_shown)
         if shared is None:
             raise Refused("The shared picture must be drawn first.")
@@ -211,7 +242,7 @@ def make_picture(
     views = page_views.added(
         scene,
         (photo.library_number for photo in evidence),
-        room=page_views.MOST_PICTURES - (first - 1) - len(place),
+        room=page_views.MOST_PICTURES - (first - 1) - len(place) - len(earlier),
         first=first,
         making="edited picture" if editing else "starting picture",
         refused_models=refused_models,
@@ -220,12 +251,20 @@ def make_picture(
     photos = product_photos.copy()
     for file, job in place:
         photos.append(SelectedPhoto(file=file, line=f"Image {len(photos) + 1}{job}"))
-    evidence = photos if editing is None else [*evidence, *views]
+    evidence = photos.copy() if editing is None else [*evidence, *views]
+    for picture, take in earlier:
+        photos.append(
+            SelectedPhoto(
+                file=picture.file,
+                line=f"Image {len(photos) + 1}: {take}",
+                scene_picture=picture.pk,
+            )
+        )
     colour = cut_and_send.planned_colour(scene)
     jobs = [photo.line for photo in photos]
     if scene.piece is not None:
         jobs.append(f"Draw the product in the page video's colour: {colour}.")
-    drawing_calls = call.model_calls.filter(purpose="draw_scene_picture")
+    drawing_calls = call.model_calls.filter(purpose=DRAW_PURPOSE)
     previous = (
         drawing_calls.filter(outcome=ModelCall.Outcome.SUCCEEDED)
         .order_by("created_at", "pk")
@@ -237,12 +276,9 @@ def make_picture(
             prompt = str(previous.handoff["prompt"])
             logo_record = previous.handoff.get("details", {}).get("logo")
         else:
-            if (
-                shop_models
-                and drawing_calls.filter(
-                    error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-                ).exists()
-            ):
+            if (shop_models or direct) and drawing_calls.filter(
+                error__startswith=f"{BlockedBySafetyFilter.__name__}:"
+            ).exists():
                 # The worker stopped after the provider recorded its refusal. Settle
                 # this tool so the agent gets the alternate-shot instruction on resume.
                 raise BlockedBySafetyFilter("the earlier draw was refused")
@@ -250,13 +286,15 @@ def make_picture(
                 prompt = edit_prompt(form, jobs)
             elif isinstance(form, SilentPictureForm):
                 prompt = silent_picture_prompt(form, jobs)
+            elif isinstance(form, ProsePicture):
+                prompt = "\n".join([*jobs, form.description, PRODUCT_DESIGN_LINE])
             else:
                 prompt = picture_prompt(form, jobs)
             keys = ([editing.file] if editing else []) + [p.file for p in photos]
             with step_lines.showing(
                 scene.job,
                 step_lines.MAKING_STARTING_PICTURE,
-                scene_step=call.agent_fix.step,
+                scene_step=step,
                 detail=call.why,
             ):
                 logo = product_logo.describe(
@@ -269,15 +307,25 @@ def make_picture(
                 )
                 prompt = with_ad_look(scene.job, logo.add_to(prompt, keys))
                 logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
+                if direct and not SceneStep.objects.filter(
+                    pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at, prompt=""
+                ).update(prompt=prompt):
+                    # The provider returns the picture synchronously. With no saved receipt,
+                    # submitting the same request after a crash could bill it twice.
+                    raise DrawRequestInterrupted
                 if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-                    picture_progress.start(call, EDIT_SIZE, step=call.agent_fix.step)
-                key = edit_picture(
-                    job=scene.job,
-                    purpose="draw_scene_picture",
-                    prompt=prompt,
-                    pictures=keys,
-                    details={"logo": logo_record},
-                )
+                    size = DRAW_SIZE if direct and not keys else EDIT_SIZE
+                    picture_progress.start(call, size, step=step)
+                if direct and not keys:
+                    key = draw_picture(job=scene.job, purpose=DRAW_PURPOSE, prompt=prompt)
+                else:
+                    key = edit_picture(
+                        job=scene.job,
+                        purpose=DRAW_PURPOSE,
+                        prompt=prompt,
+                        pictures=keys,
+                        details={"logo": logo_record},
+                    )
         if isinstance(key, BlockedBySafetyFilter):
             raise key
     except BlockedBySafetyFilter:
@@ -295,12 +343,12 @@ def make_picture(
         scene.job,
         key,
         evidence,
-        scene_step=call.agent_fix.step,
+        scene_step=step,
         colour=colour,
         starting=scene,
         making="edited picture" if editing else "starting picture",
     )
-    made = keep_picture(
+    return keep_picture(
         call,
         key,
         prompt=prompt,
@@ -309,6 +357,7 @@ def make_picture(
         photos=photos,
         colour=colour,
         form=form.model_dump(),
+        step=step if direct else None,
         previous_picture=previous_picture,
         editing=editing,
         logo_record=logo_record,
@@ -317,7 +366,6 @@ def make_picture(
             shop_models or (editing and (editing.sent or {}).get(SHOP_MODEL_REDRAW))
         ),
     )
-    return result(made)
 
 
 def keep_picture(
@@ -331,6 +379,7 @@ def keep_picture(
     form: dict[str, Any],
     previous_picture: ProducedItem | None,
     window: SceneAgentRun | None = None,
+    step: SceneStep | None = None,
     editing: ProducedItem | None = None,
     logo_record: dict[str, Any] | None = None,
     shop_model_fallback: list[int] | None = None,
@@ -342,8 +391,18 @@ def keep_picture(
 
     assert call.agent_fix is not None
     window = window or current_run(call.agent_fix)
-    scene = call.agent_fix.step.scene
+    producer_step = step is not None
+    step = step or call.agent_fix.step
+    scene = step.scene
+    description = step.note if producer_step else window.instruction
     with transaction.atomic():
+        if (
+            producer_step
+            and not SceneStep.objects.select_for_update()
+            .filter(pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at)
+            .exists()
+        ):
+            raise Refused("This draw no longer holds the scene's work.")
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).aggregate(
                 last=Max("version")
@@ -353,12 +412,12 @@ def keep_picture(
         made = ProducedItem.objects.create(
             job=scene.job,
             scene=scene,
-            step=call.agent_fix.step,
+            step=step,
             kind=ProducedItem.Kind.STARTING_PICTURE,
             file=key,
             version=version,
             text=prompt,
-            change=window.instruction if version > 1 else "",
+            change=description if version > 1 else "",
             ruling=ruling,
             sent={
                 "run": window.pk,
@@ -392,7 +451,7 @@ def keep_picture(
         SceneAgentRun.objects.filter(pk=window.pk).update(
             starting_pictures=F("starting_pictures") + 1
         )
-        if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
+        if not producer_step and not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
             posted = messages.add(
                 call.session,
                 role=Message.Role.AGENT,

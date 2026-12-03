@@ -6,12 +6,14 @@ from collections.abc import Callable, Sequence
 import pytest
 from rest_framework.test import APIClient
 
+from chat import picture_progress
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import EDITING_FOR, Picture, PictureQuality
 from jobs.models import Job
 
 from .conftest import HeldSteps
+from .test_one_agent_scene_pictures import saved_plan  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
@@ -230,6 +232,126 @@ def test_scene_starting_picture_is_named_only_while_visible_work_is_running(
     assert picture["scene"] == 2 and picture["kind"] == "picture"
 
 
+@pytest.mark.usefixtures("saved_plan")
+def test_direct_scene_progress_keeps_its_key_until_the_picture_lands(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Session.objects.filter(pk=session_id).update(one_agent=True)
+    job = Job.objects.get(session_id=session_id)
+    job.product_photos = []
+    job.save(update_fields=["product_photos"])
+    job.product.library.all().delete()
+    path = f"/api/sessions/{session_id}/messages/"
+    draw = fake_model.draw
+    keys: list[str] = []
+
+    def draw_while_polling(
+        *, model: str, prompt: str, quality: PictureQuality, on_azure: bool = False
+    ) -> Picture:
+        assert quality == "high"
+        response = api.get(path, {"picture_progress": "1"})
+        [active] = json.loads(response["X-Picture-Progress"])["active"]
+        assert active["caption"] == "Scene 1 picture"
+        assert (active["width"], active["height"]) == (720, 1280)
+        keys.append(active["key"])
+        return draw(model=model, prompt=prompt, quality=quality, on_azure=on_azure)
+
+    monkeypatch.setattr(fake_model, "draw", draw_while_polling)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("draw_scene_picture", {"scene": 1, "description": "A mug on a shelf."})]),
+    )
+
+    say("Draw the first scene.")
+    steps.run_next()
+
+    assert len(keys) == 1
+    response = api.get(path, {"picture_progress": "1", "picture_keys": keys[0]})
+    progress = json.loads(response["X-Picture-Progress"])
+    assert progress["active"] == []
+    [landing] = progress["landed"]
+    assert landing["key"] == keys[0]
+    [posted] = [message for message in response.json() if message["seq"] == landing["seq"]]
+    [picture] = posted["attachments"]
+    assert picture["scene"] == 1 and picture["kind"] == "picture"
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_direct_picture_with_references_reopens_progress_after_worker_restart(
+    api: APIClient,
+    fake_model: FakeModel,
+    session_id: str,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Session.objects.filter(pk=session_id).update(one_agent=True)
+    path = f"/api/sessions/{session_id}/messages/"
+    edit = fake_model.edit
+
+    def progress(*, key: str = "") -> picture_progress.Progress:
+        response = api.get(path, {"picture_progress": "1", "picture_keys": key})
+        status: picture_progress.Progress = json.loads(response["X-Picture-Progress"])
+        return status
+
+    def edit_while_polling(
+        *,
+        model: str,
+        prompt: str,
+        pictures: Sequence[bytes],
+        size: str,
+        quality: PictureQuality,
+        on_azure: bool = False,
+    ) -> Picture:
+        assert quality == "high"
+        [resumed] = progress()["active"]
+        assert resumed["key"] == started["key"]
+        assert f"{resumed['width']}x{resumed['height']}" == size
+        return edit(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
+
+    monkeypatch.setattr(fake_model, "edit", edit_while_polling)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "draw_scene_picture",
+                    {
+                        "scene": 1,
+                        "description": "The mug on a shelf.",
+                        "picks": [{"library_item": 2, "take": "Use the side angle."}],
+                    },
+                )
+            ]
+        ),
+    )
+
+    say("Draw the first scene with the product photo.")
+    [started] = progress()["active"]
+    picture_progress.worker_restarted()
+    assert not progress()["active"]
+    steps.run_next()
+
+    [landed] = progress(key=started["key"])["landed"]
+    assert landed["key"] == started["key"]
+
+
 def test_restart_hides_the_old_worker_then_reuses_a_live_draw_key(
     api: APIClient, session_id: str
 ) -> None:
@@ -238,7 +360,6 @@ def test_restart_hides_the_old_worker_then_reuses_a_live_draw_key(
     from django.utils import timezone
 
     from agents.models import ToolCall
-    from chat import picture_progress
     from jobs import step_lines
 
     session = Session.objects.get(pk=session_id)
