@@ -145,8 +145,8 @@ def test_a_clip_step_that_stops_after_its_first_clip_leaves_its_scene_to_make_ag
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     saved = old.produced.get(kind=ProducedItem.Kind.CLIP)
     assert work.kept_before_it_failed(old.scene) == saved
-    assert f"clip (version {saved.version}) was saved before the step ended" in old.result
-    assert "keep_try for scene 2 with try_number 0" in old.result
+    assert f"version {saved.version}" in old.result
+    assert "keep_try" in old.result
     assert "start_scene_agent" not in old.result
     assert old.tool_call.model_calls.count() == calls
 

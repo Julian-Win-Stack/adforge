@@ -180,7 +180,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 ## 14. Failed renders
 
 - **What H3 does:** A render can fail or be refused. Creatify sends back the reason.
-- **How we get around it:** A direct run allows two tries as written and two of a different scene with the same purpose (`agents/one_agent_filming.py:FilmScene`). If Creatify's reply is lost after a paid request, we can't tell if it was charged, so it isn't asked for again, and a clip already paid for is collected after a restart (`gateway/creatify_adapter.py`, `jobs/work.py:_clip_asked_for`). A 429 is retried (`docs/rate-limits.md`).
+- **How we get around it:** A direct run allows two tries as written and two of a different scene with the same purpose (`agents/one_agent_filming.py:FilmScene`). If Creatify's reply is lost after a paid request, we can't tell if it was charged, so it isn't asked for again, and a clip already paid for is collected after a restart. The one exception: when every earlier request for that film was refused for money or never submitted, with nothing billed, a restarted worker may ask again, using that proof once (`agents/one_agent_filming.py:_claim_unbilled_film_retry`) (`gateway/creatify_adapter.py`, `jobs/work.py:_clip_asked_for`). A 429 is retried (`docs/rate-limits.md`).
 - The Producer looks at what failed and changes the action or picture when that helps. It can keep a take with a finding and its clean seconds, or give up with a reason and another way to serve the idea.
 - **Status:** In code.
 

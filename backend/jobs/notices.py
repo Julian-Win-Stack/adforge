@@ -73,6 +73,8 @@ OWNER_FILE_UNUSABLE = _owner("owner_file_unusable")
 # The separate tool failure record has the developer details.
 OWNER_PICTURE_FAILED = _owner("owner_picture_failed", failure=False)
 SCENE_DRAW_INTERRUPTED = _owner("scene_draw_interrupted", failure=False, asks=True)
+# A step of the retired scene-agent path reached a worker; the Producer is told to remake it.
+RETIRED_STEP_REFUSED = _developer("retired_step_refused")
 OWNER_VIDEO_FAILURE = _owner("owner_video_failure")
 PRESENTER_PHOTO_REFUSED = _owner("presenter_photo_refused")
 REPLY = _owner("reply", failure=False)

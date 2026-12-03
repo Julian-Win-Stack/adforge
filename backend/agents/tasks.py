@@ -688,6 +688,14 @@ class StepWork:
 
 def _retired_step(step: SceneStep) -> ProducedItem | None:
     """Old producer steps cannot submit work after their provider path was retired."""
+    post_notice(
+        step.scene.job,
+        notices.RETIRED_STEP_REFUSED,
+        f"Scene {step.scene.number}'s {step.kind} step belongs to the retired scene-agent "
+        "path, so it was not run.",
+        Message.Level.PROBLEM,
+        scene=step.scene.number,
+    )
     raise ClipFailed("this scene step was retired; ask the Producer to remake the scene")
 
 

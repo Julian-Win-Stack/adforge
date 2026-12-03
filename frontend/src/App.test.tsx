@@ -2532,3 +2532,24 @@ test("on a phone a chat can be duplicated inside its folder without hovering or 
   ).toEqual(["Mug ad", "Copy of Mug ad"]);
   expect(screen.getByRole("button", { name: "Round 1, 2 chats" })).toBeDefined();
 });
+
+test("a single clip the owner can still choose or refilm shows the strip", async () => {
+  await openScene2([version(1, { free: false, refilm: "Refilm it." })]);
+
+  await waitFor(() => strip());
+  expect(thumb(/^v1/)).toBeDefined();
+});
+
+test("a single free clip not in the ad shows the strip", async () => {
+  await openScene2([version(1)]);
+
+  await waitFor(() => strip());
+  expect(thumb(/^v1/)).toBeDefined();
+});
+
+test("a single clip already in the ad shows no strip", async () => {
+  await openScene2([version(1, { in_ad: true, free: false, verdict: "pass", problem: "" })]);
+
+  await waitFor(() => expect(sceneCard(2)).toBeDefined());
+  expect(within(sceneCard(2)).queryByRole("list", { name: "Scene 2's clips" })).toBeNull();
+});
