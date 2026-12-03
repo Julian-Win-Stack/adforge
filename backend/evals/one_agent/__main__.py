@@ -1,6 +1,7 @@
 """Run prepared one-agent test chats with an explicit text-only opt in."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -68,7 +69,9 @@ def main() -> int:
         # pytest-django creates a test-only database. The suffix keeps it separate from other runs.
         from evals.repeated_asks.runner import _database_url
 
-        name = "one_agent_eval_" + re.sub(r"[^a-z0-9_]+", "_", out.name.lower())[:30]
+        slug = re.sub(r"[^a-z0-9_]+", "_", out.name.lower())[:14]
+        path_hash = hashlib.sha256(os.fsencode(out)).hexdigest()[:7]
+        name = f"one_agent_eval_{slug}_{path_hash}"
         env = {
             **os.environ,
             "ADFORGE_ONE_AGENT_EVAL_CASES": " ".join(pending),
