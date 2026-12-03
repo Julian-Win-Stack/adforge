@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ClipboardEvent } from "react";
-import { CloseIcon } from "./icons";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { isVideoFile } from "./api";
+import { CloseIcon, PlayIcon } from "./icons";
 
 /** The photo formats the app takes: what the models can read. */
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -29,6 +30,69 @@ function preview(file: File) {
     // Without a picture of it, the photo shows by its name.
     return null;
   }
+}
+
+/** The picture from a pending attachment, named by its file. A video stays on its first frame. */
+export function AttachmentPreview({ file }: { file: File }) {
+  const [failed, setFailed] = useState<File | null>(null);
+  const [decoded, setDecoded] = useState<File | null>(null);
+  const media = useCallback(
+    (node: HTMLImageElement | HTMLVideoElement | null) => {
+      if (!node) return;
+      const url = preview(file);
+      if (!url) {
+        setFailed(file);
+        return;
+      }
+      node.src = url;
+      return () => URL.revokeObjectURL(url);
+    },
+    [file],
+  );
+  const name = file.name;
+  if (failed === file) {
+    return (
+      <span
+        className="attachment-preview attachment-preview-name"
+        role="img"
+        aria-label={name}
+        title={name}
+      >
+        {name}
+      </span>
+    );
+  }
+  if (isVideoFile(file)) {
+    return (
+      <span className="attachment-preview" role="img" aria-label={name} title={name}>
+        <video
+          ref={media}
+          preload="auto"
+          muted
+          playsInline
+          aria-hidden="true"
+          onLoadedData={() => setDecoded(file)}
+          onError={() => setFailed(file)}
+        />
+        {decoded === file ? (
+          <span className="attachment-preview-play">
+            <PlayIcon />
+          </span>
+        ) : (
+          <span className="attachment-preview-name">{name}</span>
+        )}
+      </span>
+    );
+  }
+  return (
+    <img
+      className="attachment-preview"
+      ref={media}
+      alt={name}
+      title={name}
+      onError={() => setFailed(file)}
+    />
+  );
 }
 
 /** A photo shown small while it waits to be sent, named `label` (its name by default). The

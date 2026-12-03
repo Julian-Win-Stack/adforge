@@ -12,7 +12,7 @@ import { ApiError, isVideoFile, type SendAs } from "./api";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
-import { ATTACHMENT_TYPES, pastedPhotos } from "./photos";
+import { ATTACHMENT_TYPES, AttachmentPreview, pastedPhotos } from "./photos";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The one box the whole app is driven from: free text, photos when there are any, replies to
@@ -42,7 +42,8 @@ export function Composer({
   /** The chat's scene notes, which go with whatever is sent next. */
   notes?: NoteList;
 }) {
-  const [photos, setPhotos] = useState<File[]>([]);
+  const [photos, setPhotos] = useState<{ id: number; file: File }[]>([]);
+  const lastPhoto = useRef(0);
   const replies = useReplies();
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -85,7 +86,8 @@ export function Composer({
     event?.preventDefault();
     if (!canSend) return;
     const passages = replies.replies.map(asPassage);
-    let message: Parameters<typeof onSend> = [text, photos, { passages }];
+    const pickedFiles = photos.map(({ file }) => file);
+    let message: Parameters<typeof onSend> = [text, pickedFiles, { passages }];
     const withNotes = notes !== undefined && sceneNotes.length > 0;
     if (notes && withNotes) {
       const { files, ...as } = noteFiles(sceneNotes, notes.multiAd);
@@ -96,7 +98,7 @@ export function Composer({
       }
       message = [
         notesMessage(sceneNotes, text, notes.multiAd),
-        files.length > 0 ? files : photos,
+        files.length > 0 ? files : pickedFiles,
         { passages, ...as },
       ];
     }
@@ -138,13 +140,14 @@ export function Composer({
   }
 
   function addPhotos(picked: Iterable<File> | null) {
-    const files = Array.from(picked ?? []);
+    if (sending) return;
+    const files = Array.from(picked ?? [], (file) => ({ id: ++lastPhoto.current, file }));
     if (files.length === 0) return;
     setPhotos((have) => [...have, ...files]);
   }
 
-  function dropPhoto(index: number) {
-    setPhotos((have) => have.filter((_, i) => i !== index));
+  function dropPhoto(id: number) {
+    setPhotos((have) => have.filter((photo) => photo.id !== id));
     if (photoInput.current) photoInput.current.value = "";
   }
 
@@ -197,6 +200,24 @@ export function Composer({
             : []),
         ]}
       />
+      {photos.length > 0 && (
+        <div className="composer-previews">
+          {photos.map(({ id, file }) => (
+            <figure className="composer-preview" key={id}>
+              <AttachmentPreview file={file} />
+              <button
+                type="button"
+                className="composer-preview-remove"
+                aria-label={`Remove ${file.name}`}
+                disabled={sending}
+                onClick={() => dropPhoto(id)}
+              >
+                <CloseIcon />
+              </button>
+            </figure>
+          ))}
+        </div>
+      )}
       <textarea
         ref={box}
         aria-label="Message"
@@ -220,6 +241,7 @@ export function Composer({
           type="file"
           multiple
           accept={ATTACHMENT_TYPES.join(",")}
+          disabled={sending}
           onChange={(event) => addPhotos(event.target.files)}
           tabIndex={-1}
         />
@@ -228,25 +250,11 @@ export function Composer({
           className="attach"
           aria-label="Attach photos"
           title="Attach photos or videos"
+          disabled={sending}
           onClick={() => photoInput.current?.click()}
         >
           <PlusIcon />
-          {photos.length > 0 && <span className="count">{photos.length}</span>}
         </button>
-        <div className="chips">
-          {photos.map((photo, index) => (
-            <span key={`${photo.name}-${index}`} className="chip">
-              <span>{photo.name}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${photo.name}`}
-                onClick={() => dropPhoto(index)}
-              >
-                <CloseIcon />
-              </button>
-            </span>
-          ))}
-        </div>
         {look === "pause" ? (
           <button
             type="button"

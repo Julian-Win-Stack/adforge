@@ -1230,8 +1230,9 @@ test("the message box has a + button for photos and no hint or second button", a
   expect(plus.getAttribute("aria-label")).toBe("Attach photos");
   const photos = screen.getByLabelText<HTMLInputElement>("Photos");
   await userEvent.upload(photos, new File(["x"], "mug.png", { type: "image/png" }));
-  expect(within(plus).getByText("1")).toBeTruthy();
-  expect(screen.getByText("mug.png")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "mug.png" }).getAttribute("title")).toBe("mug.png");
+  expect(within(plus).queryByText("1")).toBeNull();
+  expect(document.querySelector(".composer .chip")).toBeNull();
 });
 
 test("idle with something typed: a white up arrow that sends", async () => {
