@@ -4,6 +4,7 @@ import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
 import { AgentProse } from "./AgentProse";
+import { MarkedFixes } from "./MarkedFixes";
 import { ownerLinks } from "./ownerLinks";
 import { PassageMessage, SentReplies } from "./Passages";
 
@@ -34,6 +35,10 @@ export function ChatMessage({
   onEdited: (edited: Message | null) => void;
   onRefresh: () => void;
 }) {
+  const fixes = message.role === "user" ? message.fixes : null;
+  const fixPhotos = new Set(fixes?.fixes.flatMap((fix) => fix.photos));
+  const outsideFix = (attachment: Attachment) =>
+    attachment.kind !== "picture" || !fixPhotos.has(attachment.position);
   const waiting =
     message.role === "user" &&
     sessionId !== null &&
@@ -52,7 +57,9 @@ export function ChatMessage({
         <PastedPage message={message} />
       ) : (
         <>
-          {message.passages?.length ? (
+          {fixes ? (
+            <MarkedFixes marked={fixes} attachments={message.attachments} />
+          ) : message.passages?.length ? (
             <div className="bubble passage-message">
               <SentReplies passages={message.passages} />
               {message.text_after_passages && <p>{message.text_after_passages}</p>}
@@ -65,10 +72,11 @@ export function ChatMessage({
               <AgentProse text={message.text} message={message.seq} />
             ))
           )}
-          {message.attachments.length > 0 && (
+          {message.attachments.some(outsideFix) && (
             <div className="attachments">
-              {message.attachments.map((attachment, index) =>
-                attachmentView(message, attachment, index),
+              {message.attachments.map(
+                (attachment, index) =>
+                  outsideFix(attachment) && attachmentView(message, attachment, index),
               )}
             </div>
           )}
@@ -89,7 +97,7 @@ export function ChatMessage({
           sessionId={sessionId}
           seq={message.seq}
           text={message.text}
-          editable={!message.passages?.length}
+          editable={!fixes && !message.passages?.length}
           waiting={waiting}
           taken={taken.includes(message.seq) || Boolean(message.answers_plan_card)}
           onChange={onEdited}

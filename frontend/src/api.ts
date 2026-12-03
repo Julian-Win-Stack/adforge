@@ -119,6 +119,27 @@ export type MessageTries = {
   clips: TryClip[];
 };
 
+/** Fixes marked on one video, with the server's scene numbers, stills and attachment positions. */
+export type MessageFixes = {
+  video: {
+    label: string;
+    finished_ad: boolean;
+    ad: number;
+    scene: number | null;
+    length: number;
+    newest: boolean;
+  };
+  fixes: {
+    number: number;
+    at: number;
+    scene: number | null;
+    words: string;
+    boxes: { x: number; y: number; w: number; h: number }[];
+    picture: string | null;
+    photos: number[];
+  }[];
+};
+
 /** One turn in a session, from the user or the agent, or a notice the server posts when a
  * step fell back or failed, or a scene's picture or clip started. Only a notice has a level:
  * a notice that needs the owner gets the brand colour's left edge (the ad waits on them). A message about a scene's picture or clip has its step. */
@@ -132,6 +153,7 @@ export type Message = {
   text: string;
   passages?: SavedPassage[];
   text_after_passages?: string;
+  fixes?: MessageFixes | null;
   created_at: string;
   attachments: Attachment[];
   step: SceneStep | null;
