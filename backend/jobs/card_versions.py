@@ -11,7 +11,7 @@ from django.conf import settings
 from django.db.models import Exists, OuterRef
 
 from . import assembly, owner_answers, work
-from .models import AgentFixTry, ProducedItem, Scene, SceneStep
+from .models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 # What the clip checks said, as the card badges it. Old talking clips, and clips made with
 # checks off, remain "not_checked".
@@ -37,6 +37,7 @@ class CardVersion:
     shows: str = ""
     refilm: str = ""
     status: ClipStatus | None = None
+    still_wrong: str = ""
 
 
 class CantUse(Exception):
@@ -90,6 +91,13 @@ def _shown(
     if made is None:
         made = work.versions(scene)
     running_steps, unselected_steps, rulings = _try_results(scene)
+    findings = {}
+    if scene.job.session is not None and scene.job.session.one_agent:
+        findings = dict(
+            SceneAgentRun.objects.filter(agent_fix__step__scene=scene, kept_id__isnull=False)
+            .order_by("finished_at", "pk")
+            .values_list("kept_id", "still_wrong")
+        )
     # Each version with a clip, as the version the card shows it as: a clip brought back is
     # the one it was brought back from.
     shown_as: dict[int, int] = {}
@@ -142,6 +150,7 @@ def _shown(
                 if work.version_refilm_reason(scene, clip)
                 else "",
                 status=_status(here, verdict, working=clip.step_id in running_steps),
+                still_wrong=findings.get(clip.pk, ""),
             )
         )
     return found, last_clip

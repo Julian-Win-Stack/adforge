@@ -97,6 +97,7 @@ export type SceneAsk = { ad: number; scene: number; clip: number | null; request
  * panel, so a note survives the panel closing, another ad's tab, or the ad made again. */
 export type SceneWork = {
   ad: number;
+  oneAgent: boolean;
   revision: number;
   cards: SceneCard[];
   /** Each scene's saved clips, including the ones whose checks are still running. */
@@ -159,11 +160,15 @@ export function useSceneWork({
   messages,
   watch,
   scenePlan = INITIAL_SCENE_PLAN,
+  sceneCardVersion = 0,
+  oneAgent = false,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
   scenePlan?: ScenePlanRevision;
+  sceneCardVersion?: number;
+  oneAgent?: boolean;
 }): {
   byAd: ReadonlyMap<number, SceneWork>;
   noteList: NoteList;
@@ -251,7 +256,7 @@ export function useSceneWork({
       current = false;
       clearTimeout(next);
     };
-  }, [sessionId, lastSeq, anyAd, watch, working, scenePlan]);
+  }, [sessionId, lastSeq, anyAd, watch, working, scenePlan, sceneCardVersion]);
 
   function currentFor(ad: number): boolean {
     return revisionOf(currentPlan.current, ad) === revisionOf(scenePlan, ad);
@@ -295,11 +300,14 @@ export function useSceneWork({
 
     const current = saved.filter((one) => (one.ad ?? 1) === ad);
     const cards = new Map(group?.cards.map((card) => [card.scene, card]));
-    for (const { scene, picture } of current) {
-      if (!cards.has(scene)) {
+    for (const { scene, picture, gave_up } of current) {
+      const existing = cards.get(scene);
+      if (!existing) {
         const card = emptySceneCard(scene);
         if (picture) card.picture = { position: 1, scene, kind: "picture", url: picture };
-        cards.set(scene, card);
+        cards.set(scene, { ...card, gaveUp: gave_up });
+      } else if (gave_up) {
+        cards.set(scene, { ...existing, gaveUp: gave_up });
       }
     }
     // The handlers below read the current plan's ref only when called, after render. (The
@@ -307,6 +315,7 @@ export function useSceneWork({
     // eslint-disable-next-line react-hooks/refs
     byAd.set(ad, {
       ad,
+      oneAgent,
       revision: revisionOf(scenePlan, ad),
       cards: [...cards.values()].sort((a, b) => a.scene - b.scene),
       versions: new Map(current.map(({ scene, versions }) => [scene, versions])),

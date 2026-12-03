@@ -10,7 +10,7 @@ from urllib.parse import quote
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import Max, Q, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -20,13 +20,13 @@ from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from adforge import file_store
-from agents import card_picks, page_panel, pause, plan_card
-from agents.models import REPLAN_GO
+from agents import card_picks, one_agent_scenes, page_panel, pause, plan_card
+from agents.models import REPLAN_GO, ToolCall
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
-from jobs import card_versions, notices, owner_checks, scene_pictures, step_lines, work
+from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
-from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
+from jobs.models import PlanCard, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
@@ -53,6 +53,8 @@ _COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateChara
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
 PAUSED_HEADER = "X-Session-Paused"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
+PRODUCER_WORKING_HEADER = "X-Producer-Working"
+SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
 STEP_LINE_FORMAT_HEADER = "X-Step-Line-Format"
@@ -807,7 +809,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     shown = MessageSerializer(newer, many=True).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
     # Read the mark afterwards so the reply can't come with a mark from before it.
-    found.refresh_from_db(fields=["name", "paused_at", "producer_read_up_to"])
+    found.refresh_from_db(fields=["name", "paused_at", "producer_read_up_to", "producer_running"])
     pending_pastes = page_panel.unlooked_at(found).order_by("seq").values_list("seq", flat=True)
     taken = found.messages.filter(role=Message.Role.USER, taken_by_code=True).filter(
         Q(seq__gt=found.producer_read_up_to) | Q(pasted_page=True, pasted_page_result="")
@@ -822,6 +824,27 @@ def session_messages(request: Request, session_id: str) -> Response:
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
+    if found.one_agent:
+        poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
+        latest_card_change = (
+            found.tool_calls.filter(
+                agent="producer",
+                answer="made",
+                tool__in=(
+                    "give_up",
+                    "edit_scene",
+                    "add_scene",
+                    "remove_scene",
+                    "reorder_scenes",
+                    "set_place",
+                    "set_references",
+                ),
+            )
+            .order_by("-pk")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        poll_headers[SCENE_CARD_VERSION_HEADER] = str(latest_card_change or 0)
     if (line := step_lines.current(found)) is not None:
         # Already-open tabs still expect a JSON string.
         parts = request.headers.get(STEP_LINE_FORMAT_HEADER) == "parts"
@@ -1154,7 +1177,12 @@ def scenes(request: Request, session_id: str) -> Response:
         .select_related("job", "job__product")
         .order_by("job__number", "number")
     )
-    cards = [_scene_card(scene, versions) for scene in shown if (versions := work.versions(scene))]
+    cards = []
+    for scene in shown:
+        versions = work.versions(scene)
+        gave_up = _scene_give_up(scene) if found.one_agent else None
+        if versions or gave_up:
+            cards.append(_scene_card(scene, versions, gave_up=gave_up))
     # A replan committed during this read can invalidate some of these card numbers.
     current = _scene_plan_revisions(found)
     headers = _scene_plan_headers(current)
@@ -1164,14 +1192,65 @@ def scenes(request: Request, session_id: str) -> Response:
     return Response(cards, headers=headers)
 
 
-def _scene_card(scene: Scene, versions: list[work.Version]) -> dict[str, object]:
+def _scene_give_up(scene: Scene) -> dict[str, str | bool] | None:
+    latest_run = SceneAgentRun.objects.filter(
+        agent_fix__step__scene=scene, agent_fix__step__kind__in=one_agent_scenes.MAKING_STEPS
+    ).order_by("-created_at", "-pk")
+    decision = (
+        ToolCall.objects.filter(
+            tool="give_up",
+            agent="producer",
+            answer="made",
+            scene_run_id=Subquery(latest_run.values("pk")[:1]),
+            scene_run__finished_at__isnull=False,
+        )
+        .exclude(scene_run__agent_fix__gave_up="")
+        .values_list(
+            "arguments",
+            "scene_run_id",
+            "scene_run__agent_fix__step_id",
+            "scene_run__agent_fix__kept_id",
+        )
+        .last()
+    )
+    if decision is None:
+        return None
+    arguments, run, anchor, kept = decision
+    current = stale.current_clip(scene) if scene.status == Scene.Status.FINISHED else None
+    kept_earlier = current is not None and current.pk == kept
+    if scene.status == Scene.Status.FINISHED and not kept_earlier:
+        return None
+    latest_step = (
+        scene.steps.filter(
+            Q(pk=anchor) | Q(tool_call__scene_run_id=run), kind__in=one_agent_scenes.MAKING_STEPS
+        )
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if not kept_earlier and (
+        latest_step is None
+        or not scene.steps.filter(pk=latest_step, **SceneStep.made_for(scene)).exists()
+    ):
+        return None
+    return {
+        "reason": arguments["reason"].strip(),
+        "alternative": arguments["alternative"].strip(),
+        **({"kept_earlier": True} if kept_earlier else {}),
+    }
+
+
+def _scene_card(
+    scene: Scene, versions: list[work.Version], *, gave_up: dict[str, str | bool] | None
+) -> dict[str, object]:
     clips = card_versions.shown(scene, made=versions)
-    current = versions[-1].picture
+    current = versions[-1].picture if versions else None
     pictures = _kept_pictures(scene, clips)
     return {
         "ad": scene.job.number,
         "scene": scene.number,
         "versions": [_card_version(each) for each in clips],
+        **({"gave_up": gave_up} if gave_up else {}),
         **({"pictures": pictures} if pictures else {}),
         **({"picture": file_store.url(current.file)} if current is not None else {}),
     }
@@ -1251,6 +1330,7 @@ def _card_version(version: card_versions.CardVersion) -> dict[str, object]:
         ),
         "owner_check": owner_checks.choice(version.clip),
         "problem": version.problem,
+        **({"still_wrong": version.still_wrong} if version.still_wrong else {}),
         "status": version.status,
         "in_ad": version.in_ad,
         "free": version.free,

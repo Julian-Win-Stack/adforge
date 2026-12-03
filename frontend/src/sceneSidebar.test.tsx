@@ -56,12 +56,14 @@ function Panel({
   sessionId,
   messages,
   scene = 1,
+  oneAgent = false,
 }: {
   sessionId: string | null;
   messages: Message[];
   scene?: number;
+  oneAgent?: boolean;
 }) {
-  const work = useSceneWork({ sessionId, messages, watch: null });
+  const work = useSceneWork({ sessionId, messages, watch: null, oneAgent });
   const first = work.byAd.get(1);
   if (!first) return null;
   const ad: PanelAd = { ad: 1, label: "Your ad", work: first, videos: [], cut: true };
@@ -82,6 +84,103 @@ function Panel({
 function showPanel(messages: Message[], scene = 1) {
   return render(<Panel sessionId={null} messages={messages} scene={scene} />);
 }
+
+test("the scene card shows why the scene was given up and what took its place", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json([
+      {
+        scene: 1,
+        versions: [],
+        gave_up: { reason: "The angle hides the shape.", alternative: "Use scene 2's close-up." },
+      },
+    ]),
+  );
+  render(<Panel sessionId="one" messages={SCENES} />);
+
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect(await card.findByText("Scene couldn't be made")).toBeTruthy();
+  expect(card.getByText("The angle hides the shape.")).toBeTruthy();
+  expect(card.getByText("Use scene 2's close-up.")).toBeTruthy();
+});
+
+test("the scene card shows four recorded tries and the kept clip's finding", async () => {
+  const versions: CardVersion[] = Array.from({ length: 4 }, (_, index) => ({
+    number: index + 1,
+    clip: index + 1,
+    label: `v${index + 1} first version`,
+    picture: "/p1.png",
+    url: `/clip-${index + 1}.mp4`,
+    verdict: "fail",
+    problem: "",
+    in_ad: index === 1,
+    free: index !== 1,
+    status: index === 1 ? "kept" : null,
+    still_wrong: index === 1 ? "The handle is briefly covered." : undefined,
+  }));
+  vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions }]));
+  render(<Panel sessionId="one" messages={SCENES} />);
+
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  const tries = within(await card.findByRole("list", { name: "Scene 1's clips" }));
+  for (const number of [1, 2, 3, 4]) {
+    expect(tries.getByRole("button", { name: new RegExp(`^Clip ${number},`) })).toBeTruthy();
+  }
+  expect(card.getByText("Kept with findings. The handle is briefly covered.")).toBeTruthy();
+});
+
+test("the sole one-agent take stays on its card after checking while it awaits a choice", async () => {
+  const version: CardVersion = {
+    number: 1,
+    label: "v1 first version",
+    url: "/try-1.mp4",
+    picture: "/start.png",
+    verdict: "pass",
+    problem: "",
+    in_ad: false,
+    free: true,
+    status: null,
+  };
+  vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [version] }]));
+  const picture = said([file("picture", "/start.png", 1)]);
+  render(<Panel sessionId="one" messages={[picture]} oneAgent />);
+
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  const clip = await card.findByRole("button", { name: /^Clip 1,/ });
+  await userEvent.click(clip);
+  expect(card.getByRole("button", { name: "Use this in the ad" })).toBeTruthy();
+});
+
+test("a given-up remake explains its alternative beside the retained older clip", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json([
+      {
+        scene: 1,
+        gave_up: {
+          reason: "The new angle was cramped.",
+          alternative: "Keep the wide shot.",
+          kept_earlier: true,
+        },
+        versions: [
+          {
+            number: 1,
+            label: "v1 first version",
+            picture: "/p1.png",
+            url: "/c1.mp4",
+            verdict: "pass",
+            problem: "",
+            in_ad: true,
+            free: false,
+            status: "kept",
+          },
+        ],
+      },
+    ]),
+  );
+  render(<Panel sessionId="one" messages={SCENES} oneAgent />);
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect(await card.findByText("Kept the earlier clip")).toBeTruthy();
+  expect(card.getByText("Keep the wide shot.")).toBeTruthy();
+});
 
 test("kept starting and end pictures reach their scene during a remake without a new message", async () => {
   const first = { number: 1, url: "/p1.png", clips: [1], ends: [] };
