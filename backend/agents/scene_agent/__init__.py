@@ -236,7 +236,9 @@ def checkpoint_ending(call: ToolCall, run: SceneAgentRun, result: str) -> str:
     return result
 
 
-def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happened]:
+def _conversation(
+    fixing: AgentFix, run: SceneAgentRun, *, ensure_card: bool = True
+) -> list[Happened]:
     step = fixing.step
     scene = step.scene
     scene.refresh_from_db()
@@ -246,7 +248,7 @@ def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happene
     scenes = list(job.scenes.order_by("number"))
     silent = is_silent(scene)
     if silent and not scene.on_screen:
-        return _silent_conversation(fixing, scenes)
+        return _silent_conversation(fixing, scenes, run)
     clip_length: float | None = None
     clip_length_problem = ""
     if silent:
@@ -302,7 +304,7 @@ def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happene
     how_to = media.how_to_shown(scene)
     if how_to is not None:
         happened.append(how_to)
-    happened.extend(_runs_so_far(scene))
+    happened.extend(_runs_so_far(scene, run))
     # Trim tool pictures while preserving the shared and how-to pictures at the beginning.
     at_start = 1 + (shared is not None) + (how_to is not None)
     shared_part = happened[:at_start]
@@ -317,7 +319,7 @@ def _conversation(fixing: AgentFix, *, ensure_card: bool = True) -> list[Happene
     ]
 
 
-def _runs_so_far(scene: Scene) -> list[Happened]:
+def _runs_so_far(scene: Scene, current: SceneAgentRun) -> list[Happened]:
     """Every run of the scene's agent so far, in order: each run's instruction, the owner's
     checked words and photos, and every tool call the agent made in it."""
     happened: list[Happened] = []
@@ -329,7 +331,10 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
         windows = list(record.scene_runs.exclude(reason=PENDING_NOTE_DELIVERED).order_by("number"))
 
         def add_window(window: SceneAgentRun) -> None:
-            happened.append(Said(by="user", text=f"Producer's instruction: {window.instruction}"))
+            instruction = f"Producer's instruction: {window.instruction}"
+            if window.pk == current.pk and scene.job.look:
+                instruction += f"\nThe ad's look: {scene.job.look}"
+            happened.append(Said(by="user", text=instruction))
             owner_check = owner_checks.context_for(scene, window.quotes)
             if owner_check:
                 happened.append(Said(by="user", text=owner_check))
@@ -378,7 +383,9 @@ def _runs_so_far(scene: Scene) -> list[Happened]:
     return happened
 
 
-def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened]:
+def _silent_conversation(
+    fixing: AgentFix, scenes: list[Scene], run: SceneAgentRun
+) -> list[Happened]:
     """A silent scene's conversation: the page, saved scenes and every run so far."""
     scene = fixing.step.scene
     job = scene.job
@@ -394,7 +401,7 @@ def _silent_conversation(fixing: AgentFix, scenes: list[Scene]) -> list[Happened
     )
     return [
         Said(by="user", text=intro),
-        *media._fit(_runs_so_far(scene), reserved=0, library_reserved=0),
+        *media._fit(_runs_so_far(scene, run), reserved=0, library_reserved=0),
     ]
 
 
@@ -548,7 +555,10 @@ def run(step: SceneStep) -> ProducedItem | None:
             last = paid.last()
             turn = (
                 loop.replay_paid_turn(
-                    step.tool_call.session, last, _conversation(fixing, ensure_card=False), tools
+                    step.tool_call.session,
+                    last,
+                    _conversation(fixing, window, ensure_card=False),
+                    tools,
                 )
                 if last is not None
                 else None
@@ -570,7 +580,7 @@ def run(step: SceneStep) -> ProducedItem | None:
                         still_shot=still_shot,
                         owner_remake=lifecycle.owner_asked(window),
                     ),
-                    conversation=_conversation(fixing),
+                    conversation=_conversation(fixing, window),
                     tools=tools,
                     since=fixing.created_at,
                     done=f"scene {step.scene.number}'s agent carried on",

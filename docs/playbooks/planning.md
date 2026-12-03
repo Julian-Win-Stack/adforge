@@ -35,6 +35,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## The plan
 
+- Choose one look before making pictures so the ad shares one light, colour and camera feel. Pick a look that suits any shop photos the ad uses.
 - Imagine the shots from the idea and what sells the product. Write who or what is in each shot, what visibly happens and where. Then check the library for that exact shot.
 - Start from a shop photo when the product is clear, the setting fits and the photo already contains everything the shot needs, or when the real pixels matter, such as a hallmark, signature or texture. Draw everything else with the shop's photos as product references.
 - Keep at least one shot where something visibly happens, such as a hand lifting the product or the product opening. A zoom on a photo cannot carry the whole ad. Normally use at most one zoom that lands on a fixed end picture.

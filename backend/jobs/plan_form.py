@@ -81,6 +81,10 @@ class PlanForm(BaseModel):
     voice: str | None = Field(
         default=None, description="How the voice sounds, or null when no scene has speech."
     )
+    look: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
+        default=None,
+        description="One sentence for this ad's light, colour and camera feel. Saved verbatim.",
+    )
     music_mood: str = Field(description="How the ad's music should sound.")
     product_option: str | None = Field(
         default=None, description="The pack, size or other option sold, in the shop's own words."

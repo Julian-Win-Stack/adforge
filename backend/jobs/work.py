@@ -155,6 +155,7 @@ from .picture_check import (
 )
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
+from .scene_look import with_ad_look
 from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
 from .scenes import (
     AD_ROOM_WORDS,
@@ -2421,15 +2422,16 @@ def _before_picture(step: SceneStep) -> ProducedItem:
                 output=BeforePicturePlan,
                 pay_once=True,
             )
+            sent_prompt = with_ad_look(job, plan.prompt)
             paid_for = (
                 _paid_calls(job, "make_before_picture")
-                .filter(handoff={"prompt": plan.prompt})
+                .filter(handoff={"prompt": sent_prompt})
                 .last()
             )
             file = (
                 paid_for.output["file"]
                 if paid_for is not None and paid_for.output is not None
-                else draw_picture(job=job, purpose="make_before_picture", prompt=plan.prompt)
+                else draw_picture(job=job, purpose="make_before_picture", prompt=sent_prompt)
             )
             return ProducedItem.objects.create(
                 job=job, kind=ProducedItem.Kind.BEFORE_PICTURE, file=file, text=plan.prompt
@@ -2793,11 +2795,14 @@ def new_scene_place(scene: Scene, drawn: Drawn, place: str) -> list[ProducedItem
             _set_place(scene, person)
             return [room, person]
         prompt = SCENE_NEW_PLACE_PROMPT.format(place=place.strip())
-        paid_for = _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": prompt}).last()
+        sent_prompt = with_ad_look(job, prompt)
+        paid_for = (
+            _paid_calls(job, "draw_scene_room").filter(handoff={"prompt": sent_prompt}).last()
+        )
         file = (
             paid_for.output["file"]
             if paid_for is not None and paid_for.output is not None
-            else draw_picture(job=job, purpose="draw_scene_room", prompt=prompt)
+            else draw_picture(job=job, purpose="draw_scene_room", prompt=sent_prompt)
         )
         room = _kept_place(scene, ProducedItem.Kind.SCENE_ROOM, file, made_from=None, prompt=prompt)
         _set_place(scene, room)
@@ -2849,13 +2854,16 @@ def _set_place(scene: Scene, place: ProducedItem) -> None:
 def _edited_once(job: Job, purpose: str, prompt: str, pictures: list[str]) -> str:
     """The picture model's picture made from `pictures` as `prompt` says, unless it was made
     before the worker stopped."""
+    sent_prompt = with_ad_look(job, prompt)
     paid_for = (
-        _paid_calls(job, purpose).filter(handoff={"prompt": prompt, "pictures": pictures}).last()
+        _paid_calls(job, purpose)
+        .filter(handoff={"prompt": sent_prompt, "pictures": pictures})
+        .last()
     )
     if paid_for is not None and paid_for.output is not None:
         file: str = paid_for.output["file"]
         return file
-    return edit_picture(job=job, purpose=purpose, prompt=prompt, pictures=pictures)
+    return edit_picture(job=job, purpose=purpose, prompt=sent_prompt, pictures=pictures)
 
 
 def _kept_place(
@@ -2938,13 +2946,16 @@ def _draw_once(
     `made_from`, unless it was drawn before the worker stopped, and keep it."""
     job = step.scene.job
     pictures = [portrait.file] if portrait else [made_from.file]
-    paid_for = _paid_calls(job, purpose).filter(handoff={"prompt": prompt, "pictures": pictures})
+    sent_prompt = with_ad_look(job, prompt)
+    paid_for = _paid_calls(job, purpose).filter(
+        handoff={"prompt": sent_prompt, "pictures": pictures}
+    )
     drawn = paid_for.last()
     if drawn is not None and drawn.output is not None:
         file = drawn.output["file"]
     else:
         with step_lines.showing(job, step_lines.MAKING_PLACE, scene_step=step):
-            file = _drawn(kind, purpose, prompt, pictures, job)
+            file = _drawn(kind, purpose, sent_prompt, pictures, job)
     newest = latest(job, kind)
     return ProducedItem.objects.create(
         job=job,
