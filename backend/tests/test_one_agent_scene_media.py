@@ -17,11 +17,10 @@ from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
 from .conftest import ScriptedProducer, a_video, handoffs, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
-from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_film import film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
