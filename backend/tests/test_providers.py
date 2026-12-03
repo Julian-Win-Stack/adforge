@@ -52,6 +52,7 @@ from gateway.types import (
     BlockedBySafetyFilter,
     ClipFailed,
     NotSetUp,
+    PictureQuality,
     ReferenceVideo,
     RefusedForMoney,
     Said,
@@ -1478,8 +1479,12 @@ def test_a_picture_openai_refuses_for_money_is_said_so_and_not_asked_again(
     assert ModelCall.objects.get().outcome == ModelCall.Outcome.FAILED
 
 
+@pytest.mark.parametrize("quality", [None, "medium"], ids=["default-high", "explicit-medium"])
 def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deployment(
-    httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    httpserver: HTTPServer,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    quality: PictureQuality | None,
 ) -> None:
     settings.OPENAI_PICTURES_KEY = "sk-openai"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
@@ -1488,25 +1493,25 @@ def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deploymen
     settings.AZURE_PICTURES_DEPLOYMENT = "our-picture-deployment"
     monkeypatch.setattr(gateway, "_wait", lambda seconds: None)
     portrait = picture(720, 1280, (180, 150, 120))
+    purpose = "draw_person" if quality is None else "make_picture"
+    request = {"prompt": "A potter.", "size": "720x1280", "quality": quality or "high"}
     httpserver.expect_oneshot_request(
-        "/v1/images/generations", method="POST", headers={"Authorization": "Bearer sk-openai"}
+        "/v1/images/generations",
+        method="POST",
+        headers={"Authorization": "Bearer sk-openai"},
+        json={**request, "model": catalog.MODEL_FOR_PURPOSE[purpose]},
     ).respond_with_json(OUT_OF_MONEY, status=429)
     httpserver.expect_oneshot_request(
         "/openai/v1/images/generations",
         method="POST",
         headers={"Authorization": "Bearer azure-key"},
-        json={
-            "model": "our-picture-deployment",
-            "prompt": "A potter.",
-            "size": "720x1280",
-            "quality": "high",
-        },
+        json={**request, "model": "our-picture-deployment"},
     ).respond_with_json(
         {"created": 1_789_849_905, "data": [{"b64_json": base64.b64encode(portrait).decode()}]}
     )
 
     with use_model(OpenAIProvider()):
-        key = draw_picture(job=None, purpose="draw_person", prompt="A potter.")
+        key = draw_picture(job=None, purpose=purpose, prompt="A potter.", quality=quality)
 
     assert file_store.read(key) == portrait
     assert [(call.provider, call.outcome) for call in ModelCall.objects.order_by("id")] == [
@@ -1555,8 +1560,9 @@ def test_without_both_azure_settings_no_picture_is_drawn_on_azure() -> None:
     ) == ("azure-key", "https://ours/openai/v1/")
 
 
+@pytest.mark.parametrize("quality", ["high", "medium"])
 def test_a_picture_made_from_others_on_azure_is_asked_of_azures_deployment(
-    httpserver: HTTPServer, settings: Settings
+    httpserver: HTTPServer, settings: Settings, quality: PictureQuality
 ) -> None:
     settings.OPENAI_PICTURES_KEY = "sk-openai"
     settings.AZURE_PICTURES_KEY = "azure-key"
@@ -1581,6 +1587,7 @@ def test_a_picture_made_from_others_on_azure_is_asked_of_azures_deployment(
         prompt="She holds the mug up.",
         pictures=[picture(720, 1280, (180, 150, 120))],
         size="1376x1712",
+        quality=quality,
         on_azure=True,
     )
 
@@ -1588,6 +1595,7 @@ def test_a_picture_made_from_others_on_azure_is_asked_of_azures_deployment(
     (request,) = sent
     assert request.form["model"] == "our-picture-deployment"
     assert request.form["size"] == "1376x1712"
+    assert request.form["quality"] == quality
 
 
 def test_a_picture_refused_at_the_accounts_hard_spend_limit_is_said_so_and_not_asked_again(

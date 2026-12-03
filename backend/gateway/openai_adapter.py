@@ -32,6 +32,7 @@ from .types import (
     ModelRequestFailed,
     NotSetUp,
     Picture,
+    PictureQuality,
     RefusedForMoney,
     Said,
     StepFinished,
@@ -241,13 +242,20 @@ class OpenAIProvider:
             reasoning="\n\n".join(reasoning),
         )
 
-    def draw(self, *, model: str, prompt: str, on_azure: bool = False) -> Picture:
+    def draw(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
+    ) -> Picture:
         client, asked_for = self._picture_client(model, on_azure)
         return _picture(
             model,
             _asked(
                 lambda: client.images.generate(
-                    model=asked_for, prompt=prompt, size=_PORTRAIT_SIZE, quality="high"
+                    model=asked_for, prompt=prompt, size=_PORTRAIT_SIZE, quality=quality
                 )
             ),
         )
@@ -259,6 +267,7 @@ class OpenAIProvider:
         prompt: str,
         pictures: Sequence[bytes],
         size: str,
+        quality: PictureQuality = "high",
         on_azure: bool = False,
     ) -> Picture:
         client, asked_for = self._picture_client(model, on_azure)
@@ -274,7 +283,7 @@ class OpenAIProvider:
                     image=image,
                     prompt=prompt,
                     size=size,
-                    quality="high",
+                    quality=quality,
                 )
             ),
         )

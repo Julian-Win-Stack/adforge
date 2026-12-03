@@ -59,6 +59,7 @@ from .types import (
     Picture,
     PictureEditHandoff,
     PictureProvider,
+    PictureQuality,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
@@ -657,13 +658,17 @@ def _halves[Picture](pictures: list[Picture]) -> tuple[list[Picture], list[Pictu
     return pictures[:middle], pictures[middle:]
 
 
-def draw_picture(*, job: Job | None, purpose: str, prompt: str) -> str:
+def draw_picture(
+    *, job: Job | None, purpose: str, prompt: str, quality: PictureQuality | None = None
+) -> str:
     """Have a model draw a picture. Returns its key in the file store."""
-    handoff = PortraitHandoff(prompt=prompt)
+    handoff = PortraitHandoff(prompt=prompt, quality=quality)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
     def draw(provider: PictureProvider, on_azure: bool) -> Picture:
-        return provider.draw(model=model, prompt=handoff.prompt, on_azure=on_azure)
+        return provider.draw(
+            model=model, prompt=handoff.prompt, quality=quality or "high", on_azure=on_azure
+        )
 
     return _picture_made(job, purpose, model, handoff, draw)
 
@@ -676,6 +681,7 @@ def edit_picture(
     pictures: Sequence[str],
     keep_shape: bool = False,
     details: dict[str, Any] | None = None,
+    quality: PictureQuality | None = None,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -683,7 +689,9 @@ def edit_picture(
     picture's shape (catalog.edit_size): a cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
     record for the caller."""
-    handoff = PictureEditHandoff(prompt=prompt, pictures=list(pictures), details=details or {})
+    handoff = PictureEditHandoff(
+        prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality
+    )
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
     def edit(provider: PictureProvider, on_azure: bool) -> Picture:
@@ -695,7 +703,12 @@ def edit_picture(
         editing = EDITING_FOR.set(purpose)
         try:
             return provider.edit(
-                model=model, prompt=handoff.prompt, pictures=given, size=size, on_azure=on_azure
+                model=model,
+                prompt=handoff.prompt,
+                pictures=given,
+                size=size,
+                quality=quality or "high",
+                on_azure=on_azure,
             )
         finally:
             EDITING_FOR.reset(editing)

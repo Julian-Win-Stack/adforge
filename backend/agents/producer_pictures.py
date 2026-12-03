@@ -115,6 +115,7 @@ class MakePicture(Tool):
                 chat_ancestry=ancestry,
                 label=self.label.strip(),
                 paid_under=call.pk,
+                quality="medium" if standalone else "high",
             )
         except PictureNotMade as not_made:
             post_notice_or_record(

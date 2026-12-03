@@ -93,6 +93,7 @@ def test_drawn_picture_and_check_share_the_selected_inputs(
     assert made.ruling == {"status": "passed", "answers": PICTURE_PASSES}
     assert paid_for().count("draw_scene_picture") == 1
     assert ("draw_scene_picture", "1152x2048") in fake_model.edits_asked
+    assert fake_model.picture_qualities[-1] == "high"
     assert set(check) == {
         "product_name",
         "product_colour",

@@ -33,6 +33,7 @@ from gateway.types import (
     ModelReply,
     ModelRequest,
     Picture,
+    PictureQuality,
     Transcription,
     TurnReply,
     TurnRequest,
@@ -184,7 +185,14 @@ class OwnerNotesProvider:
 
     # Pictures.
 
-    def draw(self, *, model: str, prompt: str, on_azure: bool = False) -> Picture:
+    def draw(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
+    ) -> Picture:
         if self.phase == "first":
             # The portrait: round 4's first talking scene's picture shows the person. The
             # before-picture: its first B-roll scene's shows the place.
@@ -194,7 +202,9 @@ class OwnerNotesProvider:
                 data=(scenes or self.ad.scenes)[0].picture, input_tokens=0, output_tokens=0
             )
         with _one_picture_at_a_time():
-            picture: Picture = self.real.draw(model=model, prompt=prompt, on_azure=on_azure)
+            picture: Picture = self.real.draw(
+                model=model, prompt=prompt, quality=quality, on_azure=on_azure
+            )
             return picture
 
     def edit(
@@ -204,6 +214,7 @@ class OwnerNotesProvider:
         prompt: str,
         pictures: Sequence[bytes],
         size: str,
+        quality: PictureQuality = "high",
         on_azure: bool = False,
     ) -> Picture:
         if self.phase == "first":
@@ -222,7 +233,12 @@ class OwnerNotesProvider:
             return Picture(data=self.ad.scene(number).picture, input_tokens=0, output_tokens=0)
         with _one_picture_at_a_time():
             picture: Picture = self.real.edit(
-                model=model, prompt=prompt, pictures=pictures, size=size, on_azure=on_azure
+                model=model,
+                prompt=prompt,
+                pictures=pictures,
+                size=size,
+                quality=quality,
+                on_azure=on_azure,
             )
             return picture
 
