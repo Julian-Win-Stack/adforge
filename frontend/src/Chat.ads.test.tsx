@@ -98,6 +98,200 @@ function finished(seq: number, ad: number) {
   });
 }
 
+async function renderMarkableAd({ earlier = false, fails = false } = {}) {
+  const times = [
+    { scene: 1, start: 0, end: 4 },
+    { scene: 2, start: 4, end: 8 },
+    { scene: 3, start: 8, end: 16 },
+  ];
+  const marked = (seq: number, position: number, url: string) =>
+    message(seq, {
+      ad: 1,
+      attachments: [{ kind: "video", position, scene: null, url, scene_times: times }],
+    });
+  const conversation = [
+    ...(earlier ? [marked(19, 3, "/media/earlier.mp4")] : []),
+    marked(41, 5, "/media/finished.mp4"),
+  ];
+  const sent: unknown[] = [];
+  const paused = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json([]);
+    if (request?.method === "POST") {
+      sent.push(JSON.parse(String(request.body)));
+      if (fails) return Response.json({ detail: "Could not save." }, { status: 500 });
+      const added = message(42, { role: "user", text: "Marked fixes received." });
+      conversation.push(added);
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+  return { sent, paused };
+}
+
+function openMarkFix() {
+  const trigger = panel().getByRole("button", { name: "Mark a fix" });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Your ad" });
+  const inPanel = within(dialog);
+  const player = inPanel.getByLabelText("Video to mark") as HTMLVideoElement;
+  Object.defineProperty(player, "duration", { value: 16 });
+  fireEvent.loadedMetadata(player);
+  return { trigger, dialog, inPanel, player };
+}
+
+function markTime(player: HTMLVideoElement, at: number) {
+  player.currentTime = at;
+  fireEvent.timeUpdate(player);
+}
+
+function addMark(
+  inPanel: ReturnType<typeof within>,
+  player: HTMLVideoElement,
+  at: number,
+  words: string,
+) {
+  markTime(player, at);
+  fireEvent.change(inPanel.getByRole("textbox", { name: "What should change here?" }), {
+    target: { value: words },
+  });
+  fireEvent.click(inPanel.getByRole("button", { name: "Add" }));
+}
+
+test("marking a finished ad opens that video and one tenth controls update the scene chip", async () => {
+  const { paused } = await renderMarkableAd();
+  const { trigger, inPanel, player } = openMarkFix();
+  expect(panel().getByRole("link", { name: "Download" }).nextElementSibling).toBe(trigger);
+  expect(player.getAttribute("src")).toBe("/media/finished.mp4");
+  expect(player.controls).toBe(false);
+  expect(player.muted).toBe(false);
+  expect(document.activeElement).toBe(inPanel.getByRole("button", { name: "Close Mark a fix" }));
+  markTime(player, 5);
+  expect(inPanel.getByText("0:05 · Scene 2")).toBeTruthy();
+  fireEvent.click(inPanel.getByRole("button", { name: "Forward a tenth of a second" }));
+  expect(player.currentTime).toBe(5.1);
+  fireEvent.click(inPanel.getByRole("button", { name: "Back a tenth of a second" }));
+  expect(player.currentTime).toBe(5);
+  const add = inPanel.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+  const field = inPanel.getByRole("textbox", {
+    name: "What should change here?",
+  }) as HTMLTextAreaElement;
+  expect(add.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "Show the handle." } });
+  expect(paused).toHaveBeenCalled();
+  expect(add.disabled).toBe(false);
+  fireEvent.click(add);
+  expect(inPanel.getByRole("heading", { name: "Fixes · 1" })).toBeTruthy();
+  expect(inPanel.getByText("Scene 2 · 0:05")).toBeTruthy();
+  expect(inPanel.getByText("Show the handle.")).toBeTruthy();
+  expect(field.value).toBe("");
+});
+
+test.each([false, true])(
+  "sending two out-of-order fixes keeps their time order (fails: %s)",
+  async (fails) => {
+    const { sent } = await renderMarkableAd({ fails });
+    const { inPanel, player } = openMarkFix();
+    addMark(inPanel, player, 9, "Show the back.");
+    addMark(inPanel, player, 5, "Show the handle.");
+    addMark(inPanel, player, 2, "Remove this.");
+    fireEvent.click(inPanel.getByRole("button", { name: "Remove fix: Remove this." }));
+    expect(inPanel.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Scene 2 · 0:05Show the handle.",
+      "Scene 3 · 0:09Show the back.",
+    ]);
+    fireEvent.click(inPanel.getByRole("button", { name: /Scene 2 · 0:05/ }));
+    expect(player.currentTime).toBe(5);
+    await act(async () => fireEvent.click(inPanel.getByRole("button", { name: "Send 2 fixes" })));
+    expect(sent).toEqual([
+      {
+        text: "",
+        fixes: {
+          video: { message: 41, position: 5 },
+          fixes: [
+            { at: 5, words: "Show the handle.", boxes: [] },
+            { at: 9, words: "Show the back.", boxes: [] },
+          ],
+        },
+      },
+    ]);
+    if (fails) {
+      expect(inPanel.getByRole("alert").textContent).toMatch(/couldn’t send/i);
+      expect(inPanel.getAllByRole("listitem")).toHaveLength(2);
+    } else {
+      expect(screen.queryByRole("dialog", { name: "Your ad" })).toBeNull();
+      expect(screen.getByText("Marked fixes received.")).toBeTruthy();
+    }
+  },
+);
+
+test("leaving asks about either added fixes or unadded words and restores focus", async () => {
+  await renderMarkableAd();
+  const { trigger, inPanel, player } = openMarkFix();
+  addMark(inPanel, player, 5, "Show the handle.");
+  const leavingPage = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leavingPage);
+  expect(leavingPage.defaultPrevented).toBe(true);
+  fireEvent.click(inPanel.getByRole("button", { name: "Close Mark a fix" }));
+  const confirming = within(screen.getByRole("alertdialog", { name: "Leave without sending?" }));
+  expect(document.activeElement).toBe(confirming.getByRole("button", { name: "Keep marking" }));
+  fireEvent.click(confirming.getByRole("button", { name: "Keep marking" }));
+  expect(inPanel.getByText("Show the handle.")).toBeTruthy();
+  fireEvent.keyDown(inPanel.getByRole("button", { name: "Close Mark a fix" }), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+  expect(screen.queryByRole("dialog", { name: "Your ad" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  const reopened = openMarkFix().inPanel;
+  expect(reopened.getByRole("heading", { name: "Fixes" })).toBeTruthy();
+  fireEvent.change(reopened.getByRole("textbox", { name: "What should change here?" }), {
+    target: { value: "Not yet added." },
+  });
+  fireEvent.click(reopened.getByRole("button", { name: "Close Mark a fix" }));
+  expect(screen.getByRole("alertdialog", { name: "Leave without sending?" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+  const empty = openMarkFix().inPanel;
+  fireEvent.click(empty.getByRole("button", { name: "Close Mark a fix" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Your ad" })).toBeNull();
+});
+
+test("marks the earlier video's own message and position", async () => {
+  const { sent } = await renderMarkableAd({ earlier: true });
+  fireEvent.click(panel().getByRole("button", { name: "Earlier versions" }));
+  fireEvent.click(panel().getByRole("button", { name: "Play version 1" }));
+  const { inPanel, player } = openMarkFix();
+  expect(player.getAttribute("src")).toBe("/media/earlier.mp4");
+  const words = "  Watch the handle.\n";
+  addMark(inPanel, player, 5, words);
+  await act(async () => fireEvent.click(inPanel.getByRole("button", { name: "Send 1 fix" })));
+  expect(sent).toEqual([
+    {
+      text: "",
+      fixes: {
+        video: { message: 19, position: 3 },
+        fixes: [{ at: 5, words, boxes: [] }],
+      },
+    },
+  ]);
+});
+
+test("a fix send holds at most ten marks", async () => {
+  await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  for (let number = 1; number <= 11; number++) {
+    addMark(inPanel, player, number, `Change ${number}.`);
+  }
+  const add = inPanel.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+  expect(add.disabled).toBe(true);
+  expect(inPanel.getByRole("heading", { name: "Fixes · 10" })).toBeTruthy();
+  expect(inPanel.getByText("10 fixes is the most for one send.")).toBeTruthy();
+  expect(inPanel.getAllByRole("listitem")).toHaveLength(10);
+});
+
 test("three finished ads make three tabs, each with its own video and versions of scene 1", async () => {
   const conversation = [
     message(1, { role: "user", text: "Make three ads for my mug." }),

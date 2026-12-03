@@ -18,6 +18,7 @@ import {
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { ideaTitles } from "./FinishedAd";
+import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { Working } from "./Working";
@@ -72,6 +73,10 @@ export function Chat({
   const [chosenAd, setChosenAd] = useState<number | null>(null);
   const [sceneAsk, setSceneAsk] = useState<SceneAsk | null>(null);
   const [earlierAsk, setEarlierAsk] = useState<EarlierAsk | null>(null);
+  const [markFix, setMarkFix] = useState<{
+    source: MarkFixSource;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   // Closed by the owner: a later finished ad doesn't open it again.
   const adsClosed = useRef(false);
   const requests = useRef(0);
@@ -128,6 +133,10 @@ export function Chat({
     setChosenAd(ad);
     setAdsOpen(true);
     if (scene !== null) setSceneAsk({ ad, scene, clip, request: ++requests.current });
+  }
+
+  function openMarkFix(source: MarkFixSource, trigger: HTMLButtonElement) {
+    setMarkFix({ source, trigger });
   }
 
   /** What the panel does about messages a poll brought: opening a chat shows its ads at once
@@ -392,20 +401,20 @@ export function Chat({
   const pasted = lastPastedPage(messages);
   const unacceptedPaste = pasted && !acceptedPastes(messages).has(pasted.seq) ? pasted : null;
   // Each ad's finished videos, oldest first, and the ad finished last.
-  const videos = new Map<number, Attachment[]>();
+  const videos = new Map<number, PanelAd["videos"]>();
   let lastFinished: number | null = null;
   for (const message of messages) {
     for (const attachment of message.attachments) {
       if (isFinishedAd(message, attachment)) {
         const ad = attachmentAd(message, attachment);
-        videos.set(ad, [...(videos.get(ad) ?? []), attachment]);
+        videos.set(ad, [...(videos.get(ad) ?? []), { attachment, message: message.seq }]);
         lastFinished = ad;
       }
     }
   }
   // An ad replanned since its newest video: that video's scene times no longer match.
   const lacksCutMap = (ad: number) =>
-    revisionOf(scenePlan, ad) > 0 && !videos.get(ad)?.at(-1)?.scene_times?.length;
+    revisionOf(scenePlan, ad) > 0 && !videos.get(ad)?.at(-1)?.attachment.scene_times?.length;
   const titles = ideaTitles(messages);
   const adLabel = (ad: number) => (work.multiAd ? `Ad ${ad}` : "Your ad");
   // The panel's tabs: every finished ad, and an ad still being made the app asked about.
@@ -446,7 +455,7 @@ export function Chat({
   const attachmentView = (message: Message, attachment: Attachment, index: number) => {
     const ad = attachmentAd(message, attachment);
     const finished = isFinishedAd(message, attachment);
-    const earlier = finished && attachment !== videos.get(ad)?.at(-1);
+    const earlier = finished && attachment !== videos.get(ad)?.at(-1)?.attachment;
     return (
       <AttachmentView
         key={attachment.position}
@@ -685,12 +694,25 @@ export function Chat({
             }}
             ask={sceneAsk}
             earlier={earlierAsk}
+            onMarkFix={openMarkFix}
           />
         )}
       </div>
     </section>
   );
-  return <RepliesProvider messages={messages}>{chat}</RepliesProvider>;
+  return (
+    <RepliesProvider messages={messages}>
+      {chat}
+      {markFix && (
+        <MarkFixPanel
+          source={markFix.source}
+          trigger={markFix.trigger}
+          onClose={() => setMarkFix(null)}
+          onSend={(fixes) => send("", [], { fixes })}
+        />
+      )}
+    </RepliesProvider>
+  );
 }
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its

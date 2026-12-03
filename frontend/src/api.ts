@@ -478,6 +478,13 @@ function scenePlanOf(response: Response): ScenePlanRevision {
   };
 }
 
+export type FixVideo = { message: number; position: number } | { clip: number };
+export type FixBox = { x: number; y: number; w: number; h: number };
+export type FixesRequest = {
+  video: FixVideo;
+  fixes: { at: number; words: string; boxes: FixBox[] }[];
+};
+
 /** What a message is besides its words: the page panel's Done sends the page text and photos
  * as a `pastedPage`, never typed. Scene notes name the scene of each file's note, with
  * `photoScenes` and `videoScenes` each in its kind's file order, and in a chat with several
@@ -490,6 +497,7 @@ export type SendAs = {
   photoAds?: number[];
   videoAds?: number[];
   passages?: PassageReply[];
+  fixes?: FixesRequest;
 };
 
 /** Whether a file the owner added is a video; anything else they add is a photo. */
@@ -501,7 +509,7 @@ export async function sendMessage(
   sessionId: string,
   text: string,
   photos: File[],
-  { ad, pastedPage, photoScenes, videoScenes, photoAds, videoAds, passages }: SendAs = {},
+  { ad, pastedPage, photoScenes, videoScenes, photoAds, videoAds, passages, fixes }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
   let request: RequestInit;
@@ -509,6 +517,7 @@ export async function sendMessage(
     const form = new FormData();
     form.append("text", text);
     if (replies) form.append("passages", JSON.stringify(replies));
+    if (fixes) form.append("fixes", JSON.stringify(fixes));
     if (ad !== undefined) form.append("ad", String(ad));
     // A video goes as a video, so the fixing agent's question can be answered with one.
     for (const photo of photos) form.append(isVideoFile(photo) ? "videos" : "photos", photo);
@@ -519,7 +528,7 @@ export async function sendMessage(
     if (pastedPage) form.append("pasted_page", "true");
     request = { method: "POST", body: form };
   } else {
-    request = jsonRequest("POST", { text, ad, passages: replies });
+    request = jsonRequest("POST", { text, ad, passages: replies, fixes });
   }
   return readJson<Sent>(await fetch(`/api/sessions/${sessionId}/messages/`, request));
 }
