@@ -7,9 +7,10 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from chat.models import Session
-from jobs import cut_and_send, scene_references, stale, work
+from jobs import cast, cut_and_send, scene_references, stale, work
 from jobs.library import library_of
 from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.plan_form import EARLIER_PRESENTER
 
 from . import hard_list, loop
 from .models import ToolCall
@@ -117,15 +118,20 @@ def _original_clip(clip: ProducedItem) -> ProducedItem:
     return clip
 
 
-def _pictured_person(picture: ProducedItem) -> ProducedItem | None:
-    """Use the portrait recorded with the draw, before an adoption took its snapshot."""
-    step = picture.step
-    while step is not None and (picture.sent or {}).get("reused_from"):
-        original = step.made_from
+def _original_picture(picture: ProducedItem) -> ProducedItem:
+    """Find the drawn picture behind any scene copies."""
+    while picture.step is not None and (picture.sent or {}).get("reused_from"):
+        original = picture.step.made_from
         if original is None or original.pk >= picture.pk:
             break
-        picture, step = original, original.step
-    return picture.person or (step.portrait if step is not None else None)
+        picture = original
+    return picture
+
+
+def _pictured_person(picture: ProducedItem) -> ProducedItem | None:
+    """Use the legacy portrait recorded with the original draw."""
+    original = _original_picture(picture)
+    return original.person or (original.step.portrait if original.step is not None else None)
 
 
 def _required_presenter(scene: Scene) -> ProducedItem | None:
@@ -135,7 +141,39 @@ def _required_presenter(scene: Scene) -> ProducedItem | None:
     return portrait
 
 
+def _required_cast(scene: Scene) -> dict[str, str]:
+    portraits = cast.portrait_keys(scene)
+    if missing := set(cast.visible(scene)) - portraits.keys():
+        names = ", ".join(sorted(missing))
+        raise loop.Refused(f"Make portraits for scene {scene.number}'s cast first: {names}.")
+    return portraits
+
+
+def _saved_cast(original: ProducedItem) -> dict[str, str] | None:
+    """Use the portraits frozen with the original picture or film, before any adoption."""
+    if original.kind == ProducedItem.Kind.STARTING_PICTURE and (original.sent or {}).get(
+        "reused_from"
+    ):
+        return None  # The original picture is unavailable. Its copy cannot prove who is shown.
+    if original.step is not None and "cast_portraits" in original.step.plan_choices:
+        portraits = original.step.plan_choices["cast_portraits"]
+        return portraits if isinstance(portraits, dict) else None
+    presenter = (
+        _clip_presenter(original)
+        if original.kind == ProducedItem.Kind.CLIP
+        else _pictured_person(original)
+    )
+    return {EARLIER_PRESENTER: presenter.file} if presenter is not None else {}
+
+
 def check_picture_presenter(scene: Scene, picture: ProducedItem) -> None:
+    if scene.people is not None:
+        if _saved_cast(_original_picture(picture)) != _required_cast(scene):
+            raise loop.Refused(
+                f"Starting picture {picture.pk} doesn't show scene {scene.number}'s saved cast. "
+                "Choose a picture of those people."
+            )
+        return
     if (portrait := _required_presenter(scene)) is not None:
         shown = _pictured_person(picture)
         if shown is None or shown.file != portrait.file:
@@ -162,6 +200,12 @@ def _clip_presenter(clip: ProducedItem) -> ProducedItem | None:
 def _matches_voice(scene: Scene, original: ProducedItem) -> bool:
     if not scene.line or scene.sound == "music":
         return True
+    if scene.people is not None and (
+        cast.speaker(scene) is None
+        or original.step is None
+        or original.step.plan_choices.get("speaker") != scene.speaker
+    ):
+        return False
     if not work.clip_voice_is_current(scene, original):
         return False
     if original.made_from is not None and original.made_from.made_from is not None:
@@ -176,7 +220,17 @@ def _matches_voice(scene: Scene, original: ProducedItem) -> bool:
 
 def _check_clip_people(scene: Scene, clip: ProducedItem) -> None:
     original = _original_clip(clip)
-    if (portrait := _required_presenter(scene)) is not None:
+    if scene.people is not None:
+        expected = _required_cast(scene)
+        if _saved_cast(original) != expected or (
+            original.picture is not None
+            and _saved_cast(_original_picture(original.picture)) != expected
+        ):
+            raise loop.Refused(
+                f"Clip {clip.pk} doesn't show scene {scene.number}'s saved cast. "
+                "Choose footage of those people."
+            )
+    elif (portrait := _required_presenter(scene)) is not None:
         shown = _clip_presenter(original)
         if shown is None or shown.file != portrait.file:
             raise loop.Refused(

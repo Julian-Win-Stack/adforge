@@ -1,5 +1,7 @@
 """The Producer can use saved media again across scenes and ads of the same chat."""
 
+from typing import Any
+
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -14,7 +16,9 @@ from jobs.library import SentList, StartingPicture, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of
-from .test_one_agent_film import film, keep, product_plan
+from .test_free_scene_plan import free_plan, free_scene
+from .test_one_agent_cast import CAST, shot
+from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_write_plan import write_through_chat
 
@@ -28,6 +32,13 @@ pytestmark = [
 def one_agent(settings: Settings) -> None:
     settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
+
+
+def product_plan() -> dict[str, Any]:
+    return free_plan(
+        free_scene(shows="The product sits on the windowsill in the light."),
+        free_scene(shows="The product is seen closer from a second angle."),
+    )
 
 
 def test_draw_with_one_scenes_picture_then_film_another_from_it(
@@ -258,8 +269,10 @@ def test_a_reused_clip_cannot_replace_the_destinations_saved_presenter(
     first = first_ad.scenes.get(number=1)
     second = second_ad.scenes.get(number=1)
     for scene in (first, second):
+        # An earlier plan stored the presenter flag without a cast list.
+        scene.people = None
         scene.saved_person_in_shot = True
-        scene.save(update_fields=["saved_person_in_shot"])
+        scene.save(update_fields=["people", "saved_person_in_shot"])
         ProducedItem.objects.create(
             job=scene.job, kind=ProducedItem.Kind.PORTRAIT, file=f"presenter-{scene.pk}.png"
         )
@@ -273,6 +286,73 @@ def test_a_reused_clip_cannot_replace_the_destinations_saved_presenter(
     )
     assert "presenter" in results_of("reuse_clip")[-1]
     assert not second.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+
+
+def test_named_cast_can_reuse_its_own_frames_and_clips_but_not_another_cast(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    line = "The handle fits my hand."
+    guest = CAST[1] | {"voice": CAST[0]["voice"], "gender": CAST[0]["gender"]}
+    plan = free_plan(
+        shot(["host"], "host", line),
+        shot(["host"], "host", line),
+        shot(["guest"], "guest", line),
+        shot(["host"], "guest", line),
+        cast=[CAST[0], guest],
+    )
+    write_through_chat(producer, fake_model, product_page_url, plan)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told(
+        "Make both portraits and draw the host's opening.",
+        [("create_person", {"name": "host"}), ("create_person", {"name": "guest"})],
+        draw(1),
+    )
+    producer.steps.run_next()
+    job = Job.objects.get()
+    host, same_cast, wrong_cast, wrong_speaker = job.scenes.order_by("number")
+    picture = host.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert picture.step is not None
+    assert picture.step.plan_choices["cast_portraits"].keys() == {"host"}
+    assert work.scene_speech(host)[0] == work.scene_speech(wrong_speaker)[0]
+
+    fake_model.respond("transcribe_line", *({"text": line} for _ in range(2)))
+    producer.told("Film the first take.", film(1))
+    producer.steps.run_next()
+    producer.told("Keep the take.", keep(1))
+    clip = stale.current_clip(host)
+    assert clip is not None
+
+    producer.told("Use the host's picture to film scene two.", film(2, picture=picture.pk))
+    assert len(producer.steps.held) == 1, results_of("film")[-1]
+    producer.steps.run_next()
+    assert handoffs("make_broll_clip")[-1]["starting_picture"] == picture.file
+
+    producer.told(
+        "Keep the host's original clip in scene two.", ("reuse_clip", {"scene": 2, "clip": clip.pk})
+    )
+    same_cast.refresh_from_db()
+    reused = stale.current_clip(same_cast)
+    assert reused is not None and reused.file == clip.file
+    assert reused.step is not None and reused.step.made_from_id == clip.pk
+    assert reused.picture is not None and reused.picture.file == picture.file
+    assert reused.picture.step is not None
+    assert reused.picture.step.made_from_id == picture.pk
+
+    producer.told(
+        "Try that same material in the guest's scene and with the guest's voice.",
+        [
+            film(3, picture=reused.picture.pk),
+            ("reuse_clip", {"scene": 3, "clip": reused.pk}),
+            ("reuse_clip", {"scene": 4, "clip": reused.pk}),
+        ],
+    )
+    assert "cast" in results_of("film")[-1]
+    assert "cast" in results_of("reuse_clip")[-2]
+    assert "voice" in results_of("reuse_clip")[-1]
+    assert not wrong_cast.produced.exists() and not wrong_speaker.produced.exists()
+    assert not producer.steps.held
+    assert len(handoffs("draw_scene_picture")) == 1
+    assert len(handoffs("make_broll_clip")) == 2
 
 
 def test_an_exact_end_cannot_carry_a_page_view_the_destination_excluded(
