@@ -1,5 +1,7 @@
 # Code counts tries for asked changes
 
+This still applies under [0024](0024-one-agent-makes-the-whole-ad.md). The Producer files the change and directly makes the counted clips.
+
 Approved by Julian on Nov 24, 2026. [#743](https://github.com/Julian-Win-Stack/adforge/issues/743)
 
 Before the change, the producer still tried a fourth time in 33 of 60 sessions for a request it

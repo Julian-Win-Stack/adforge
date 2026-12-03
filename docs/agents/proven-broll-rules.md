@@ -1,6 +1,6 @@
 # Proven B-roll rules
 
-The scene agents now get lessons from these grades as tips in their [playbooks](../playbooks/).
+The Producer gets lessons from these grades as tips in its [playbooks](../playbooks/).
 These entries record the original rules and the grades behind them. Change a tip's wording only
 with Julian's explicit OK.
 

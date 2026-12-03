@@ -4,7 +4,7 @@ Boreal-H3, Creatify's video model, films every clip. It's good, but it breaks ph
 
 ## A drawn starting pic for every clip
 
-Before filming, the scene agent draws the clip's first frame: the presenter, the room and the product. A check looks at it, and only then the video model films from it.
+For a drawn start, the Producer makes the clip's first frame with the people, setting and product it needs. A check looks at the frame before filming.
 
 Why: I think if we get the starting pic right and give the right instructions, it's hard for the video model to break the physics. The starting pic sets the direction and aligns the video model with what we want. The risk is if the starting pic is wrong, the whole clip goes wrong. So every one gets checked before any money is spent on filming.
 
@@ -12,7 +12,7 @@ How I know: in round 7 I tried sending the real photos from the product page ins
 
 ## End pics
 
-The scene agent can also draw the clip's last frame, like the finished makeup or the clean spot, and the video model always ends exactly on it.
+The Producer can also draw the clip's last frame, such as the finished makeup or the clean spot, and give the video model that frame to end on.
 
 Why: the video model doesn't know how a product looks after it's used, so it guesses. Foundation came out wrong on her face, and a cleansing gel turned into white lather. If we show it the end, it doesn't have to guess. On scenes that had failed, 14 of 20 tries worked with an end pic, then 8 of 11.
 

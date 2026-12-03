@@ -1,6 +1,6 @@
 # Getting the clip judge to agree with me
 
-After each clip is filmed, an AI judge watches it, and if it fails the clip the scene agent fixes it and films it again. The hard part was deciding what the judge should fail.
+After each clip is filmed, an AI judge watches it and reports what it sees. The Producer uses that report and the frames to choose whether to keep the clip or make another try. The hard part was deciding what the judge should fail.
 
 ## Three paths
 

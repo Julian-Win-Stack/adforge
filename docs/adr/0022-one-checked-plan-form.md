@@ -1,5 +1,7 @@
 # The Producer writes one checked plan form
 
+This still applies under [0024](0024-one-agent-makes-the-whole-ad.md). The Producer saves one checked plan with free scene descriptions and derived scene choices.
+
 The Producer sees the page and its numbered library, then writes each ad through
 `write_plan`. What appears, the picture's starting reference, the sound and the duration
 are choices for each scene. One plan can mix a person speaking, a product with voice-over

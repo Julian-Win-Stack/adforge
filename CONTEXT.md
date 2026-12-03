@@ -1,6 +1,6 @@
 # AdForge
 
-A chat app that turns a product page link into a finished short UGC video ad. The user talks to the producer in one box; it reads the page, plans the ad, creates a presenter, makes each scene and assembles the video, choosing ordinary uses and missing parts itself and telling the owner what it chose. It asks when it needs the owner's help with the page or photos, and requests approval before changing the voice or refilming.
+A chat app that turns a product page link into a finished short UGC video ad. The shop owner talks to the Producer in one place. The Producer reads the page, saves the idea and plan, makes the cast portraits and scenes, and assembles and reviews the ad. It asks for the owner's help when it needs evidence or approval.
 
 ## Language
 
@@ -42,7 +42,7 @@ What the user asks for in their own words: the link, the length, a promo code, a
 _Avoid_: Request, prompt, order
 
 **Quote**:
-An exact chunk of the shop owner's own message that the producer passes with its instruction to a scene agent. Code checks it against an owner message and keeps which message it came from.
+An exact passage from the shop owner's own message. The app checks which owner message contains it and keeps that source with the requested change.
 _Avoid_: Summary, instruction, paraphrase
 
 **Passage**
@@ -58,8 +58,8 @@ A moment on a finished ad or a scene clip, with the owner's words, up to three b
 **Asked change**:
 One result the shop owner asked for on their ad. The producer files it when it passes the owner's note. It can cover one scene or several.
 
-**Try**:
-A run opened for an owner-asked note on one scene of an asked change. It counts against that scene's limit. A technical failure with no clip uses no try.
+**Asked-change try**:
+A filmed attempt counted against one scene's allowance for an asked change. A technical failure that leaves no clip leaves the try available.
 
 **Closed**:
 An asked change that has used every try on a scene. Filming for that change on that scene ends for the rest of the session.
@@ -79,25 +79,28 @@ A shop owner's message whose number is past the session's Producer read mark. Th
 The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; a running scene agent parks and later resumes from its checkpoints. The owner's next message ends the pause.
+The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; the app can resume from the saved checkpoints. The owner's next message ends the pause.
 _Avoid_: Stop, hold, cancel
 
 ### The agents
 
 **Agent**:
-A model in a loop that chooses which tool to call next: the producer, and one scene agent per scene.
+A model in a loop that chooses which tool to call next.
 _Avoid_: Bot, assistant
 
 **Producer**:
-The one agent the user talks to for the whole session. Reads the page (its text, and its product photos as real pictures), chooses and plans, creates the person and music, starts scene agents and passes them later notes, assembles the ad and tells the owner what changed.
+The one agent the owner talks to for the whole session. It reads the page, saves the plan, makes pictures, clips and music, and edits and reviews the finished ad. It keeps the name Producer in the app's records.
 _Avoid_: Orchestrator, main agent, "the agent"
 
 **Scene agent**:
-The agent that owns one scene, talking or B-roll, for the ad's whole life in one chat. It picks photos, draws and checks a starting picture, films, reads the clip judge, and fixes. Only the producer speaks to the owner.
+The old path's per-scene helper, used in chats with the switch off during rollout. It makes and checks footage for its scene and answers the Producer. It retires when that path is removed.
 _Avoid_: Director, fixing agent, worker
 
 **Playbook**:
-Advice for one kind of scene or one step of the Producer's work. The shop owner's ask wins over the tips.
+A file of advice for one kind of scene or one step in making the ad.
+
+**Tips**
+The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
 
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
@@ -116,14 +119,24 @@ A job that points at another job in the same session as the one it varies, so th
 _Avoid_: Version, copy, alternative
 
 **Run**:
-One window of a scene agent's work, opened by the producer's instruction and the owner's checked quotes, with its own caps on starting-picture tries, end-picture tries and clips. The scene agent ends it by choosing a clip or reporting why it could not make one. A later note opens another run in the same chat.
+One stretch of making a scene, from its first making step to a kept clip or a give-up decision. It has separate allowances for starting pictures, end pictures and filmed tries. A later requested remake can open a new run.
 _Avoid_: Session, fix, try
 
 **Idea**:
-One proposed ad, including its kind, title, length, what it is built on, how it opens and why it fits. An idea following a reference ad can include one line saying what will be different from the owner's video.
+The ad's idea in one sentence, kept word for word when the Producer saves the plan. The Ideas card offers proposals with titles so the owner can choose.
+
+**Purpose**
+The one thing a scene needs to show for the ad's idea to work. A different scene can serve the same purpose.
+_Avoid_: Job of a scene
+
+**Look**
+The light, place, colours and movement of the whole ad, chosen from its feeling and the product. It guides new pictures and clips.
+
+**Cast**
+The people saved for one ad. Each has a name, a description of their looks, voice words if they speak, and one portrait when they appear.
 
 **Ideas card**:
-The session's card with three Ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
+The session's card with three proposed ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
 _Avoid_: Brief, form, questionnaire
 
 **First reply**:
@@ -134,15 +147,10 @@ One of the 3 ideas for the ad on a plan card: its style, length, title, what it 
 _Avoid_: Option, concept
 
 **Plan form**:
-The Producer's one way to plan an ad. After the owner chooses an Idea and says go, the Producer
-writes the scenes in order and chooses the ad's own person, voice, music mood and product details.
-Each scene says who appears and what happens, what is shown, whether it starts from a shop photo
-or a drawing, what is heard, and how long it plays. Spoken lines are part of the plan. Once the
-required person, music and clips are ready, the Producer reads the checks, sets any cut windows,
-writes the words page and joins the ad.
+The Producer's way to save the ad after the owner's go. It keeps the idea, look, cast, music and product choices. The ordered scenes say what each needs to show, who appears and speaks, where its first picture comes from and how long it plays.
 
 **Saved person**:
-The person whose look is kept for a job. A talking scene always shows them. Other scenes can show them or show the people named in the scene's free line.
+A named cast member whose looks and voice words are kept for the ad. The plan says who appears in a scene and which one person speaks. A speaker outside the scene's visible people is heard off camera.
 
 **Product option**:
 One of the versions a page sells under one listing (two stones, four colours, three sizes), in the page's own names. A page with two or more gets a question on the plan card asking which the ad is for, and the ad is then offered only that option's photos and those that show no single one. Not a **Variant**, which is a job.
@@ -156,14 +164,14 @@ _Avoid_: Shot, beat, clip, segment
 The part of a scene's saved clip that plays in the ad, measured by its start and length inside that clip. It belongs to the clip it was chosen for. Setting it changes the next join, and a newly filmed clip starts with its usual planned cut.
 
 **Only-text scene**:
-A cut that plays over music at its planned length. The join provides a plain backdrop for the words and graphics on the ad's words page. The cut has no saved clip or scene agent.
+A cut that plays over music at its planned length. The join provides a plain backdrop for the words and graphics on the ad's words page. The cut plays without a filmed clip.
 
 **Silent scene**:
-A scene whose sound choice is music. A scene agent can film it starting from a **real photo** or an **AI scene**. Its planned length and picture belong to that scene.
+A scene whose sound choice is music. Its clip can start from a **real photo** or a drawn picture. Its planned length and picture belong to that scene.
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
-The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the scene agent is told why and the scene stays as planned.
+The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
 _Avoid_: Hero photo, original
 
 **Talking scene**:
@@ -195,7 +203,7 @@ The description of how the presenter's voice sounds (warm, natural, chatty, age,
 _Avoid_: Voice ID, voice sample, line audio
 
 **Scene step**:
-One piece of scene work in the background: a scene agent's work, or a clip and its transcript made inside it.
+One piece of background scene work, such as drawing a picture, filming or reading the words heard in the clip. When it finishes, its result can bring pictures back to the Producer.
 _Avoid_: Task, job, render
 
 **End picture**:
@@ -203,7 +211,7 @@ The frame a clip must end on: an edit of its starting picture showing where the 
 _Avoid_: End frame, last frame, ending pic, keyframe.
 
 **Starting picture**:
-The first frame a scene's clip is made from, drawn from picked product photos and the shared picture (talking) or the room alone (B-roll), and checked before filming.
+The first frame a scene's clip is made from. It can be a new drawing, a fitted shop photo or a picture already made in the chat.
 _Avoid_: Start frame, keyframe, thumbnail
 
 **Before-picture**:
@@ -243,11 +251,11 @@ A B-roll scene showing the second of two end states one claim needs (a second wa
 _Avoid_: Pair, variant, alternate use
 
 **Clip**:
-A scene's moving picture with H3's own sound, speaking its checked line, filmed from the checked starting picture. The clip judge runs on it.
+A scene's moving picture with its own sound and any spoken line. It can be filmed from a starting picture or from example pictures. The clip judge reports what it sees.
 _Avoid_: Video, render, shot
 
 **Video form**:
-The scene agent's descriptions of framing, product, camera, action and sound that code joins into the prompt H3 receives (`backend/agents/scene_forms.py:VideoForm`). Code supplies the spoken line, voice and fixed reference and sound wording. The scene playbooks offer filming tips.
+The old path's set of fields for camera, action and sound. The Producer describes these in its own words on the one-agent path. The app supplies the spoken line, voice and required reference instructions.
 _Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
@@ -270,7 +278,7 @@ The end card's line that says where to buy: today the website of the product's l
 _Avoid_: Footer, URL line
 
 **Person**:
-The presenter in an ad: a portrait and voice words reused in every clip prompt. A voice change means filming every scene again.
+A member of the ad's cast. A voice change can require refilming the scenes that use that voice.
 _Avoid_: Avatar, actor, character, persona
 
 **Product size**:
@@ -295,7 +303,7 @@ The shop's offers in its own words, including bundles of the product, guarantees
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
 **Product photo**:
-A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels tell the scene agents which version each photo shows.
+A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
 **Hidden picture**:
@@ -333,7 +341,7 @@ The call that gives a photo the picker never saw (an owner photo, or one the pag
 _Avoid_: Tagger, classifier
 
 **Library number**:
-An item's number in the library, fixed for the ad, counting from 1 in the order items enter. The Producer and scene agents name pictures by that number.
+An item's number in the library, fixed for the ad, counting from 1 in the order items enter. The Producer names library pictures by that number.
 _Avoid_: Index, photo number (a product photo's position is another number)
 
 **Library sheet**:
@@ -381,29 +389,32 @@ _Avoid_: References, inputs, pictures sent
 ### Fixing a scene
 
 **Note**:
-The shop owner's own words about a scene they were shown, such as "the tea should actually pour". The producer passes it to that scene's agent as instruction plus checked quotes, or handles other changes itself.
+The shop owner's own words about a scene they were shown, such as "the tea should actually pour". The Producer files the requested result and works from the owner's words.
 _Avoid_: Feedback, comment, complaint
 
 **Fix**:
-A scene agent's new run for an owner note, keeping its earlier conversation and work. The last clip stays in the ad while it runs and if it gives up.
+A run to address an owner note. The previously kept clip can stay in the ad while the fix runs and can be restored if the new run gives up.
 _Avoid_: Change request, edit, revision
 
 **System note**:
-What code tells the producer in a short sentence in its conversation: a step finished or failed, a fix done or parked, a pause, a version swapped in, a stale mark, an error, the new ad shown. Never a picture. Not shown to the owner.
+A short update from the app to the Producer about a pause, a version swap, a failure or another change in state. A background step's result is a separate update and can carry pictures.
 _Avoid_: Producer message, event
 
 ### Machinery
+
+**The note**
+The app's current account of the ad, built from what the Producer has saved and sent once at the end of each turn's input. IDEA keeps the idea sentence and cast. SCENES reports what each scene needs, what has been made and the findings. NOW names the step in progress.
 
 **Tool**:
 One thing an agent can do, such as reading the page or making a scene's clip. The agent chooses which to call and when; the tool enforces the rules that matter.
 _Avoid_: Step, action, function, capability
 
 **Tool answer**:
-What a tool hands the producer: the thing it made, or "can't, because ..." with the reason. The producer chooses a way forward from the page, library and owner notes.
+The outcome of a tool call in the Producer's conversation. It can carry pictures, a result, advice or a refusal with a reason. A background making tool first answers that it started. The finished step brings its own result and pictures.
 _Avoid_: Error, refusal, result
 
 **Hard list**:
-The general refusals of a wish in `agents/hard_list.py`, each a tool answer: a new product mid-ad, a clip of an invented part without the owner's yes, and the video API's limits.
+The limits the tools enforce. A chat keeps one product, the picture model leaves out the page's how-to photos, and filming stays within the video service's input limits. The refusal tells the Producer what it can do instead.
 _Avoid_: Guards, rules, blocks
 
 **Stale**:
@@ -411,11 +422,11 @@ A scene step whose inputs changed since it ran. Code marks it and says so; the p
 _Avoid_: Dirty, outdated, invalid
 
 **Fold**:
-When the producer's conversation passes half the model's window, it first hides pictures from the oldest answers in batches, keeping their text and a way to see the pictures again. Once only the newest library, look and fresh results have pictures left, the oldest tool calls fold to one line each. The records keep the complete answers and pictures.
+When the Producer's conversation passes half the model's window, it first hides pictures from the oldest answers in batches, keeping their text and a way to see the pictures again. Once only the newest library, look and fresh results have pictures left, the oldest tool calls fold to one line each. The records keep the complete answers and pictures.
 _Avoid_: Summary, truncation, compaction
 
 **Exclude list**:
-Library items the owner does not want used for one scene; the scene agent cannot pick them or their versions.
+Library items the owner does not want used for one scene; the exclusion also covers versions of those items.
 _Avoid_: Blocklist, banned pictures
 
 **Why**:
@@ -457,11 +468,11 @@ Checks on produced work, switched on or off together: the picture check and the 
 _Avoid_: QA, review, gate
 
 **Picture check**:
-The separate check on a scene's starting picture for product match and physics. It sees none of the scene agent's chat, reasons or prompt.
-_Avoid_: Clip judge, talking picture check, scene agent
+The separate check on a scene's starting picture for product match and physics. It reviews the picture and its evidence separately from the Producer's conversation.
+_Avoid_: Clip judge, talking picture check
 
 **Auto-fix**:
-The scene agent's own next try after the picture check or clip judge fails its work, in the same chat, within the run's caps. Needs no owner approval.
+The Producer's next try after a picture or clip check finds a problem, in the same chat and within the run's allowance. Needs no owner approval.
 _Avoid_: Retry, redo (a redo is made for a fix), round (a round is one batch of owner notes)
 
 **Clip version picker**:
@@ -469,7 +480,7 @@ A scene card's strip of saved clips. Each clip has its version number and check 
 _Avoid_: Previous/Latest, "Use this one"
 
 **Try**:
-One clip the scene agent films in a run. Every try is a version the owner can watch and pick.
+One filmed clip in a run. The Producer can film up to two tries of the scene as written and up to two more of a different scene with the same purpose. Saved tries stay available on the card.
 _Avoid_: Round, remake, attempt
 
 **Version**:
@@ -481,7 +492,7 @@ A photo the owner attaches to show how something in a scene should look. It ente
 _Avoid_: Reference picture, owner picture
 
 **Reference mode**:
-The video model's mode for a B-roll scene with a planned page-video moment: the starting picture plus the cut piece as movement reference. Without one, the clip uses start-frame mode.
+The video model takes example pictures and can also take a watched video moment as a movement reference. In the old path, a watched moment goes with the starting picture instead.
 _Avoid_: Reference picture mode, way 3
 
 **Owner part**:

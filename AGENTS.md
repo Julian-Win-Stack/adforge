@@ -1,4 +1,4 @@
-AdForge: a chat agent that turns a product page into a short video ad. Django + Celery backend (`backend/`), React + Vite frontend (`frontend/`). How it works: `README.md`, part by part with code paths in `docs/how-it-works.md`; domain words: `CONTEXT.md`; decisions: `docs/adr/`.
+AdForge: a chat agent that turns a product page into a short video ad. Django + Celery backend (`backend/`), React + Vite frontend (`frontend/`). For Producer workflow, background scene steps or rollout behavior, read [How it works](docs/how-it-works.md). Domain words are in [CONTEXT.md](CONTEXT.md). Decisions are in [docs/adr/](docs/adr/).
 
 ## Working with Julian (the owner)
 
@@ -42,7 +42,7 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 
 - Local: `docker compose up` (Postgres, Redis, Django, one Celery worker, beat, Vite). Use `.env.example` for settings. Never commit `.env` or any key. Sentry's DSN (`SENTRY_DSN`) lives only in `.env`.
 - Azure (production and paid test runs): setup in `deploy/README.md`; getting on the VM, deploying and running ads there in `docs/azure.md`; run scripts in `scripts/ad-runs/`; API rate limits in `docs/rate-limits.md`.
-- **Never start a second Celery worker or restart the worker while ads are being made**: a starting worker marks every running step dead (`carry_on_after_the_worker_starts` in `backend/agents/tasks.py`). `deploy.sh` checks first.
+- **Never start a second Celery worker or restart the worker while ads are being made**: worker startup reconciles running steps and resumes checkpointed work (`carry_on_after_the_worker_starts` in `backend/agents/tasks.py`). `deploy.sh` checks first.
 - **Paid runs (evals and test ads):** copy saved runs as whole folders; watch the run's `STOP:` lines and tell Julian at once.
 - Paid services: OpenAI (pictures), Creatify/Boreal-H3 (scene clips), Firecrawl, ElevenLabs, fal. Text and vision models run on Azure OpenAI when its keys are set; Azure is paid by Julian, so keep usage reasonable and never call it free.
 
