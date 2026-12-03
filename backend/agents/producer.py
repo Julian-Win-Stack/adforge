@@ -137,7 +137,7 @@ from .one_agent_pictures import (
     ShowSceneCloseFrame,
     UseShopPhoto,
 )
-from .one_agent_scenes import DrawScenePicture
+from .one_agent_scenes import DrawScenePicture, SetOwnerPart
 from .plan_card import OPENING_GUIDANCE, ShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan, WritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
@@ -232,7 +232,7 @@ from .producer_versions import assembled_again as assembled_again
 from .producer_words import WORDS_PAGE_RULES, WriteWordsPage
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .scene_tools import PassNote, StartSceneAgent
-from .see import See
+from .see import OneAgentSee, See
 
 LEGACY_FIXING_AGENT = "fixing_agent"
 
@@ -695,6 +695,7 @@ _ONE_AGENT_TOOLS: dict[str, type[Tool]] = {
     SetReferences.name: OneAgentSetReferences,
     CreatePerson.name: CreateCastPerson,
     RemakePerson.name: RemakeCastPerson,
+    See.name: OneAgentSee,
 }
 
 
@@ -723,6 +724,7 @@ ONE_AGENT_PRODUCER = replace(
             for tool in PRODUCER.tools
             if tool not in (StartSceneAgent, PassNote)
         ),
+        SetOwnerPart,
         DrawScenePicture,
         UseShopPhoto,
         EditScenePicture,

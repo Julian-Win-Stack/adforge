@@ -118,6 +118,7 @@ STEP_NOT_MADE = _developer("step_not_made")
 STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
+SCENE_DRAW_INTERRUPTED = _owner("scene_draw_interrupted", failure=False, asks=True)
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 SCENE_REPLACED_AFTER_GIVE_UP = _owner("scene_replaced_after_give_up", failure=False)
 CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")

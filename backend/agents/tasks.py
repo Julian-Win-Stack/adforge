@@ -67,6 +67,7 @@ from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES, producer_for
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
+from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 
 logger = logging.getLogger(__name__)
 
@@ -1043,11 +1044,20 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     ),
                     f"Scene step {step_id}",
                 ),
-                charged_to(step.tool_call),
+                charged_to(
+                    step.tool_call, save_picture_intent=step.kind in one_agent_scenes.MAKING_STEPS
+                ),
                 # A step's models are never asked again, even when the step runs inside the
                 # producer's tool call that started it, as with a worker in the same process.
                 asking_again(False),
             ):
+                if (
+                    step.kind in one_agent_scenes.MAKING_STEPS
+                    and step.tool_call.model_calls.filter(
+                        outcome=ModelCall.Outcome.STARTED
+                    ).exists()
+                ):
+                    raise DrawRequestInterrupted
                 made = work.make(step)
             # Again once the work has written the prompt its model was given.
             _asked(traced, step, prompt=_prompt_given(step))
@@ -1070,6 +1080,15 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                 str(error) if refused else why_it_failed_plainly(error),
                 owner_can_help=isinstance(error, ReferencePhotoUnusable),
             )
+            if isinstance(error, DrawRequestInterrupted):
+                post_notice(
+                    step.scene.job,
+                    notices.SCENE_DRAW_INTERRUPTED,
+                    f"Scene {step.scene.number}'s picture request was interrupted before its "
+                    "result was saved. It may have been billed. Tell me if you want another try.",
+                    Message.Level.PROBLEM,
+                    scene=step.scene.number,
+                )
             _told_it_ended(step)
 
 

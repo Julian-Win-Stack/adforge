@@ -5,6 +5,8 @@ what the scene shows, or its B-roll labels, the starting picture and the clip; a
 reference list the clip. Code only says so: the producer makes again what it decides to,
 with the scene tools, and nothing is made again on its own."""
 
+from django.db.models import Q
+
 from . import scene_pictures
 from .models import ProducedItem, Scene, SceneStep
 
@@ -57,11 +59,14 @@ def current_clip(scene: Scene) -> ProducedItem | None:
     if picture is not None:
         # Of the starting picture as it stands: any version of it, one brought back being
         # the same picture (#143).
-        clips = (
-            clips.filter(picture__file=picture.file)
+        same_picture = (
+            Q(picture__file=picture.file)
             if scene_pictures.from_agent(picture)
-            else clips.filter(picture__step=picture.step)
+            else Q(picture__step=picture.step)
         )
+        # The Producer's example-led take never used the drawn starting frame.
+        examples = Q(picture__isnull=True, sent__mode="reference", step__tool_call__tool="film")
+        clips = clips.filter(same_picture | examples)
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)
     return next(

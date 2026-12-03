@@ -815,8 +815,9 @@ class SetReferences(AdTool):
             told.append("Nothing changed: the scene had these references already.")
         if call.session.one_agent:
             told.append(
-                "Drawing references go into the starting picture. A clip filmed from example "
-                "pictures can also use the chosen watched video moment."
+                "Drawing references go into the starting picture. To film a watched video moment, "
+                "give film example library pictures. For an exact starting picture, remove the "
+                "video moment first."
             )
         else:
             told.append(
