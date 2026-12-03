@@ -169,9 +169,14 @@ export function PlanCardView({
       >
         {steps > 1 && (
           <div className="plan-card-head">
-            <span className="plan-card-count" aria-live="polite">
+            <span className="plan-card-count" aria-live="polite" aria-atomic="true">
               Question {step + 1} of {steps}
             </span>
+            <div className="plan-card-progress" aria-hidden="true" data-testid="question-progress">
+              {Array.from({ length: steps }, (_, index) => (
+                <span key={index} className="plan-card-progress-bar" data-filled={index <= step} />
+              ))}
+            </div>
             <div className="plan-card-steps">
               <button
                 type="button"

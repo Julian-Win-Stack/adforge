@@ -1,7 +1,8 @@
 // The agent's stored text, read as a short list of document marks. Every run of drawn
 // words keeps its offset in the stored text, so a selection maps back to the exact words.
 
-export type Run = { text: string; start: number; bold: boolean; italic: boolean };
+type WebLink = { href: string };
+export type Run = { text: string; start: number; bold: boolean; italic: boolean; link?: WebLink };
 
 export type Block =
   | { kind: "paragraph"; runs: Run[] }
@@ -13,6 +14,7 @@ type Line = { start: number; end: number; text: string };
 
 // Tags are still text. Treat each tag as one token so its attributes stay literal too.
 const tag = /<!--[^\r\n]*?-->|<\/?[A-Za-z](?:[^<>"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*>/y;
+const webLink = /\[([^[\]\r\n]+)\]\((https?:\/\/[^\s<>()\\]+)\)/iy;
 const lineBreak = /[\r\n\u2028\u2029]/;
 const wordCharacter = /[\p{L}\p{N}]/u;
 const heading = /^#{1,6}[ \t]+(?=\S)/;
@@ -35,6 +37,16 @@ function tagLength(text: string, at: number, to: number) {
   tag.lastIndex = at;
   const match = tag.exec(text);
   return match && at + match[0].length <= to ? match[0].length : 0;
+}
+
+function explicitLink(text: string, at: number, to: number) {
+  webLink.lastIndex = at;
+  const match = webLink.exec(text);
+  if (!match) return null;
+  const [source, label, href] = match;
+  const end = at + source.length;
+  if (end > to || !URL.canParse(href)) return null;
+  return { end, labelEnd: at + 1 + label.length, link: { href } };
 }
 
 function runLength(text: string, at: number, to: number) {
@@ -68,6 +80,11 @@ function closing(text: string, at: number, length: number, to: number) {
       index += skip;
       continue;
     }
+    const link = character === "[" ? explicitLink(text, index, to) : null;
+    if (link) {
+      index = link.end;
+      continue;
+    }
     if (character !== text[at]) {
       index++;
       continue;
@@ -90,6 +107,7 @@ function addRun(runs: Run[], run: Run) {
     last &&
     last.bold === run.bold &&
     last.italic === run.italic &&
+    last.link === run.link &&
     last.start + last.text.length === run.start
   ) {
     last.text += run.text;
@@ -114,6 +132,16 @@ function inline(
     const character = text[index];
     if (character === "<") {
       index += tagLength(text, index, to) || 1;
+      continue;
+    }
+    const link = character === "[" ? explicitLink(text, index, to) : null;
+    if (link) {
+      plain(plainStart, index);
+      for (const labelRun of inline(text, index + 1, link.labelEnd, bold, italic)) {
+        addRun(runs, { ...labelRun, link: link.link });
+      }
+      index = link.end;
+      plainStart = index;
       continue;
     }
     if (character !== "*" && character !== "_") {

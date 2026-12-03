@@ -1,3 +1,4 @@
+import { Fragment, type ReactNode } from "react";
 import { agentBlocks, type Block, type Run } from "./agentText";
 import { markedPieces, MarkedStretch, usePicksIn, type Piece } from "./Passages";
 
@@ -25,18 +26,52 @@ function Words({
   return <Part data-passage-start={from}>{words}</Part>;
 }
 
+function WebLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  );
+}
+
 function Runs({ runs, marks }: { runs: Run[]; marks: Marks | null }) {
-  return runs.map((run) => {
+  function draw(run: Run, splitAtReplies: boolean) {
+    const words = (from?: number, to?: number) => {
+      const part = <Words run={run} from={from} to={to} />;
+      return splitAtReplies && run.link ? <WebLink href={run.link.href}>{part}</WebLink> : part;
+    };
     const pieces = marks?.pieces.get(run.start);
     const plain = !pieces || (pieces.length === 1 && !pieces[0].marked && !pieces[0].badges.length);
-    if (!marks || plain) return <Words key={run.start} run={run} />;
+    if (!marks || plain) return <Fragment key={run.start}>{words()}</Fragment>;
     return (
       <MarkedStretch
         key={run.start}
         pieces={pieces}
         picks={marks.picks}
-        draw={({ start, end }) => <Words run={run} from={start} to={end} />}
+        draw={({ start, end }) => words(start, end)}
       />
+    );
+  }
+
+  const groups: Run[][] = [];
+  for (const run of runs) {
+    const previous = groups.at(-1);
+    if (previous && previous[0].link === run.link) previous.push(run);
+    else groups.push([run]);
+  }
+  return groups.map((group) => {
+    const { link, start } = group[0];
+    // Keep reply buttons alongside the linked words when a reply ends within a link.
+    const splitAtReplies =
+      Boolean(link) &&
+      group.some((run) => marks?.pieces.get(run.start)?.some((piece) => piece.badges.length));
+    const words = group.map((run) => draw(run, splitAtReplies));
+    return link && !splitAtReplies ? (
+      <WebLink key={start} href={link.href}>
+        {words}
+      </WebLink>
+    ) : (
+      words
     );
   });
 }
