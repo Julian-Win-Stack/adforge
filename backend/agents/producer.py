@@ -1,5 +1,7 @@
 """The Producer: what the agent is told and which tools it may call."""
 
+from dataclasses import replace
+
 # Explicit aliases keep the names callers could import before the tools were split.
 from decimal import Decimal as Decimal
 from typing import Any as Any
@@ -644,3 +646,11 @@ PRODUCER = Agent(
     snapshot=_state_with_recovery,
     holds_the_turn=note_photos.hold_the_turn,
 )
+
+ONE_AGENT_PRODUCER = replace(PRODUCER, tools=list(PRODUCER.tools))
+
+
+def producer_for(session: Session, *, legacy: Agent | None = None) -> Agent:
+    if session.one_agent:
+        return ONE_AGENT_PRODUCER
+    return legacy if legacy is not None else PRODUCER

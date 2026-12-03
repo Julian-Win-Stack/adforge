@@ -94,6 +94,7 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # Whether only one session may make an ad at a time on this machine (see
 # another_session_is_busy). Off for a run of several ads at once (scripts/ad-runs/README.md).
 ONE_AD_AT_A_TIME = os.environ.get("ONE_AD_AT_A_TIME", "1").strip() != "0"
+ONE_AGENT = os.environ.get("ONE_AGENT", "0").strip() == "1"
 
 # New plans use H3's voice. The opt-out remains only until the old-provider contract.
 
