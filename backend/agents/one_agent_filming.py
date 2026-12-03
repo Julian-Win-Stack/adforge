@@ -538,15 +538,48 @@ def _scene_try(run: SceneAgentRun | None, row: AgentFixTry) -> int:
 def _unchanged_third_try(step: SceneStep, row: AgentFixTry, run: SceneAgentRun) -> bool:
     if _scene_try(run, row) != SAME_SCENE_TRIES + 1:
         return False
-    previous = (
+    previous = _filmed_tries(step.scene).filter(pk__lt=row.pk).first()
+    return previous is not None and not _different_shot(row, previous)
+
+
+def _filmed_tries(scene: Scene) -> QuerySet[AgentFixTry]:
+    return (
         AgentFixTry.objects.filter(
-            agent_fix__step__scene=step.scene, step__isnull=False, pk__lt=row.pk
+            agent_fix__step__scene=scene, tool_call__tool=FilmScene.name, step__isnull=False
         )
-        .select_related("step")
+        .select_related("step", "picture")
         .order_by("-pk")
-        .first()
     )
-    return previous is not None and previous.step is not None and previous.step.shows == step.shows
+
+
+def _different_shot(filmed: AgentFixTry, previous: AgentFixTry) -> bool:
+    assert filmed.step is not None and previous.step is not None
+    # Reusing another scene's picture can create a new row for the same file.
+    starting_picture = filmed.picture.file if filmed.picture is not None else None
+    previous_picture = previous.picture.file if previous.picture is not None else None
+    return starting_picture != previous_picture or filmed.step.shows != previous.step.shows
+
+
+def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
+    left = CLIP_TRIES - run.clips
+    if left <= 0:
+        return
+    # A new run can carry this scene's previous tries. Read only the tries in its budget.
+    filmed = list(_filmed_tries(scene)[: run.clips])
+    if not filmed or filmed[0].clip_id is None:
+        return
+    if any(
+        _different_shot(current, previous)
+        for offset, (current, previous) in enumerate(zip(filmed, filmed[1:], strict=False))
+        if run.clips - offset > SAME_SCENE_TRIES
+    ):
+        return
+    tries = "try" if left == 1 else "tries"
+    raise Refused(
+        f"Scene {scene.number} has {left} {tries} left. Before giving up, film a different "
+        "shot on try 3 or 4 with a different starting picture or a changed scene description "
+        "that serves the same purpose. Use keep_clip if the best try already shows the purpose."
+    )
 
 
 def retry_advice(scene: Scene, number: int) -> str:
@@ -697,8 +730,7 @@ class KeepSceneClip(AdTool, KeepClip):
 
 class GiveUpScene(AdTool):
     """End this run when no take shows the scene's purpose. Say why and what you'll do
-    instead. You can reshape the ad, carry the purpose in another scene, or move the camera
-    over a shop photo. Choose what makes the best ad."""
+    instead. You can reshape the ad or carry the purpose in another scene."""
 
     name = "give_up"
     scene: int
@@ -714,6 +746,8 @@ class GiveUpScene(AdTool):
             run = _ready_run(scene)
             explanation = f"{reason} Alternative: {alternative}"
             fixing = run.agent_fix
+            if fixing.kept_id is None and fixing.first_clip_id is None:
+                _require_different_shot(scene, run)
             kept = scene_agent.abandon_run(fixing, run, explanation, fallback_clip=fixing.kept)
             outcome = (
                 KEPT_PREVIOUS_CLIP

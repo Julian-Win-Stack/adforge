@@ -13,6 +13,7 @@ from agents import pause, tasks
 from agents.models import ToolCall
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
+from gateway.types import ClipFailed
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, paid_for, results_of
@@ -109,6 +110,9 @@ def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
     fake_model.respond("check_clip_product", failing(reason))
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
+    fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
+    producer.told("Film another take.", film(2), turn())
+    producer.steps.run_next()
     producer.told(
         "Is there another way?",
         ("give_up", {"scene": 2, "reason": reason}),
@@ -135,6 +139,10 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
 ) -> None:
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
+    if tool == "give_up":
+        fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
+        producer.told("Film another take.", film(2), turn())
+        producer.steps.run_next()
     reason = "The camera stalls at the start."
     alternative = "Film the photographed side from a lower angle."
     decision = (

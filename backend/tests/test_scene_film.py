@@ -358,6 +358,7 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     at_cap: bool,
 ) -> None:
     from agents.one_agent_filming import CLIP_TRIES
+    from gateway.types import ClipFailed
     from jobs.models import Scene, SceneAgentRun
 
     from .test_one_agent_film import film
@@ -371,6 +372,10 @@ def test_failed_filmed_tries_stay_available_when_the_run_ends(
     calling(fake_model, say, draw(3))
     run(fake_model, steps)
     for _ in range(count):
+        calling(fake_model, say, film(3))
+        run(fake_model, steps)
+    if not at_cap:
+        fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
         calling(fake_model, say, film(3))
         run(fake_model, steps)
     calling(

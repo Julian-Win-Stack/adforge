@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from gateway.types import ClipFailed
 from jobs.models import ProducedItem, Scene, SceneStep
 
 from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
@@ -140,6 +141,11 @@ def test_a_clip_landing_after_an_external_place_change_does_not_finish_the_scene
         assert "It passes." in recent_results(fake_model)[-1].text
         calling(fake_model, say, keep(2))
         assert "place changed" in results_of("keep_clip")[-1]
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    fake_model.respond("make_clip", ClipFailed("No clip came back for the new place."))
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
     calling(
         fake_model,
         say,

@@ -13,8 +13,10 @@ from jobs.models import Job, Scene
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, recorded, results_of
 from .test_free_scene_plan import free_from_checked
+from .test_idea_feeling import _directions
 from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_scene_pictures import draw, recent_results
+from .test_plan_card import CARD
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -193,6 +195,120 @@ def test_a_failed_third_try_still_warns_when_the_scene_did_not_change(
     assert "The render did not finish." in result
     assert IDEA in result and PURPOSE in result and "try 1 of 2" in result
     assert UNCHANGED_THIRD_TRY in result
+
+
+def _give_up_opening() -> tuple[str, dict[str, str | int]]:
+    return "give_up", {
+        "scene": 1,
+        "reason": "No take shows the detail.",
+        "alternative": "Show the detail in the next filmed scene.",
+    }
+
+
+@pytest.mark.parametrize("shot_change", ["camera-move", "starting-picture", "description"])
+def test_giving_up_after_two_failed_takes_requires_a_different_shot(
+    page_read: str,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    api: APIClient,
+    shot_change: str,
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Show the ideas.", ("show_plan_card", {**CARD, "ideas": _directions()}), turn())
+    producer.told(
+        "Go ahead with your pick.",
+        ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
+        ("write_plan", _approved_plan()),
+        turn(),
+    )
+    assert "Key moment" in results_of("write_plan")[-1]
+    producer.told("Draw a starting picture for the next scene.", draw(2), turn())
+    producer.steps.run_held()
+    [picture] = recent_results(fake_model)[-1].pictures
+    picture_number = int(picture.label.split()[-1])
+    for _ in range(2):
+        producer.told(
+            "Film the opening from this picture.", film(1, picture=picture_number), turn()
+        )
+        producer.steps.run_held()
+
+    producer.told("Is there another way to show the detail?", _give_up_opening(), turn())
+    answer = results_of("give_up")[-1]
+    assert answer.startswith("Refused") and "2 tries left" in answer
+    assert "different starting picture" in answer and "scene description" in answer
+    assert "same purpose" in answer and "keep_clip" in answer
+    url = f"/api/sessions/{producer.session_id}/scenes/"
+    assert not next(card for card in api.get(url).json() if card["scene"] == 1).get("gave_up")
+    assert not any(
+        "run ended without a new clip" in text for _, text in recorded(api, producer.session_id)
+    )
+
+    if shot_change == "starting-picture":
+        producer.told(
+            "Draw a view from the side.", draw(1, description="A close side view."), turn()
+        )
+        producer.steps.run_held()
+        [*_, new_picture] = recent_results(fake_model)[-1].pictures
+        picture_number = int(new_picture.label.split()[-1])
+    if shot_change == "description":
+        new_plan = free_from_checked(product_plan()["scenes"][0]) | {
+            "purpose": PURPOSE,
+            "shows": "A hand slowly turns the product around.",
+        }
+        producer.told(
+            "Change what happens in the shot.",
+            ("edit_scene", {"scene": 1, "scene_plan": new_plan}),
+            turn(),
+        )
+        assert results_of("edit_scene")[-1].startswith("Changed the plan")
+    producer.told(
+        "Try with the camera moving left.",
+        film(1, picture=picture_number, description="Move left."),
+        turn(),
+    )
+    assert results_of("film")[-1].startswith("Started")
+    producer.steps.run_held()
+    same_shot = shot_change == "camera-move"
+    assert (UNCHANGED_THIRD_TRY in recent_results(fake_model)[-1].text) == same_shot
+    sent = handoffs("make_broll_clip")
+    assert (sent[2]["starting_picture"] != sent[1]["starting_picture"]) == (
+        shot_change == "starting-picture"
+    )
+    producer.told("Can we carry the detail in the next scene?", _give_up_opening(), turn())
+
+    answer = results_of("give_up")[-1]
+    warnings = api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
+    if same_shot:
+        assert answer.startswith("Refused") and "1 try left" in answer
+        assert not any(warning["kind"] == "scene_without_clip" for warning in warnings)
+    else:
+        assert "run ended without a new clip" in answer
+        assert "Look at the whole ad against its idea" in answer
+        assert any(warning["kind"] == "scene_without_clip" for warning in warnings)
+
+
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_a_service_failure_allows_giving_up_without_a_different_shot(
+    planned: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("check_clip_product", lambda _: failing(FINDING))
+    producer.told("Draw the opening.", draw(1), turn())
+    producer.steps.run_held()
+    producer.told("Film the opening.", film(1), turn())
+    producer.steps.run_held()
+    assert FINDING in recent_results(fake_model)[-1].text
+
+    fake_model.respond("make_clip", ClipFailed("The video service could not make this clip."))
+    producer.told("Film the opening again.", film(1), turn())
+    producer.steps.run_held()
+    assert "Background step failed" in recent_results(fake_model)[-1].text
+    producer.told("Find another way to show the detail.", _give_up_opening(), turn())
+
+    assert "run ended without a new clip" in results_of("give_up")[-1]
 
 
 @pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)

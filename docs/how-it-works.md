@@ -40,8 +40,10 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and
-   the clean seconds or `give_up` with
-   a reason and an alternative. A failed scene can prompt a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
+   the clean seconds or `give_up` with a reason and an alternative. While tries remain and
+   the latest try produced a clip, giving up without an earlier clip requires a different
+   starting picture or scene description on try three or four. A failed scene can prompt
+   a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
