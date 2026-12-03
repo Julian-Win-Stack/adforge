@@ -90,7 +90,11 @@ def test_retired_producer_step_fails_without_another_payment(
     assert step.status == SceneStep.Status.FAILED
     assert "retired" in step.result
     label = "clip" if kind == HISTORICAL_SCENE_WORK else kind.replace("_", " ")
-    expected = (
+    refused = (
+        "problem",
+        f"Scene 1's {kind} step belongs to the retired scene-agent path, so it was not run.",
+    )
+    expected = [refused] + (
         [("problem", f"Scene 1's {label} couldn't be made: the video model couldn't make it.")]
         if kind in {HISTORICAL_SCENE_WORK, SceneStep.Kind.CLIP, SceneStep.Kind.STARTING_PICTURE}
         else []
