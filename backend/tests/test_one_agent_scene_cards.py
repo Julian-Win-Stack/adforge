@@ -10,11 +10,11 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Turn
 
 from .conftest import ScriptedProducer
-from .test_one_agent_film import film, keep, product_plan
+from .test_free_scene_plan import free_from_checked
+from .test_one_agent_film import film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw
 from .test_pause import pause
 from .test_scene_step_lines import _line
-from .test_write_plan import write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -148,7 +148,9 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
         "alternative": "Use the close-up in scene 1.",
     }
 
-    rewrite = {**product_plan()["scenes"][1], "shows": "The cup sits on the shelf by the door."}
+    rewrite = free_from_checked(
+        product_plan()["scenes"][1] | {"shows": "The cup sits on the shelf by the door."}
+    )
     producer.told("Rewrite scene 2.", ("edit_scene", {"scene": 2, "scene_plan": rewrite}), turn())
     assert "gave_up" not in _scene_card(api, producer.session_id, 2)
 
