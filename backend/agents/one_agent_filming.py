@@ -6,6 +6,7 @@ from pydantic import Field, StrictInt
 from chat import messages
 from chat.models import Attachment, Message
 from jobs import colours, cut_and_send, library, pace, script_words, work
+from jobs.cast import speaker
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
 
@@ -70,6 +71,10 @@ class FilmScene(AdTool):
                 run = one_agent_scenes.open_run(scene)
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise Refused(CLIP_LIMIT_REACHED)
+                if scene.people is not None and scene.line and speaker(scene) is None:
+                    raise Refused(
+                        "Name the one speaker for this line with edit_scene before filming."
+                    )
                 self.clip_seconds(scene)
                 picture = self.starting_picture(scene)
                 self.frames(call, picture)
@@ -155,15 +160,18 @@ def film(step: SceneStep) -> ProducedItem:
     if row is None:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
-        voice = work.voice_words(scene.job) if scene.line else ""
+        voice, gender, on_camera = work.scene_speech(scene)
+        member = speaker(scene) if on_camera and scene.people else None
+        speaking_person = f"{member.name} ({member.looks.rstrip('.')})" if member else ""
         first, last, end = tool.frames(call, picture)
         prompt = prose_video_prompt(
             tool.description,
             tool.sounds,
             line=scene.line,
-            on_camera=scene.sound == "speaking",
+            on_camera=on_camera,
             voice_words=voice,
-            gender=scene.job.person_gender,
+            gender=gender,
+            speaker_description=speaking_person,
             has_end=last is not None,
         )
         execution_boundary.before_film(call, fixing, picture, end)

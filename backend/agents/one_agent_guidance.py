@@ -91,9 +91,13 @@ TOOLS = {
         "Use the new mood if the owner asks to change the music. Join again to put the "
         "new track in the ad."
     ),
-    "create_person": "Use the owner's photo number for the cast member when they supply one.",
+    "create_person": (
+        "Name the cast member and make each visible member's portrait before drawing their "
+        "scenes. Use the owner's photo number when they supply one."
+    ),
     "remake_person": (
-        "Ask for the required refilm approval and wait. Clear agreement to the request in "
+        "Name the cast member whose look or voice changes. Ask for the required refilm "
+        "approval and wait. Clear agreement to the request in "
         "the owner's own words counts. A no, question, unclear answer, silence or agreement "
         "to something else does not. Give the request number and their whole reply when "
         "they agree. Give their attachment number for a replacement photo. Tell them if a "

@@ -4,14 +4,17 @@ from collections.abc import Sequence
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Q
 from pydantic import BaseModel, Field
 
 from chat import messages
 from chat.models import Attachment
 from gateway.types import Image
+from jobs import cast as ad_cast
 from jobs import library_items, scene_pictures, scene_references, work
 from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
+from jobs.plan_form import CastName
 
 from . import hard_list, scene_agent
 from .loop import Refused
@@ -137,6 +140,11 @@ class EarlierPicturePick(BaseModel):
     take: str = Field(description="What to take from this picture.")
 
 
+class CastPick(BaseModel):
+    person: CastName = Field(description="The cast member's name.")
+    take: str = Field(description="What to take from the cast member's portrait.")
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -148,7 +156,7 @@ class DrawScenePicture(AdTool):
     name = "draw_scene_picture"
     scene: int
     description: str = Field(description="The picture in your own words.")
-    picks: list[LibraryPick | EarlierPicturePick] = Field(default_factory=list)
+    picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(default_factory=list)
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
@@ -172,6 +180,7 @@ class DrawScenePicture(AdTool):
         originals = {item.number for item in library_items.originals(scene.job)}
         library_picks = [pick for pick in self.picks if isinstance(pick, LibraryPick)]
         earlier_picks = [pick for pick in self.picks if isinstance(pick, EarlierPicturePick)]
+        cast_picks = [pick for pick in self.picks if isinstance(pick, CastPick)]
         named = {pick.library_item for pick in library_picks}
         if missing := sorted(named - originals):
             raise Refused(
@@ -184,11 +193,14 @@ class DrawScenePicture(AdTool):
         hard_list.refuse_how_to_photo(scene.job, list(named))
 
         assert scene.job.session_id is not None
-        earlier = ProducedItem.objects.filter(
-            job__session_id=scene.job.session_id,
-            kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
-            step__status=SceneStep.Status.FINISHED,
-        ).exclude(file="")
+        earlier = ProducedItem.objects.filter(job__session_id=scene.job.session_id).exclude(file="")
+        earlier = earlier.filter(
+            Q(
+                kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
+                step__status=SceneStep.Status.FINISHED,
+            )
+            | Q(kind=ProducedItem.Kind.SCENE_ROOM, job=scene.job)
+        )
         by_number = earlier.in_bulk({pick.picture for pick in earlier_picks})
         if missing := sorted({pick.picture for pick in earlier_picks} - by_number.keys()):
             raise Refused(
@@ -208,12 +220,36 @@ class DrawScenePicture(AdTool):
             for number in planned
             if number not in named and number not in excluded
         )
-        if len(picks) + len(earlier_picks) > page_views.MOST_PICTURES:
+        portraits = ad_cast.scene_portraits(scene)
+        cast_names = {member.name for member in ad_cast.members(scene.job)}
+        directions = {pick.person: pick.take for pick in cast_picks}
+        if unknown := directions.keys() - cast_names:
+            names = ", ".join(sorted(unknown))
+            raise Refused(f"No cast members named {names}. Choose names from the plan.")
+        for name in directions.keys() - portraits.keys():
+            if portrait := ad_cast.portrait(scene.job, name):
+                portraits[name] = portrait
+        required = set(ad_cast.visible(scene)) if scene.people is not None else set()
+        missing_people = (required | directions.keys()) - portraits.keys()
+        if missing_people:
+            missing = ", ".join(sorted(missing_people))
+            raise Refused(
+                f"Use create_person before drawing this scene. Missing portraits: {missing}."
+            )
+        carried = [(by_number[pick.picture], pick.take) for pick in earlier_picks]
+        carried.extend(
+            (
+                item,
+                f"Match the face and appearance of cast member {name}. " + directions.get(name, ""),
+            )
+            for name, item in portraits.items()
+        )
+        if len(picks) + len(carried) > page_views.MOST_PICTURES:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
-                "including the ad's product photos. Remove some of your picks."
+                "including the product photos, cast portraits and place. Remove some of your picks."
             )
-        return picks, tuple((by_number[pick.picture], pick.take) for pick in earlier_picks)
+        return picks, tuple(carried)
 
 
 def draw(step: SceneStep) -> ProducedItem:

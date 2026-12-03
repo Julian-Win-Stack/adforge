@@ -94,6 +94,7 @@ _SENT: list[tuple[Path, Model]] = [
     (("scene_run",), SceneAgentRun),
     (("edited_from",), ProducedItem),
     (("compared_with",), ProducedItem),
+    (("photos", "*", "scene_picture"), ProducedItem),
     (("call",), ToolCall),
 ]
 _RULING: list[tuple[Path, Model]] = [
@@ -162,6 +163,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (Job, "end_card"),
     (Job, "words_page"),
     (Job, "chosen_plan"),
+    (Job, "cast"),
     (PlanCard, "card"),
     (PlanCard, "answer"),
     (Job, "words_page"),
@@ -185,6 +187,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
             "owner_words",
             "shortened_from",
             "silent",
+            "people",
         )
     ),
     (SceneAgentRun, "scene_before"),

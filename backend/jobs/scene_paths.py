@@ -76,9 +76,15 @@ def describe_planned_scene(scene: Scene) -> str:
         return f"{scene.number}. [text only, {scene.seconds:g} s, no clip] {scene.shows}"
     length = f"; {scene.seconds:g} s" if scene.seconds is not None else ""
     start = f"; library item {scene.start_photo}" if scene.start_photo is not None else ""
-    person = "yes" if scene.saved_person_in_shot else "no"
+    if scene.people is None:
+        person = "saved person: " + ("yes" if scene.saved_person_in_shot else "no")
+    else:
+        person = "people: " + (", ".join(scene.people) if scene.people else "none")
+        if scene.speaker:
+            person += f"; speaker: {scene.speaker}"
+            person += " on camera" if scene.speaker in scene.people else " off camera"
     return (
-        f"{scene.number}. [{describe_choices(scene)}{start}{length}; saved person: {person}] "
+        f"{scene.number}. [{describe_choices(scene)}{start}{length}; {person}] "
         f"Shows: {scene.shows}"
         + (f' Line: "{scene.line}".' if scene.line else "")
         + (f' Overlay: "{scene.overlay}".' if scene.overlay else "")
