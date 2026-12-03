@@ -1,9 +1,9 @@
-"""Runs a batch of ads on the Azure VM, each started with just its product link.
+"""Runs a batch of ads on the Azure VM from product links or saved first messages.
 
   python3 run.py <run-dir> --name "R8" --only <key>   # one ad
   python3 run.py <run-dir> --name "R8"                # every ad in <run-dir>/links.json not started yet
 
-<run-dir>/links.json: [{"key": "n01-some-product", "url": "https://..."}, ...].
+<run-dir>/links.json: [{"key": "n01-some-product", "url": "https://...", "message": "optional"}, ...].
 
 - Drives the deployed app's own API (http://127.0.0.1:8000, the VM-only door), so every ad is
   a normal session in the Azure app. Each session is renamed "<name> <key>" so it is easy to find.
@@ -17,6 +17,7 @@
 - Writes <run-dir>/ads.json (key -> session id) and run.json as it goes. Safe to stop and rerun:
   an ad already in ads.json is not started twice. Ends when every started ad has a finished ad
   or is listed in <run-dir>/skip.txt (one key per line: an ad that stopped for good).
+- --one-agent selects that path for new chats in this run only. run.json records each ad's path.
 - Plan card: each ad waits on its plan card after the page is read. The script answers it the
   way a shop owner pressing "Use the agent's picks" would (or picks plan --plan N), prints
   "CARD <key>: <the 3 plans>; answered: <what>" and keeps the card in run.json. An ad with no
@@ -39,6 +40,7 @@ ap.add_argument("--only"); ap.add_argument("--stagger", type=int, default=20)
 ap.add_argument("--plan", type=int, choices=[1, 2, 3], help="answer each plan card with this plan, not the agent's picks")
 ap.add_argument("--card-wait", type=float, default=15.0, help="minutes: stop an ad with no plan card by then")
 ap.add_argument("--style", choices=["person_talking", "product_shots"], help="pin the ad style in the first message")
+ap.add_argument("--one-agent", action="store_true", help="select the one-agent path for new chats in this run")
 a = ap.parse_args()
 R = a.run_dir
 PAUSE_AT, AD_HOLD = a.pause_at, a.ad_hold
@@ -60,6 +62,20 @@ def shell(code):
     if out.returncode:
         raise RuntimeError(out.stderr[-500:])
     return out.stdout
+
+
+def start_session(one_agent):
+    # The VM-only shell can set the per-chat flag without changing the public API or app setting.
+    arguments = "one_agent=True" if one_agent else ""
+    code = (
+        "from chat.models import Session\n"
+        f"session = Session.objects.create({arguments})\n"
+        "print('STARTED_SESSION', session.pk, session.one_agent)"
+    )
+    _, session_id, enabled = next(
+        line.split() for line in shell(code).splitlines() if line.startswith("STARTED_SESSION ")
+    )
+    return session_id, "one_agent" if enabled == "True" else "legacy"
 
 
 def now():
@@ -101,7 +117,10 @@ def answer_card(k, sid):
     plans = next(q for q in card["questions"] if q["key"] == "plan")["choices"]
     sent = {"use_picks": True} if a.plan is None else {"choices": {"plan": a.plan - 1}}
     req("POST", f"/sessions/{sid}/plan-cards/{card['id']}/answer/", sent)
-    titles = ", ".join(f"{n}. {p['title']} ({p['style']}, {p['seconds']} s)" for n, p in enumerate(plans, 1))
+    titles = ", ".join(
+        f"{n}. {p['title']}" if "buy" in card else f"{n}. {p['title']} ({p['style']}, {p['seconds']} s)"
+        for n, p in enumerate(plans, 1)
+    )
     return card["id"], f"CARD {k}: {titles}; answered: " + ("the agent's picks" if a.plan is None else f"plan {a.plan}")
 
 
@@ -146,6 +165,9 @@ def refusals(since):
 links = json.load(open(os.path.join(R, "links.json")))
 if a.only:
     links = [l for l in links if l["key"] == a.only]
+for link in links:
+    if "message" in link and (not isinstance(link["message"], str) or not link["message"].strip()):
+        ap.error(f"{link['key']}: message must be non-empty text")
 ads_p, run_p = os.path.join(R, "ads.json"), os.path.join(R, "run.json")
 ads = load(ads_p, {})
 problems = preflight(fresh=not ads)
@@ -239,12 +261,16 @@ while True:
             print(f"{now()} ALL DONE, ${cost:.2f} spent", flush=True); break
         if todo:
             l = todo[0]
-            sid = req("POST", "/sessions/", {})["id"]
-            first = l["url"] if a.style is None else f"{l['url']} {STYLE_PIN[a.style]}"
+            sid, path = start_session(a.one_agent)
+            first = l.get("message")
+            if first is None:
+                first = l["url"] if a.style is None else f"{l['url']} {STYLE_PIN[a.style]}"
             req("POST", f"/sessions/{sid}/messages/", {"text": first})
             ads[l["key"]] = sid; json.dump(ads, open(ads_p, "w"), indent=1)
-            run.setdefault("started_at", {})[l["key"]] = now(); json.dump(run, open(run_p, "w"), indent=1)
-            print(f"{now()} STARTED {l['key']} {sid} (live {len(live)+1}, left {len(todo)-1}, spent ${cost:.2f})", flush=True)
+            run.setdefault("started_at", {})[l["key"]] = now()
+            run.setdefault("agent_paths", {})[l["key"]] = path
+            json.dump(run, open(run_p, "w"), indent=1)
+            print(f"{now()} STARTED {l['key']} {sid} via {path} (live {len(live)+1}, left {len(todo)-1}, spent ${cost:.2f})", flush=True)
             time.sleep(a.stagger); continue
         print(f"{now()} live {len(live)}, done {len(done & set(ads.values()))}, spent ${cost:.2f}", flush=True)
     except Exception as e:  # a hiccup in the API or docker must not stop the money watch
