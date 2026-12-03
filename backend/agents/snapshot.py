@@ -15,6 +15,7 @@ from django.utils import timezone
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
 from jobs import ad_words, product_card, work
+from jobs import cast as ad_cast
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
@@ -74,6 +75,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"Idea: {title}.")
         if idea := plan_idea(job, session.one_agent):
             lines.append(idea)
+        if session.one_agent and (cast := _cast_words(job)):
+            lines.append(cast)
         lines.append(_words_page_status(job))
         if not scenes:
             lines.append("The plan has not been written yet.")
@@ -327,11 +330,37 @@ def plan_idea(job: Job, one_agent: bool) -> str:
     return f"Idea sentence: {job.idea}" if one_agent and job.idea else ""
 
 
+def _cast_words(job: Job) -> str:
+    lines = []
+    for member in ad_cast.members(job):
+        portrait = ad_cast.portrait(job, member.name)
+        number = (
+            job.product.library.filter(
+                file=portrait.file, label=f"Portrait of cast member {member.name}."
+            )
+            .values_list("number", flat=True)
+            .first()
+            if portrait is not None
+            else None
+        )
+        state = (
+            f"library portrait {number}"
+            if number is not None
+            else ("portrait made" if portrait is not None else "portrait to make")
+        )
+        lines.append(
+            f"{member.name} ({member.gender}, {state}): {member.looks} "
+            f"Voice: {member.voice or 'silent'}."
+        )
+    return "Cast:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
+
+
 def ad_in_full(job: Job, plan: str, *, with_purpose: bool = False) -> str:
     """The whole ad: its `plan` as the producer is told it, then every scene in full."""
     return "\n\n".join(
         [
             plan,
+            *([cast] if with_purpose and (cast := _cast_words(job)) else []),
             *(
                 scene_in_full(scene, with_purpose=with_purpose)
                 for scene in job.scenes.order_by("number")

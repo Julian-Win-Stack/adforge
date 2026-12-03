@@ -1,9 +1,16 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
 from collections.abc import Sequence
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
@@ -18,6 +25,8 @@ def _not_blank(words: str) -> str:
 
 PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
+CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+EARLIER_PRESENTER = "presenter"
 
 
 class ScenePlan(BaseModel):
@@ -58,6 +67,8 @@ class SceneWithPurpose(ScenePlan):
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
     )
+    people: list[str] | None = None
+    speaker: str = ""
 
 
 class FreeScenePlan(BaseModel):
@@ -67,7 +78,13 @@ class FreeScenePlan(BaseModel):
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
     )
     shows: str = Field(description="Who is there, what happens and where, in your own words.")
-    saved_person_in_shot: bool = Field(description="Whether the ad's saved person appears.")
+    people: list[CastName] = Field(
+        default_factory=list, description="Names of the cast members visible in this scene."
+    )
+    speaker: CastName | None = Field(
+        default=None,
+        description="The one cast member who says the line. Outside people means off camera.",
+    )
     line: str | None = Field(default=None, description="The words to say, or null for no speech.")
     seconds: float = Field(description="The planned cut in seconds before the edit.")
     start_photo: int | None = Field(
@@ -75,21 +92,35 @@ class FreeScenePlan(BaseModel):
     )
     text_only: bool = Field(description="True for a words-page scene with no clip.")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_earlier_scene(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "saved_person_in_shot" not in value:
+            return value
+        value = value.copy()
+        if value.pop("saved_person_in_shot"):
+            value.setdefault("people", [EARLIER_PRESENTER])
+            if value.get("line"):
+                value.setdefault("speaker", EARLIER_PRESENTER)
+        return value
+
     def for_storage(self) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
         starts: StartsFrom = "real_photo" if self.start_photo is not None else "drawn"
         if self.text_only:
             on_screen: OnScreen = "text"
             sound: Sound = "music"
-        elif self.line and self.saved_person_in_shot:
+        elif self.line and self.speaker in self.people:
             on_screen, sound = "talking", "speaking"
         else:
-            on_screen = "using" if self.saved_person_in_shot else "product"
+            on_screen = "using" if self.people else "product"
             sound = "voice_over" if self.line else "music"
         return SceneWithPurpose(
             purpose=self.purpose,
             shows=self.shows,
-            saved_person_in_shot=self.saved_person_in_shot,
+            saved_person_in_shot=bool(self.people),
+            people=list(dict.fromkeys(self.people)),
+            speaker=self.speaker or "",
             line=self.line,
             seconds=self.seconds,
             start_photo=self.start_photo,
@@ -110,7 +141,16 @@ class SavedPerson(BaseModel):
     gender: Literal["man", "woman"] = Field(description="How the saved person presents.")
 
 
-class AdPlanChoices(BaseModel):
+class CastMember(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    name: CastName = Field(description="A short name used when this person appears or speaks.")
+    looks: str = Field(description="What the person's face, hair and usual clothing look like.")
+    gender: Literal["man", "woman"] = Field(description="How the person presents.")
+    voice: str = Field(description="How the voice sounds, or empty for a person who never speaks.")
+
+
+class _SinglePresenter(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     person: SavedPerson | None = Field(
@@ -119,6 +159,11 @@ class AdPlanChoices(BaseModel):
     voice: str | None = Field(
         default=None, description="How the voice sounds, or null when no scene has speech."
     )
+
+
+class AdPlanChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
     music_mood: str = Field(description="How the ad's music should sound.")
     product_option: str | None = Field(
         default=None, description="The pack, size or other option sold, in the shop's own words."
@@ -133,5 +178,5 @@ class _PlannedScenes(BaseModel):
     scenes: Sequence[ScenePlan] = Field(description="The scenes, in the order they play.")
 
 
-class PlanForm(AdPlanChoices, _PlannedScenes):
+class PlanForm(AdPlanChoices, _SinglePresenter, _PlannedScenes):
     """The checked form used by existing plans and by the saved scene representation."""

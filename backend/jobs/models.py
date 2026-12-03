@@ -275,6 +275,7 @@ class Job(models.Model):
     person_voice = models.TextField(
         blank=True, help_text="The producer's description of the person's voice."
     )
+    cast = models.JSONField(null=True, blank=True)
     music_mood = models.TextField(
         blank=True, help_text="The mood of the ad's instrumental music, from its plan."
     )
@@ -735,6 +736,8 @@ class Scene(models.Model):
         blank=True,
         help_text="Whether the ad's saved person appears. Null for a legacy scene.",
     )
+    people = models.JSONField(null=True, blank=True)
+    speaker = models.CharField(max_length=100, blank=True)
     kind_why = models.TextField(
         blank=True,
         help_text="Why the planner chose this scene kind; required for new B-roll scenes.",
@@ -1025,11 +1028,23 @@ class Scene(models.Model):
         )
         if not shows_saved_person:
             return None
-        return self.job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).order_by("version").last()
+        if self.people is not None:
+            return None
+        from .cast import portrait
+        from .plan_form import EARLIER_PRESENTER
+
+        return portrait(self.job, EARLIER_PRESENTER)
 
     def plan_choices(self) -> dict[str, Any]:
         """The checked form's inputs, separate from the old style's filming fields."""
-        return {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
+        choices = {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
+        if self.people is not None:
+            from .cast import portrait_keys
+
+            choices.update(
+                people=self.people, speaker=self.speaker, cast_portraits=portrait_keys(self)
+            )
+        return choices
 
     def current_picture(self) -> ProducedItem | None:
         """The starting picture the scene's clip is made from: the newest version made for what
@@ -1476,6 +1491,7 @@ class ProducedItem(models.Model):
     )
     kind = models.CharField(max_length=20, choices=Kind.choices)
     version = models.PositiveSmallIntegerField(default=1)
+    cast_name = models.CharField(max_length=100, blank=True)
     file = models.CharField(
         max_length=500,
         blank=True,

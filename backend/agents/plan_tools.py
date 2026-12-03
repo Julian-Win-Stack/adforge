@@ -2,19 +2,23 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from django.db import transaction
 from pydantic import Field, field_validator, model_validator
 
 from chat.models import Message
+from jobs import cast as ad_cast
 from jobs import colours, notices, plan_edits, product_options, work
 from jobs.library import LibraryEntry, library_of
-from jobs.models import Job, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene
 from jobs.plan_form import (
+    EARLIER_PRESENTER,
     AdPlanChoices,
+    CastMember,
     FreeScenePlan,
     PlanForm,
     PlanWords,
@@ -95,7 +99,9 @@ class WritePlan(_PlanTarget, PlanForm):
     def run(self, call: ToolCall) -> str:
         return self.save_plan(call)
 
-    def save_plan(self, call: ToolCall, *, idea: str | None = None) -> str:
+    def save_plan(
+        self, call: ToolCall, *, idea: str | None = None, cast: list[CastMember] | None = None
+    ) -> str:
         free_scenes = idea is not None
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
@@ -127,12 +133,34 @@ class WritePlan(_PlanTarget, PlanForm):
                 listed_colours=job.product.colours,
                 target_seconds=target,
                 free_scenes=free_scenes,
+                cast=cast,
             )
-            kept = self._scenes_to_keep(job, old, checked, {item.number: item for item in library})
+            if cast is not None:
+                earlier = {person.name: person for person in ad_cast.members(job)}
+                for member in cast:
+                    saved = earlier.get(member.name)
+                    if saved is None or saved == member:
+                        continue
+                    affected = ad_cast.affected_scenes(
+                        job,
+                        member.name,
+                        look=(saved.looks, saved.gender) != (member.looks, member.gender),
+                        voice=(saved.voice, saved.gender) != (member.voice, member.gender),
+                    )
+                    filmed = job.produced.filter(
+                        scene__in=affected, kind=ProducedItem.Kind.CLIP
+                    ).exists()
+                    if filmed or ad_cast.portrait(job, member.name) is not None:
+                        checked.problems.append(
+                            f'Use remake_person to change the saved cast member "{member.name}".'
+                        )
+            kept = self._scenes_to_keep(
+                job, old, checked, {item.number: item for item in library}, cast=cast
+            )
             if free_scenes and needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
-                return self._save(call, job, checked, old, kept, target, idea=idea)
+                return self._save(call, job, checked, old, kept, target, idea=idea, cast=cast)
         if checked.needs_product_photo and not free_scenes:
             _ask_for_product_photo(call, job)
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
@@ -146,6 +174,8 @@ class WritePlan(_PlanTarget, PlanForm):
         old: dict[int, Scene],
         checked: CheckedPlan,
         library: dict[int, LibraryEntry],
+        *,
+        cast: list[CastMember] | None,
     ) -> dict[int, Scene]:
         """Find the exact old rows that can fill positions in the new plan."""
         kept = {}
@@ -200,7 +230,13 @@ class WritePlan(_PlanTarget, PlanForm):
             changed = [
                 description for name, description in _SAME_FIELDS if proposed[name] != fields[name]
             ]
-            if requested.sound != "music" and proposed_voice != work.voice_words(job):
+            if cast is not None and isinstance(requested, _StoredReplannedScene):
+                if requested.people != ad_cast.visible(previous):
+                    changed.append("the people on screen")
+                earlier_speaker = ad_cast.speaker(previous)
+                if requested.speaker != (earlier_speaker.name if earlier_speaker else ""):
+                    changed.append("the speaker")
+            elif requested.sound != "music" and proposed_voice != work.voice_words(job):
                 changed.append("the ad's voice")
             if (
                 requested.saved_person_in_shot
@@ -244,6 +280,7 @@ class WritePlan(_PlanTarget, PlanForm):
         target: int | None,
         *,
         idea: str | None,
+        cast: list[CastMember] | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -280,9 +317,10 @@ class WritePlan(_PlanTarget, PlanForm):
                     new_purposes.append(scene)
             Scene.objects.bulk_update(legacy, ["seconds"])
             Scene.objects.bulk_update(new_purposes, ["purpose"])
-        job.person_gender = self.person.gender if self.person else ""
-        job.person_looks = self.person.looks if self.person else ""
-        job.person_voice = self.voice or ""
+        if cast is None:
+            job.person_gender = self.person.gender if self.person else ""
+            job.person_looks = self.person.looks if self.person else ""
+            job.person_voice = self.voice or ""
         job.music_mood = self.music_mood
         job.product_option = checked.product_option
         job.product_colour = colours.entry(self.product_colour or "")
@@ -305,6 +343,9 @@ class WritePlan(_PlanTarget, PlanForm):
         if idea is not None:
             job.idea = idea
             updated.append("idea")
+        if cast is not None:
+            job.cast = [member.model_dump() for member in cast]
+            updated.append("cast")
         job.save(update_fields=updated)
         total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
         count = len(self.scenes)
@@ -347,13 +388,44 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     name = "write_plan"
     idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
+    cast: list[CastMember] = Field(default_factory=list, description="The named people in the ad.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_earlier_plan(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        value = value.copy()
+        person = value.pop("person", None)
+        voice = value.pop("voice", None)
+        if "cast" not in value and (isinstance(person, dict) or voice):
+            value["cast"] = [
+                {
+                    "name": EARLIER_PRESENTER,
+                    "looks": "",
+                    "gender": "woman",
+                    **(person if isinstance(person, dict) else {}),
+                    "voice": voice or "",
+                }
+            ]
+            if isinstance(scenes := value.get("scenes"), list):
+                value["scenes"] = [
+                    scene | {"speaker": EARLIER_PRESENTER}
+                    if isinstance(scene, dict)
+                    and scene.get("line")
+                    and not scene.get("speaker")
+                    and not scene.get("text_only")
+                    else scene
+                    for scene in scenes
+                ]
+        return value
 
     def run(self, call: ToolCall) -> str:
         normalized = WritePlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes"})
+            self.model_dump(exclude={"idea", "scenes", "cast"})
             | {"scenes": [scene.for_storage() for scene in self.scenes]}
         )
-        return normalized.save_plan(call, idea=self.idea)
+        return normalized.save_plan(call, idea=self.idea, cast=self.cast)
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

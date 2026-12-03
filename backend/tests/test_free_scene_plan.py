@@ -86,7 +86,7 @@ def test_scene_choices_are_derived_from_the_free_plan(
     tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "write_plan")
     shape = tool.arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]["properties"]
     assert not {"on_screen", "starts_from", "sound"} & set(shape)
-    assert {"shows", "purpose", "seconds", "text_only", "saved_person_in_shot"} <= set(shape)
+    assert {"shows", "purpose", "seconds", "text_only", "people", "speaker"} <= set(shape)
 
     producer.told("Read the current plan.", ("read_ad", {"scene": None}), "Here is the plan.")
     [read] = results_of("read_ad")
@@ -210,7 +210,7 @@ def test_scene_edits_return_advice_and_keep_the_changes(
 
 
 @pytest.mark.real_ffmpeg
-def test_a_person_using_the_product_and_speaking_joins_with_captions(
+def test_a_saved_presenter_from_an_earlier_plan_still_films_and_joins_with_captions(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -234,8 +234,21 @@ def test_a_person_using_the_product_and_speaking_joins_with_captions(
             voice="Warm and conversational",
         ),
     )
+    # The ad and scene fields as they were stored before named casts.
+    job = Job.objects.get()
+    job.cast = None
+    job.person_gender = "woman"
+    job.person_looks = "Dark curls"
+    job.person_voice = "Warm and conversational"
+    job.save(update_fields=["cast", "person_gender", "person_looks", "person_voice"])
+    job.scenes.update(people=None, speaker="")
+    producer.told("Read the ad.", ("read_ad", {"scene": None}), "Here is the plan.")
+    assert "presenter" in results_of("read_ad")[-1]
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("transcribe_line", {"text": line})
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
     producer.told(
         "Draw the first picture.",
         (
@@ -264,3 +277,20 @@ def test_a_person_using_the_product_and_speaking_joins_with_captions(
     assert " ".join(caption["text"] for caption in ad.captions) == line
     messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert any(attachment["finished_ad"] for msg in messages for attachment in msg["attachments"])
+
+    narrator = {
+        "name": "presenter",
+        "looks": "Dark curls",
+        "gender": "woman",
+        "voice": "Warm and conversational",
+    }
+    prior = job.scenes.get()
+    producer.told(
+        "Save the same scene with its named cast.",
+        ("write_plan", free_plan(scene | {"same_as": 1}, cast=[narrator])),
+        "The existing scene is still in this plan.",
+    )
+    assert "kept earlier scene 1" in results_of("write_plan")[-1]
+    job.refresh_from_db()
+    assert job.person_voice == narrator["voice"]
+    assert job.scenes.get().pk == prior.pk

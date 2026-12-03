@@ -60,6 +60,13 @@ def matches(picture: ProducedItem, scene: Scene) -> bool:
     ):
         return False
     record = picture.sent or {}
+    if scene.people is not None:
+        from .cast import portrait_keys
+
+        if picture.step is None or picture.step.plan_choices.get("cast_portraits") != portrait_keys(
+            scene
+        ):
+            return False
     if any(getattr(scene, field) != value for field, value in record.get("scene", {}).items()):
         return False
     if "planned_colour" in record and record["planned_colour"] != cut_and_send.planned_colour(
