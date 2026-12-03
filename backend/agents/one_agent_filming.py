@@ -483,6 +483,7 @@ def film(step: SceneStep) -> ProducedItem:
             speaker_description=speaking_person,
             has_end=last is not None,
             has_start=first is not None,
+            pinned=tool.move != "action",
         )
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)

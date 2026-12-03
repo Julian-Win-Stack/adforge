@@ -73,6 +73,9 @@ def test_a_still_shot_uses_the_previewed_crop_and_its_starting_picture(
 
     [sent] = handoffs("make_broll_clip")
     assert description in sent["prompt"]
+    assert "already moving" in sent["prompt"]
+    assert "evenly" in sent["prompt"]
+    assert "last frame only at the end" in sent["prompt"]
     assert (sent["starting_picture"], sent["end_picture"]) == (
         (cropped, start) if direction == PULL_BACK else (start, cropped)
     )
