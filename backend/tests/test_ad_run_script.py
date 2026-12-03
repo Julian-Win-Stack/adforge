@@ -36,7 +36,9 @@ def test_the_run_records_which_agent_received_each_first_message(
     def api(request: urllib.request.Request, *, timeout: int) -> io.BytesIO:
         nonlocal read_calls
         path = request.selector.removeprefix("/api/sessions/").strip("/")
-        data = json.loads(request.data) if request.data else None
+        body = request.data
+        assert body is None or isinstance(body, bytes)
+        data = json.loads(body) if body else None
         method = request.get_method()
         if not path and method == "GET":
             read_calls += 1
@@ -49,7 +51,7 @@ def test_the_run_records_which_agent_received_each_first_message(
             assert isinstance(data, dict)
             sent[ident] = data["text"]
         elif operation == "messages" and method == "GET":
-            plan = {"title": "A small everyday fix"}
+            plan: dict[str, str | int] = {"title": "A small everyday fix"}
             card = {"id": 1, "state": "open", "questions": [{"key": "plan", "choices": [plan]}]}
             if one_agent:
                 card["buy"] = "Packs flat"
@@ -57,6 +59,7 @@ def test_the_run_records_which_agent_received_each_first_message(
                 plan.update(style="product_shots", seconds=15)
             return io.BytesIO(json.dumps([{"plan_card": card}]).encode())
         elif operation == "plan-cards/1/answer" and method == "POST":
+            assert isinstance(data, dict)
             approved[ident] = data
         elif not operation and method == "GET":
             return io.BytesIO(b'{"name":"Comparison fake-name"}')
