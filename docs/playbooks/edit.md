@@ -75,7 +75,7 @@ Read the words-page findings before joining. Fix a missing end-card product phot
 - Stay within the clean seconds reported by the clip check.
   <!-- Old path: - Stay within the clean seconds the scene agent reported. -->
 - Start when things are already moving. Skip the moments when a hand or camera is getting going.
-- End when the action lands, before it drifts.
+- End when the action lands, before it drifts. Slide the trim window to keep the key moment on screen before moving a cut or refilming.
 - Use at least 2 clean seconds per shot. Use 1.5 seconds only for the opening hook.
 - Hold each shot long enough to read its text once.
 - With music, move the cut within the clean time to land on a beat.
