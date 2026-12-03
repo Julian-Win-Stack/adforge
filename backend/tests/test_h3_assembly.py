@@ -149,19 +149,13 @@ def test_the_chat_assembles_clips_and_written_captions(
     for start, end in [(0.2, 0.8), (5.2, 5.8), (10.2, 10.8)]:
         assert loudness(data, "voice", between=(start, end)) > -40
         assert loudness(data, "music", between=(start, end)) > -40
-    # A fifth of the original music's amplitude is 14 dB lower.
-    assert loudness(data, "music", between=(2, 3)) == pytest.approx(
-        loudness(music_path.read_bytes(), "music", between=(2, 3)) - 14, abs=1
-    )
-    # Where no one talks, the music rises to near full, 0.9 of itself, 1 dB down: on the end
-    # card, and in the pause of over a second between the lines, unless scene 2's words have
-    # no times, when all of its clip may be voice.
-    alone = loudness(music_path.read_bytes(), "music", between=(2, 3)) - 1
-    assert loudness(data, "music", between=(11.6, 10.8 + END_CARD_SECONDS)) == pytest.approx(
-        alone, abs=1
-    )
+    # The relative rise from 0.2 to 0.9 survives normalization. Music rises in the pause
+    # when the transcript shows the gap, and always on the end card.
+    under = loudness(data, "music", between=(2, 3))
+    alone = loudness(data, "music", between=(11.6, 10.8 + END_CARD_SECONDS))
+    assert alone == pytest.approx(under + 13, abs=1)
     pause = loudness(data, "music", between=(5.3, 5.7))
-    assert pause == pytest.approx(alone - 13 if missing_transcript else alone, abs=1)
+    assert pause == pytest.approx(under if missing_transcript else alone, abs=1)
     assert (
         "each clip with its own sound, up to 0.5 seconds after its last word"
         in results_of("assemble_ad")[-1]
