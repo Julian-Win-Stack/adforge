@@ -478,10 +478,6 @@ function scenePlanOf(response: Response): ScenePlanRevision {
   };
 }
 
-/** What a message is besides its words: the page panel's Done sends the page text and photos
- * as a `pastedPage`, never typed. Scene notes name the scene of each file's note, with
- * `photoScenes` and `videoScenes` each in its kind's file order, and in a chat with several
- * ads its ad beside it, with `photoAds` and `videoAds`. */
 export type FixVideo = { message: number; position: number } | { clip: number };
 export type FixBox = { x: number; y: number; w: number; h: number };
 export type FixesRequest = {
@@ -489,6 +485,10 @@ export type FixesRequest = {
   fixes: { at: number; words: string; boxes: FixBox[] }[];
 };
 
+/** What a message is besides its words: the page panel's Done sends the page text and photos
+ * as a `pastedPage`, never typed. Scene notes name the scene of each file's note, with
+ * `photoScenes` and `videoScenes` each in its kind's file order, and in a chat with several
+ * ads its ad beside it, with `photoAds` and `videoAds`. */
 export type SendAs = {
   ad?: number;
   pastedPage?: boolean;
