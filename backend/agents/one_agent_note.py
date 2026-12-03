@@ -1,6 +1,7 @@
 """The one-agent note, assembled from plans, scene runs and saved work."""
 
 from collections.abc import Mapping, Sequence
+from enum import Enum, auto
 
 from django.db.models import Q
 
@@ -11,6 +12,12 @@ from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, Sc
 from . import playbooks
 
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
+
+
+class _SceneWork(Enum):
+    READY = auto()
+    MAKING = auto()
+    GIVEN_UP = auto()
 
 
 def for_ad(
@@ -38,11 +45,13 @@ def for_ad(
         lines.append(f"{person}.")
     lines.extend(("", "SCENES"))
     unmade = []
+    ready = bool(scenes)
     if scenes:
         for scene in scenes:
-            state, needs_making = _scene_state(scene)
+            state, work_state = _scene_state(scene)
             lines.append(_scene_line(scene, state))
-            if needs_making:
+            ready = ready and work_state is _SceneWork.READY
+            if work_state is _SceneWork.MAKING:
                 unmade.append(scene)
     else:
         lines.append("No scenes saved.")
@@ -53,7 +62,7 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
-    reminders = _reminder_steps(job, scenes, unmade, editing=editing)
+    reminders = _reminder_steps(job, scenes, unmade, editing=editing and ready)
     if reminders:
         lines.extend(("", f"NOW: {', '.join(reminders)}"))
         for step, book in reminders.items():
@@ -69,9 +78,9 @@ def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     return f"{scene.number}{purpose}{shown} {' '.join(states)}"
 
 
-def _scene_state(scene: Scene) -> tuple[list[str], bool]:
+def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
     if scene.kind == Scene.Kind.TEXT:
-        return ["Words only."], False
+        return ["Words only."], _SceneWork.READY
     run = (
         SceneAgentRun.objects.filter(
             agent_fix__step__scene=scene, agent_fix__step__kind__in=_MAKING
@@ -87,7 +96,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], bool]:
             selected,
             f"Check: {_clip_finding(clip)}.",
             *([given_up] if given_up else []),
-        ], False
+        ], _SceneWork.READY
     states = []
     if picture := scene.current_picture():
         states.append(f"Picture {picture.pk}.")
@@ -100,7 +109,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], bool]:
         making = "Filming" if running.kind == SceneStep.Kind.FILM_SCENE else "Making the picture"
         states.append(f"{making}.")
     if given_up:
-        return [*states, given_up], False
+        return [*states, given_up], _SceneWork.GIVEN_UP
     active = run if run is not None and run.finished_at is None else None
     if active is not None:
         attempt = (
@@ -137,7 +146,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], bool]:
     if not states:
         states.append("Not made.")
     states.append(_tries_left(active.clips if active else 0, running=running is not None))
-    return states, True
+    return states, _SceneWork.MAKING
 
 
 def _kept_try(scene: Scene, clip: ProducedItem) -> int | None:
