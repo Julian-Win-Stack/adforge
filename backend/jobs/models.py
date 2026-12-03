@@ -230,6 +230,7 @@ class Job(models.Model):
         "Variants are siblings, not versions.",
     )
     target_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
+    idea = models.TextField(blank=True, help_text="The ad's idea in one sentence, from its plan.")
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -747,6 +748,9 @@ class Scene(models.Model):
         blank=True,
         help_text="Who is in the shot and what happens, in plain words. Blank for a legacy "
         "scene where the person talks to camera.",
+    )
+    purpose = models.TextField(
+        blank=True, help_text="What this scene must show for the ad's idea to work."
     )
     silent = models.JSONField(
         null=True,
