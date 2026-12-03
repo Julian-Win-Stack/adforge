@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping, Sequence
 
+from django.db.models import Q
+
 from jobs import auto_fix, product_card, script_words, stale, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -35,8 +37,13 @@ def for_ad(
             person += f" (picture {number})"
         lines.append(f"{person}.")
     lines.extend(("", "SCENES"))
+    unmade = []
     if scenes:
-        lines.extend(_scene_line(scene) for scene in scenes)
+        for scene in scenes:
+            state, needs_making = _scene_state(scene)
+            lines.append(_scene_line(scene, state))
+            if needs_making:
+                unmade.append(scene)
     else:
         lines.append("No scenes saved.")
     music = work.latest(job, ProducedItem.Kind.MUSIC)
@@ -46,7 +53,7 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
-    reminders = _reminder_steps(job, scenes, editing=editing)
+    reminders = _reminder_steps(job, scenes, unmade, editing=editing)
     if reminders:
         lines.extend(("", f"NOW: {', '.join(reminders)}"))
         for step, book in reminders.items():
@@ -56,14 +63,15 @@ def for_ad(
     return "\n".join(lines)
 
 
-def _scene_line(scene: Scene) -> str:
+def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    states = _scene_state(scene)
     return f"{scene.number}{purpose}{shown} {' '.join(states)}"
 
 
-def _scene_state(scene: Scene) -> list[str]:
+def _scene_state(scene: Scene) -> tuple[list[str], bool]:
+    if scene.kind == Scene.Kind.TEXT:
+        return ["Words only."], False
     run = (
         SceneAgentRun.objects.filter(
             agent_fix__step__scene=scene, agent_fix__step__kind__in=_MAKING
@@ -71,26 +79,36 @@ def _scene_state(scene: Scene) -> list[str]:
         .order_by("-created_at", "-pk")
         .first()
     )
-    given_up = _give_up(run) if run is not None and run.finished_at is not None else ""
-    if scene.kind == Scene.Kind.TEXT:
-        return ["Words only.", *([given_up] if given_up else [])]
+    given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
-        selected = f"Kept try {clip.remake}." if clip.remake is not None else "Clip kept."
-        return [selected, f"Check: {_clip_finding(clip)}.", *([given_up] if given_up else [])]
+        number = _kept_try(scene, clip)
+        selected = f"Kept try {number}." if number is not None else "Clip kept."
+        return [
+            selected,
+            f"Check: {_clip_finding(clip)}.",
+            *([given_up] if given_up else []),
+        ], False
     states = []
     if picture := scene.current_picture():
         states.append(f"Picture {picture.pk}.")
         if status := (picture.ruling or {}).get("status"):
             states.append(f"Picture check: {status}.")
-    running = scene.steps.filter(kind__in=_MAKING, status=SceneStep.Status.RUNNING).first()
+    running = scene.steps.filter(
+        kind__in=_MAKING, status=SceneStep.Status.RUNNING, **SceneStep.made_for(scene)
+    ).first()
     if running is not None:
         making = "Filming" if running.kind == SceneStep.Kind.FILM_SCENE else "Making the picture"
         states.append(f"{making}.")
     if given_up:
-        return [*states, given_up]
-    if run is not None:
+        return [*states, given_up], False
+    active = run if run is not None and run.finished_at is None else None
+    if active is not None:
         attempt = (
-            AgentFixTry.objects.filter(agent_fix=run.agent_fix, sent__scene_run=run.pk)
+            AgentFixTry.objects.filter(
+                agent_fix=active.agent_fix,
+                sent__scene_run=active.pk,
+                **SceneStep.made_for(scene, through="step__"),
+            )
             .select_related("clip", "step")
             .order_by("-number")
             .first()
@@ -118,17 +136,49 @@ def _scene_state(scene: Scene) -> list[str]:
                     states.append(f"Try {attempt.number} failed: {_short(failure, words=12)}.")
     if not states:
         states.append("Not made.")
-    states.append(_tries_left(run.clips if run else 0, running=running is not None))
-    return states
+    states.append(_tries_left(active.clips if active else 0, running=running is not None))
+    return states, True
 
 
-def _give_up(run: SceneAgentRun) -> str:
+def _kept_try(scene: Scene, clip: ProducedItem) -> int | None:
+    if clip.remake is not None:
+        return clip.remake
+    chosen = (
+        SceneAgentRun.objects.filter(
+            agent_fix__step__scene=scene,
+            kept__file=clip.file,
+            kept__step_id=clip.step_id,
+        )
+        .select_related("kept")
+        .order_by("-finished_at", "-pk")
+        .first()
+    )
+    if chosen is None or chosen.kept is None:
+        return None
+    return (
+        chosen.kept.remake
+        or AgentFixTry.objects.filter(clip=chosen.kept).values_list("number", flat=True).first()
+    )
+
+
+def _give_up(scene: Scene, run: SceneAgentRun) -> str:
     saved = (
         run.charged_tools.filter(tool="give_up", answer="made")
         .values_list("arguments", flat=True)
         .last()
     )
     if saved is None:
+        return ""
+    latest = (
+        scene.steps.filter(
+            Q(pk=run.agent_fix.step_id) | Q(tool_call__scene_run=run),
+            kind__in=_MAKING,
+        )
+        .order_by("-pk")
+        .first()
+    )
+    # The give-up applies to what was being made, not to a later rewrite of the scene.
+    if latest is None or not scene.steps.filter(pk=latest.pk, **SceneStep.made_for(scene)).exists():
         return ""
     alternative = saved.get("alternative")
     if isinstance(alternative, str) and alternative.strip():
@@ -196,14 +246,12 @@ def _price(job: Job) -> str:
 
 
 def _reminder_steps(
-    job: Job, scenes: Sequence[Scene], *, editing: bool
+    job: Job, scenes: Sequence[Scene], unmade: Sequence[Scene], *, editing: bool
 ) -> dict[str, playbooks.Playbook]:
     if not scenes:
         return {"planning": "planning"} if job.product.page_html_key else {}
     steps: dict[str, playbooks.Playbook] = {}
-    for scene in scenes:
-        if scene.kind == Scene.Kind.TEXT or scene.status == Scene.Status.FINISHED:
-            continue
+    for scene in unmade:
         if scene.line:
             steps["making a speaking scene"] = "talking-scene"
         elif scene.saved_person_in_shot or scene.on_screen in ("talking", "using"):
