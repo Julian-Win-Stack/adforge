@@ -5,7 +5,7 @@ from enum import Enum, auto
 
 from django.db.models import Q
 
-from jobs import auto_fix, product_card, script_words, stale, work
+from jobs import ad_words, auto_fix, product_card, script_words, stale, work
 from jobs import cast as ad_cast
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -66,6 +66,12 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
+    if editing and ready:
+        # The words page may use only these, by these exact names.
+        lines.append(
+            'For the words page (a picture goes in as <img src="its name">): '
+            + ad_words.assets_for(job).describe()
+        )
     reminders = _reminder_steps(job, scenes, unmade, editing=editing and ready)
     if reminders:
         lines.extend(("", f"NOW: {', '.join(reminders)}"))
