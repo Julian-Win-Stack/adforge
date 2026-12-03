@@ -7,15 +7,17 @@ from django.db import transaction
 from pydantic import Field, field_validator, model_validator
 
 from chat.models import Message
-from jobs import colours, notices, plan_edits, work
+from jobs import colours, notices, plan_edits, product_options, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
-from jobs.plan_checks import CheckedPlan, check_plan, new_scene
+from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene
 from jobs.plan_form import (
     MUSIC_FROM_FEELING,
     AdLook,
+    AdPlanChoices,
+    FreeScenePlan,
     PlanForm,
     PlanWords,
     ScenePlan,
@@ -37,12 +39,24 @@ class ReplannedScene(ScenePlan):
     )
 
 
-class OneAgentReplannedScene(ReplannedScene, SceneWithPurpose):
+class _StoredReplannedScene(ReplannedScene, SceneWithPurpose):
+    """A free scene with its derived choices, ready to save."""
+
+
+class OneAgentReplannedScene(FreeScenePlan):
+    same_as: int | None = Field(
+        default=None,
+        description="The earlier scene number to keep if its plan is unchanged.",
+    )
+
     @model_validator(mode="after")
     def _purpose_for_new_scene(self) -> OneAgentReplannedScene:
         if self.same_as is None and self.purpose is None:
             raise ValueError("give this scene a purpose")
         return self
+
+    def for_storage(self) -> _StoredReplannedScene:
+        return _StoredReplannedScene(**super().for_storage().model_dump(), same_as=self.same_as)
 
 
 _SAME_FIELDS = (
@@ -57,14 +71,7 @@ _SAME_FIELDS = (
 )
 
 
-class WritePlan(AdTool, PlanForm):
-    """Save a new plan or replan the whole ad. Identify unchanged scenes with same_as to
-    keep their clips and versions. If any part cannot be made, get the problems together.
-    Saving a plan does not make anything."""
-
-    name = "write_plan"
-
-    scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
+class _PlanTarget(AdTool):
     target_seconds: int | None = Field(
         default=None,
         description="The new target length in seconds, including the end card. Null keeps "
@@ -78,11 +85,25 @@ class WritePlan(AdTool, PlanForm):
             raise ValueError("the target length has to be from 1 to 32,767 seconds")
         return seconds
 
+
+class WritePlan(_PlanTarget, PlanForm):
+    """Save a new plan or replan the whole ad. Identify unchanged scenes with same_as to
+    keep their clips and versions. If any part cannot be made, get the problems together.
+    Saving a plan does not make anything."""
+
+    name = "write_plan"
+    scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
+
     def run(self, call: ToolCall) -> str:
+        return self.save_plan(call)
+
+    def save_plan(self, call: ToolCall, *, idea: str | None = None) -> str:
+        free_scenes = idea is not None
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
-        if not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
+        needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
-        ):
+        )
+        if needs_watch and not free_scenes:
             raise Refused(page_video_watch.READ_THE_WATCH)
         with transaction.atomic():
             job = Job.objects.select_for_update().get(pk=job.pk)
@@ -103,14 +124,18 @@ class WritePlan(AdTool, PlanForm):
                 self,
                 library,
                 listed_options=job.product.product_options,
-                owner_option=(job.chosen_plan or {}).get("product_option"),
+                owner_option=product_options.owner_choice(job),
+                suggested_option=(job.chosen_plan or {}).get("product_option"),
                 listed_colours=job.product.colours,
                 target_seconds=target,
+                free_scenes=free_scenes,
             )
             kept = self._scenes_to_keep(job, old, checked, {item.number: item for item in library})
+            if free_scenes and needs_watch:
+                checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
-                return self._save(call, job, checked, old, kept, target)
-        if checked.needs_product_photo:
+                return self._save(call, job, checked, old, kept, target, idea=idea)
+        if checked.needs_product_photo and not free_scenes:
             _ask_for_product_photo(call, job)
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
@@ -141,16 +166,18 @@ class WritePlan(AdTool, PlanForm):
                 continue
             previous = old.get(same_as)
             if previous is None:
-                checked.problems.append(f"Scene {number}: There was no scene {same_as} to keep.")
+                self._cannot_keep(
+                    checked, requested, number, f"There was no scene {same_as} to keep."
+                )
                 continue
             if same_as in used:
-                checked.problems.append(
-                    f"Scene {number}: Earlier scene {same_as} can be kept only once."
+                self._cannot_keep(
+                    checked, requested, number, f"Earlier scene {same_as} can be kept only once."
                 )
                 continue
             used.add(same_as)
             if (
-                isinstance(requested, OneAgentReplannedScene)
+                isinstance(requested, _StoredReplannedScene)
                 and not previous.purpose
                 and requested.purpose is None
             ):
@@ -162,9 +189,12 @@ class WritePlan(AdTool, PlanForm):
                 else _old_scene_plan(previous, library)
             )
             if existing is None:
-                checked.problems.append(
-                    f"Scene {number}: Earlier scene {same_as}'s saved plan does not say "
-                    "enough to confirm these choices. Write it as a new scene."
+                self._cannot_keep(
+                    checked,
+                    requested,
+                    number,
+                    f"Earlier scene {same_as}'s saved plan does not say enough to confirm these "
+                    "choices. Write it as a new scene.",
                 )
                 continue
             fields = existing.model_dump()
@@ -185,13 +215,26 @@ class WritePlan(AdTool, PlanForm):
             if requested.on_screen != "text" and product_changed:
                 changed.append("the ad's product choices")
             if changed:
-                checked.problems.append(
-                    f"Scene {number}: It is different from earlier scene {same_as} in "
-                    f"{', '.join(changed)}. Leave same_as empty to make it as a new scene."
+                self._cannot_keep(
+                    checked,
+                    requested,
+                    number,
+                    f"It is different from earlier scene {same_as} in {', '.join(changed)}. "
+                    "Leave same_as empty to make it as a new scene.",
                 )
                 continue
             kept[number] = previous
         return kept
+
+    def _cannot_keep(
+        self, checked: CheckedPlan, requested: ReplannedScene, number: int, text: str
+    ) -> None:
+        if not isinstance(requested, _StoredReplannedScene):
+            checked.problems.append(f"Scene {number}: {text}")
+        elif requested.purpose is None:
+            checked.problems.append(f"Scene {number}: {text} Give the new scene a purpose.")
+        else:
+            checked.warnings.append(f"Scene {number}: {text} Saved as a new scene.")
 
     def _save(
         self,
@@ -201,6 +244,8 @@ class WritePlan(AdTool, PlanForm):
         old: dict[int, Scene],
         kept: dict[int, Scene],
         target: int | None,
+        *,
+        idea: str | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -229,7 +274,7 @@ class WritePlan(AdTool, PlanForm):
                     scene.seconds = planned.seconds
                     legacy.append(scene)
                 if (
-                    isinstance(planned, OneAgentReplannedScene)
+                    isinstance(planned, _StoredReplannedScene)
                     and not scene.purpose
                     and planned.purpose is not None
                 ):
@@ -244,6 +289,8 @@ class WritePlan(AdTool, PlanForm):
         job.look = self.look or ""
         job.product_option = checked.product_option
         job.product_colour = colours.entry(self.product_colour or "")
+        if idea is not None and len(job.product_colour) > 100:
+            job.product_colour = ""
         job.product_photos = list(dict.fromkeys(self.product_photos))
         job.target_seconds = target
         job.status = Job.Status.PLANNED
@@ -259,8 +306,8 @@ class WritePlan(AdTool, PlanForm):
             "target_seconds",
             "status",
         ]
-        if isinstance(self, OneAgentWritePlan):
-            job.idea = self.idea
+        if idea is not None:
+            job.idea = idea
             updated.append("idea")
         job.save(update_fields=updated)
         total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
@@ -278,6 +325,8 @@ class WritePlan(AdTool, PlanForm):
                 f"\n{checked.length_finding} Adjust the plan or tell the owner its length "
                 "before making the ad."
             )
+        if idea is not None:
+            result += advice(checked.warnings) + PLAN_QUESTIONS
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
@@ -288,11 +337,20 @@ class WritePlan(AdTool, PlanForm):
         return result
 
 
-class OneAgentWritePlan(WritePlan):
+PLAN_QUESTIONS = (
+    "\n\nDoes the first second stop the scroll?\n"
+    "Can you say the idea in one sentence?\n"
+    "Does the product cause the ending?\n"
+    "Would the buyer see themselves in it?"
+)
+
+
+class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     """Save a new plan or replan the ad. Give the ad's idea and each new scene's purpose.
     Use same_as for a scene whose plan is unchanged to keep its purpose, clips and versions.
     Saving a plan does not make anything."""
 
+    name = "write_plan"
     look: AdLook | None = Field(
         default=None,
         description="In one or two sentences, choose the light, place, colours and how things "
@@ -301,6 +359,13 @@ class OneAgentWritePlan(WritePlan):
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(description="The ad's idea in one sentence, in your own words.")
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
+
+    def run(self, call: ToolCall) -> str:
+        normalized = WritePlan.model_validate(
+            self.model_dump(exclude={"idea", "scenes"})
+            | {"scenes": [scene.for_storage() for scene in self.scenes]}
+        )
+        return normalized.save_plan(call, idea=self.idea)
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

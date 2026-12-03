@@ -22,6 +22,7 @@ from .models import Job, PhotoInAd
 # What a picture shows when it shows no single option, as the picker and the labelling call
 # answer it; kept as "".
 ALL = "all"
+OWNER_SELECTED = "product_option_owner_selected"
 
 
 def names(options: Sequence[str]) -> list[str]:
@@ -64,7 +65,16 @@ def offered(job: Job) -> bool:
 
 def chosen(job: Job) -> str:
     """The chosen option as the page names it, or "" when the ad shows all options."""
-    return named(job, job.product_option or (job.chosen_plan or {}).get("product_option"))
+    return named(job, job.product_option or owner_choice(job))
+
+
+def owner_choice(job: Job) -> str | None:
+    """Use an explicit choice or a historical choice with no recorded provenance."""
+    plan = job.chosen_plan or {}
+    option = plan.get("product_option")
+    if plan.get(OWNER_SELECTED) is False or not isinstance(option, str):
+        return None
+    return option
 
 
 def named(job: Job, said: object) -> str:

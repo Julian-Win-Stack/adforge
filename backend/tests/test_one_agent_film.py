@@ -29,11 +29,12 @@ from .conftest import (
     handoffs,
     results_of,
 )
+from .test_free_scene_plan import free_from_checked
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import MIXED_SCENES, write_through_chat
-from .test_write_plan import plan as legacy_plan
+from .test_write_plan import MIXED_SCENES, plan
+from .test_write_plan import write_through_chat as write_on_the_plan_form
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -63,15 +64,6 @@ def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
     }
 
 
-def plan(**changes: Any) -> dict[str, Any]:
-    saved = legacy_plan(idea="Make the first task of the morning feel easier.", **changes)
-    saved["scenes"] = [
-        {**scene, "purpose": "Show how the product fits into an everyday routine."}
-        for scene in saved["scenes"]
-    ]
-    return saved
-
-
 def product_plan() -> dict[str, Any]:
     return plan(
         person=None,
@@ -88,6 +80,21 @@ def product_plan() -> dict[str, Any]:
                 "The product is seen closer from a second angle.",
             )
         ],
+    )
+
+
+def write_through_chat(
+    producer: ScriptedProducer, fake_model: FakeModel, link: str, arguments: dict[str, Any]
+) -> None:
+    write_on_the_plan_form(
+        producer,
+        fake_model,
+        link,
+        arguments
+        | {
+            "idea": "Show the product in a familiar moment.",
+            "scenes": [free_from_checked(scene) for scene in arguments["scenes"]],
+        },
     )
 
 
