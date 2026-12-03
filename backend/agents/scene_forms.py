@@ -204,6 +204,36 @@ def _off_camera_voice(line: str, voice_words: str) -> str:
     )
 
 
+def prose_video_prompt(
+    description: str, sounds: str, *, line: str, on_camera: bool, voice_words: str, gender: str
+) -> str:
+    """Keep the agent's prose and add the video model's reference, product and speech lines."""
+    words = presenter_words(gender)
+    if not line:
+        speech = NO_SILENT_VOCALS
+    elif on_camera:
+        voice = voice_words.strip().rstrip(".")
+        speech = (
+            f"{words.subject.capitalize()} says with {voice}: <d>[English] {line}</d> "
+            + words.render(LIP_SYNC_LINE)
+        )
+    else:
+        speech = _off_camera_voice(line, voice_words)
+    sound = _box(sounds) or "Quiet room tone."
+    return " ".join(
+        part
+        for part in (
+            description.strip(),
+            REFERENCE_START,
+            PRODUCT_DESIGN_LINE,
+            f"Sound: {sound}",
+            speech,
+            "No music." if not line or on_camera else "",
+        )
+        if part
+    )
+
+
 def video_prompt(
     form: VideoForm,
     *,

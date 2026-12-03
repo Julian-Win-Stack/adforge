@@ -837,6 +837,7 @@ STEP_NAMES = {
     SceneStep.Kind.LINE_AUDIO: "line's audio",
     SceneStep.Kind.TRANSCRIPT: "transcript",
     SceneStep.Kind.CLIP: "clip",
+    SceneStep.Kind.FILM_SCENE: "clip",
 }
 
 

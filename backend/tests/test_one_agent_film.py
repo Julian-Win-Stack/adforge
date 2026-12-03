@@ -1,0 +1,423 @@
+"""The Producer films its own scenes and chooses the clips for the ad."""
+
+from datetime import timedelta
+from typing import Any, Literal
+
+import pytest
+from django.utils import timezone
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from adforge.retry import OutsideServiceDown
+from agents import tasks
+from agents.scene_forms import LIP_SYNC_LINE, NO_SILENT_VOCALS, PRODUCT_DESIGN_LINE, REFERENCE_START
+from gateway import call_observer
+from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from gateway.types import RefusedForMoney
+from jobs.models import Job, ProducedItem, SceneStep
+from jobs.pace import h3_clip_seconds
+
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    WorkerStopped,
+    handoffs,
+    results_of,
+)
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_producer_auto_fix import failing
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import MIXED_SCENES, write_through_chat
+from .test_write_plan import plan as legacy_plan
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+ACTION = "The camera arcs slowly while the light crosses the handle."
+SOUNDS = "Quiet room ambience and a soft tap on the table"
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
+    return "film", {"scene": scene, "description": ACTION, "sounds": SOUNDS, **details}
+
+
+def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
+    return "keep_clip", {
+        "scene": scene,
+        "try": 1,
+        "still_wrong": "",
+        "clean_seconds": None,
+        **details,
+    }
+
+
+def plan(**changes: Any) -> dict[str, Any]:
+    saved = legacy_plan(idea="Make the first task of the morning feel easier.", **changes)
+    saved["scenes"] = [
+        {**scene, "purpose": "Show how the product fits into an everyday routine."}
+        for scene in saved["scenes"]
+    ]
+    return saved
+
+
+def product_plan() -> dict[str, Any]:
+    return plan(
+        person=None,
+        voice=None,
+        scenes=[
+            {
+                **MIXED_SCENES[1],
+                "line": None,
+                "sound": "music",
+                "shows": shows,
+            }
+            for shows in (
+                "The product sits on the windowsill in the light.",
+                "The product is seen closer from a second angle.",
+            )
+        ],
+    )
+
+
+@pytest.mark.real_ffmpeg
+def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the starting pictures.", [draw(), draw(2)], "The pictures are underway.")
+    producer.steps.run_held()
+
+    producer.told("Film both scenes.", [film(), film(2)], "Both clips are underway.")
+
+    assert all(answer.startswith("Started") for answer in results_of("film"))
+    assert len(producer.steps.held) == 2
+    producer.steps.run_next()
+    first = recent_results(fake_model)[-1]
+    assert "Scene 1" in first.text and "clips 1 of 2" in first.text
+    assert first.pictures and "s" in first.pictures[0].label
+    assert len(producer.steps.held) == 1
+    producer.steps.run_next()
+    assert "Scene 2" in recent_results(fake_model)[-1].text
+    for request in handoffs("make_broll_clip"):
+        assert PRODUCT_DESIGN_LINE in request["prompt"]
+        assert REFERENCE_START in request["prompt"]
+        assert NO_SILENT_VOCALS in request["prompt"]
+    assert not handoffs("check_clip_product")
+
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    assert [[version["in_ad"] for version in card["versions"]] for card in cards] == [
+        [False],
+        [False],
+    ]
+
+    producer.told(
+        "Keep both clips and put together the ad.",
+        [keep(1), keep(2)],
+        ("create_music", {}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here's the finished ad.",
+    )
+    assert all(answer.startswith("Kept try 1") for answer in results_of("keep_clip"))
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    assert [[version["in_ad"] for version in card["versions"]] for card in cards] == [
+        [True],
+        [True],
+    ]
+    ad = Job.objects.get().produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
+    assert any(
+        attachment["url"].endswith(ad.file)
+        for message in messages
+        for attachment in message["attachments"]
+    )
+
+
+def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    line = "I reach for the same cup before I open the curtains in the morning."
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": h3_clip_seconds(len(line.split()))}
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw the opening.", draw(), "I started the drawing.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    producer.steps.run_next()
+
+    fake_model.respond("collect_clip", WorkerStopped())
+    fake_model.respond("transcribe_line", WorkerStopped(), {"text": line.replace("cup", "glass")})
+    fault = "The hand drifts briefly away from the handle."
+    fake_model.respond("check_clip_product", failing(fault))
+    producer.told("Film the opening.", film(), "I started the clip.")
+    with pytest.raises(WorkerStopped):
+        producer.steps.run_next()
+    assert len(handoffs("make_broll_clip")) == 1
+    assert not fake_model.clips_downloaded
+
+    expired = timezone.now() - timedelta(hours=1)
+    SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).update(seen_at=expired)
+    queued: list[tuple[int, str | None]] = []
+
+    def queue_recovery(step: int, *, resume_from: str | None = None) -> None:
+        queued.append((step, resume_from))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.run_scene_step, "delay", queue_recovery)
+        tasks.fail_dead_steps()
+    [(step, resume_from)] = queued
+    with pytest.raises(WorkerStopped):
+        tasks.run_scene_step(step, resume_from=resume_from)
+
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    (paid,) = handoffs("make_broll_clip")
+    assert f"<d>[English] {line}</d>" in paid["prompt"]
+    assert LIP_SYNC_LINE in paid["prompt"]
+    results = recent_results(fake_model)
+    assert all(each.text for each in results)
+    result = results[-1]
+    assert result.pictures
+    assert fault in result.text
+    assert "glass" in result.text and "differ from the planned line" in result.text
+
+    producer.told(
+        "Use the clean part of that clip.",
+        keep(1, still_wrong=fault, clean_seconds=[0, 2.5]),
+        "I kept the usable part.",
+    )
+    [kept] = results_of("keep_clip")
+    assert "Clean from 0 to 2.5 s." in kept and fault in kept
+    [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    [version] = card["versions"]
+    assert version["in_ad"] and version["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("stopped_after", ["receipt", "clip", "receipt with missing file"])
+def test_a_later_film_recovers_its_collected_copy_of_an_earlier_paid_video(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    stopped_after: Literal["receipt", "clip", "receipt with missing file"],
+) -> None:
+    settings.RETRY_DELAYS_SECONDS = []
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw the opening.", draw(), "The drawing is underway.")
+    producer.steps.run_next()
+
+    fake_model.respond("collect_clip", OutsideServiceDown("The video service is unreachable."))
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    producer.steps.run_next()
+    previous = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    assert previous.status == SceneStep.Status.FAILED
+    accepted = previous.tool_call.model_calls.get(
+        purpose="make_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED
+    )
+    assert accepted.output is not None
+    video_id = accepted.output["video_id"]
+    assert fake_model.clips_submitted == [video_id]
+
+    def stop_after_collection(call: ModelCall) -> None:
+        assert call.purpose == "collect_broll_clip" and call.outcome == ModelCall.Outcome.SUCCEEDED
+        raise WorkerStopped
+
+    producer.told("Get the same clip when the service is back.", film(), "I started the clip.")
+    with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+        if stopped_after == "clip":
+            fake_model.respond("check_clip_product", WorkerStopped())
+        else:
+            worker.setattr(call_observer, "recorded", stop_after_collection)
+        producer.steps.run_next()
+    current = SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exclude(pk=previous.pk).get()
+    assert current.tool_call.scene_run is not None
+    tried = current.tool_call.scene_run.agent_fix.tries.get(tool_call=current.tool_call)
+    assert tried.step is not None and tried.clip is None
+    attached = tried.step.produced.filter(kind=ProducedItem.Kind.CLIP).first()
+    assert (attached is not None) == (stopped_after == "clip")
+    calls = current.tool_call.model_calls
+    assert not calls.filter(purpose="make_broll_clip").exists()
+    collected = calls.get(purpose="collect_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED)
+    assert collected.handoff == {"video_id": video_id}
+    assert collected.output is not None
+    file = collected.output["file"]
+    assert file_store.exists(file)
+    if stopped_after == "receipt with missing file":
+        file_store.delete(file)
+    fake_model.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    current.refresh_from_db()
+    tried.refresh_from_db()
+    assert fake_model.clips_submitted == [video_id]
+    assert fake_model.clips_downloaded == [video_id]
+    assert not calls.filter(purpose="make_broll_clip").exists()
+    if stopped_after == "receipt with missing file":
+        assert current.status == SceneStep.Status.FAILED
+        assert "before its receipt was saved" in current.reason
+        assert tried.clip is None
+    else:
+        assert current.status == SceneStep.Status.FINISHED, current.reason
+        assert tried.clip is not None and tried.clip.file == file
+        if attached is not None:
+            assert tried.clip_id == attached.pk
+
+
+@pytest.mark.parametrize(
+    ("refused", "retry_outcome"),
+    [(False, None), (True, None), (True, "lost receipt"), (True, "another refusal")],
+    ids=["unknown receipt", "balance refusal", "lost retry receipt", "new balance refusal"],
+)
+def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    refused: bool,
+    retry_outcome: Literal["lost receipt", "another refusal"] | None,
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw the opening.", draw(), "The drawing is underway.")
+    producer.steps.run_next()
+
+    def stop_after_refusal(call: ModelCall) -> None:
+        assert call.purpose == "make_broll_clip" and call.outcome == ModelCall.Outcome.FAILED
+        raise WorkerStopped
+
+    refusal = RefusedForMoney("The provider declined for insufficient balance.")
+    fake_model.respond("make_clip", refusal if refused else WorkerStopped())
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+        if refused:
+            worker.setattr(call_observer, "recorded", stop_after_refusal)
+        producer.steps.run_next()
+    step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    assert step.tool_call.scene_run is not None
+    assert step.tool_call.scene_run.clips == 1
+    attempts = ModelCall.objects.filter(tool_call_id=step.tool_call_id, purpose="make_broll_clip")
+    assert attempts.count() == int(refused)
+
+    if retry_outcome == "lost receipt":
+        # The retry reaches the provider, but the app has not saved the returned ID yet.
+        submit = fake_model.submit_broll
+
+        def accepted_then_stopped(**request: Any) -> str:
+            submit(**request)
+            raise WorkerStopped
+
+        with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+            worker.setattr(fake_model, "submit_broll", accepted_then_stopped)
+            tasks.carry_on_after_the_worker_starts()
+            producer.steps.run_next()
+        assert len(fake_model.clips_submitted) == 1
+        assert attempts.count() == 1
+    elif retry_outcome == "another refusal":
+        fake_model.respond("make_clip", refusal)
+        with monkeypatch.context() as worker, pytest.raises(WorkerStopped):
+            worker.setattr(call_observer, "recorded", stop_after_refusal)
+            tasks.carry_on_after_the_worker_starts()
+            producer.steps.run_next()
+        assert not fake_model.clips_submitted
+        assert attempts.count() == 2
+
+    fake_model.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
+
+    step.refresh_from_db()
+    assert len(fake_model.clips_submitted) == int(refused)
+    if refused and retry_outcome != "lost receipt":
+        assert step.status == SceneStep.Status.FINISHED
+        assert (
+            step.tool_call.scene_run.agent_fix.tries.filter(
+                tool_call_id=step.tool_call_id, clip__isnull=False
+            ).count()
+            == 1
+        )
+        assert attempts.filter(outcome=ModelCall.Outcome.SUCCEEDED).count() == 1
+    else:
+        assert step.status == SceneStep.Status.FAILED
+        assert "before its receipt was saved" in step.reason
+        assert "may have been billed" in step.reason
+        assert attempts.count() == int(refused)
+
+
+def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    line = (
+        "I always pick up the same cup first thing in the morning and set it beside "
+        "the kitchen window while I make breakfast."
+    )
+    spoken = {
+        **MIXED_SCENES[0],
+        "line": line,
+        "seconds": h3_clip_seconds(len(line.split())),
+    }
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the opening.", draw(), "I started the drawing.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    producer.steps.run_next()
+
+    producer.told(
+        "Try some shorter clips.",
+        [film(seconds=4), film(seconds=16), film(seconds=5)],
+        "The line needs a longer clip.",
+    )
+    short, long, speech = results_of("film")
+    assert "5 to 15 whole seconds" in short and "5 to 15 whole seconds" in long
+    assert "spoken line cannot fit" in speech and "shorten or split" in speech
+    assert not producer.steps.held
+
+    for _ in range(2):
+        producer.told("Try filming it now.", film(), "I started the clip.")
+        producer.steps.run_next()
+    producer.told(
+        "Try again if you can.",
+        film(),
+        (
+            "give_up",
+            {"scene": 1, "reason": "The action failed.", "alternative": "Use another angle."},
+        ),
+        "I'll use another angle.",
+    )
+    assert "used both of its clips" in results_of("film")[-1]
+    assert "ended without a new clip" in results_of("give_up")[-1]
+    [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    assert len(card["versions"]) == 2
+    assert not any(version["in_ad"] for version in card["versions"])

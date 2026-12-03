@@ -3630,6 +3630,7 @@ def _try_to_use(clip: ProducedItem) -> int:
             SceneStep.Kind.STARTING_PICTURE,
             SceneStep.Kind.DRAW_SCENE_PICTURE,
             SceneStep.Kind.CLIP,
+            SceneStep.Kind.FILM_SCENE,
             SceneStep.Kind.SCENE_AGENT,
         ],
         status=SceneStep.Status.RUNNING,
@@ -3700,6 +3701,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
                 SceneStep.Kind.STARTING_PICTURE,
                 SceneStep.Kind.DRAW_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
+                SceneStep.Kind.FILM_SCENE,
                 SceneStep.Kind.SCENE_AGENT,
             ],
             status=SceneStep.Status.RUNNING,
@@ -3823,6 +3825,21 @@ def _judge_clip(step: SceneStep, clip: ProducedItem) -> None:
     clip_judge.judge_clip(step, clip)
 
 
+def collected_clip_file(step: SceneStep, *, remake: int = 0) -> str | None:
+    """The clip already collected for this tool call, in order of its clip tries."""
+    _, collecting = _clip_purposes(step)
+    fetched = (
+        _paid_calls(step.scene.job, collecting, charged_to=step.tool_call)
+        .order_by("id")[remake:]
+        .first()
+    )
+    if fetched is None or fetched.output is None:
+        return None
+    file = fetched.output["file"]
+    assert isinstance(file, str)
+    return file
+
+
 def _make_clip(
     step: SceneStep,
     *,
@@ -3858,10 +3875,8 @@ def _make_clip(
 
     # A clip fetched before the worker stopped is kept, whichever video model made it.
     # The step's first clip is the first fetched for it, and each remake the next.
-    fetched = _paid_calls(job, collecting, charged_to=step.tool_call).order_by("id")[remake:]
-    if fetched and fetched[0].output is not None:
-        file = fetched[0].output["file"]
-    else:
+    file = collected_clip_file(step, remake=remake)
+    if file is None:
         video_id = _clip_asked_for(step, handoff, making, collecting, remake=remake)
         if video_id is None:
             if new_render_refusal:
@@ -4273,6 +4288,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
                 SceneStep.Kind.STARTING_PICTURE,
                 SceneStep.Kind.DRAW_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
+                SceneStep.Kind.FILM_SCENE,
                 SceneStep.Kind.SCENE_AGENT,
             ],
             status=SceneStep.Status.RUNNING,
