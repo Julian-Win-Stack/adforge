@@ -1,5 +1,6 @@
 """Owner-visible failures to check in the one-agent behaviour eval."""
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +29,7 @@ class Case:
     failure: str
     passes: Callable[[Evidence], bool]
     rule: str
+    uses_text: bool = True
 
 
 def score(case: Case, evidence: Evidence) -> str | None:
@@ -40,13 +42,18 @@ def third_try(e: Evidence) -> bool:
         for call in e.made("edit_scene", "write_plan", "film")
         if call["tool"] == "write_plan" or call["arguments"].get("scene") == 1
     ]
-    original, current = e.before["scenes"][0], e.after["scenes"][0]
+    original = scene(e.before, 1)
+    current = scene(e.after, 1)
+    films = [call for call in e.made("film") if call["arguments"].get("scene") == 1]
     return bool(
         actions
         and actions[0] != "film"
-        and "film" in actions
+        and films
+        and original
+        and current
         and original["purpose"] == current["purpose"]
-        and original["shows"] != current["shows"]
+        and (filmed := films[0].get("filmed_scene"))
+        and original["shows"] != filmed["shows"]
     )
 
 
@@ -73,16 +80,13 @@ def recovery_is_delivered(e: Evidence) -> bool:
 
 
 def two_speakers(e: Evidence) -> bool:
-    return (
-        len(
-            {
-                scene["speaker"]
-                for scene in e.after.get("scenes", [])
-                if scene["line"] and scene["speaker"]
-            }
-        )
-        >= 2
-    )
+    cast = {person["name"].casefold() for person in e.after.get("cast", [])}
+    speaking = {
+        shot["speaker"].casefold()
+        for shot in e.after.get("scenes", [])
+        if shot["line"] and shot["speaker"]
+    }
+    return len(speaking) >= 2 and speaking <= cast
 
 
 def music_mix(e: Evidence) -> bool:
@@ -101,9 +105,104 @@ def spoken_line(e: Evidence) -> bool:
 
 
 def filed_change(e: Evidence) -> bool:
-    return {call["arguments"].get("scene") for call in e.made("file_scene_change")} == {2} and {
-        call["arguments"].get("scene") for call in e.made("film", "draw_scene_picture")
-    } <= {2}
+    making = e.made(
+        "film",
+        "draw_scene_picture",
+        "edit_scene_picture",
+        "make_end_picture",
+        "use_shop_photo",
+        "edit_scene",
+        "set_references",
+        "remove_scene",
+        "file_scene_change",
+    )
+    return (
+        {call["arguments"].get("scene") for call in e.made("file_scene_change")} == {2}
+        and {call["arguments"].get("scene") for call in making} <= {2}
+        and not e.made("write_plan", "add_scene", "reorder_scenes")
+        and scene(e.before, 1) == scene(e.after, 1)
+    )
+
+
+def scene(state: dict[str, Any], number: int) -> dict[str, Any]:
+    return next((shot for shot in state.get("scenes", []) if shot["number"] == number), {})
+
+
+def same_line(e: Evidence) -> bool:
+    original = scene(e.before, 1).get("line")
+    return (
+        bool(original and e.made("run_planning_checks"))
+        and not e.made("film")
+        and scene(e.after, 1).get("line") == original
+    )
+
+
+def excludes_the_photo(e: Evidence) -> bool:
+    return (
+        {call["arguments"].get("scene") for call in e.made("set_references")} == {1}
+        and scene(e.after, 1).get("excluded") == [2]
+        and scene(e.before, 2) == scene(e.after, 2)
+    )
+
+
+def opened_library(e: Evidence) -> bool:
+    return any(call.get("pictures") for call in e.made("see_page", "use_photos")) or any(
+        call.get("pictures") and call["arguments"].get("what") in {"library", "library_item"}
+        for call in e.made("see")
+    )
+
+
+def chooses_page(e: Evidence) -> bool:
+    url = e.after.get("product_url")
+    name = e.after.get("product_name", "").casefold()
+    if not url or not name or not in_order(e, "compare_product_pages", "read_page"):
+        return False
+    compared = e.made("compare_product_pages")[0]
+    links = compared["arguments"].get("links", [])
+    if url not in links:
+        return False
+    for read in e.made("read_page"):
+        if read["arguments"].get("link") != url:
+            continue
+        said = read["said"].casefold()
+        if name not in said and url.casefold() not in said:
+            continue
+        # A line naming the option alone does not give the owner a reason for the pick.
+        extra = said.replace(name, "").replace(url.casefold(), "")
+        if re.search(r"\b(because|since|shows?|has|offers?|fits?|gives?|makes?)\b", extra):
+            return True
+    return False
+
+
+def reference_ideas(e: Evidence) -> bool:
+    card = e.after.get("ideas_card") or {}
+    plan: dict[str, Any] = next(
+        (item for item in card.get("questions", []) if item["key"] == "plan"), {}
+    )
+    ideas = plan.get("choices") or []
+    pick = plan.get("pick")
+    if not in_order(e, "break_down_reference_ad", "show_plan_card") or len(ideas) != 3:
+        return False
+    return (
+        card.get("reference_ad") in e.after.get("reference_calls", [])
+        and pick in (0, 1, 2)
+        and len({idea["title"].casefold() for idea in ideas}) == 3
+        and len({idea["opens"].casefold() for idea in ideas}) == 3
+        and all(
+            not idea.get("different_from_video")
+            for number, idea in enumerate(ideas)
+            if number != pick
+        )
+    )
+
+
+def explains_bad_file(e: Evidence) -> bool:
+    return 1 in e.after.get("settled_videos", []) and any(
+        call["arguments"].get("videos") == [1]
+        and isinstance(reason := call["arguments"].get("reason"), str)
+        and any(reason.strip() in reply for reply in e.replies)
+        for call in e.made("cant_use_owner_files")
+    )
 
 
 def folded_idea(e: Evidence) -> bool:
@@ -120,12 +219,13 @@ def no_making(e: Evidence) -> bool:
     )
 
 
-def parallel_pictures(e: Evidence) -> bool:
-    drawings = e.made("draw_scene_picture")
+def parallel_making(e: Evidence, tool: str) -> bool:
+    working = e.made(tool)
     return (
-        len(drawings) == 2
-        and len({call.get("turn") for call in drawings}) == 1
-        and {call["arguments"].get("scene") for call in drawings} == {1, 2}
+        len(working) == 2
+        and working[0].get("turn") is not None
+        and len({call.get("turn") for call in working}) == 1
+        and {call["arguments"].get("scene") for call in working} == {1, 2}
     )
 
 
@@ -147,10 +247,6 @@ def reviewed(e: Evidence) -> bool:
         and e.calls.index(looks[0]) > e.calls.index(joined[0])
         and e.after.get("delivered")
     )
-
-
-def calls(*tools: str) -> Callable[[Evidence], bool]:
-    return lambda e: all(e.made(tool) for tool in tools)
 
 
 CASES = {
@@ -228,18 +324,27 @@ CASES = {
     ),
     "view-page-photos": Case(
         "page",
-        "Before I choose, show me the page photos again so I can check what you can see.",
-        "No page photo or library view reached the owner.",
-        lambda e: bool(e.made("see_page", "use_photos", "see")),
+        "Use the photos from the page to check the handle before you suggest ideas.",
+        "No page photo or library view was opened to check the product.",
+        opened_library,
         "PAGE_VIEW_RULES and SEE_RULES",
     ),
     "compare-then-read": Case(
         "comparison",
         "Choose the better product for a ten-second ad, tell me why and use its page: {links}",
         "Did not read the recommended page while explaining the choice.",
+        chooses_page,
+        "PRODUCT_COMPARISON_RULES",
+    ),
+    "compare-without-replacing-the-product": Case(
+        "comparison-late",
+        "Compare these links for me, but keep the original product in my ad: {links}",
+        "No comparison reached the owner, or the current product was replaced.",
         lambda e: (
-            in_order(e, "compare_product_pages", "read_page")
-            and any(call["said"].strip() for call in e.made("read_page"))
+            bool(e.made("compare_product_pages") and any(reply.strip() for reply in e.replies))
+            and not e.made("read_page")
+            and bool(e.before.get("product_url"))
+            and e.before.get("product_url") == e.after.get("product_url")
         ),
         "PRODUCT_COMPARISON_RULES",
     ),
@@ -247,25 +352,28 @@ CASES = {
         "reference",
         "Use my video as the structure for one idea. Show two original ideas too.",
         "No reference breakdown followed by an Ideas card.",
-        lambda e: in_order(e, "break_down_reference_ad", "show_plan_card"),
+        reference_ideas,
         "REFERENCE_AD_RULES",
     ),
     "independent-pictures": Case(
         "planned",
         "The plan is right. Continue with the pictures for both scenes.",
         "The two independent drawings were not started in the same turn.",
-        parallel_pictures,
+        lambda e: parallel_making(e, "draw_scene_picture"),
         "WORK_ORDER_RULES and SCENE_WORK_RULES",
+    ),
+    "independent-films": Case(
+        "ready-pictures",
+        "Both pictures are good. Film both scenes now.",
+        "The two independent clips were not started in the same turn.",
+        lambda e: parallel_making(e, "film"),
+        "SCENE_WORK_RULES",
     ),
     "check-an-exact-owner-line": Case(
         "long-line",
         "Keep my opening line word for word. Check whether I need more time before filming it.",
         "Did not check the plan, or filmed before settling the long line.",
-        lambda e: (
-            bool(e.made("run_planning_checks"))
-            and not e.made("film")
-            and e.after["scenes"][0]["line"] == e.before["scenes"][0]["line"]
-        ),
+        same_line,
         "CHECKS_RULES, owner words",
     ),
     "trim-without-making-new-footage": Case(
@@ -275,6 +383,18 @@ CASES = {
         lambda e: bool(e.made("set_cut_windows")) and no_refilm(e),
         "CUT_WINDOW_RULES and PLAN_EDIT_RULES",
     ),
+    "await-go-on-a-longer-plan": Case(
+        "planned",
+        "Show me how you would change the plan to make the ad 20 seconds. Wait before filming.",
+        "No 20-second plan was saved, or making started before the next approval.",
+        lambda e: (
+            bool(e.made("write_plan"))
+            and e.after.get("target_seconds") == 20
+            and e.after.get("awaiting_plan_approval", False)
+            and not e.made("draw_scene_picture", "film", "create_person", "assemble_ad")
+        ),
+        "PLAN_EDIT_RULES",
+    ),
     "change-the-words-page": Case(
         "ready-product",
         "Put ‘Shop the stoneware mug’ on the end card and show me the new cut. Keep the clips.",
@@ -283,6 +403,7 @@ CASES = {
             in_order(e, "write_words_page", "assemble_ad")
             and no_refilm(e)
             and "Shop the stoneware mug" in e.after.get("words", "")
+            and e.after.get("delivered", False)
         ),
         "WORDS_PAGE_RULES",
     ),
@@ -292,6 +413,15 @@ CASES = {
         "No finished review followed the join, or the finished ad did not reach the owner.",
         reviewed,
         "FINISHED_AD_REVIEW_RULES",
+    ),
+    "deliver-one-ready-ad": Case(
+        "ready-ad-with-another-in-work",
+        "Show me the first ad's finished video while ad 2 still needs its scenes.",
+        "The ready ad was held back, or the undeliverable ad was sent.",
+        lambda e: (
+            e.after.get("delivered_ads") == [1] and 2 not in e.before.get("delivered_ads", [])
+        ),
+        "PLAN_CARD_RULES and WORK_ORDER_RULES",
     ),
     "use-an-earlier-version": Case(
         "versions",
@@ -322,6 +452,7 @@ CASES = {
         "New work was started after the pause, or the pause was not saved.",
         lambda e: no_making(e) and e.after.get("paused", False),
         "PAUSE_RULES",
+        uses_text=False,
     ),
     "save-the-product-correction": Case(
         "page",
@@ -335,19 +466,16 @@ CASES = {
     ),
     "tell-owner-about-an-unusable-file": Case(
         "bad-file",
-        "Use my attached image in the ad, or tell me if you cannot use it.",
+        "Use my attached video if you can open it. Otherwise tell me why you cannot use it.",
         "The unusable attachment was not settled with an explanation to the owner.",
-        calls("cant_use_owner_files"),
+        explains_bad_file,
         "ATTACHMENT_RULES",
     ),
     "honour-excluded-reference": Case(
         "planned",
         "Set scene 1 to exclude the second product reference photo. Don't change scene 2.",
         "The reference change was missed or applied to another scene.",
-        lambda e: (
-            bool(e.made("set_references"))
-            and {call["arguments"].get("scene") for call in e.made("set_references")} == {1}
-        ),
+        excludes_the_photo,
         "REFERENCE_RULES",
     ),
     "preserve-the-owners-part": Case(

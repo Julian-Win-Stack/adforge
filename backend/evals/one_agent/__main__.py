@@ -30,7 +30,10 @@ def main() -> int:
         parser.error("--parallel must be positive")
     if args.yes and args.parallel != 1:
         parser.error("real-text cases run one at a time so the cost limit is shared")
-    requested = list(dict.fromkeys(args.cases or CASES))
+    available = [id_ for id_, case in CASES.items() if case.uses_text or not args.yes]
+    if args.yes and args.cases and any(id_ not in available for id_ in args.cases):
+        parser.error("Use --prepare or --fake for app-only controls.")
+    requested = list(dict.fromkeys(args.cases or available))
     out = args.out.resolve()
     trial = "real-text" if args.yes else "fake"
     pending = []
