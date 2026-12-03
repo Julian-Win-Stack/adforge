@@ -1,5 +1,4 @@
-"""A planned still shot is filmed as a small camera move between the starting picture and a
-crop cut from its own pixels, through the chat (h3-limits.md section 19)."""
+"""A small camera move pins the start and crop that the Producer previewed."""
 
 import io
 from collections.abc import Callable
@@ -9,32 +8,23 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
-from agents import playbooks
-from agents.scene_forms import BROLL_CODE_LINES, PULL_BACK, PUSH_IN, STILL_SHOT_CAMERA, StillShot
-from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
-from gateway.types import ClipFailed
+from agents.scene_prompts import PULL_BACK, PUSH_IN, StillShot
+from gateway.fake import FakeModel
+from gateway.types import ClipFailed, ToolUse
 from jobs import notices
-from jobs.models import Job
+from jobs.models import Job, ProducedItem, Scene
 from jobs.notices import warnings_for_ad
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_end_pictures import end_picture
+from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
-GIVE_UP = turn(calls=[("give_up", {"reason": "The clip should pass."})])
-
-
-def started(fake_model: FakeModel, say: Callable[..., None], scene: int) -> None:
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": scene, "instruction": "Show it.", "quotes": ["go on"]}),
-    )
 
 
 def _opened(key: str) -> PIL.Image.Image:
@@ -42,100 +32,74 @@ def _opened(key: str) -> PIL.Image.Image:
         return opened.convert("RGB")
 
 
-@pytest.mark.parametrize(
-    ("still_shot", "direction"),
-    [
-        pytest.param("pull back", PULL_BACK, id="pull"),
-        pytest.param("push in", PUSH_IN, id="push"),
-        pytest.param("where it fits: pull back", PULL_BACK, id="saved-pull"),
-        pytest.param("how it looks: push in", PUSH_IN, id="saved-push"),
-    ],
-)
-def test_a_still_shot_is_filmed_between_the_picture_and_a_crop_of_it(
+def close_frame(
+    fake_model: FakeModel, say: Callable[..., None], scene: int, *, x: int = 30
+) -> tuple[int, str]:
+    calling(
+        fake_model,
+        say,
+        ("show_close_frame", {"scene": scene, "crop_x": x, "crop_y": 60, "closeness": 2}),
+    )
+    shown = [
+        item
+        for item in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(item, ToolUse) and item.tool == "show_close_frame"
+    ][-1]
+    _, crop = shown.pictures
+    return int(shown.result.split()[2]), crop.key
+
+
+@pytest.mark.parametrize("direction", [PULL_BACK, PUSH_IN])
+@pytest.mark.parametrize("scene", [2, 3], ids=["voice-over", "speaking"])
+def test_a_still_shot_uses_the_previewed_crop_and_its_starting_picture(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    still_shot: str,
     direction: StillShot,
+    scene: int,
 ) -> None:
-    still: dict[str, Any] = {**FILM, "still_shot": still_shot, "crop_x": 30, "crop_y": 60}
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", still)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+    calling(fake_model, say, draw(scene))
+    run(fake_model, steps)
+    number, cropped = close_frame(fake_model, say, scene)
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE).file
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=scene).line})
+    description = "The camera moves steadily while the mug stays in the same place."
+    calling(
+        fake_model, say, film(scene, move=direction, close_frame=number, description=description)
     )
-    started(fake_model, say, 2)
     run(fake_model, steps)
 
-    (clip,) = handoffs("make_broll_clip")
-    # Code says only the camera moves, after the agent's camera box; never "handheld".
-    camera = STILL_SHOT_CAMERA[direction]
-    assert f"{FILM['form']['camera']}. {camera}" in clip["prompt"]
-    # A pull back starts on the crop; a push in ends on it. The other end is the picture.
-    picture = Job.objects.get().produced.filter(kind="starting_picture").latest("id").file
-    first, last = clip["starting_picture"], clip["end_picture"]
-    crop, whole = (first, last) if direction == PULL_BACK else (last, first)
-    assert whole == picture
-    assert crop != picture
-    assert _opened(crop).size == _opened(picture).size
-    # The scene agent was told how to film a still shot and code's exact fixed lines.
-    told = [
-        call.system_prompt.instructions
-        for call in ModelCall.objects.filter(purpose="scene_agent")
-        if call.system_prompt is not None
-    ]
-    assert len(told) == 3
-    assert all(BROLL_CODE_LINES in prompt for prompt in told)
+    [sent] = handoffs("make_broll_clip")
+    assert description in sent["prompt"]
+    assert (sent["starting_picture"], sent["end_picture"]) == (
+        (cropped, start) if direction == PULL_BACK else (start, cropped)
+    )
+    assert cropped != start
+    assert _opened(cropped).size == _opened(start).size
 
 
-def test_only_a_broll_scene_can_be_a_still_shot(
+def test_an_unused_failed_end_picture_does_not_hold_back_a_camera_move(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {**FILM, "still_shot": PUSH_IN})]),
-        GIVE_UP,
-    )
-    started(fake_model, say, 3)
-    run(fake_model, steps)
-
-    assert "Only a B-roll scene can be a planned still shot." in results_of("film")[0]
-    assert "make_broll_clip" not in paid_for()
-
-
-def test_a_failed_end_picture_does_not_hold_back_a_still_shot_that_never_uses_it(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    from .test_scene_end_pictures import END_PICTURE
-    from .test_scene_pictures import PICTURE_PASSES
-
     failed = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The label is gone."}}
     fake_model.respond("check_scene_picture", PICTURE_PASSES, failed)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", {**FILM, "still_shot": PUSH_IN})]),
-        GIVE_UP,
-    )
-    started(fake_model, say, 2)
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    calling(fake_model, say, end_picture(2))
+    run(fake_model, steps)
+    number, cropped = close_frame(fake_model, say, 2)
+    calling(fake_model, say, film(2, move=PUSH_IN, close_frame=number))
     run(fake_model, steps)
 
-    (clip,) = handoffs("make_broll_clip")
-    end = Job.objects.get().produced.filter(kind="end_picture").latest("id").file
-    assert clip["end_picture"] != end
+    [sent] = handoffs("make_broll_clip")
+    unused_end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert (unused_end.ruling or {})["status"] == "failed"
+    assert sent["end_picture"] == cropped and cropped != unused_end.file
     assert not [
         warning
         for warning in warnings_for_ad(Job.objects.get())
@@ -143,61 +107,43 @@ def test_a_failed_end_picture_does_not_hold_back_a_still_shot_that_never_uses_it
     ]
 
 
-def test_a_clip_that_is_not_a_still_shot_has_no_camera_only_line(
+def test_an_ordinary_action_does_not_pin_a_last_frame(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        GIVE_UP,
-    )
-    started(fake_model, say, 2)
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    description = "A hand turns the mug to show its handle."
+    calling(fake_model, say, film(2, description=description))
     run(fake_model, steps)
 
-    (clip,) = handoffs("make_broll_clip")
-    assert all(STILL_SHOT_CAMERA[shot] not in clip["prompt"] for shot in (PULL_BACK, PUSH_IN))
-    assert clip.get("end_picture") is None
+    [sent] = handoffs("make_broll_clip")
+    assert description in sent["prompt"]
+    assert sent.get("end_picture") is None
 
 
-@pytest.mark.parametrize("direction", ["push in", "how it looks: push in"])
-def test_an_archived_still_shot_retry_gets_product_shot_advice_after_choosing_its_move(
+def test_a_camera_move_uses_the_new_preview_when_retrying_a_saved_scene(
     fake_model: FakeModel,
     archived_broll_checked: None,  # noqa: F811
     picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
-    direction: str,
 ) -> None:
-    fake_model.respond("make_clip", ClipFailed("The render did not finish."), {})
-    still = {**FILM, "still_shot": direction}
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("film", still)]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", still)]),
-        turn(calls=[("film", {**still, "crop_x": 60})]),
-        GIVE_UP,
-    )
-
-    started(fake_model, say, 2)
+    calling(fake_model, say, draw(2))
     run(fake_model, steps)
+    calling(fake_model, say, film(2, seconds=6, move=PUSH_IN))
+    assert "Use show_close_frame" in results_of("film")[-1]
+    assert "make_broll_clip" not in paid_for()
 
-    prompts = list(
-        ModelCall.objects.filter(purpose="scene_agent")
-        .order_by("id")
-        .values_list("system_prompt__instructions", flat=True)
-    )
-    _, after_refusal, first_shot, retry, *_ = prompts
-    assert after_refusal is not None and first_shot is not None and retry is not None
-    for words in (after_refusal, first_shot):
-        assert playbooks.read("people") in words
-        assert playbooks.read("product-shot") not in words
-    assert playbooks.read("product-shot") in retry
-    assert playbooks.read("checking") in retry
-    assert playbooks.read("people") not in retry
-    assert playbooks.read("talking-scene") not in retry
+    fake_model.respond("make_clip", ClipFailed("The render did not finish."), {})
+    chosen = [close_frame(fake_model, say, 2, x=x) for x in (30, 60)]
+    for number, _ in chosen:
+        calling(fake_model, say, film(2, seconds=6, move=PUSH_IN, close_frame=number))
+        run(fake_model, steps)
+
+    sent: list[dict[str, Any]] = handoffs("make_broll_clip")
+    assert [request["end_picture"] for request in sent] == [cropped for _, cropped in chosen]
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).count() == 1

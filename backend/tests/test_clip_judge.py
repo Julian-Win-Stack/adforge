@@ -511,26 +511,30 @@ def test_only_a_marked_talking_clip_tells_the_judge_she_talks(
     say: Callable[..., None],
     kind: str,
 ) -> None:
-    from gateway.fake import turn
+    from jobs.plan_form import EARLIER_PRESENTER
 
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM
+    from .test_one_agent_film import film
+    from .test_one_agent_scene_pictures import draw
 
-    Scene.objects.filter(number=2).update(kind=kind)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "Should have passed."})]),
+    talking = kind == "talking"
+    Scene.objects.filter(number=2).update(
+        kind=kind,
+        on_screen="talking" if talking else "product",
+        people=[EARLIER_PRESENTER] if talking else [],
+        saved_person_in_shot=talking,
+        sound="speaking" if talking else "voice_over",
+        speaker=EARLIER_PRESENTER,
     )
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
+        draw(2, picks=[{"library_item": 1, "take": "Use this view of the product."}]),
     )
     run(fake_model, steps)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, seconds=6))
+    run(fake_model, steps)
 
-    talking = kind == "talking"
     for purpose, original in (
         ("check_clip_references", clip_judge.REFERENCES_QUESTION),
         ("check_clip_product", clip_judge.PRODUCT_CHECK),

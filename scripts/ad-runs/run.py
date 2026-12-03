@@ -17,7 +17,7 @@
 - Writes <run-dir>/ads.json (key -> session id) and run.json as it goes. Safe to stop and rerun:
   an ad already in ads.json is not started twice. Ends when every started ad has a finished ad
   or is listed in <run-dir>/skip.txt (one key per line: an ad that stopped for good).
-- --one-agent selects that path for new chats in this run only. run.json records each ad's path.
+- run.json records the Producer path for each started ad and preserves earlier path entries.
 - Plan card: each ad waits on its plan card after the page is read. The script answers it the
   way a shop owner pressing "Use the agent's picks" would (or picks plan --plan N), prints
   "CARD <key>: <the 3 plans>; answered: <what>" and keeps the card in run.json. An ad with no
@@ -40,7 +40,6 @@ ap.add_argument("--only"); ap.add_argument("--stagger", type=int, default=20)
 ap.add_argument("--plan", type=int, choices=[1, 2, 3], help="answer each plan card with this plan, not the agent's picks")
 ap.add_argument("--card-wait", type=float, default=15.0, help="minutes: stop an ad with no plan card by then")
 ap.add_argument("--style", choices=["person_talking", "product_shots"], help="pin the ad style in the first message")
-ap.add_argument("--one-agent", action="store_true", help="select the one-agent path for new chats in this run")
 a = ap.parse_args()
 R = a.run_dir
 PAUSE_AT, AD_HOLD = a.pause_at, a.ad_hold
@@ -64,37 +63,10 @@ def shell(code):
     return out.stdout
 
 
-def start_session(one_agent):
-    # The VM-only shell can set the per-chat flag without changing the public API or app setting.
-    arguments = "one_agent=True" if one_agent else ""
-    code = (
-        "from chat.models import Session\n"
-        f"session = Session.objects.create({arguments})\n"
-        "print('STARTED_SESSION', session.pk, session.one_agent)"
-    )
-    _, session_id, enabled = next(
-        line.split() for line in shell(code).splitlines() if line.startswith("STARTED_SESSION ")
-    )
-    return session_id, "one_agent" if enabled == "True" else "legacy"
-
-
 def restore_agent_paths(run, ads):
     paths = run.setdefault("agent_paths", {})
-    missing = {key: sid for key, sid in ads.items() if key not in paths}
-    if not missing:
-        return
-    code = (
-        "from chat.models import Session\n"
-        f"sessions = Session.objects.filter(pk__in={list(missing.values())!r})\n"
-        "for sid, enabled in sessions.values_list('pk', 'one_agent'): print('AGENT_PATH', sid, enabled)"
-    )
-    recorded = {
-        sid: "one_agent" if enabled == "True" else "legacy"
-        for _, sid, enabled in (
-            line.split() for line in shell(code).splitlines() if line.startswith("AGENT_PATH ")
-        )
-    }
-    paths.update({key: recorded[sid] for key, sid in missing.items() if sid in recorded})
+    for key in ads:
+        paths.setdefault(key, run.get("new_chat_path", "unknown"))
 
 
 def now():
@@ -201,7 +173,8 @@ for p in problems:
     print(f"Cannot run: {p}", flush=True)
 if problems:
     raise SystemExit(1)
-run = load(run_p, {"name": a.name, "started": now(), "ended": None, "paused_at": None})
+run = load(run_p, {"name": a.name, "started": now(), "ended": None, "paused_at": None,
+                   "new_chat_path": "one_agent"})
 restore_agent_paths(run, ads)
 run["stopped"], run["watch_from"] = [], now()  # a rerun after the fix starts ads again
 save_json(run_p, run)
@@ -288,7 +261,8 @@ while True:
             print(f"{now()} ALL DONE, ${cost:.2f} spent", flush=True); break
         if todo:
             l = todo[0]
-            sid, path = start_session(a.one_agent)
+            sid = req("POST", "/sessions/", {})["id"]
+            path = "one_agent"
             first = l.get("message")
             if first is None:
                 first = l["url"] if a.style is None else f"{l['url']} {STYLE_PIN[a.style]}"

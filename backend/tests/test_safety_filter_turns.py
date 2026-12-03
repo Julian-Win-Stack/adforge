@@ -19,13 +19,11 @@ from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ToolUse, Turn, TurnRequest
 from jobs import notices
 from jobs.library import library_of
-from jobs.models import AgentFix, Job
+from jobs.models import Job
 from jobs.notices import warnings_for_ad
 
-from .conftest import HeldSteps
 from .test_agent_pictures import LOOKER, session  # noqa: F401 (a fixture)
-from .test_producer_broll import calling, checked, run  # noqa: F401 (fixtures)
-from .test_scene_agent import scene_agent_ready  # noqa: F401 (fixture)
+from .test_producer_broll import checked  # noqa: F401 (fixture)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -259,44 +257,36 @@ def test_a_turn_the_filter_lets_through_never_looks_up_which_pictures_it_saw(
     assert not [each for each in queries.captured_queries if each["sql"].startswith(looked_up)]
 
 
-# --- The scene agent -----------------------------------------------------------------------
-
-
-def test_a_scene_agent_turn_refused_over_a_look_carries_on_without_it(
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_producer_carries_on_when_a_library_picture_is_blocked(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
+    checked: None,  # noqa: F811
     say: Callable[..., None],
     sentry_events: list[dict[str, Any]],
 ) -> None:
     job = Job.objects.get()
     item = library_of(job)[0]
     shop_photo = f"Library item {item.number}: {item.label}"
+    started = len(turns_for(fake_model, "produce"))
     fake_model.answer_unscripted(
-        "scene_agent",
+        "produce",
         refused_over(
             shop_photo,
-            turn(calls=[("look_at_library", {"item": item.number, "video": None, "moment": None})]),
-            turn(calls=[("give_up", {"reason": "Need another view."})]),
+            turn(calls=[("see", {"what": "library_item", "number": item.number, "scene": None})]),
+            turn("I’ll choose a different product photo."),
         ),
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+    say("Look at the first product photo.")
 
-    _, refused, again = turns_for(fake_model, "scene_agent")
+    _, refused, again = turns_for(fake_model, "produce")[started:]
     assert shop_photo in labels(refused)
     assert shop_photo not in labels(again)
-    assert result_of(again, "look_at_library").splitlines()[-1] == (
+    assert result_of(again, "see").splitlines()[-1] == (
         f"{shop_photo} isn't shown: the AI model's safety filter refused to look at it. "
         "Carry on without it."
     )
-    assert AgentFix.objects.get().gave_up == "Need another view."
     left_out = (
-        f"The AI model's safety filter refused to look at {shop_photo}, so scene 2's agent "
+        f"The AI model's safety filter refused to look at {shop_photo}, so the work on your ad "
         "carried on without it."
     )
     assert left_out in red_notices(job.session, sentry_events)

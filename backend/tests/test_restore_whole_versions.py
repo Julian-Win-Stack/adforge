@@ -8,14 +8,23 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from chat.models import Session
-from gateway.fake import FakeModel, turn
-from jobs.models import AgentFixTry, Job, Scene
+from gateway.fake import FakeModel
+from jobs.models import AgentFixTry, Job, ProducedItem, Scene
 
+from .archived_cards import archived_card_ad as shown  # noqa: F401 (a fixture)
+from .archived_cards import (  # noqa: F401 (fixtures)
+    checked_cards,
+    edit_scene_fields,
+    file_change,
+    finish_scene,
+    made_card_ad,
+    saved_run,
+)
 from .conftest import HeldSteps, facts_ok, handoffs, paid_for, results_of
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_card_versions import cards
+from .test_one_agent_scene_pictures import draw
 from .test_pick_from_tries import current_clip, use_on_card
-from .test_producer_broll import checked, run  # noqa: F401
-from .test_producer_fixes import shown  # noqa: F401
 from .test_producer_picture_then_clip import ads
 from .test_producer_plan_edits import owner_says
 
@@ -25,7 +34,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("via", ["card", "chat"])
 @pytest.mark.parametrize("change_line", [False, True], ids=["action", "line-and-action"])
 def test_swapping_restores_the_clip_and_scene_without_paying_again(
-    shown: object,  # noqa: F811
+    made_card_ad: ProducedItem,  # noqa: F811
     steps: HeldSteps,
     api: APIClient,
     session_id: str,
@@ -43,28 +52,13 @@ def test_swapping_restores_the_clip_and_scene_without_paying_again(
         # Persisted versions from before owner-word provenance have no source list.
         old_try.scene_row.pop("owner_words", None)
         old_try.save(update_fields=["scene_row"])
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
     fields = {
         "line": scene.line,
         "shows": "The mug stands on a shelf.",
-        "usage": "",
-        "result": "",
-        "broll_kind": "showcase",
-        "person_shown": "no face",
     }
     if change_line:
         fields["line"] = "Hand-thrown and dishwasher safe, a mug for your daily tea at home."
     fake_model.respond("fact_check", facts_ok(2))
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("change_scene", fields)]),
-        *([] if change_line else [turn(calls=[("change_scene", fields)])]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
     note = "Show the mug on a shelf."
     if change_line:
         note += f" Say exactly: “{fields['line']}”"
@@ -72,24 +66,22 @@ def test_swapping_restores_the_clip_and_scene_without_paying_again(
         fake_model,
         say,
         note,
+        file_change(2, note),
         (
-            "pass_note",
+            "edit_scene",
             {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": note,
-                        "quotes": [note],
-                        "owner_asked": True,
-                        "new_asked_change": note,
-                    }
-                ]
+                "scene": 2,
+                "scene_plan": edit_scene_fields(scene, **fields),
+                "owner_asked": True,
             },
         ),
+        ("run_planning_checks", {}),
+        draw(2, description=fields["shows"]),
     )
-    run(fake_model, steps)
+    steps.run_held()
+    finish_scene(fake_model, steps, say, 2)
     scene.refresh_from_db()
-    assert scene.shows == fields["shows"], results_of("change_scene")
+    assert scene.shows == fields["shows"], results_of("edit_scene")
     new_owner_words = list(scene.owner_words)
     if change_line:
         assert fields["line"] in new_owner_words
@@ -262,8 +254,6 @@ def test_a_talking_version_stays_free_until_its_presenter_changes(
     session_id: str,
     stored_portrait: bool,
 ) -> None:
-    from jobs.models import ProducedItem
-
     from .conftest import chat
 
     scene = Scene.objects.get(number=1)
@@ -272,11 +262,9 @@ def test_a_talking_version_stays_free_until_its_presenter_changes(
     assert old_clip.step is not None
     old_clip.step.portrait = ProducedItem.objects.get(kind="portrait") if stored_portrait else None
     old_clip.step.save(update_fields=["portrait"])
-    if not stored_portrait:
-        filmed = AgentFixTry.objects.get(clip=old_clip)
-        filmed.scene_row.pop("kind", None)
-        filmed.scene_row.pop("kind_why", None)
-        filmed.save(update_fields=["scene_row"])
+    # These older clips predate try snapshots and leave their talking action blank.
+    assert not AgentFixTry.objects.filter(clip=old_clip).exists()
+    assert old_clip.step.shows == ""
     # The live kind can differ from this talking version's recorded kind. The presenter
     # check must classify the version being restored, not the row that will be replaced.
     Scene.objects.filter(pk=scene.pk).update(kind=Scene.Kind.BROLL)
@@ -303,67 +291,27 @@ def test_a_talking_version_stays_free_until_its_presenter_changes(
     assert paid_for() == paid
 
 
-def test_giving_up_a_legacy_run_clears_the_newer_scripts_owner_words(
+def test_restoring_an_abandoned_stored_run_restores_its_earlier_words(
     shown: object,  # noqa: F811
-    fake_model: FakeModel,
-    say: Callable[..., None],
-    steps: HeldSteps,
 ) -> None:
-    from gateway.types import Turn
-    from jobs.models import SceneAgentRun
+    from agents.scene_agent.keep_clip import restore_earlier
 
     scene = Scene.objects.get(number=2)
     original_line = scene.line
     line = "Hand-thrown and dishwasher safe, a mug for your daily tea at home."
-    note = f"Say exactly: “{line}”"
-    owner_says(
-        fake_model,
-        say,
-        note,
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": note,
-                        "quotes": [note],
-                        "owner_asked": True,
-                        "new_asked_change": note,
-                    }
-                ]
-            },
-        ),
-    )
-    run_record = SceneAgentRun.objects.filter(agent_fix__step__scene=scene).latest("pk")
-    run_record.scene_before.pop("owner_words", None)
-    run_record.save(update_fields=["scene_before"])
-    fake_model.respond("fact_check", facts_ok(2))
+    _, fixing = saved_run(scene)
+    fixing.first_clip = current_clip(2)
+    fixing.save(update_fields=["first_clip"])
+    saved = fixing.scene_runs.get()
+    saved.scene_before = {"line": original_line}  # recorded before owner-word provenance
+    saved.scene_edits = {"line": [original_line, line], "owner_words": [[], [line]]}
+    saved.save(update_fields=["scene_before", "scene_edits"])
+    scene.line = line
+    scene.owner_words = [line]
+    scene.save(update_fields=["line", "owner_words"])
 
-    def give_up_after_the_new_line() -> Turn:
-        assert Scene.objects.get(number=2).owner_words == [line]
-        return turn(calls=[("give_up", {"reason": "Another product view is needed."})])
+    assert restore_earlier(fixing, saved, scene)
 
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "change_scene",
-                    {
-                        "line": line,
-                        "shows": scene.shows,
-                        "usage": scene.usage,
-                        "result": scene.result,
-                        "broll_kind": scene.broll_kind,
-                        "person_shown": scene.person_shown,
-                    },
-                )
-            ]
-        ),
-        give_up_after_the_new_line,
-    )
-    run(fake_model, steps)
     scene.refresh_from_db()
     assert scene.line == original_line
     assert scene.owner_words == []

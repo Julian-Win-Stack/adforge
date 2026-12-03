@@ -1,15 +1,13 @@
-"""Checkpoint and row lifecycle retained by the scene agent."""
+"""Record scene work and preserve its saved clip rows."""
 
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 
-from agents import loop
-from agents.loop import Refused, ToolResult
+from agents.loop import ToolResult
 from agents.models import ToolCall
-from gateway.models import ModelCall
 from gateway.types import (
     Image,
 )
@@ -21,7 +19,6 @@ from jobs.models import (
     QUALITY_FIELDS,
     AgentFix,
     AgentFixTry,
-    Job,
     ProducedItem,
     Scene,
     SceneAgentRun,
@@ -30,16 +27,7 @@ from jobs.models import (
 
 from .media import _frames, judge_words, sent_list_words
 
-AGENT = "scene_agent"
 TURNS = "take_turn"
-
-
-PAUSED_BETWEEN_TRIES = (
-    "The shop owner paused the ad, so the fix waits between tries for the producer to carry it on."
-)
-
-
-CHECKED = {"line": ("line",), "shows": ("shows", "usage", "result")}
 
 
 ROW = (
@@ -63,9 +51,6 @@ ROW = (
 KEPT = (*ROW, "status", "fact_checked", "fact_check_input", "fact_problems", "shortened_from")
 
 
-CANT_BE_VOICED = "the new line can't be voiced right now, so keep the scene's line as it is."
-
-
 PLACE_NAMES = {
     "person_in_room": "picture of the presenter in its place",
     "room": "picture of its place on its own",
@@ -82,14 +67,12 @@ CLIP_LIMIT_REACHED = (
 
 def tries_used(run: int | None, *, clip_limit: int | None = None) -> str:
     """The line every picture and film result ends on: the tries used of each limit by the
-    scene agent's current run, which is `run` unless a note opened a newer one while `run`'s
-    work was in flight."""
+    current run for the scene."""
     made_in = SceneAgentRun.objects.filter(pk=run).first() if run is not None else None
     if made_in is None:
         return ""
     if clip_limit is None:
-        direct = made_in.agent_fix.step.tool_call.session.one_agent
-        clip_limit = DIRECT_CLIP_TRIES if direct else MOST_TRIES
+        clip_limit = DIRECT_CLIP_TRIES
     window = made_in.agent_fix.scene_runs.latest("created_at", "pk")
     return (
         f"\nUsed in this run: starting pictures {window.starting_pictures} of "
@@ -107,41 +90,6 @@ def picture_words(made: ProducedItem) -> str:
 def _calls(fixing: AgentFix) -> QuerySet[ToolCall]:
     """Every tool the agent called, in order."""
     return fixing.tool_calls.exclude(tool=TURNS).order_by("created_at", "id")
-
-
-def _turns(fixing: AgentFix, window: SceneAgentRun) -> ToolCall:
-    label = f"{AGENT}-{fixing.pk}-turns"
-    call, _ = ToolCall.objects.get_or_create(
-        session=fixing.step.tool_call.session,
-        call_id=f"{label}-{window.pk}",
-        defaults={
-            "job": fixing.step.scene.job,
-            "agent": AGENT,
-            "agent_fix": fixing,
-            "scene_run": window,
-            "tool": TURNS,
-            "arguments": {},
-            "finished_at": timezone.now(),
-        },
-    )
-    return call
-
-
-def _paid_turns(window: SceneAgentRun, turns: ToolCall) -> QuerySet[ModelCall]:
-    """Successful answers for this run, including its slice of any older shared checkpoint."""
-    scoped = Q(tool_call=turns)
-    if window.asked_filing_id is None:
-        scoped |= Q(
-            session_id=turns.session_id,
-            tool_call__call_id=f"{AGENT}-{window.agent_fix_id}-turns",
-            created_at__gte=window.created_at,
-        )
-    return ModelCall.objects.filter(scoped, purpose=AGENT, outcome=ModelCall.Outcome.SUCCEEDED)
-
-
-def _ended(fixing: AgentFix) -> bool:
-    fixing.refresh_from_db()
-    return fixing.finished_at is not None or fixing.passed_id is not None or bool(fixing.gave_up)
 
 
 def _finish(fixing: AgentFix) -> None:
@@ -164,28 +112,6 @@ def give_up(fixing: AgentFix, reason: str) -> None:
     fixing.gave_up = reason
     fixing.save(update_fields=["gave_up"])
     _finish(fixing)
-
-
-def _parked_by_the_pause(fixing: AgentFix) -> bool:
-    """Park the fix between tries while the shop owner's pause holds (spec #247 point 14a,
-    Julian's Q21): it ends as a give-up does, its conversation kept and its last try in the
-    ad, until the producer carries it on (`carry_on_after_the_pause`). Gives whether it
-    is parked so."""
-    if _ended(fixing):
-        return fixing.paused_at is not None
-    if not loop.paused(fixing.step.tool_call.session):
-        return False
-    with transaction.atomic():
-        Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
-        fixing.paused_at = timezone.now()
-        fixing.save(update_fields=["paused_at"])
-        if fixing.is_scene_agent:
-            from . import finish
-
-            finish(fixing, PAUSED_BETWEEN_TRIES)
-        else:
-            give_up(fixing, PAUSED_BETWEEN_TRIES)
-    return True
 
 
 def _restore_row(scene: Scene, row: dict[str, Any]) -> None:
@@ -214,41 +140,6 @@ def keep_owner_clip(fixing: AgentFix, run: SceneAgentRun) -> bool:
     return fixing.kept_id is not None
 
 
-def _same_words(one: str, other: str) -> bool:
-    return " ".join(one.split()).lower() == " ".join(other.split()).lower()
-
-
-def _side(sent: dict[str, Any], side: str) -> tuple[str, ...]:
-    """One side of a scene's text as a fact check was sent it: its fields' texts, in order."""
-    return tuple(sent.get(field) or "" for field in CHECKED[side])
-
-
-def _passed(job: Job, number: int) -> dict[str, set[tuple[str, ...]]]:
-    """Each side of scene `number`'s text, as a fact check of `job` passed it whole and no
-    later check failed it: the checks are read oldest first, an "ok" adding the scene's text
-    as it was sent, a "wrong" taking away the side it blames."""
-    passed: dict[str, set[tuple[str, ...]]] = {side: set() for side in CHECKED}
-    for handoff, output in (
-        ModelCall.objects.filter(job=job, purpose="fact_check", outcome=ModelCall.Outcome.SUCCEEDED)
-        .order_by("created_at", "id")
-        .values_list("handoff", "output")
-    ):
-        if not isinstance(output, dict) or output.get("decision") != "checked":
-            continue
-        verdicts = {line["scene"]: line for line in output.get("lines") or []}
-        for sent in handoff.get("lines") or []:
-            verdict = verdicts.get(sent["scene"]) if sent["scene"] == number else None
-            if verdict is None:
-                continue
-            blamed = ("line", "shows") if verdict["wrong"] == "both" else (verdict["wrong"],)
-            for side, texts in passed.items():
-                if verdict["verdict"] == "ok":
-                    texts.add(_side(sent, side))
-                elif side in blamed:
-                    texts.discard(_side(sent, side))
-    return passed
-
-
 def _try_step(fixing: AgentFix, call: ToolCall, kind: str, **made: Any) -> SceneStep:
     """A step of a try. It runs here, inside the scene step the agent fixes, never as a
     step of its own in the background: so it is never "running", which only that one is."""
@@ -262,13 +153,6 @@ def _try_step(fixing: AgentFix, call: ToolCall, kind: str, **made: Any) -> Scene
     )
     step.reference_photos.set(fixing.step.reference_photos.all())
     return step
-
-
-def _failed(step: SceneStep, reason: str) -> None:
-    step.status = SceneStep.Status.FAILED
-    step.reason = reason[:500]
-    step.finished_at = timezone.now()
-    step.save(update_fields=["status", "reason", "finished_at"])
 
 
 def _done(step: SceneStep) -> None:
@@ -338,36 +222,6 @@ def _told(
     return ToolResult("\n".join(words) + tries_used(window.pk, clip_limit=clip_limit), pictures)
 
 
-def _refuse_a_missing_own_place(scene: Scene, person_shown: str) -> None:
-    """Refuse a try whose face needs the picture of the scene's own place that place_edit
-    hasn't made, so it would go in the ad's old place (#237)."""
-    newest = work.newest_own_place(scene)
-    if newest is None:
-        return
-    drawn = work.drawn_for(person_shown)
-    if work.own_place(scene, drawn) is None:
-        raise Refused(
-            f"the scene's newest place is its own {PLACE_NAMES[_drawn_as(newest)]}, and this "
-            f"try needs its {PLACE_NAMES[drawn]}; "
-            "give_up so the producer can prepare that place first."
-        )
-
-
-def _drawn_as(own: ProducedItem) -> Literal["person_in_room", "room"]:
-    """Which picture of a scene's place `own` is."""
-    return "person_in_room" if own.kind == ProducedItem.Kind.SCENE_PERSON_IN_ROOM else "room"
-
-
-def _validate_line(line: str) -> None:
-    """Require speech that the model can fit in one clip."""
-    from jobs.pace import h3_line_problem
-
-    if not line.strip():
-        raise Refused("Give the scene its spoken line.")
-    if problem := h3_line_problem(len(line.split())):
-        raise Refused(problem)
-
-
 def _row(scene: Scene) -> dict[str, Any]:
     return {field: getattr(scene, field) for field in ROW}
 
@@ -379,7 +233,3 @@ def picture_tries_used_up(run: SceneAgentRun, kind: Literal["starting", "end"]) 
         f"All {limit} {kind}-picture tries of this run have been used. "
         "Film a usable picture you already have, or report that you could not make the scene."
     )
-
-
-def clips_used_up(run: SceneAgentRun) -> bool:
-    return run.clips >= MOST_TRIES

@@ -1,4 +1,4 @@
-"""Scene-note photos retain their scene and reach its agent through the Producer. A bounded
+"""Scene-note photos retain their scene and reach the Producer's draw. A bounded
 reminder gives the Producer time to handle the file or explain what happened to the owner.
 The chat scripts use a finished ad with two talking scenes and one shot of the mug."""
 
@@ -8,10 +8,11 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
-from agents.models import SystemNote
+from adforge import file_store
+from agents.models import AskedChangeFiling, SystemNote
 from chat.models import Attachment
 from gateway.fake import FakeModel, meanwhile, turn
-from jobs.library import PictureLabel, Recoloured, add_to_library, library_of
+from jobs.library import OwnerPhoto, PictureLabel, Recoloured, add_to_library, library_of
 from jobs.models import Job, Scene
 from jobs.notices import warnings_for_ad
 
@@ -19,13 +20,14 @@ from .conftest import (
     LABELLED,
     ScriptedProducer,
     given_to_the_producer,
+    handoffs,
     photo,
     producer_turns,
     scripted_turns,
 )
+from .test_one_agent_scene_pictures import draw
 from .test_pause import pause
-from .test_producer_broll import checked  # noqa: F401 (a fixture)
-from .test_producer_fixes import shown  # noqa: F401 (a fixture)
+from .test_scene_pictures import PICTURE_PASSES
 from .test_steering_rows import GREEN, Watched, answer_of, watched  # noqa: F401 (a fixture)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
@@ -56,26 +58,33 @@ def sending_notes(
     return answer
 
 
-def filed(
-    number: int, scene: int = 2, *, quotes: list[str] | None = None
-) -> list[tuple[str, dict[str, Any]]]:
-    """The producer adds the photo, then hands its note to the scene agent."""
-    item = len(library_of(Job.objects.get())) + 1
-    handoff = (
-        "pass_note",
+def file_note(scene: int, quote: str) -> tuple[str, dict[str, Any]]:
+    return (
+        "file_scene_change",
         {
-            "scenes": [
-                {
-                    "scene": scene,
-                    "instruction": f"Use library item {item}: {LID_ON}.",
-                    "quotes": quotes or [NOTES],
-                }
-            ]
+            "scene": scene,
+            "instruction": "Use the owner's photo to show the mug with its lid on.",
+            "new_asked_change": "Show the mug with its lid on.",
+            "quotes": [quote],
         },
     )
+
+
+def draw_from_note(scene: int, item: int) -> tuple[str, dict[str, Any]]:
+    return draw(
+        scene,
+        description="The mug sits on the table with its lid on.",
+        picks=[{"library_item": item, "take": "Use the owner's mug and lid shape."}],
+    )
+
+
+def filed(number: int, scene: int = 2, *, quote: str = NOTES) -> list[tuple[str, dict[str, Any]]]:
+    """Save the photo, file the owner's note, and use the photo in its scene's draw."""
+    item = max(each.number for each in library_of(Job.objects.get())) + 1
     return [
         ("add_to_library", {"photos": [{"photo": number, "shows": LID_ON}], "videos": []}),
-        handoff,
+        file_note(scene, quote),
+        draw_from_note(scene, item),
     ]
 
 
@@ -120,8 +129,9 @@ def test_a_photo_sent_with_a_scene_note_is_kept_with_its_scene_and_read_so(
     assert owner_said(first)[-1] == (
         f"{NOTES}\n\n[Attached 1 picture: owner photo 1, sent with the Scene 2 note]"
     )
-    # Put in scene 2's references, its turn ended at once.
-    assert "Scene 2's note opens a new run" in answer_of("pass_note")
+    # Picked in scene 2's draw, its turn ended at once.
+    assert "Filed the owner's change for scene 2" in answer_of("file_scene_change")
+    assert "Started" in answer_of("draw_scene_picture")
     assert reminders() == []
     attachment.refresh_from_db()
     assert attachment.settled_at is not None
@@ -147,12 +157,13 @@ def test_a_reply_leaving_the_photo_unused_is_held_until_it_is_in_the_scene(
     # The reply that left it out didn't end the turn: the app told the producer why.
     (reminder,) = reminders()
     assert reminder.startswith(
-        "Owner photo 1, sent with the Scene 2 note, isn't in scene 2's note to its agent yet."
+        "Owner photo 1, sent with the Scene 2 note, isn't in scene 2's drawing references yet."
     )
+    assert "name each photo's library item in draw_scene_picture picks for its scene" in reminder
     assert f"From the app, not the shop owner: {reminder}" in str(
-        given_to_the_producer(producer_turns() - 2)
+        given_to_the_producer(producer_turns() - 3)
     )
-    assert "Scene 2's note opens a new run" in answer_of("pass_note")
+    assert "Started" in answer_of("draw_scene_picture")
     assert [said for said in watched.owner_saw() if said[0] == "agent"] == [
         ("agent", "Got it, I'll keep that in mind."),
         ("agent", "Scene 2 uses your photo now."),
@@ -172,7 +183,7 @@ def test_a_photo_put_in_another_scene_is_held_until_its_own_scene_is_handled(
     # Sent with scene 1's note (her talking), put in scene 2's references instead.
     fake_model.respond(
         "produce",
-        *scripted_turns(*filed(1, scene=2, quotes=["Scene 1: use this"]), reply="Done."),
+        *scripted_turns(*filed(1, scene=2, quote="Scene 1: use this"), reply="Done."),
         turn(
             calls=[
                 (
@@ -191,7 +202,7 @@ def test_a_photo_put_in_another_scene_is_held_until_its_own_scene_is_handled(
 
     (reminder,) = reminders()
     assert reminder.startswith(
-        "Owner photo 1, sent with the Scene 1 note, isn't in scene 1's note to its agent yet."
+        "Owner photo 1, sent with the Scene 1 note, isn't in scene 1's drawing references yet."
     )
     assert (
         "notice",
@@ -213,7 +224,7 @@ def test_two_photos_each_with_its_own_scene_are_held_until_both_are_used(
     fake_model.respond(
         "produce",
         *scripted_turns(
-            *filed(2, scene=2, quotes=["Scene 2: lid on, like this"]),
+            *filed(2, scene=2, quote="Scene 2: lid on, like this"),
             reply="Scene 2 uses your photo.",
         ),
         turn(
@@ -257,7 +268,7 @@ def test_another_photo_in_the_scene_doesnt_count_for_one_left_out(
     fake_model.respond(
         "produce",
         *scripted_turns(
-            *filed(1, scene=2, quotes=["Scene 2: lid on, and the handle like this"]),
+            *filed(1, scene=2, quote="Scene 2: lid on, and the handle like this"),
             reply="Scene 2 uses your photo.",
         ),
         turn(
@@ -278,12 +289,12 @@ def test_another_photo_in_the_scene_doesnt_count_for_one_left_out(
 
     (reminder,) = reminders()
     assert reminder.startswith(
-        "Owner photo 2, sent with the Scene 2 note, isn't in scene 2's note to its agent yet."
+        "Owner photo 2, sent with the Scene 2 note, isn't in scene 2's drawing references yet."
     )
     assert "Owner photo 1" not in reminder
 
 
-def test_an_unrelated_action_doesnt_let_the_photo_go(
+def test_reading_the_plan_then_filing_the_photo_still_needs_its_scene_draw(
     fake_model: FakeModel,
     producer: ScriptedProducer,
     watched: Watched,  # noqa: F811
@@ -291,17 +302,20 @@ def test_an_unrelated_action_doesnt_let_the_photo_go(
     api: APIClient,
     session_id: str,
 ) -> None:
+    add, filing, drawing = filed(1)
     fake_model.respond(
         "produce",
         turn(calls=[("read_ad", {"scene": None})]),
         turn(says="I checked the plan."),
-        *scripted_turns(*filed(1), reply="Scene 2 uses your photo."),
+        *scripted_turns(add, filing, reply="I saved your photo and filed the scene change."),
+        *scripted_turns(drawing, reply="Scene 2 uses your photo."),
     )
     sending_notes(api, session_id, NOTES, [2])
 
-    (reminder,) = reminders()
-    assert reminder.startswith("Owner photo 1, sent with the Scene 2 note, isn't in scene 2's")
-    assert "Scene 2's note opens a new run" in answer_of("pass_note")
+    first, second = reminders()
+    assert first == second
+    assert first.startswith("Owner photo 1, sent with the Scene 2 note, isn't in scene 2's")
+    assert "Started" in answer_of("draw_scene_picture")
     assert Attachment.objects.get(message__role="user").settled_at is not None
 
 
@@ -313,14 +327,8 @@ def test_a_library_version_keeps_the_owner_photo_handoff_provenance(
     api: APIClient,
     session_id: str,
 ) -> None:
-    from adforge import file_store
-
-    from .conftest import handoffs
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM
-
     job = Job.objects.get()
-    photo_item = len(library_of(job)) + 1
+    photo_item = max(each.number for each in library_of(job)) + 1
     colour = job.product_colour
     coloured_file = file_store.save("held-coloured-owner-photo.png", photo(9))
 
@@ -328,62 +336,26 @@ def test_a_library_version_keeps_the_owner_photo_handoff_provenance(
         label = PictureLabel.model_validate({**LABELLED, "colour": colour})
         add_to_library(job, coloured_file, label, Recoloured(of=photo_item, colour=colour))
 
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond(
         "produce",
-        turn(calls=[("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": []})]),
-        meanwhile(
-            recoloured,
-            turn(
-                calls=[
-                    (
-                        "pass_note",
-                        {
-                            "scenes": [
-                                {
-                                    "scene": 2,
-                                    "instruction": f"Use item {photo_item}: lid on.",
-                                    "quotes": [NOTES],
-                                }
-                            ]
-                        },
-                    )
-                ]
-            ),
+        *scripted_turns(
+            ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": []}),
+            meanwhile(recoloured, turn(calls=[file_note(2, NOTES)])),
+            draw_from_note(2, photo_item),
+            reply="The scene has your photo.",
         ),
-        turn(says="The scene has your photo."),
     )
     sending_notes(api, session_id, NOTES, [2])
-    assert reminders() == []
-
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [
-                            {
-                                "item": photo_item,
-                                "take": "Use the owner's mug and lid shape.",
-                            }
-                        ],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM)]),
-    )
     producer.steps_run()
-    # Versions do not replace the original OwnerPhoto provenance. The agent's
-    # pick still names that original; photos of the owner's own things keep their colour.
-    original = library_of(job)[photo_item - 1]
-    assert original.file in handoffs("draw_scene_picture")[-1]["pictures"]
+    attachment = Attachment.objects.get(message__role="user")
+    original = next(item for item in library_of(job) if item.number == photo_item)
+    assert original.source == OwnerPhoto(original=attachment.file)
+    pictures = handoffs("draw_scene_picture")[-1]["pictures"]
+    assert original.file in pictures
+    assert coloured_file not in pictures
     assert coloured_file in [item.file for item in library_of(job)]
-    assert f"Owner photo 1, sent with this scene's note: library item {photo_item}" in str(
-        handoffs("scene_agent")[-1]
-    )
+    assert attachment.settled_at is not None
     assert reminders() == []
 
 
@@ -425,6 +397,7 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
     session_id: str,
 ) -> None:
     # Add another scene to keep the numbering occupied when the note's original scene is removed.
+    removed = Scene.objects.get(number=2)
     fake_model.respond(
         "produce",
         *scripted_turns(
@@ -433,13 +406,10 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
                 {
                     "at": 3,
                     "scene_plan": {
-                        "on_screen": "using",
-                        "starts_from": "drawn",
-                        "sound": "voice_over",
+                        "purpose": "Show what the mug looks like on a table.",
                         "seconds": 5,
-                        "line": "Set it down on the table and it stays warm every single day.",
                         "shows": "A hand sets the mug down on the table.",
-                        "saved_person_in_shot": False,
+                        "text_only": False,
                     },
                 },
             ),
@@ -453,6 +423,10 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
     assert "Refused:" not in answer_of("add_scene")
     assert "scene 2 removed" in answer_of("remove_scene")
     assert reminders() == []
+    attachment = Attachment.objects.get(message__role="user")
+    assert attachment.note_for_id == removed.pk
+    assert attachment.settled_at is not None
+    assert Scene.objects.get(number=2).pk != removed.pk
     assert ("agent", "Scene 2 is gone.") in watched.owner_saw()
 
 
@@ -465,11 +439,12 @@ def test_a_photo_whose_scene_moved_is_held_for_the_scene_where_it_is_now(
     session_id: str,
 ) -> None:
     # The two talking scenes swap: the B-roll scene stays in the middle (jobs.plan_rules).
+    moved = Scene.objects.get(number=1)
     fake_model.respond(
         "produce",
         *scripted_turns(("reorder_scenes", {"order": [3, 2, 1]}), reply="Moved it to the end."),
         *scripted_turns(
-            *filed(1, scene=3, quotes=["Scene 1: put this one last, lid on like my photo"]),
+            *filed(1, scene=3, quote="Scene 1: put this one last, lid on like my photo"),
             reply="Scene 3 uses your photo.",
         ),
     )
@@ -478,13 +453,16 @@ def test_a_photo_whose_scene_moved_is_held_for_the_scene_where_it_is_now(
 
     (reminder,) = reminders()
     assert reminder.startswith(
-        "Owner photo 1, sent with the Scene 1 note, isn't in scene 3's note to its agent yet "
+        "Owner photo 1, sent with the Scene 1 note, isn't in scene 3's drawing references yet "
         "(scene 1 is scene 3 now)."
     )
-    assert "Scene 3's note opens a new run" in answer_of("pass_note")
+    assert "Filed the owner's change for scene 3" in answer_of("file_scene_change")
+    assert "Started" in answer_of("draw_scene_picture")
     # The chat still labels it with the scene its note named.
     (attachment,) = Attachment.objects.filter(message__role="user")
     assert attachment.note_scene == 1
+    assert attachment.note_for_id == moved.pk == Scene.objects.get(number=3).pk
+    assert attachment.settled_at is not None
 
 
 def test_while_paused_a_photo_holds_nothing(
@@ -609,59 +587,43 @@ def test_files_sent_with_ads_but_no_scenes_are_refused(
 
 
 @pytest.mark.parametrize("scene, legacy_talking", [(1, False), (1, True), (2, False)])
-@pytest.mark.parametrize("quotes", [[NOTES], ["Go on"]])
-def test_photo_in_the_library_and_its_actual_note_handoff_reaches_either_scene_agent(
+def test_photo_and_its_actual_note_reach_the_direct_draw_of_either_scene(
     fake_model: FakeModel,
     producer: ScriptedProducer,
     watched: Watched,  # noqa: F811
     labelled: None,
     api: APIClient,
     session_id: str,
-    quotes: list[str],
     scene: int,
     legacy_talking: bool,
 ) -> None:
-    from .conftest import handoffs
-
     if legacy_talking:
         # Older talking plans had no action text; a note must reach these scenes too.
         Scene.objects.filter(number=scene).update(shows="")
-    item = len(library_of(Job.objects.get())) + 1
+    quote = f"Scene {scene}: show the lid on, like in my photo"
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": []}),
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": scene,
-                                "instruction": f"Use library item {item} for this scene.",
-                                "quotes": quotes,
-                            }
-                        ]
-                    },
-                ),
-            ]
-        ),
-        turn(says="The scene has your photo."),
+        *scripted_turns(*filed(1, scene=scene, quote=quote), reply="The scene has your photo."),
     )
-    fake_model.answer_unscripted("produce", lambda _: turn(says="I passed it on."))
-    sending_notes(api, session_id, NOTES, [scene])
+    sending_notes(api, session_id, quote, [scene])
 
     assert reminders() == []
     (attachment,) = Attachment.objects.filter(message__role="user")
     assert attachment.settled_at is not None
-    fake_model.respond(
-        "scene_agent", turn(calls=[("give_up", {"reason": "Another view is needed."})])
-    )
+    (original,) = [
+        item
+        for item in library_of(Job.objects.get())
+        if item.source == OwnerPhoto(original=attachment.file)
+    ]
     producer.steps_run()
-    given = str(handoffs("scene_agent")[-1])
-    assert f"Owner photo 1, sent with this scene's note: library item {item}" in given
-    assert "From the app, photos handed with this scene's note" in given
-    assert quotes[0] in given
+    filing = AskedChangeFiling.objects.get()
+    assert filing.coverage.scene.number == scene
+    assert filing.owner_message_id == attachment.message_id
+    run = filing.runs.get()
+    assert [part["text"] for part in run.quotes] == [quote]
+    assert [part["message_id"] for part in run.quotes] == [attachment.message_id]
+    assert original.file in handoffs("draw_scene_picture")[-1]["pictures"]
 
 
 @pytest.mark.parametrize("while_paused", [False, True])

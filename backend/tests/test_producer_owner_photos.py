@@ -29,14 +29,14 @@ from .conftest import (
     picture,
     plan_for_scenes,
 )
-from .part_scene import part_scene_agent  # noqa: F401
+from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
 from .test_producer_broll import (
     LINE_2,
     SHOWS,
     calling,
     instructed,  # noqa: F401 (a fixture)
-    run,
 )
+from .test_write_plan import free_plan_from
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -123,7 +123,7 @@ def checked(fake_model: FakeModel, page_read: str, say: Say) -> None:
     whose three scenes passed the fact check."""
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", plan_for_scenes(TWO_BROLL_PLAN))]),
+        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(TWO_BROLL_PLAN)))]),
         turn(says="Here's the plan."),
     )
     say("Plan it")
@@ -147,18 +147,9 @@ def shown(fake_model: FakeModel, checked: None, steps: HeldSteps, say: Say) -> P
     """The first ad, made and shown through the chat."""
     calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}))
     made_ready(fake_model, steps, say)
-    calling(
-        fake_model,
-        say,
-        *[
-            (
-                "start_scene_agent",
-                {"scene": scene, "instruction": "Show the planned action.", "quotes": ["Go on"]},
-            )
-            for scene in (1, 2, 3)
-        ],
-    )
-    run(fake_model, steps)
+    for scene in (1, 2, 3):
+        draw_part_scene(fake_model, steps, say, scene=scene)
+        film_part_scene(fake_model, steps, say, scene=scene)
     calling(fake_model, say, ("assemble_ad", {}))
     return Job.objects.get().produced.get(kind="finished_ad")
 

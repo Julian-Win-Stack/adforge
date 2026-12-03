@@ -1,7 +1,6 @@
 """The Producer names and follows the one scene the ad is about."""
 
 import pytest
-from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.plan_tools import PLAN_QUESTIONS
@@ -18,11 +17,6 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def test_the_plan_requires_a_key_moment_from_its_own_scenes(

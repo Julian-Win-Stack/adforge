@@ -6,17 +6,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.types import BlockedBySafetyFilter, ModelRequest, UnusableReply
 
-from .conftest import HeldSteps, asked_with, handoffs, paid_for, recorded
-from .test_producer_auto_fix import start_live_scene
-from .test_producer_broll import checked, run  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM
+from .conftest import HeldSteps, ScriptedProducer, asked_with, paid_for, recorded
+from .test_one_agent_scene_pictures import recent_results
+from .test_producer_auto_fix import (
+    direct_plan,  # noqa: F401 (fixture)
+    keep_direct_clip,
+    queue_direct_clip,
+)
+from .test_producer_broll import checked  # noqa: F401 (historical fixture)
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 CROSSES: dict[str, Any] = {
     "answer": "yes",
@@ -33,11 +40,9 @@ CLEAR: dict[str, Any] = {
 @pytest.mark.parametrize("references_available", [True, False])
 def test_a_pass_through_fails_the_clip_and_tells_its_remake_the_fault(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
+    direct_plan: None,  # noqa: F811 (fixture)
+    producer: ScriptedProducer,
+    api: APIClient,
     references_available: bool,
 ) -> None:
     if not references_available:
@@ -46,34 +51,34 @@ def test_a_pass_through_fails_the_clip_and_tells_its_remake_the_fault(
 
         fake_model.respond("check_clip_references", CANNOT_TELL, REFERENCES_ENOUGH)
     fake_model.respond("check_clip_pass_through", CROSSES, CLEAR)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    fault = recent_results(fake_model)[-1].text
+    queue_direct_clip(
+        producer,
+        fake_model,
+        description="The hand stays on the handle while the mug rises from the table.",
     )
-    start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 2, 2)
 
     card = next(
-        row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
+        row
+        for row in api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+        if row["scene"] == 2
     )
     assert [version["verdict"] for version in card["versions"]] == ["fail", "pass"]
     assert [version["in_ad"] for version in card["versions"]] == [False, True]
-    told = str(handoffs("scene_agent")[2])
-    assert CROSSES["what"] in told
+    assert CROSSES["what"] in fault
     for second in ("0.4 s", "0.6 s", "0.8 s"):
-        assert second in told
+        assert second in fault
     assert paid_for().count("make_broll_clip") == 2
 
 
 def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    session_id: str,
+    direct_plan: None,  # noqa: F811 (fixture)
+    producer: ScriptedProducer,
     tmp_path: Path,
 ) -> None:
     from evals import grading_page, round_export
@@ -86,14 +91,9 @@ def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
         return CLEAR
 
     fake_model.answer_unscripted("check_clip_pass_through", answer)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    round_export.export_run({"mug": session_id}, tmp_path, "Pass-through check")
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    round_export.export_run({"mug": producer.session_id}, tmp_path, "Pass-through check")
     clip = json.loads((tmp_path / "results.json").read_text())["mug:2"]["tries"][0]
     assert clip["ruling"]["verdict"] == "pass"
     assert clip["ruling"]["answers"]["pass_through"] == [CLEAR]
@@ -111,11 +111,9 @@ def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
 @pytest.mark.parametrize("reason", ["refused", "unusable", "service down"])
 def test_an_unanswered_pass_through_check_leaves_the_clip_unsure_and_posts_a_notice(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
+    direct_plan: None,  # noqa: F811 (fixture)
+    producer: ScriptedProducer,
+    api: APIClient,
     reason: str,
 ) -> None:
     def cannot_answer(request: ModelRequest[Any]) -> dict[str, Any]:
@@ -126,27 +124,22 @@ def test_an_unanswered_pass_through_check_leaves_the_clip_unsure_and_posts_a_not
         raise RuntimeError("The service is down")
 
     fake_model.answer_unscripted("check_clip_pass_through", cannot_answer)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
     card = next(
-        row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
+        row
+        for row in api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+        if row["scene"] == 2
     )
     assert card["versions"][0]["verdict"] == "unsure"
-    notices = " ".join(text for _, text in recorded(api, session_id))
+    notices = " ".join(text for _, text in recorded(api, producer.session_id))
     assert ("refused" if reason == "refused" else "couldn't check") in notices
 
 
 def test_a_refused_pass_through_frame_is_kept_unsure_with_its_seconds(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    session_id: str,
+    direct_plan: None,  # noqa: F811 (fixture)
+    producer: ScriptedProducer,
     tmp_path: Path,
 ) -> None:
     from evals import round_export
@@ -157,14 +150,9 @@ def test_a_refused_pass_through_frame_is_kept_unsure_with_its_seconds(
         return CLEAR
 
     fake_model.answer_unscripted("check_clip_pass_through", answer)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    round_export.export_run({"mug": session_id}, tmp_path, "Refused frame")
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    round_export.export_run({"mug": producer.session_id}, tmp_path, "Refused frame")
     ruling = json.loads((tmp_path / "results.json").read_text())["mug:2"]["tries"][0]["ruling"]
     assert ruling["verdict"] == "unsure"
     assert ruling["answers"]["pass_through"] == [CLEAR]

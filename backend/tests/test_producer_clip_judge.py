@@ -20,7 +20,7 @@ from gateway.models import ModelCall
 from gateway.types import UnusableReply
 from jobs import clip_judge
 from jobs.clip_judge import wording_version
-from jobs.models import ProducedItem, SceneStep
+from jobs.models import ProducedItem, Scene, SceneStep
 
 from .conftest import (
     CLIP_PRODUCT_OK,
@@ -30,16 +30,25 @@ from .conftest import (
     paid_for,
     recorded,
 )
-from .scene_script import script_scene_agents
+from .test_one_agent_film import film, keep
 from .test_producer_broll import (
     calling,
     checked,  # noqa: F401 (a fixture)
-    made_ready,
+    picture_of,
     run,
 )
 from .traced import Traces
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
+
+
+def queue_clip(
+    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], scene: int
+) -> None:
+    """Finish the picture, then queue a spoken clip for a separate worker run."""
+    picture_of(fake_model, steps, say, scene)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=scene).line})
+    calling(fake_model, say, film(scene))
 
 
 def clip_of(
@@ -50,26 +59,20 @@ def clip_of(
     *,
     give_up_on_fail: bool = False,
 ) -> ProducedItem:
-    """Make a B-roll scene's audio and transcript, then its agent's picture and clip."""
-    made_ready(fake_model, steps, say, (scene,))
-    script_scene_agents(fake_model)
-    if give_up_on_fail:
-        fake_model.respond(
-            "scene_agent", turn(calls=[("give_up", {"reason": "The clip check failed."})])
-        )
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": scene,
-                "instruction": "Show the planned action.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
+    """Make and check the scene's clip through the Producer."""
+    queue_clip(fake_model, steps, say, scene)
     run(fake_model, steps)
+    if give_up_on_fail:
+        calling(
+            fake_model,
+            say,
+            (
+                "give_up",
+                {"scene": scene, "reason": "The clip check failed.", "alternative": "Redraw it."},
+            ),
+        )
+    else:
+        calling(fake_model, say, keep(scene))
     return ProducedItem.objects.filter(kind="clip", scene__number=scene).latest("created_at", "pk")
 
 
@@ -95,7 +98,7 @@ def test_the_judges_cost_is_the_clip_steps(judged: ProducedItem) -> None:
     step = SceneStep.objects.get(kind="clip", scene__number=2)
     for check in ModelCall.objects.filter(purpose__startswith="check_clip_"):
         assert check.tool_call_id == step.tool_call_id
-    parent = SceneStep.objects.get(kind="scene_agent", scene__number=2)
+    parent = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE, scene__number=2)
     assert "It cost $" not in parent.result
     assert parent.cost_usd() >= step.tool_call.cost_usd()
 
@@ -181,7 +184,10 @@ def test_a_first_clip_the_judge_couldnt_check_is_kept_and_the_producer_told_so(
         "check" in text.lower() and "yourself" in text.lower()
         for _, text in recorded(api, session_id)
     )
-    assert SceneStep.objects.get(kind="scene_agent", scene__number=2).status == "finished"
+    assert (
+        SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE, scene__number=2).status == "finished"
+    )
+    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
 
     fake_model.respond(
         "check_clip_product", UnusableReply("no answer", input_tokens=1, output_tokens=1)
@@ -209,20 +215,7 @@ def test_a_clip_judged_again_after_the_worker_stopped_pays_for_no_answer_twice(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    made_ready(fake_model, steps, say, (2,))
-    script_scene_agents(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show the planned action.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
+    queue_clip(fake_model, steps, say, 2)
     # The worker stops in PRODUCT's ask, after the first question is answered and while
     # PASS_THROUGH's, asked at the same time, is.
     fake_model.respond("check_clip_product", WorkerStopped())

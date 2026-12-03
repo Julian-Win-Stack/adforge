@@ -25,9 +25,12 @@ from .conftest import (
 )
 from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip, _music_only_plan
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, free_plan_from, plan, write_through_chat
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 @pytest.mark.real_ffmpeg
@@ -231,7 +234,13 @@ def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
     first = Job.objects.get()
     assert first.session is not None
     second = Job.start(first.session)
-    producer.told("Make the second plan.", ("write_plan", {**plan(), "ad": 2}), "Both are planned.")
+    producer.told(
+        "Make the second plan.",
+        ("write_plan", free_plan_from(plan()) | {"ad": 2}),
+        "Both are planned.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
+    second.refresh_from_db()
     source = clip(tmp_path, "both-ads", seconds=5)
     track = music(tmp_path, seconds=18).read_bytes()
     for job in (first, second):

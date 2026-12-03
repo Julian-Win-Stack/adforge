@@ -1,83 +1,48 @@
 """The stored presenter gender reaches the model boundaries through the owner's chat."""
 
-from collections.abc import Callable
-
 import pytest
 
 from gateway.fake import FakeModel, turn
-from jobs.models import Job
 
-from .conftest import HeldSteps, facts_ok, handoffs
-from .test_h3_planning import h3_plan, script_plan
-from .test_producer_broll import calling, run
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .conftest import ScriptedProducer, handoffs
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import MIXED_SCENES, write_through_chat
+from .test_write_plan import plan as checked_plan
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("gender", ["man", "woman", ""])
-def test_presenter_words_reach_the_scene_form_video_and_judge(
+@pytest.mark.parametrize("gender", ["man", "woman"])
+def test_saved_presenter_words_reach_the_video_model_and_clip_judge(
+    producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    say: Callable[..., None],
-    steps: HeldSteps,
-    picture_checked: None,  # noqa: F811
     gender: str,
 ) -> None:
+    from agents.scene_prompts import LIP_SYNC_LINE
     from jobs.presenter_words import presenter_words
 
-    plan = h3_plan()
-    plan["plan"]["person_gender"] = gender or "woman"
-    plan["plan"]["scenes"][0]["line"] = (
-        "She gave me this Stoneware Mug, and I love her taste in things for the kitchen."
+    line = "She gave me this mug, and I love her taste in things for the kitchen."
+    plan = checked_plan(
+        scenes=[{**MIXED_SCENES[0], "line": line, "seconds": 8}],
+        person={"looks": "A presenter with short brown hair.", "gender": gender},
     )
-    script_plan(fake_model, product_page_url, plan)
-    say(product_page_url)
-    if not gender:
-        Job.objects.update(person_gender="")
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    calling(fake_model, say, ("create_person", {}), ("run_planning_checks", {}))
-    line = plan["plan"]["scenes"][0]["line"]
+    write_through_chat(producer, fake_model, product_page_url, plan)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The clip should pass."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 1, "instruction": "Show it.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
 
-    words = presenter_words(gender)
-    from agents import playbooks
-    from agents.scene_agent.instructions import INSTRUCTIONS
-    from agents.scene_forms import LIP_SYNC_LINE, VideoForm
-    from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
-    from jobs.clip_judge import TALKING_SCENE_CONTEXT
+    producer.told("Draw the presenter.", ("create_person", {}), "The portrait is ready.")
+    producer.told("Draw the opening picture.", draw(), "I’m making the starting picture.")
+    producer.steps.run_held()
+    producer.told("Film with the saved line.", film(), "The film is underway.")
+    producer.steps.run_held()
 
-    facts = next(r for r in fake_model.asked if r.purpose == "fact_check")
-    assert words.render(FACT_CHECK_INSTRUCTIONS) in facts.instructions
-    assert words.render(PLAN_FORM_FACT_RULES) in facts.instructions
-    (video,) = handoffs("make_broll_clip")
-    assert words.render(LIP_SYNC_LINE) in video["prompt"]
-    assert line in video["prompt"]
-    request = next(r for r in fake_model.turns_taken if r.purpose == "scene_agent")
-    assert words.render(INSTRUCTIONS) in request.instructions
-    assert words.render(playbooks.read("people")) in request.instructions
-    assert words.render(playbooks.read("talking-scene")) in request.instructions
-    draw = handoffs("draw_scene_picture")[0]
-    assert PICTURE_FORM["camera"] in draw["prompt"]
-    film = next(tool for tool in request.tools if tool.name == "film")
-    schema = film.arguments.model_json_schema()["$defs"]["VideoForm"]
-    assert schema["description"] == words.render(VideoForm.__doc__ or "")
-    for check in fake_model.asked:
-        if check.purpose in ("check_clip_references", "check_clip_product", "check_clip_motion"):
-            assert words.render(TALKING_SCENE_CONTEXT) in check.instructions
-    assert any(r.purpose == "check_clip_product" for r in fake_model.asked)
+    [video] = handoffs("make_broll_clip")
+    assert presenter_words(gender).render(LIP_SYNC_LINE) in video["prompt"]
+    assert f"<d>[English] {line}</d>" in video["prompt"]
+    assert any(request.purpose == "check_clip_product" for request in fake_model.asked)
 
 
 def test_mans_words_render_authored_grammar_without_changing_the_template() -> None:

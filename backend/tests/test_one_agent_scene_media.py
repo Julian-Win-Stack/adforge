@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.scene_forms import PUSH_IN, REFERENCE_END
+from agents.scene_prompts import PUSH_IN, REFERENCE_END
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -26,11 +26,6 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(

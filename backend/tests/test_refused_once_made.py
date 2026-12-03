@@ -11,15 +11,15 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
-from agents.models import ToolCall
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import ProducedItem
 
 from .conftest import HeldSteps, chat, openai_reply, openai_turn, recorded
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling, run
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -78,22 +78,10 @@ def draw_with_filter(
     say: Callable[..., None],
     *refusals: BlockedBySafetyFilter,
 ) -> None:
-    """The current scene agent draws once; gateway retries output filter failures."""
+    """The Producer draws once and the gateway retries output filter failures."""
     fake_model.respond("draw_scene_picture", *refusals)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Only the picture was requested."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Draw the planned action.", "quotes": ["Go on"]},
-        ),
-    )
+    calling(fake_model, say, draw())
     run(fake_model, steps)
 
 
@@ -124,8 +112,7 @@ def test_a_starting_picture_refused_every_time_it_is_drawn_fails_as_a_safety_ref
 
     assert not ProducedItem.objects.filter(kind="starting_picture").exists()
     assert picture_calls() == ["failed", "failed", "failed"]
-    result = ToolCall.objects.get(tool="draw_starting_picture").result
-    assert "safety filter" in result
+    assert "safety filter" in recent_results(fake_model)[-1].text
     assert any("filter" in text for _, text in recorded(api, session_id))
 
 
@@ -139,4 +126,4 @@ def test_a_starting_picture_refused_for_what_it_was_sent_isnt_drawn_again(
 
     assert not ProducedItem.objects.filter(kind="starting_picture").exists()
     assert picture_calls() == ["failed"]
-    assert "safety filter" in ToolCall.objects.get(tool="draw_starting_picture").result
+    assert "safety filter" in recent_results(fake_model)[-1].text

@@ -1,7 +1,6 @@
 """The logo sent with a scene's starting picture, through the chat."""
 
 import io
-from collections.abc import Callable
 from typing import Any
 
 import PIL.Image
@@ -12,57 +11,52 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
-from agents.scene_agent.product_logo import CROP_LINE, LOGO_SENTENCE
+from agents.scene_agent import product_logo
+from agents.scene_agent.product_logo import CROP_LINE, LOGO_SENTENCE, LogoSent
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import HeldSteps, WorkerStopped, handoffs, photo, recorded
+from .conftest import ScriptedProducer, WorkerStopped, handoffs, photo, recorded, results_of
 from .library_photos import label, page_photo
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_one_agent_scene_pictures import draw as draw_scene
+from .test_one_agent_scene_pictures import saved_plan as saved_plan
+from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = [
-    pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("scene_agent_ready", "picture_checked"),
-]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 PURPOSE = "describe_product_logo"
 DESCRIPTION = "A small matte gold sun above the word SOL on the upper right."
 FOUND = {"shown": True, "description": DESCRIPTION, "image": 2, "box": [250, 250, 750, 750]}
 NO_LOGO = {"shown": False, "description": "", "image": 0, "box": []}
-DRAW = turn(calls=[("draw_starting_picture", PICTURE_FORM)])
-STOP = turn(calls=[("give_up", {"reason": "Wait for the owner."})])
 SENTENCE = LOGO_SENTENCE.format(description=DESCRIPTION)
 
 
-def start_scene(fake_model: FakeModel, say: Callable[..., None], scene: int = 2) -> None:
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": scene, "instruction": "Draw it.", "quotes": ["go on"]}),
+@pytest.fixture(autouse=True)
+def logo_scene(saved_plan: None, fake_model: FakeModel, settings: Settings) -> None:
+    settings.QUALITY_CHECKS = True
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+
+def start_draw(producer: ScriptedProducer, scene: int = 2, **details: Any) -> None:
+    producer.told(
+        "Draw the starting picture.", draw_scene(scene, **details), "The drawing started."
     )
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
 
 
 def test_draw_sends_the_logo_from_an_unpicked_page_view(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel, producer: ScriptedProducer
 ) -> None:
     job = Job.objects.get()
     pick = job.product.library.get(number=1).file
     view = file_store.save("marked-side.png", photo(7))
     job.product.library.filter(number=2).update(file=view)
     fake_model.respond(PURPOSE, FOUND)
-    # An agent can use the same words as the silent picture's old fixed ending.
-    draw_form = {
-        **PICTURE_FORM,
-        "anything_else": "Do not alter the product design. The counter tiles are blue.",
-    }
-    fake_model.respond("scene_agent", turn(calls=[("draw_starting_picture", draw_form)]), STOP)
-    start_scene(fake_model, say)
-    run(fake_model, steps)
+    start_draw(producer, description="The counter tiles are blue. The mug sits in the middle.")
+    producer.steps.run_next()
 
     [logo] = [request for request in fake_model.asked if request.purpose == PURPOSE]
     [draw] = handoffs("draw_scene_picture")
@@ -101,15 +95,12 @@ def test_draw_sends_the_logo_from_an_unpicked_page_view(
 
 def test_no_logo_leaves_the_words_and_pictures_as_they_were(
     fake_model: FakeModel,
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
     api: APIClient,
-    session_id: str,
 ) -> None:
     fake_model.respond(PURPOSE, NO_LOGO)
-    fake_model.respond("scene_agent", DRAW, STOP)
-    start_scene(fake_model, say)
-    run(fake_model, steps)
+    start_draw(producer)
+    producer.steps.run_next()
 
     [vision] = handoffs(PURPOSE)
     [draw] = handoffs("draw_scene_picture")
@@ -119,7 +110,8 @@ def test_no_logo_leaves_the_words_and_pictures_as_they_were(
     assert draw["prompt"] == vision["prompt"]
     assert draw["pictures"] == [photo["file"] for photo in picture.sent["photos"]]
     assert not any(
-        text.startswith("Scene 2's starting picture gets") for _, text in recorded(api, session_id)
+        text.startswith("Scene 2's starting picture gets")
+        for _, text in recorded(api, producer.session_id)
     )
 
 
@@ -138,10 +130,8 @@ def test_no_logo_leaves_the_words_and_pictures_as_they_were(
 )
 def test_logo_problems_leave_the_draw_running_and_record_a_notice(
     fake_model: FakeModel,
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
     api: APIClient,
-    session_id: str,
     settings: Settings,
     answer: dict[str, Any] | Exception,
     status: str,
@@ -149,10 +139,9 @@ def test_logo_problems_leave_the_draw_running_and_record_a_notice(
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = True
     fake_model.respond(PURPOSE, answer, provider="azure")
-    fake_model.respond(PURPOSE, FOUND, provider="openai")
-    fake_model.respond("scene_agent", DRAW, STOP)
-    start_scene(fake_model, say)
-    run(fake_model, steps)
+    fake_model.answer_unscripted(PURPOSE, lambda _: FOUND, provider="openai")
+    start_draw(producer)
+    producer.steps.run_next()
 
     [vision] = handoffs(PURPOSE)
     [draw] = handoffs("draw_scene_picture")
@@ -164,22 +153,24 @@ def test_logo_problems_leave_the_draw_running_and_record_a_notice(
     assert draw["prompt"] == (
         vision["prompt"] if isinstance(answer, Exception) else f"{vision['prompt']} {SENTENCE}"
     )
-    assert any(notice in text for _, text in recorded(api, session_id))
+    assert any(notice in text for _, text in recorded(api, producer.session_id))
 
 
 def test_edit_uses_its_numbered_product_photos_and_keeps_the_crop_out_of_evidence(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel, producer: ScriptedProducer
 ) -> None:
     fake_model.respond(PURPOSE, FOUND, {**FOUND, "image": 3})
-    fake_model.respond(
-        "scene_agent",
-        DRAW,
-        turn(calls=[("edit_starting_picture", {**END_PICTURE, "picks": []})]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        STOP,
+    start_draw(producer)
+    producer.steps.run_next()
+    change = {"scene": 2, "change": "Lower the mug slightly.", "keep": ["the hand and lighting"]}
+    producer.told(
+        "Adjust the starting picture.", ("edit_scene_picture", change), "I started the edit."
     )
-    start_scene(fake_model, say)
-    run(fake_model, steps)
+    assert results_of("edit_scene_picture")[-1].startswith("Started")
+    producer.steps.run_next()
+    producer.told("Make the end frame.", ("make_end_picture", change), "I started the end frame.")
+    assert results_of("make_end_picture")[-1].startswith("Started")
+    producer.steps.run_next()
 
     original, edited = ProducedItem.objects.filter(kind="starting_picture").order_by("version")
     assert original.sent is not None and edited.sent is not None
@@ -197,51 +188,66 @@ def test_edit_uses_its_numbered_product_photos_and_keeps_the_crop_out_of_evidenc
     [end] = handoffs("make_end_picture")
     assert first_crop not in end["pictures"] and crop not in end["pictures"]
     assert all(
-        first_crop not in [i["key"] for i in check.images]
+        {first_crop, crop}.isdisjoint(i["key"] for i in check.images)
         for check in ModelCall.objects.filter(purpose="check_scene_picture")
     )
 
 
 def test_talking_logo_uses_the_packaging_photo_and_excludes_the_portrait_and_room(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel, producer: ScriptedProducer
 ) -> None:
     job = Job.objects.get()
-    box = page_photo(job, label("state", "front", "sage-green", "The box front."))
-    Scene.objects.filter(number=1).update(packaging_photo=box, product_state="beside its box")
+    box = page_photo(job, label("state", "front", "green", "The box front."))
+    job.cast = [
+        {"name": "presenter", "looks": "Dark hair", "gender": "woman", "voice": "Warmly spoken"}
+    ]
+    job.save(update_fields=["cast"])
+    Scene.objects.filter(number=1).update(
+        kind=Scene.Kind.TALKING,
+        people=["presenter"],
+        speaker="presenter",
+        saved_person_in_shot=True,
+        on_screen="talking",
+        starts_from="drawn",
+        sound="speaking",
+        packaging_photo=box,
+        product_state="beside its box",
+    )
+    producer.told(
+        "Make the presenter and set the location.",
+        ("create_person", {"name": "presenter"}),
+        ("set_place", {"scene": 1, "new_place": "A pale kitchen with a large window."}),
+        "The portrait and place are ready.",
+    )
+    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    place = job.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
     fake_model.respond(PURPOSE, FOUND)
-    fake_model.respond("scene_agent", DRAW, STOP)
-    start_scene(fake_model, say, scene=1)
-    run(fake_model, steps)
+    start_draw(producer, 1, picks=[{"picture": place.pk, "take": "Use this location."}])
+    producer.steps.run_next()
 
     [vision] = [request for request in fake_model.asked if request.purpose == PURPOSE]
     [draw] = handoffs("draw_scene_picture")
     picture = ProducedItem.objects.get(kind="starting_picture")
     assert picture.sent is not None
     assert vision.images[1].key == job.product.library.get(number=box).file
-    assert [i.key for i in vision.images] == draw["pictures"][:-3]  # portrait, room, crop
+    assert [i.key for i in vision.images] == draw["pictures"][:-3]
+    assert set(draw["pictures"][-3:-1]) == {portrait.file, place.file}
     assert picture.sent["logo"]["source_file"] == vision.images[1].key
 
 
 def test_full_picture_list_keeps_every_picture_and_sends_the_logo_sentence(
     fake_model: FakeModel,
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
     api: APIClient,
-    session_id: str,
 ) -> None:
     job = Job.objects.get()
-    grip = label("in-use", "none", "sage-green", "A hand holding the mug.", alone="no")
-    picks = [*PICTURE_FORM["picks"]] + [
-        {"item": page_photo(job, grip), "take": "Copy the grip."} for _ in range(13)
+    pouring = label("in-use", "none", "green", "The mug at a pouring angle.")
+    picks = [{"library_item": 1, "take": "Match the glaze."}] + [
+        {"library_item": page_photo(job, pouring), "take": "Use this angle."} for _ in range(14)
     ]
     fake_model.respond(PURPOSE, {**FOUND, "image": 1})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        STOP,
-    )
-    start_scene(fake_model, say)
-    run(fake_model, steps)
+    start_draw(producer, picks=picks)
+    producer.steps.run_next()
 
     [vision] = handoffs(PURPOSE)
     [draw] = handoffs("draw_scene_picture")
@@ -251,21 +257,42 @@ def test_full_picture_list_keeps_every_picture_and_sends_the_logo_sentence(
     assert len(draw["pictures"]) == 16
     assert draw["pictures"] == [photo["file"] for photo in picture.sent["photos"]]
     assert draw["prompt"] == f"{vision['prompt']} {SENTENCE}"
-    assert any("already had 16 pictures" in text for _, text in recorded(api, session_id))
+    assert any("already had 16 pictures" in text for _, text in recorded(api, producer.session_id))
 
 
-@pytest.mark.parametrize("interrupted_at", ["draw_scene_picture", "check_scene_picture"])
+def stop_after_logo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interrupt after the paid logo result, before the image request is submitted."""
+    describe = product_logo.describe
+    stopped = False
+
+    def then_stop(*args: Any, **kwargs: Any) -> LogoSent:
+        nonlocal stopped
+        result = describe(*args, **kwargs)
+        if not stopped:
+            stopped = True
+            raise WorkerStopped()
+        return result
+
+    monkeypatch.setattr(product_logo, "describe", then_stop)
+
+
+@pytest.mark.parametrize("interrupted_at", ["after_logo", "check_scene_picture"])
 def test_a_retried_tool_call_reuses_the_logo_answer_and_records_what_was_sent(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], interrupted_at: str
+    fake_model: FakeModel,
+    producer: ScriptedProducer,
+    monkeypatch: pytest.MonkeyPatch,
+    interrupted_at: str,
 ) -> None:
     fake_model.respond(PURPOSE, FOUND)
-    fake_model.respond(interrupted_at, WorkerStopped())
-    fake_model.respond("scene_agent", DRAW, STOP)
-    start_scene(fake_model, say)
+    if interrupted_at == "after_logo":
+        stop_after_logo(monkeypatch)
+    else:
+        fake_model.respond(interrupted_at, WorkerStopped())
+    start_draw(producer)
     with pytest.raises(WorkerStopped):
-        steps.run_held()
+        producer.steps.run_next()
     tasks.carry_on_after_the_worker_starts()
-    run(fake_model, steps)
+    producer.steps.run_held()
 
     assert len(handoffs(PURPOSE)) == 1
     [draw] = handoffs("draw_scene_picture")
@@ -277,20 +304,19 @@ def test_a_retried_tool_call_reuses_the_logo_answer_and_records_what_was_sent(
 
 
 def test_a_retried_draw_does_not_pay_again_for_a_logo_refused_after_billing(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
+    fake_model: FakeModel, producer: ScriptedProducer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_model.respond(
         PURPOSE,
         BlockedBySafetyFilter("Refused", of_what_was_made=True, input_tokens=100, output_tokens=20),
-        FOUND,
     )
-    fake_model.respond("draw_scene_picture", WorkerStopped())
-    fake_model.respond("scene_agent", DRAW, STOP)
-    start_scene(fake_model, say)
+    fake_model.answer_unscripted(PURPOSE, lambda _: FOUND)
+    stop_after_logo(monkeypatch)
+    start_draw(producer)
     with pytest.raises(WorkerStopped):
-        steps.run_held()
+        producer.steps.run_next()
     tasks.carry_on_after_the_worker_starts()
-    run(fake_model, steps)
+    producer.steps.run_held()
 
     called = ModelCall.objects.get(purpose=PURPOSE)
     assert called.cost_usd and called.cost_usd > 0

@@ -26,7 +26,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
 
 

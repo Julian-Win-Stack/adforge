@@ -7,12 +7,12 @@ from typing import Any
 
 import pytest
 
+from agents.plan_tools import OneAgentWritePlan
 from evals.owner_notes import provider as provider_module
 from evals.owner_notes.provider import OwnerNotesProvider
 from evals.owner_notes.saved_ads import saved_ads
 from gateway.fake import FakeModel, turn
 from gateway.types import TurnHandoff, TurnRequest
-from jobs.plan_form import PlanForm
 
 from .conftest import checked_plan
 from .test_owner_notes import saved_round_4
@@ -20,6 +20,7 @@ from .test_producer_broll import (
     checked,  # noqa: F401 (a fixture)
 )
 from .test_producer_picture_then_clip import assembled  # noqa: F401 (a fixture)
+from .test_write_plan import free_plan_from
 
 
 def test_round_4s_ads_are_read_from_their_folders(tmp_path: Path) -> None:
@@ -47,7 +48,7 @@ def test_the_first_version_writes_round_4s_scenes_on_the_current_plan_form(tmp_p
     ad = saved_ads(saved_round_4(tmp_path))["8"]
     producer = FakeModel()
     provider = OwnerNotesProvider(ad, real=producer)
-    arguments = checked_plan(product_photos=[1], music_mood="Upbeat acoustic")
+    arguments = free_plan_from(checked_plan(product_photos=[1], music_mood="Upbeat acoustic"))
     producer.respond("produce", turn(calls=[("write_plan", arguments)]))
     request = TurnRequest(
         purpose="produce",
@@ -58,19 +59,14 @@ def test_the_first_version_writes_round_4s_scenes_on_the_current_plan_form(tmp_p
     )
 
     [call] = provider.take_turn(request).turn.calls
-    written = PlanForm.model_validate(call.arguments)
+    written = OneAgentWritePlan.model_validate(call.arguments)
     assert [scene.line for scene in written.scenes] == ["Rings again?", "It fights rings."]
     first, second = written.scenes
-    assert (first.on_screen, first.sound, first.saved_person_in_shot) == (
-        "talking",
-        "speaking",
-        True,
-    )
-    assert (second.on_screen, second.sound, second.shows) == (
-        "using",
-        "voice_over",
-        ad.scenes[1].shows,
-    )
+    [presenter] = written.cast
+    assert (first.people, first.speaker) == ([presenter.name], presenter.name)
+    assert (second.people, second.speaker, second.shows) == ([], presenter.name, ad.scenes[1].shows)
+    assert first.for_storage().sound == "speaking"
+    assert second.for_storage().sound == "voice_over"
     assert written.music_mood == "Upbeat acoustic"
     assert written.product_photos == [1]
 

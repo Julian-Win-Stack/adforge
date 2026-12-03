@@ -8,181 +8,20 @@ answers are delivered to a new scene-agent run; the retired fixing loop is never
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
-from agents.models import AskedChangeFiling, ToolCall
 from chat.models import Attachment, Message
 from jobs.notices import warnings_for_ad
 
 from . import cut_out, library_items, notices, product_videos, reference_photos, watcher, work
 from .job_locks import one_job_at_a_time
 from .library import LibraryEntry, LookFrame, library_of, watch_of
-from .models import AgentFix, Job, OwnerQuestion, ProductVideo, Scene, SceneStep
+from .models import Job, OwnerQuestion, ProductVideo, Scene, SceneStep
 from .notices import post_notice
 
 logger = logging.getLogger(__name__)
-
-
-class NotWaiting(Exception):
-    """The question takes no answer now, saying why."""
-
-
-@dataclass(frozen=True)
-class Handed:
-    """Where the owner's media reply goes: to the running scene, a new run, or the queue."""
-
-    kind: Literal["running", "new_fix", "waiting"]
-    said: Sequence[str] = ()
-
-
-def answer(
-    question: OwnerQuestion,
-    *,
-    words: str,
-    photos: Sequence[str] = (),
-    videos: Sequence[str] = (),
-    instruction: str = "",
-    checked_quotes: list[dict[str, Any]] | None = None,
-    handoff_call: ToolCall | None = None,
-    asked_filing: AskedChangeFiling | None = None,
-) -> Handed:
-    """Hand the photos or videos supplied for a scene's question to its agent.
-
-    Carry along the owner's words and the Producer's instruction. A running scene gets
-    the reply on its next turn. An ended scene can start a new run with the supplied media.
-    The Producer routes other owner notes through the regular scene-note tools."""
-    if not photos and not videos:
-        raise ValueError("a media answer needs a photo or a video")
-    given: dict[str, Any] = {
-        "words": words.strip(),
-        "photos": list(photos),
-        "videos": list(videos),
-        "instruction": instruction.strip(),
-        "quotes": checked_quotes or [],
-    }
-    if asked_filing is not None:
-        given["asked_filing"] = asked_filing.pk
-    with transaction.atomic():
-        # The job, then the chat, as every writer of a step's end locks them.
-        job = Job.objects.select_for_update().get(pk=question.scene.job_id)
-        found = OwnerQuestion.objects.select_for_update().filter(pk=question.pk).first()
-        if found is None or found.answered_at is not None or found.answer is not None:
-            raise NotWaiting("the question was answered already, or withdrawn.")
-        number = found.scene.number
-        fixing = AgentFix.objects.get(pk=found.agent_fix_id)
-        if not fixing.is_scene_agent or (asked_filing is not None and fixing.finished_at is None):
-            # Historical questions and answers with fresh requests go through the normal
-            # note window, so a fresh owner ask has a run of its own.
-            if handoff_call is None or not checked_quotes:
-                raise ValueError("hand the answer through pass_note with checked owner quotes")
-            from agents.scene_tools import SceneNote, open_note
-
-            target = open_note(
-                handoff_call,
-                SceneNote(
-                    scene=number,
-                    instruction=instruction,
-                    quotes=[quote["text"] for quote in checked_quotes],
-                ),
-                found.scene,
-                checked_quotes,
-                asked_filing=asked_filing,
-            )
-            if isinstance(target, str):
-                return Handed("waiting", (target,))
-            found.answer = {**given, "delivery_scene": found.scene_id, "delivery_run": target.pk}
-            found.save(update_fields=["answer"])
-            post_notice(
-                job,
-                notices.REPLY,
-                f"Thanks, scene {number}'s agent gets what you sent.",
-                Message.Level.INFO,
-            )
-            return Handed("new_fix")
-        step = SceneStep.objects.select_for_update().get(agent_fix=fixing)
-        if step.status == SceneStep.Status.RUNNING or fixing.paused_at is not None:
-            found.answer = given
-            found.save(update_fields=["answer"])
-            post_notice(
-                job,
-                notices.REPLY,
-                f"Thanks, scene {number}'s fix gets what you sent.",
-                Message.Level.INFO,
-            )
-            return Handed("running")
-        if fixing.is_scene_agent:
-            found.answer = {**given, "resumes": True}
-            found.save(update_fields=["answer"])
-            _run_again(step)
-            post_notice(
-                job,
-                notices.REPLY,
-                f"Thanks, scene {number}'s agent starts a new run with what you sent.",
-                Message.Level.INFO,
-            )
-            return Handed("new_fix")
-
-
-def _only_into_the_library(step: SceneStep, question: OwnerQuestion) -> Taken | None:
-    """Put the answer to `question`, whose fix passed, into the library only, and tell the
-    shop owner so."""
-    taken = take_the_answer(step)
-    post_notice(
-        question.scene.job,
-        notices.REPLY,
-        f"Thanks, I put what you sent in the ad's library. Scene {question.scene.number}'s "
-        "clip passed its check already, so it stays as it is.",
-        Message.Level.INFO,
-    )
-    return taken
-
-
-def _run_again(step: SceneStep) -> None:
-    """Run `step` again in a worker, its fix carrying on from its checkpoints, as in any
-    step's work."""
-    SceneStep.objects.filter(pk=step.pk).update(
-        status=SceneStep.Status.RUNNING,
-        reason="",
-        result="",
-        finished_at=None,
-        producer_read_at=None,
-        taken_at=None,
-        seen_at=timezone.now(),
-    )
-    # The worker's tasks run the job's steps, so they are imported where they are used.
-    from agents import tasks
-
-    step_id = step.pk
-    transaction.on_commit(lambda: tasks.run_scene_step.delay(step_id))
-
-
-def run_with_a_late_answer(step: SceneStep) -> None:
-    """For a clip step just finished: when an answer handed in while its fix ran wasn't taken
-    before the fix ended, run the step again for it, as for an answer to an ended fix; for a
-    fix that passed, what came only goes into the library, once the step's end is committed.
-    A fix the shop owner's pause parked takes it when it carries on."""
-    late = (
-        OwnerQuestion.objects.filter(
-            agent_fix__step=step,
-            agent_fix__paused_at__isnull=True,
-            answered_at__isnull=True,
-            answer__isnull=False,
-        )
-        .select_related("agent_fix", "scene__job")
-        .first()
-    )
-    if late is None:
-        return
-    if late.agent_fix.passed_id is not None and not late.agent_fix.is_scene_agent:
-        transaction.on_commit(lambda: _only_into_the_library(step, late))
-        return
-    late.answer = {**(late.answer or {}), "resumes": True}
-    late.save(update_fields=["answer"])
-    _run_again(step)
 
 
 def resuming(step: SceneStep) -> bool:
@@ -191,41 +30,6 @@ def resuming(step: SceneStep) -> bool:
     return OwnerQuestion.objects.filter(
         agent_fix__step=step, agent_fix__is_scene_agent=True, answer__resumes=True
     ).exists()
-
-
-# How many times a step run again with the shop owner's answer is queued again after the
-# worker stopped partway through it; past that it ends, keeping its clip from before, so a
-# resume that stops the worker every time doesn't run forever.
-MOST_RUNS_AGAIN = 1
-
-
-def run_again(step: SceneStep) -> bool:
-    """For `step`, run again with the shop owner's answer and stopped partway, as when the
-    worker restarted: queue it to run again, at most MOST_RUNS_AGAIN times, the fix and the
-    answer carrying on from their checkpoints, paying for nothing twice, its clip from before
-    the answer staying in the ad meanwhile. Past that, nothing is queued, and False is given,
-    for the step to end keeping that clip (agents.tasks). Gives whether it was queued."""
-    question = (
-        OwnerQuestion.objects.select_for_update()
-        .filter(agent_fix__step=step, answer__resumes=True)
-        .select_related("scene__job")
-        .get()
-    )
-    given: dict[str, Any] = question.answer or {}
-    runs = int(given.get("runs_again", 0))
-    if runs >= MOST_RUNS_AGAIN:
-        logger.warning(
-            "Scene step %s, resumed with the shop owner's answer, stopped again: ended", step.pk
-        )
-        return False
-    question.answer = {**given, "runs_again": runs + 1}
-    question.save(update_fields=["answer"])
-    SceneStep.objects.filter(pk=step.pk).update(taken_at=None, seen_at=timezone.now())
-    from agents import tasks
-
-    step_id = step.pk
-    transaction.on_commit(lambda: tasks.run_scene_step.delay(step_id))
-    return True
 
 
 def withdraw(scene: Scene) -> None:
@@ -247,77 +51,6 @@ def withdraw(scene: Scene) -> None:
 def answered(step: SceneStep) -> bool:
     """Whether `step`'s fix was handed the shop owner's answer to its question."""
     return OwnerQuestion.objects.filter(agent_fix__step=step, answer__taken=True).exists()
-
-
-def take_the_answer(step: SceneStep) -> Taken | None:
-    """For a clip step whose fix's question has an answer waiting: put what the shop owner
-    sent into the library, then hand it to the live scene agent, which,
-    if it ended with no try passing, is opened again from it; a fix that passed only gets it
-    in the library. Nothing for a step with no answer waiting, or whose fix waits on the
-    shop owner's pause: it takes it once carried on. Run again, as after a worker stopped, it
-    adds nothing twice and pays for nothing twice. Gives what the files added, or None."""
-    question = (
-        OwnerQuestion.objects.filter(
-            Q(agent_fix__step=step)
-            | Q(answer__delivery_scene=step.scene_id)
-            | Q(agent_fix__is_scene_agent=False, scene_id=step.scene_id),
-            answered_at__isnull=True,
-            answer__isnull=False,
-        )
-        .select_related("agent_fix")
-        .first()
-    )
-    if question is None:
-        return None
-    historical = not question.agent_fix.is_scene_agent
-    fixing = step.agent_fix if historical else question.agent_fix
-    if fixing.paused_at is not None and fixing.finished_at is not None:
-        return None
-    job = step.scene.job
-    given: dict[str, Any] = question.answer or {}
-    taken = into_the_library(
-        job,
-        photos=given["photos"],
-        videos=given["videos"],
-        shows=f"what the shop owner sent in answer to this question: {question.question}",
-        cleaned_of=f"the thing the photo shows that answers this question: {question.question}",
-        without_it="the scene agent goes on without it",
-    )
-
-    with transaction.atomic():
-        again = fixing.finished_at is not None
-        text = "\n".join(
-            [
-                (
-                    "The shop owner answered an earlier question for this scene: "
-                    f"{question.question}"
-                    if historical
-                    else "The shop owner answered your question"
-                )
-                + (
-                    ". Your fix had ended with no try passing: it starts again now, from what "
-                    "they sent, with new tries."
-                    if again
-                    else ". Use what they sent in this scene's current run."
-                    if historical
-                    else ", while you were working."
-                ),
-                f'They wrote: "{given["words"]}"' if given["words"] else "They wrote no words.",
-                *taken.said,
-                "This is their answer, whether or not it is what you asked for: open what "
-                "they sent with look_at_library, and use it in your next try.",
-                *(
-                    [f"The producer, who talks with them, adds: {given['instruction']}"]
-                    if given.get("instruction")
-                    else []
-                ),
-            ]
-        )
-        from agents.scene_agent.answers import receive
-
-        receive(question, text, given.get("instruction", ""), target=fixing if historical else None)
-        OwnerQuestion.objects.filter(pk=question.pk).update(answer={**given, "taken": True})
-    return taken
 
 
 @dataclass(frozen=True)

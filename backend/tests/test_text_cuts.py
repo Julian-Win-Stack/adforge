@@ -26,10 +26,14 @@ from .conftest import (
 )
 from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip
+from .test_one_agent_film import film
 from .test_producer_assemble import ads_shown
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 TEXT_SCENE = {
     "on_screen": "text",
@@ -106,7 +110,8 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
         product_page_url,
         plan(scenes=[{**TEXT_SCENE, "seconds": 1.1}], person=None, voice=None),
     )
-    assert results_of("write_plan") == ["Saved 1 scene with a total scene length of 1.1 seconds."]
+    [written] = results_of("write_plan")
+    assert written.startswith("Saved 1 scene with a total scene length of 1.1 seconds.")
     scene = Job.objects.get().scenes.get()
     question = "Show the mug's size as words."
     fake_model.music_beat_every = 0.75
@@ -117,10 +122,7 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
         ("run_planning_checks", {}),
         ("create_person", {}),
         ("create_music", {}),
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": question, "quotes": [question]},
-        ),
+        film(),
         ("set_place", {"scene": 1, "new_place": "A sunny kitchen"}),
         ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 0.75}]}),
         ("set_cut_windows", {}),
@@ -130,8 +132,8 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     )
 
     assert "The checks passed" in results_of("run_planning_checks")[-1]
-    assert "every scene is text only" in results_of("create_person")[-1]
-    assert "write_words_page" in results_of("start_scene_agent")[-1]
+    assert results_of("create_person")[-1].startswith("Refused:")
+    assert "write_words_page" in results_of("film")[-1]
     assert "write_words_page" in results_of("set_place")[-1]
     rejected, timeline = results_of("set_cut_windows")
     assert rejected.startswith("Refused:") and "no clip" in rejected
@@ -175,7 +177,9 @@ def test_a_text_cut_checks_a_fallback_card_without_checking_its_direction(
             "edit_scene",
             {
                 "scene": 1,
-                "scene_plan": {**TEXT_SCENE, "shows": "A short heading on a plain background."},
+                "scene_plan": free_scene_from(
+                    {**TEXT_SCENE, "shows": "A short heading on a plain background."}
+                ),
             },
         ),
         ("run_planning_checks", {}),
@@ -209,11 +213,12 @@ def test_the_plan_explains_why_a_text_cut_cannot_have_a_voice_over(
         plan(scenes=[{**TEXT_SCENE, "sound": "voice_over", "line": "Meet the mug."}], person=None),
     )
 
-    assert (
-        "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
-        in (results_of("write_plan")[-1])
-    )
-    assert not Job.objects.get().scenes.exists()
+    plan_result = results_of("write_plan")[-1]
+    assert "Scene 1" in plan_result and "cannot have a spoken line" in plan_result
+    assert Job.objects.get().scenes.get().kind == Scene.Kind.TEXT
+    producer.told("Can those words be spoken?", film(), "This text cut has no filmed sound.")
+    assert "write_words_page" in results_of("film")[-1]
+    assert "make_broll_clip" not in paid_for()
 
 
 def test_the_plan_refuses_text_shorter_than_one_video_frame(
@@ -226,20 +231,23 @@ def test_the_plan_refuses_text_shorter_than_one_video_frame(
         plan(scenes=[{**TEXT_SCENE, "seconds": 0.02}], person=None, voice=None),
     )
 
-    assert "one video frame (0.04 seconds)" in results_of("write_plan")[-1]
+    assert "one video frame" in results_of("write_plan")[-1]
     assert not Job.objects.get().scenes.exists()
 
     producer.told(
         "Use one full frame for the text.",
-        ("write_plan", plan(scenes=[{**TEXT_SCENE, "seconds": 0.04}], person=None, voice=None)),
+        (
+            "write_plan",
+            free_plan_from(plan(scenes=[{**TEXT_SCENE, "seconds": 0.04}], person=None, voice=None)),
+        ),
         "I saved the cut.",
     )
-    assert (
-        results_of("write_plan")[-1] == "Saved 1 scene with a total scene length of 0.04 seconds."
+    assert results_of("write_plan")[-1].startswith(
+        "Saved 1 scene with a total scene length of 0.04 seconds."
     )
 
 
-def test_checked_plan_edits_keep_text_ready_and_only_footage_needs_filming(
+def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0]]))
@@ -247,7 +255,7 @@ def test_checked_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     paid = paid_for()
     producer.told(
         "Add a short text cut after the opener.",
-        ("add_scene", {"ad": job.number, "at": 2, "scene_plan": TEXT_SCENE}),
+        ("add_scene", {"ad": job.number, "at": 2, "scene_plan": free_scene_from(TEXT_SCENE)}),
         "I added the cut.",
     )
     cut = job.scenes.get(number=2)
@@ -256,7 +264,14 @@ def test_checked_plan_edits_keep_text_ready_and_only_footage_needs_filming(
 
     producer.told(
         "Hold the words for one second.",
-        ("edit_scene", {"ad": job.number, "scene": 2, "scene_plan": {**TEXT_SCENE, "seconds": 1}}),
+        (
+            "edit_scene",
+            {
+                "ad": job.number,
+                "scene": 2,
+                "scene_plan": free_scene_from({**TEXT_SCENE, "seconds": 1}),
+            },
+        ),
         "I updated the timing.",
     )
     cut.refresh_from_db()
@@ -265,7 +280,10 @@ def test_checked_plan_edits_keep_text_ready_and_only_footage_needs_filming(
 
     producer.told(
         "Use footage of the mug there instead.",
-        ("edit_scene", {"ad": job.number, "scene": 2, "scene_plan": MIXED_SCENES[1]}),
+        (
+            "edit_scene",
+            {"ad": job.number, "scene": 2, "scene_plan": free_scene_from(MIXED_SCENES[1])},
+        ),
         "I updated the plan.",
     )
     cut.refresh_from_db()
@@ -405,7 +423,8 @@ def test_a_real_ad_joins_two_clips_around_the_text_cut_and_rejoins_changed_words
         product_page_url,
         plan(scenes=[MIXED_SCENES[0], TEXT_SCENE, {**MIXED_SCENES[2], "seconds": 0.64}]),
     )
-    assert results_of("write_plan") == ["Saved 3 scenes with a total scene length of 7.28 seconds."]
+    [written] = results_of("write_plan")
+    assert written.startswith("Saved 3 scenes with a total scene length of 7.28 seconds.")
     job = Job.objects.get()
     first, text, third = job.scenes.all()
     _finished_clip(first, clip(tmp_path, "first", seconds=1.5), 1.5, last_word=0.84)

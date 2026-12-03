@@ -25,11 +25,6 @@ PURPOSE = "Make the improvement visible at a glance."
 FINDING = "The hand briefly moves away from the handle."
 
 
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
-
-
 def _approved_plan() -> dict[str, object]:
     plan = product_plan()
     return {

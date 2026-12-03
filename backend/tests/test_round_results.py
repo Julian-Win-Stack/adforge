@@ -1,8 +1,5 @@
-"""A graded round's record, end to end: the app makes a B-roll clip through the chat, the
-clip judge fails it and the auto-redo remakes it; the round is exported from the app into a
-run folder, Julian's grading page is built from it, his taps (as the page saves them) become
-the run's grades, and the numbers are printed from those files. The producer's model, the
-scene models, the video model and the judge are faked at the gateway."""
+"""Export grading evidence from current product libraries and saved historical clip attempts.
+The grading page displays the export, and its taps become the run's grades and results."""
 
 import json
 import re
@@ -29,10 +26,11 @@ from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
 
 from .conftest import HeldSteps
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
+from .legacy_ads import archived_broll_checked as checked  # noqa: F401 (historical clip fixture)
 from .legacy_records import legacy_assemble_through_the_chat
 from .test_library_contracts import SENT_LIST_FIXTURE
 from .test_producer_auto_fix import FLOATS, SPINS, remade_once, remade_twice  # noqa: F401
-from .test_producer_broll import checked, instructed  # noqa: F401 (fixtures)
+from .test_producer_broll import checked as direct_checked  # noqa: F401 (a fixture)
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -443,7 +441,7 @@ TAPS = {
 
 
 def test_each_ads_library_is_exported_as_a_text_list_to_read_without_the_chat(
-    remade_once: SceneStep,  # noqa: F811
+    direct_checked: None,  # noqa: F811
     tmp_path: Path,
 ) -> None:
     job = Job.objects.get()
@@ -476,15 +474,17 @@ def test_each_ads_library_is_exported_as_a_text_list_to_read_without_the_chat(
 
     run = exported(tmp_path)
 
-    # The page's two photos, labelled as the page declares them, then the two added here.
+    # Page photos, the portrait made by the Producer, then the two library additions.
     assert (run / AD / "library.txt").read_text() == (
         "1. The product from the front, alone on a plain background. (400 x 300 px, soft) "
         "Kind side, side front, alone yes. Colour green. From the page, product photo 1.\n"
         "2. The product from the front, alone on a plain background. (1600 x 1200 px, soft) "
         "Kind side, side front, alone yes. Colour green. From the page, product photo 2.\n"
-        "3. The mug from the front, handle on the right. Kind side, side front, alone yes. "
+        "3. Portrait of cast member presenter. Kind side, side none, alone no. Colour none. "
+        "From made by the producer from its own words.\n"
+        "4. The mug from the front, handle on the right. Kind side, side front, alone yes. "
         "Colour sage. From the page, product photo 1.\n"
-        "4. Three mugs on a shelf. Kind line-up (the tallest mug), side front, alone no. "
+        "5. Three mugs on a shelf. Kind line-up (the tallest mug), side front, alone no. "
         "Colour black. From the shop owner's photo owner/mug.png.\n"
     )
 

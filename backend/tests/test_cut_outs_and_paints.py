@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs.library import PAGE_VIEW_TIER, Recoloured, library_of, sent_list_of
+from jobs.library import Recoloured, library_of, sent_list_of
 from jobs.models import Job
 
 from .conftest import HeldSteps, handoffs, paid_for
@@ -156,22 +156,22 @@ def test_a_clip_in_one_of_three_colours_is_sent_its_top_view_and_nothing_is_pain
     sent = sent_list_of(clip)
     assert sent is not None
     assert sent.colour == "amber"
-    assert sent.mode == "reference" and sent.pictures == []
-    assert [p.library_number for p in sent.picture_photos if p.tier != PAGE_VIEW_TIER] == [
+    assert sent.mode == "reference"
+    assert [p.library_number for p in sent.pictures] == [
         item_of(job, "I8"),
         item_of(job, "I104"),
         item_of(job, "I102"),
     ]
-    assert clip.picture is not None and clip.picture.sent is not None
-    # The clip judge gets the agent's picks, then the page views the picture was drawn with,
-    # as that picture sent them (#520).
-    assert [p["file"] for p in clip.picture.sent["photos"] if p.get("library_number")] == [
-        p.file for p in sent.picture_photos
-    ]
-    assert sent.starting_picture is not None
+    assert clip.picture is None and sent.starting_picture is None
+    assert not sent.picture_photos
+    reference_files = [photo.file for photo in sent.pictures]
+    assert clip.ruling is not None
+    # The judge sees the same examples whose colour the Producer chose for the film.
+    judged = clip.ruling["pictures"]["references"]
+    assert [reference["key"] for reference in judged[: len(reference_files)]] == reference_files
     (asked,) = [ask for ask in handoffs("make_broll_clip") if ask["prompt"] == sent.prompt]
     assert asked["starting_picture"] is None
-    assert asked["example_pictures"] == [sent.starting_picture.file]
+    assert asked["example_pictures"] == reference_files
     assert sent.recolours == []
     assert "recolour_picture" not in paid_for()
 

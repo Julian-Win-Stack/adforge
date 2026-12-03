@@ -447,7 +447,7 @@ def seed_legacy_fix(
             question=question,
             wants="video",
         )
-        work.say_the_agent_asked(asked)
+        post_historical_question(asked)
     return fixing
 
 
@@ -497,4 +497,30 @@ def historical_question(session_id: str) -> OwnerQuestion:
         tool_call=asked,
         question="Can you send the missing view?",
         wants="photo",
+    )
+
+
+def post_historical_question(question: OwnerQuestion) -> None:
+    from agents.models import SystemNote
+    from chat.models import Message
+    from jobs import notices
+
+    scene = question.scene
+    number = scene.number
+    notices.post_notice(
+        scene.job,
+        notices.AGENT_ASKED,
+        f"A question about scene {number}'s clip, while I keep working on it: "
+        f"{question.question} If you have one, send it here. If not, there's no need to "
+        "answer: the ad goes on without it.",
+        Message.Level.INFO,
+        owner_question=question.pk,
+    )
+    SystemNote.objects.create(
+        session=question.agent_fix.step.tool_call.session,
+        kind=SystemNote.Kind.AGENT_ASKED,
+        text=f"The fixing agent working on scene {number}'s clip asked the shop owner in the "
+        f'chat, and keeps filming its tries meanwhile: "{question.question}" Don\'t ask it '
+        f"again, and don't wait for the answer. If they answer with a photo or a video, call "
+        f"pass_note for scene {number} with its instruction and checked owner quotes.",
     )

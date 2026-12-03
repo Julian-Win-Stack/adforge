@@ -1,4 +1,4 @@
-"""Every scene uses its agent; retired producer tools cannot buy media."""
+"""The Producer makes and publishes a scene through the current tools."""
 
 from collections.abc import Callable
 
@@ -6,7 +6,8 @@ import pytest
 
 from gateway.fake import FakeModel
 
-from .conftest import HeldSteps, results_of
+from .conftest import HeldSteps, paid_for, results_of
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling, checked  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 
@@ -37,11 +38,6 @@ def test_producer_keeps_owner_exclusions_when_replacing_drawing_references(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    from gateway.fake import turn
-
-    from .test_producer_broll import run
-    from .test_scene_pictures import PICTURE_FORM
-
     calling(
         fake_model,
         say,
@@ -49,21 +45,12 @@ def test_producer_keeps_owner_exclusions_when_replacing_drawing_references(
     )
     assert not results_of("set_references")[-1].startswith("Refused:")
     calling(fake_model, say, ("set_references", {"scene": 2, "pictures": [], "exclude": [1]}))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "The needed view is excluded."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the cup.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
-    assert "excluded photo cannot be picked" in str(results_of("draw_starting_picture"))
+    calling(fake_model, say, draw(2, picks=[{"library_item": 1, "take": "Copy the glaze."}]))
+    assert "owner excluded" in results_of("draw_scene_picture")[-1].casefold()
+    assert not steps.held and "draw_scene_picture" not in paid_for()
 
 
-def test_a_finished_scene_agent_shows_its_clip_once_in_the_owners_chat(
+def test_keeping_a_clip_shows_it_once_in_the_owners_chat(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,

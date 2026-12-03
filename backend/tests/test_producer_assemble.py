@@ -54,10 +54,6 @@ def run(fake_model: FakeModel, steps: HeldSteps) -> None:
     steps.run_held()
 
 
-def for_scenes(tool: str, scenes: tuple[int, ...], **arguments: Any) -> list[tuple[str, Any]]:
-    return [(tool, {"scene": scene, **arguments}) for scene in scenes]
-
-
 def finish(
     fake_model: FakeModel,
     steps: HeldSteps,
@@ -66,8 +62,11 @@ def finish(
     clipped: tuple[int, ...] = (1, 2, 3),
     music: bool = True,
 ) -> None:
-    """Make music and finish the requested scenes through their live agents."""
-    from .scene_script import script_scene_agents
+    """Make music and finish the requested scenes through the Producer."""
+    from .test_one_agent_film import film, keep
+    from .test_one_agent_scene_pictures import draw
+    from .test_producer_broll import calling
+    from .test_scene_pictures import PICTURE_PASSES
 
     if music:
         fake_model.respond(
@@ -76,24 +75,18 @@ def finish(
             turn(says="Music's ready."),
         )
         say("Make the music")
-    script_scene_agents(fake_model, scenes=len(clipped))
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=for_scenes(
-                "start_scene_agent",
-                clipped,
-                instruction="Show the planned action.",
-                quotes=["Make the clips"],
-            )
-        ),
-        turn(says="Making the clips."),
-    )
-    say("Make the clips")
+    job = Job.objects.get()
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    calling(fake_model, say, *(draw(number) for number in clipped))
     run(fake_model, steps)
-    assert Job.objects.get().scenes.filter(number__in=clipped, status="finished").count() == len(
-        clipped
-    )
+    for number in clipped:
+        line = job.scenes.get(number=number).line
+        if line:
+            fake_model.respond("transcribe_line", {"text": line})
+    calling(fake_model, say, *(film(number) for number in clipped))
+    run(fake_model, steps)
+    calling(fake_model, say, *(keep(number) for number in clipped))
+    assert job.scenes.filter(number__in=clipped, status="finished").count() == len(clipped)
 
 
 @pytest.fixture

@@ -26,7 +26,13 @@ from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
-from jobs.models import PlanCard, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import (
+    PlanCard,
+    ProducedItem,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
@@ -824,27 +830,26 @@ def session_messages(request: Request, session_id: str) -> Response:
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
-    if found.one_agent:
-        poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
-        latest_card_change = (
-            found.tool_calls.filter(
-                agent="producer",
-                answer="made",
-                tool__in=(
-                    "give_up",
-                    "edit_scene",
-                    "add_scene",
-                    "remove_scene",
-                    "reorder_scenes",
-                    "set_place",
-                    "set_references",
-                ),
-            )
-            .order_by("-pk")
-            .values_list("pk", flat=True)
-            .first()
+    poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
+    latest_card_change = (
+        found.tool_calls.filter(
+            agent="producer",
+            answer="made",
+            tool__in=(
+                "give_up",
+                "edit_scene",
+                "add_scene",
+                "remove_scene",
+                "reorder_scenes",
+                "set_place",
+                "set_references",
+            ),
         )
-        poll_headers[SCENE_CARD_VERSION_HEADER] = str(latest_card_change or 0)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    poll_headers[SCENE_CARD_VERSION_HEADER] = str(latest_card_change or 0)
     if (line := step_lines.current(found)) is not None:
         # Already-open tabs still expect a JSON string.
         parts = request.headers.get(STEP_LINE_FORMAT_HEADER) == "parts"
@@ -1180,7 +1185,7 @@ def scenes(request: Request, session_id: str) -> Response:
     cards = []
     for scene in shown:
         versions = work.versions(scene)
-        gave_up = _scene_give_up(scene) if found.one_agent else None
+        gave_up = _scene_give_up(scene)
         if versions or gave_up:
             cards.append(_scene_card(scene, versions, gave_up=gave_up))
     # A replan committed during this read can invalidate some of these card numbers.
@@ -1264,7 +1269,7 @@ def _kept_pictures(scene: Scene, clips: list[card_versions.CardVersion]) -> list
     """
     made = list(
         scene.produced.filter(
-            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
+            scene_pictures.SAVED_PICTURE_STEP,
             kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
             step__kind__in=scene_pictures.DRAWING_STEPS,
         )

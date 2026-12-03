@@ -100,7 +100,7 @@ class SetCutWindows(AdTool):
             if job.words_page and job.words_page["timings"] != ad_words.timings_of(timeline):
                 reply.append(ad_words.TIMELINE_MOVED)
             reply.extend(timeline.describe())
-            if self.windows and call.session.one_agent and job.key_moment_id is not None:
+            if self.windows and job.key_moment_id is not None:
                 for part, cut in zip(parts, timeline.cuts, strict=True):
                     clip = part.clip
                     if part.scene.pk != job.key_moment_id or clip is None or clip.seconds is None:

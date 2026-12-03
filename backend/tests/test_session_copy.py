@@ -12,17 +12,30 @@ from rest_framework.test import APIClient
 
 from chat import session_copy
 from chat.models import Folder, Message, PictureProgress, Session, StepLine
-from evals.owner_notes.chat import Chat, Notes, send_notes
+from evals.owner_notes.chat import Chat
 from gateway.fake import FakeModel, turn
-from jobs import plan_edits
-from jobs.models import AgentFixTry, Job, ProducedItem, ReferenceAdBreakdown, Scene, SceneStep
+from jobs.models import (
+    HISTORICAL_SCENE_WORK,
+    AgentFixTry,
+    Job,
+    ProducedItem,
+    ReferenceAdBreakdown,
+    Scene,
+    SceneStep,
+)
 from jobs.notices import warnings_for_ad
 from jobs.work import end_card_parts
 
-from .conftest import HeldSteps
-from .scene_script import script_scene_agents
-from .test_producer_broll import checked  # noqa: F401 (a fixture)
-from .test_producer_picture_then_clip import assembled  # noqa: F401 (a fixture)
+from .archived_cards import (  # noqa: F401
+    checked_cards,  # noqa: F401 (a fixture)
+    edit_scene_fields,
+    file_change,
+    made_card_ad,
+    saved_run,
+)
+from .conftest import results_of
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -31,45 +44,38 @@ TURN = "The hand turns the mug all the way round."
 
 
 def fix_scene_2(fake_model: FakeModel, session: Session) -> None:
-    """The shop owner's note on scene 2, which the fixing agent draws and films again for."""
+    """The Producer files the owner note and makes the replacement clip in this chat."""
+    chat = Chat(str(session.pk))
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": TURN,
-                                "quotes": [NOTE],
-                                "owner_asked": True,
-                                "new_asked_change": TURN,
-                            }
-                        ]
-                    },
-                )
-            ]
-        ),
-        turn(says="I'm fixing scene 2."),
+        turn(calls=[file_change(2, NOTE), draw(2, description=TURN)]),
+        turn(says="I'm drawing scene 2."),
+    )
+    chat.say(NOTE)
+    fake_model.respond(
+        "produce", turn(calls=[film(2, owner_asked=True)]), turn(says="The scene is filming.")
+    )
+    chat.say("Please film the new picture.")
+    fake_model.respond(
+        "produce",
+        turn(calls=[keep(2)]),
         turn(says="Scene 2 is fixed."),
     )
-    script_scene_agents(fake_model)
-    turned = send_notes(Chat(str(session.pk)), Notes([NOTE]))
-    assert turned.error == ""
+    chat.say("Keep the revised shot.")
+    assert results_of("keep_clip")[-1].startswith("Kept")
 
 
 def set_exact_line(fake_model: FakeModel, api: APIClient, session: Session, line: str) -> None:
     """Keep a checked owner script through the same chat path the copy must preserve."""
-    plan = plan_edits.scene_plan(Scene.objects.get(job__session=session, number=2)).model_dump()
+    scene = Scene.objects.get(job__session=session, number=2)
+    plan = edit_scene_fields(scene, line=line)
     fake_model.respond(
         "produce",
         turn(
             calls=[
                 (
                     "edit_scene",
-                    {"scene": 2, "scene_plan": {**plan, "line": line}, "owner_asked": True},
+                    {"scene": 2, "scene_plan": plan, "owner_asked": True},
                 )
             ]
         ),
@@ -111,9 +117,7 @@ def assert_self_contained(copy: Session, original: Session) -> None:
 
 def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    assembled: ProducedItem,  # noqa: F811
-    steps: HeldSteps,
+    made_card_ad: ProducedItem,  # noqa: F811
     api: APIClient,
 ) -> None:
     original = Session.objects.get()
@@ -123,12 +127,14 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     script = Scene.objects.get(job__session=original, number=2).line
     set_exact_line(fake_model, api, original, script)
     assert Scene.objects.get(job__session=original, number=2).owner_words == [script]
-    # A fix first, so the copy carries the fixing agent's history too.
-    fix_scene_2(fake_model, original)
-    # Old tries keep retired verdicts verbatim, even when they failed a passing clip.
-    old_try = AgentFixTry.objects.filter(agent_fix__step__scene__job__session=original).latest("pk")
-    old_try.fix_check = {"verdict": "failed", "reason": "The requested change was not made."}
-    old_try.save(update_fields=["fix_check"])
+    # The archived fix and its verdict are stored data carried by the copy.
+    step, fix = saved_run(Scene.objects.get(job__session=original, number=2))
+    old_try = fix.tries.create(
+        number=1,
+        tool_call=step.tool_call,
+        step=step,
+        fix_check={"verdict": "failed", "reason": "The requested change was not made."},
+    )
     # A scene the producer removed is kept with what was made for it, so it is copied too.
     Scene.with_removed.filter(job__session=original, number=3).update(removed_at=timezone.now())
     # A producer that worked here once leaves its marks; the copy starts with none.
@@ -157,7 +163,9 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     assert copy.name == f"Copy of {original.name}"
     assert copy.folder == original.folder
     assert Scene.objects.get(job__session=copy, number=2).owner_words == [script]
-    copied_try = AgentFixTry.objects.filter(agent_fix__step__scene__job__session=copy).latest("pk")
+    copied_try = AgentFixTry.objects.get(
+        agent_fix__step__scene__job__session=copy, agent_fix__step__kind=HISTORICAL_SCENE_WORK
+    )
     assert copied_try.fix_check == old_try.fix_check
     assert not copy.producer_running
     assert copy.paused_at is None
@@ -220,10 +228,7 @@ def _without_ids(found: Any) -> Any:
 
 @pytest.mark.parametrize("running", ["producer", "scene step"])
 def test_a_session_still_working_is_not_copied(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    assembled: ProducedItem,  # noqa: F811
-    steps: HeldSteps,
+    made_card_ad: ProducedItem,  # noqa: F811
     api: APIClient,
     running: str,
 ) -> None:

@@ -417,8 +417,9 @@ test("a notice's link to a clip of an ad still being made opens the panel there;
   });
 
   await renderChat();
-  // Only the finished ad has a tab until the app asks about the other.
-  expect(panel().queryByRole("tab")).toBeNull();
+  // The finished ad opens first, with the other ad's scene cards available too.
+  expect(panel().getByRole("tab", { name: /^Ad 1/ }).getAttribute("aria-selected")).toBe("true");
+  expect(panel().getByRole("tab", { name: /^Ad 2/ }).getAttribute("aria-selected")).toBe("false");
   const bar = panel().getByRole("group", { name: "Ad 1's scenes" });
   fireEvent.click(within(bar).getByRole("button", { name: "Scene 1" }));
   fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
@@ -752,7 +753,7 @@ test("reopening a chat where the app waits on a scene of an unfinished ad opens 
   });
   await renderChat();
 
-  // No ad is finished yet, so the panel shows only the ad the app asks about.
+  // The panel opens on the unfinished ad the app asks about.
   const scene = () =>
     within(panel().getByRole("group", { name: "Ad 2's scenes" })).getByRole("button", {
       name: "Scene 1",
@@ -787,7 +788,7 @@ test("reopening a chat where the owner answered the app's suggested note opens t
   });
   await renderChat();
 
-  expect(panel().queryByRole("tab", { name: /^Ad 2/ })).toBeNull();
+  expect(panel().getByRole("tab", { name: /^Ad 2/ }).getAttribute("aria-selected")).toBe("false");
   expect(panel().getByLabelText("Ad 1's video")).toBeTruthy();
 });
 

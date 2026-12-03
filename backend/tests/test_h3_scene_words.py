@@ -5,15 +5,27 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.db.models.signals import pre_save
 from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel, turn
-from jobs.models import Job, Scene
+from agents import tasks
+from gateway.fake import FakeModel
+from gateway.types import UnusableReply
+from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneStep
 
-from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
+from .conftest import (
+    NO_CHOICES,
+    REVIEW_FIRST_AD,
+    HeldSteps,
+    chat,
+    facts_ok,
+    handoffs,
+    paid_for,
+    recorded,
+)
+from .test_h3_planning import h3_plan, script_plan
 from .test_h3_scene_film import h3_agent_ready  # noqa: F401
 from .test_producer_broll import calling, run
-from .test_scene_film import FILM
 from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -51,30 +63,24 @@ def test_quality_off_still_transcribes_and_no_word_check_runs(
     settings: Any,
     checks_on: bool,
 ) -> None:
+    from .test_one_agent_film import film, keep
+    from .test_one_agent_scene_pictures import draw, recent_results
+
     settings.QUALITY_CHECKS = checks_on
     fake_model.respond("transcribe_line", {"text": LINE.replace("$10", "ten dollars")})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
+    calling(fake_model, say, draw(2, description=TALKING_PICTURE["pose"]))
     run(fake_model, steps)
-    [filmed] = results_of("film")
-    assert ("It passes." in filmed.splitlines()) is checks_on
-    if not checks_on:
-        assert "You may keep this clip." in filmed
+    calling(fake_model, say, film(2, seconds=6))
+    run(fake_model, steps)
+    filmed = recent_results(fake_model)[-1].text
+    assert ("It passes." in filmed) is checks_on
+    calling(fake_model, say, keep(2))
+
+    assert "Word check" not in filmed
     assert handoffs("check_words") == []
     assert paid_for().count("transcribe_line") == 1
     assert ("check_clip_pass_through" in paid_for()) is checks_on
-    checks = word_records(api, session_id)
-    assert checks == []
-    assert "Word check" not in str(results_of("film"))
+    assert word_records(api, session_id) == []
 
 
 def test_good_words_do_not_pass_a_clip_the_picture_judge_failed(
@@ -84,33 +90,27 @@ def test_good_words_do_not_pass_a_clip_the_picture_judge_failed(
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
+    from .test_one_agent_film import film
+    from .test_one_agent_scene_pictures import draw, recent_results
     from .test_producer_auto_fix import FLOATS, failing
 
     fake_model.respond("transcribe_line", {"text": LINE}, {"text": LINE})
     fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
-    films = results_of("film")
-    assert "It fails." in films[0]
-    assert FLOATS in films[0]
+    films = []
+    for description in (TALKING_PICTURE["pose"], "The presenter points to the mug's handle."):
+        calling(fake_model, say, draw(2, description=description))
+        run(fake_model, steps)
+        calling(fake_model, say, film(2, seconds=6))
+        run(fake_model, steps)
+        films.append(recent_results(fake_model)[-1].text)
+
+    assert "It fails." in films[0] and FLOATS in films[0]
     assert "It passes." in films[1]
-    assert "Word check" not in str(films)
+    assert all("Word check" not in result for result in films)
     assert paid_for().count("make_broll_clip") == 2
 
 
 @pytest.mark.parametrize("transcribed", [True, False])
-@pytest.mark.without_end_card_rules
 def test_wrong_words_pass_and_finished_captions_show_the_script(
     fake_model: FakeModel,
     product_page_url: str,
@@ -121,11 +121,8 @@ def test_wrong_words_pass_and_finished_captions_show_the_script(
     session_id: str,
     transcribed: bool,
 ) -> None:
-    from gateway.types import UnusableReply
-    from jobs.models import ProducedItem
-
-    from .conftest import NO_CHOICES, chat, facts_ok
-    from .test_h3_planning import h3_plan, script_plan
+    from .test_one_agent_film import film, keep
+    from .test_one_agent_scene_pictures import draw, recent_results
 
     plan = h3_plan()
     lines = [
@@ -135,8 +132,6 @@ def test_wrong_words_pass_and_finished_captions_show_the_script(
     ]
     for scene, line in zip(plan["plan"]["scenes"], lines, strict=True):
         scene.update(line=line)
-        if scene["kind"] == "talking":
-            scene.update(kind_why="", person_shown="has face")
     script_plan(fake_model, product_page_url, plan)
     say(product_page_url)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
@@ -149,25 +144,24 @@ def test_wrong_words_pass_and_finished_captions_show_the_script(
         else UnusableReply("No answer", input_tokens=0, output_tokens=0),
         *[{"text": text} for text in lines[1:]],
     )
+    films = []
     for number in range(1, 4):
-        fake_model.respond(
-            "scene_agent",
-            turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-            turn(calls=[("film", FILM)]),
-        )
-        calling(
-            fake_model,
-            say,
-            (
-                "start_scene_agent",
-                {"scene": number, "instruction": "Show the mug.", "quotes": ["Go on"]},
-            ),
-        )
+        calling(fake_model, say, draw(number))
         run(fake_model, steps)
-    calling(fake_model, say, ("create_music", {"mood": "warm and calm"}), ("assemble_ad", {}))
+        calling(fake_model, say, film(number))
+        run(fake_model, steps)
+        films.append(recent_results(fake_model)[-1].text)
+        calling(fake_model, say, keep(number))
+    calling(
+        fake_model,
+        say,
+        ("create_music", {"mood": "warm and calm"}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+    )
 
     assert paid_for().count("make_broll_clip") == 3
-    assert all("It passes." in result for result in results_of("film"))
+    assert all("It passes." in result for result in films)
     ad = Job.objects.get().produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     captions = " ".join(caption["text"] for caption in ad.captions)
     assert len(ad.cuts) == 3
@@ -179,7 +173,7 @@ def test_wrong_words_pass_and_finished_captions_show_the_script(
         assert any("could not be transcribed" in text for _, text in recorded(api, session_id))
         assert cards[0]["versions"][-1]["captions"] == []
     assert handoffs("check_words") == []
-    assert all("Word check" not in result for result in results_of("film"))
+    assert all("Word check" not in result for result in films)
     assert word_records(api, session_id) == []
     assert not any(
         "please listen" in text.lower() or "spoken words could not be checked" in text.lower()
@@ -199,28 +193,28 @@ def test_a_resumed_clip_ignores_a_cached_word_only_failure(
     api: APIClient,
     session_id: str,
 ) -> None:
-    from agents import tasks
-    from jobs.models import AgentFixTry
-
-    from .conftest import WorkerStopped
+    from .test_one_agent_film import film, keep
+    from .test_one_agent_scene_pictures import draw, recent_results
     from .test_producer_auto_fix import FLOATS, failing
+    from .test_producer_restarts import WorkerStopped, the_worker_stops
 
     fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        WorkerStopped(),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
-    with pytest.raises(WorkerStopped):
+    fake_model.respond("transcribe_line", {"text": LINE})
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    calling(fake_model, say, film(2, seconds=6))
+    with (
+        the_worker_stops(
+            pre_save,
+            SceneStep,
+            when=lambda step: (
+                step.kind == SceneStep.Kind.FILM_SCENE and step.status == SceneStep.Status.FINISHED
+            ),
+        ),
+        pytest.raises(WorkerStopped),
+    ):
         steps.run_held()
-    # A pre-change checkpoint saved its clip and word-only failure, but did not yet
-    # finish handing the film result back. Keep its actual frames and paid render.
+    # Keep the paid render and exercise a stored verdict from before the word check retired.
     row = AgentFixTry.objects.get()
     assert row.clip is not None and row.passed is False
     row.clip.ruling = {
@@ -231,15 +225,12 @@ def test_a_resumed_clip_ignores_a_cached_word_only_failure(
         "word_check": {"verdict": "fail", "reason": "The claim changed."},
     }
     row.clip.save(update_fields=["ruling"])
-    row.tool_call.finished_at = None
-    row.tool_call.result = ""
-    row.tool_call.save(update_fields=["finished_at", "result"])
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "It should pass."})]))
     tasks.carry_on_after_the_worker_starts()
     run(fake_model, steps)
 
-    assert "It passes." in results_of("film")[0]
-    assert "Word check" not in results_of("film")[0]
+    filmed = recent_results(fake_model)[-1].text
+    assert "It passes." in filmed and "Word check" not in filmed
+    calling(fake_model, say, keep(2))
     assert paid_for().count("make_broll_clip") == 1
     assert handoffs("check_words") == []
     card = next(

@@ -12,32 +12,37 @@ from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
 from jobs import card_versions
-from jobs.models import Job, ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, SceneAgentRun, SceneStep
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps, paid_for, results_of
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    handoffs,
+    paid_for,
+    results_of,
+)
 from .test_card_versions import cards
+from .test_one_agent_film import film, keep, product_plan, write_through_chat
+from .test_one_agent_scene_pictures import draw
 from .test_producer_auto_fix import FLOATS, failing
-from .test_producer_broll import calling, run
 from .test_producer_picture_then_clip import ads
 from .test_producer_plan_edits import owner_says
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_pictures import PICTURE_PASSES
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_saved_clips_reach_the_scene_card_while_their_checks_run(
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    product_page_url: str,
     api: APIClient,
-    session_id: str,
 ) -> None:
+    session_id = producer.session_id
+
     def on_card() -> list[tuple[int, str | None, str, str]]:
         response = api.get(f"/api/sessions/{session_id}/scenes/")
         assert response.status_code == 200
@@ -53,34 +58,33 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
         while_checking.append(on_card())
         return failing(FLOATS) if len(while_checking) == 1 else CLIP_PRODUCT_OK
 
-    def film_from_the_earlier_picture() -> Turn:
-        first = ProducedItem.objects.filter(scene__number=2, kind="starting_picture").earliest("pk")
-        return turn(
-            calls=[
-                (
-                    "film",
-                    {
-                        "picture": first.pk,
-                        "form": {**FILM["form"], "camera": "The phone tracks the hand"},
-                    },
-                ),
-            ]
-        )
-
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("check_clip_product", judge)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        film_from_the_earlier_picture,
+    producer.told("Draw the first view of the second scene.", draw(2), turn())
+    producer.woken(turn())
+    first = ProducedItem.objects.get(scene__number=2, kind=ProducedItem.Kind.STARTING_PICTURE)
+    producer.told(
+        "Draw a closer view too.", draw(2, description="The cup fills the frame."), turn()
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    producer.woken(turn())
+    closer = ProducedItem.objects.filter(
+        scene__number=2, kind=ProducedItem.Kind.STARTING_PICTURE
+    ).latest("pk")
+    producer.told("Film the closer view first.", film(2), turn())
+    producer.woken(turn())
+    producer.told(
+        "Try the wider picture with the camera following the hand.",
+        film(2, picture=first.pk, description="The phone tracks the hand."),
+        turn(),
     )
-    run(fake_model, steps)
+    producer.woken(turn())
+    producer.told("Keep the second take.", keep(2, **{"try": 2}), turn())
+
+    assert [clip["starting_picture"] for clip in handoffs("make_broll_clip")] == [
+        closer.file,
+        first.file,
+    ]
 
     assert while_checking == [
         [(1, "checking", "not_checked", "")],
@@ -88,71 +92,88 @@ def test_saved_clips_reach_the_scene_card_while_their_checks_run(
     ]
     assert on_card() == [(1, None, "fail", FLOATS), (2, "kept", "pass", "")]
 
+    producer.told(
+        "Start a separate run with the mug on a shelf.",
+        draw(2, description="The mug rests on a shelf."),
+        turn(),
+    )
+    producer.woken(turn())
+    assert SceneAgentRun.objects.filter(agent_fix__step__scene__number=2).count() == 2
+    producer.told("Film the new view.", film(2), turn())
+    producer.woken(turn())
+    assert while_checking[-1] == [
+        (1, None, "fail", FLOATS),
+        (2, "kept", "pass", ""),
+        (3, "checking", "not_checked", ""),
+    ]
+
     # The number the owner saw before the retry still selects the first filmed clip.
     fake_model.respond("produce", turn(says="The first clip is back."))
     used = api.post(f"/api/sessions/{session_id}/scenes/2/use/", {"version": 1}, format="json")
     assert used.status_code == 200, used.json()
-    assert on_card() == [(1, "kept", "fail", FLOATS), (2, None, "pass", "")]
+    assert on_card() == [(1, "kept", "fail", FLOATS), (2, None, "pass", ""), (3, None, "pass", "")]
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
 @pytest.mark.parametrize("worker_stops", [False, True], ids=["uninterrupted", "restarted"])
 def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
+    product_page_url: str,
     say: Callable[..., None],
     api: APIClient,
     session_id: str,
     worker_stops: bool,
 ) -> None:
+    plan = product_plan()
+    plan["scenes"].append({**plan["scenes"][0], "shows": "The cup rests on its saucer."})
+    write_through_chat(producer, fake_model, product_page_url, plan)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond("check_clip_product", failing(FLOATS), CLIP_PRODUCT_OK)
-    retry = {**FILM, "form": {**FILM["form"], "camera": "The phone stays still"}}
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "light": "Window on the right"})]),
-        turn(calls=[("film", retry)]),
+    producer.told("Draw the start of scene 2.", draw(2), turn())
+    producer.woken(turn())
+    producer.told("Film scene 2.", film(2), turn())
+    producer.woken(turn())
+    producer.told(
+        "Draw the shot with light on the right.",
+        draw(2, description="Light from the right window."),
+        turn(),
     )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["Go on"]}),
+    producer.woken(turn())
+    producer.told(
+        "Retry with the phone still.", film(2, description="The phone stays still."), turn()
     )
-    run(fake_model, steps)
+    producer.woken(turn())
+    producer.told("Keep the second take.", keep(2, **{"try": 2}), turn())
     first, second = cards(api, session_id)[2]
     assert (first["number"], first["verdict"], first["in_ad"]) == (1, "fail", False)
     assert (second["number"], second["status"], second["in_ad"]) == (2, "kept", True)
     assert first["picture"] and second["picture"] and first["picture"] != second["picture"]
 
     for number in (1, 3):
-        fake_model.respond(
-            "scene_agent",
-            turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-            turn(calls=[("film", FILM)]),
-        )
-        calling(
-            fake_model,
-            say,
-            (
-                "start_scene_agent",
-                {"scene": number, "instruction": "Film the planned scene.", "quotes": ["Go on"]},
-            ),
-        )
-        run(fake_model, steps)
-    calling(fake_model, say, ("create_music", {"mood": "light upbeat lo-fi"}), ("assemble_ad", {}))
+        producer.told(f"Draw scene {number}.", draw(number), turn())
+        producer.woken(turn())
+        producer.told(f"Film scene {number}.", film(number), turn())
+        producer.woken(turn())
+        producer.told(f"Keep scene {number}.", keep(number), turn())
+    producer.told(
+        "Assemble the ad and show it to me.",
+        ("create_music", {"mood": "light upbeat lo-fi"}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here is the ad.",
+    )
     (ad,) = ads()
     assert [cut["clip"] for cut in ad.cuts if cut["scene"] == 2] == [second["clip"]]
     filmed = paid_for().count("make_broll_clip")
 
-    keep = ("keep_try", {"scene": 2, "version": 1})
+    change = ("keep_try", {"scene": 2, "version": 1})
     if worker_stops:
         join_not_saved = the_worker_stops(
             pre_save, ProducedItem, when=lambda item: item.kind == ProducedItem.Kind.FINISHED_AD
         )
-        fake_model.respond("produce", turn(calls=[keep]))
+        fake_model.respond("produce", turn(calls=[change]))
         with join_not_saved, pytest.raises(WorkerStopped):
             say("keep scene 2 clip 1")
         call = ToolCall.objects.get(tool="keep_try")
@@ -170,7 +191,7 @@ def test_the_owner_can_keep_a_failed_clip_by_its_card_number_in_chat(
         assert ToolCall.objects.filter(tool="keep_try").count() == 1
         assert ProducedItem.objects.filter(scene__number=2, kind="clip").count() == saved_clips
     else:
-        owner_says(fake_model, say, "keep scene 2 clip 1", keep)
+        owner_says(fake_model, say, "keep scene 2 clip 1", change)
 
     assert "The ad was assembled again with it" in results_of("keep_try")[-1]
     kept, replaced = cards(api, session_id)[2]

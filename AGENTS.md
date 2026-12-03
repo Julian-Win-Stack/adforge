@@ -1,4 +1,4 @@
-AdForge: a chat agent that turns a product page into a short video ad. Django + Celery backend (`backend/`), React + Vite frontend (`frontend/`). For Producer workflow, background scene steps or rollout behavior, read [How it works](docs/how-it-works.md). Domain words are in [CONTEXT.md](CONTEXT.md). Decisions are in [docs/adr/](docs/adr/).
+AdForge: a chat agent that turns a product page into a short video ad. Django + Celery backend (`backend/`), React + Vite frontend (`frontend/`). For the Producer workflow and background scene steps, read [How it works](docs/how-it-works.md). Domain words are in [CONTEXT.md](CONTEXT.md). Decisions are in [docs/adr/](docs/adr/).
 
 ## Working with Julian (the owner)
 

@@ -1,6 +1,4 @@
-"""A changed B-roll line is voiced and heard again, then its scene agent draws a current
-starting picture and films in its remembered chat. Version swaps keep each clip's original
-picture and sent record. Every outside model is faked at the gateway."""
+"""The Producer redraws and films changed speech while keeping scene versions readable."""
 
 from decimal import Decimal
 
@@ -8,12 +6,15 @@ import pytest
 
 from agents.money import dollars
 from gateway.catalog import MODEL_FOR_PURPOSE, transcription_cost_usd
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from jobs import library, plan_edits, work
 from jobs.models import ProducedItem, Scene
 
-from .conftest import NO_CHOICES, HeldSteps, facts_ok, handoffs, paid_for
+from .conftest import NO_CHOICES, HeldSteps, facts_ok, handoffs, paid_for, results_of
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import (
+    calling,
     checked,  # noqa: F401 (a fixture)
     clips_asked,
     run,
@@ -24,6 +25,7 @@ from .test_producer_fixes import (
 )
 from .test_producer_picture_then_clip import clip, status
 from .test_producer_plan_edits import Say, owner_says
+from .test_write_plan import free_scene_from
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -59,50 +61,67 @@ def captioned(ad: ProducedItem) -> str:
 
 
 def new_line(fake_model: FakeModel, steps: HeldSteps, say: Say, number: int, line: str) -> None:
-    """Edit and check the words, then refilm through the scene's live agent."""
-    from .scene_script import make_scene_clip
+    """Edit and check the words, then draw and refilm through the Producer."""
+    from .test_scene_pictures import PICTURE_PASSES
 
+    words = f'Change the line to "{line}".'
     previous = plan_edits.scene_plan(Scene.objects.get(number=number)).model_dump()
     owner_says(
         fake_model,
         say,
-        "Change the line.",
-        ("edit_scene", {"scene": number, "scene_plan": {**previous, "line": line}}),
+        words,
+        (
+            "file_scene_change",
+            {"scene": number, "instruction": words, "quotes": [words], "new_asked_change": words},
+        ),
+        (
+            "edit_scene",
+            {
+                "scene": number,
+                "scene_plan": free_scene_from({**previous, "line": line}),
+                "owner_asked": True,
+            },
+        ),
     )
+    assert Scene.objects.get(number=number).line == line, results_of("edit_scene")[-1]
     fake_model.respond("fact_check", facts_ok(number))
     owner_says(fake_model, say, "Go on", ("run_planning_checks", NO_CHOICES))
-    make_scene_clip(fake_model, steps, say, scene=number)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    calling(fake_model, say, draw(number))
+    run(fake_model, steps)
+    fake_model.respond("transcribe_line", {"text": line})
+    calling(fake_model, say, film(number, owner_asked=True))
+    assert results_of("film")[-1].startswith("Started filming"), results_of("film")[-1]
+    run(fake_model, steps)
+    calling(fake_model, say, keep(number))
+    assert results_of("keep_clip")[-1].startswith("Kept try 1"), results_of("keep_clip")[-1]
 
 
 def note_clip(fake_model: FakeModel, steps: HeldSteps, say: Say) -> ProducedItem:
-    """Pass the owner's exact note into the scene's same chat, then draw and film it."""
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+    """File the owner's exact note, then draw and film the updated action."""
+    from .test_scene_pictures import PICTURE_PASSES
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "beats": [NEW_MOTION]}})]),
-    )
     owner_says(
         fake_model,
         say,
         HOVERS,
         (
-            "pass_note",
+            "file_scene_change",
             {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": NEW_MOTION,
-                        "quotes": [HOVERS],
-                    }
-                ]
+                "scene": 2,
+                "instruction": NEW_MOTION,
+                "quotes": [HOVERS],
+                "new_asked_change": HOVERS,
             },
         ),
+        draw(2, description=NEW_MOTION),
     )
     run(fake_model, steps)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, description=NEW_MOTION, owner_asked=True))
+    run(fake_model, steps)
+    calling(fake_model, say, keep(2))
     return clip(2)
 
 
@@ -131,8 +150,8 @@ def test_a_broll_scenes_new_line_gets_a_current_picture_and_keeps_earlier_notes(
     assert sent.starting_picture.file == made.picture.file
     assert clips_asked("starting_picture")[-1] == made.picture.file
     assert clips_asked("example_pictures")[-1] == []
-    assert HOVERS in str(handoffs("scene_agent")[-1])
-    assert LINE_2_NEW in str(handoffs("scene_agent")[-1])
+    assert HOVERS in str(handoffs("produce")[-1])
+    assert LINE_2_NEW in clips_asked("prompt")[-1]
     new_costs = paid_for()[paid:]
     assert new_costs.count("transcribe_line") == 1
     assert "speak_line" not in new_costs

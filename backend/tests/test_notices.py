@@ -22,6 +22,7 @@ from .conftest import (
     labelled_by_the_call,
     results_of,
 )
+from .test_write_plan import free_plan_from
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -94,7 +95,9 @@ def test_a_notice_is_not_in_the_producers_conversation_while_planning(
 ) -> None:
     post_notice(Job.objects.get(), notices.NO_PRODUCT_PHOTO, ASKED, Message.Level.PROBLEM)
     fake_model.respond(
-        "produce", turn(calls=[("write_plan", checked_plan())]), turn(says="Here's the plan.")
+        "produce",
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
+        turn(says="Here's the plan."),
     )
 
     say("Plan it")

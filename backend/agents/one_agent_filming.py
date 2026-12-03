@@ -53,10 +53,15 @@ from .models import ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
 from .scene_agent import lifecycle
-from .scene_agent.film import judge_picture_references, render_try, submit_try
+from .scene_agent.film import (
+    judge_picture_references,
+    note_a_judge_failed_pair,
+    render_try,
+    submit_try,
+)
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
 from .scene_agent.reference import pieces_for
-from .scene_forms import PULL_BACK, SilentMove, prose_video_prompt
+from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
@@ -132,7 +137,7 @@ class FilmScene(AdTool):
     end_picture: int | None = Field(
         default=None, description="End picture number made from this starting picture, if needed."
     )
-    move: SilentMove = Field(
+    move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
     )
     close_frame: int | None = Field(
@@ -438,9 +443,20 @@ def film(step: SceneStep) -> ProducedItem:
             if frame_picture is not None
             else [],
         )
-        row = submit_try(
-            fixing, call, run, picture, prompt, sent, background_step=step, clip_limit=CLIP_TRIES
-        )
+        # Record the notice with the try so a resumed provider request cannot repeat it.
+        with transaction.atomic():
+            if picture is not None:
+                note_a_judge_failed_pair(scene, picture, end)
+            row = submit_try(
+                fixing,
+                call,
+                run,
+                picture,
+                prompt,
+                sent,
+                background_step=step,
+                clip_limit=CLIP_TRIES,
+            )
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
         assert row.step is not None
         collected = work.collected_clip_file(row.step)

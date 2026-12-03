@@ -14,7 +14,7 @@ from django.utils import timezone
 from adforge import monitoring
 from agents.models import ToolCall
 from jobs import notices, step_lines
-from jobs.models import SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, SceneStep
 
 from .models import Message, PictureProgress, Session
 
@@ -146,7 +146,7 @@ def _for_poll(
     live_scene = Q(
         scene_step__status=SceneStep.Status.RUNNING,
         scene_step__seen_at__gte=now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS),
-    ) & (~Q(scene_step__kind=SceneStep.Kind.SCENE_AGENT) | Q(tool_call__finished_at__isnull=True))
+    ) & ~Q(scene_step__kind=HISTORICAL_SCENE_WORK)
     # A picture can land between fetching the messages and fetching this status. Keep its
     # frame until the poll that actually includes its message.
     after = max(after, max(sequences, default=after))

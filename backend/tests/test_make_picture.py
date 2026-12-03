@@ -396,21 +396,15 @@ def test_a_picture_made_from_chat_and_library_references_also_joins_the_library(
     assert made.source == Made(references=[1], chat_pictures=[1])
 
 
-def prepare_scenes(fake_model: FakeModel, say: Say, steps: HeldSteps, *scenes: Scene) -> None:
-    """Prepare stored scene fixtures through the producer's real person/audio tools."""
-    from .test_producer_broll import calling, run
+def prepare_scenes(fake_model: FakeModel, say: Say, _steps: HeldSteps, *scenes: Scene) -> None:
+    """Prepare the archived ad's presenter for the current draw tool."""
+    from .test_producer_broll import calling
 
     job = scenes[0].job
     job.person_looks = "A friendly adult in a plain shirt."
     job.person_voice = "A clear, warm speaking voice."
     job.save(update_fields=["person_looks", "person_voice"])
     calling(fake_model, say, ("create_person", {}))
-    calling(fake_model, say, *[("make_line_audio", {"scene": scene.number}) for scene in scenes])
-    run(fake_model, steps)
-    calling(
-        fake_model, say, *[("transcribe_line_audio", {"scene": scene.number}) for scene in scenes]
-    )
-    run(fake_model, steps)
 
 
 def draw_for(
@@ -420,45 +414,30 @@ def draw_for(
     scene: Scene,
     *picked: int,
 ) -> tuple[ToolCall, list[ModelCall]]:
-    """The scene agent picks generated pictures for the picture model, through the chat."""
+    """The Producer picks generated pictures for the scene draw."""
+    from .test_one_agent_scene_pictures import draw
     from .test_producer_broll import calling, run
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+    from .test_scene_pictures import PICTURE_PASSES
 
     before = len(asked("draw_scene_picture"))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [
-                            {"item": number, "take": "Use this picture's product detail."}
-                            for number in picked
-                        ],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("give_up", {"reason": "Another angle is needed before filming."})]),
-    )
     calling(
         fake_model,
         say,
-        (
-            "start_scene_agent",
-            {
-                "scene": scene.number,
-                "instruction": "Draw this scene's planned action.",
-                "quotes": ["Go on"],
-            },
+        draw(
+            scene.number,
+            description=scene.shows,
+            picks=[
+                {"library_item": number, "take": "Use this picture's product detail."}
+                for number in picked
+            ],
         ),
     )
     run(fake_model, steps)
+    session_id = scene.job.session_id
+    assert session_id is not None
     call = ToolCall.objects.filter(
-        tool="draw_starting_picture", agent_fix__step__scene=scene
+        tool="draw_scene_picture", session_id=session_id, arguments__scene=scene.number
     ).latest("id")
     return call, asked("draw_scene_picture")[before:]
 
@@ -482,7 +461,7 @@ def in_the_ads_colour(fake_model: FakeModel, library: Job) -> None:
     library.save(update_fields=["product_colour"])
 
 
-def test_a_made_side_is_sent_only_when_the_scene_agent_picks_it(
+def test_a_made_side_is_sent_only_when_the_producer_picks_it(
     fake_model: FakeModel,
     library: Job,
     say: Say,
@@ -587,7 +566,7 @@ def test_a_picture_made_from_an_owner_part_is_drawn_only_by_a_scene_holding_that
     say("Make a picture with a new background from that scene's starting picture.")
 
     newest = library_of(library)[-1]
-    assert newest.source == Made(references=[derived.number], chat_pictures=[number])
+    assert newest.source == Made(references=[3, derived.number], chat_pictures=[number])
     assert asked("make_picture")[-1].handoff["pictures"] == [starting_file]
 
 

@@ -1,48 +1,46 @@
-"""The producer remakes the presenter and sets each scene's place itself (spec #247 points 5
-and 9; ticket #256): "a man" remakes the person's look and voice with its instruction on
-top of the standard prompt; "show her in five different rooms" gives five scenes a place of
-their own, each with the presenter drawn in it. Code marks what the change made stale and
-says so in the tool's answer; nothing is made again until the producer calls the scene
-tools. The picture of the presenter in a place is of that place and of the person as they
-stand, never the ad's newest. Driven through the chat; the producer is scripted and every
-model faked at the gateway; the clips are real tiny videos."""
+"""Owner changes to a saved presenter's look, voice, and the scenes' rooms."""
 
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 import pytest
-from django.db.models import Sum
 
+from adforge import file_store
 from agents.models import ToolCall
+from agents.producer_versions import assembly_inputs
 from chat import messages
-from chat.models import Attachment, Session
+from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
-from jobs import plan_edits, stale
+from jobs import stale, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.work import place_of, scene_place, talking_portrait_and_room
+from jobs.pace import h3_clip_seconds
+from jobs.work import place_of
 
+from .archived_cards import edit_scene_fields, file_change
 from .conftest import (
     MUG_FRONT,
     NO_CHOICES,
     PLAN,
-    READABLE,
-    REVIEW_FIRST_AD,
     HeldSteps,
     broll,
     facts_ok,
     given_to_the_producer,
     handoffs,
     paid_for,
-    plan_for_scenes,
+    photo,
     producer_turns,
+    results_of,
 )
+from .legacy_ads import archived_broll_checked, save_legacy_ad  # noqa: F401
+from .legacy_records import legacy_clip_of_scene_2
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import (
     checked,  # noqa: F401 (a fixture)
     run,
 )
-from .test_producer_fixes import shown  # noqa: F401 (a fixture)
-from .test_scene_agent import scene_agent_ready  # noqa: F401
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -83,6 +81,9 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     say: Say,
 ) -> None:
     paid_before = len(paid_for())
+    audio_before = set(
+        shown.job.produced.filter(kind__in=["voice", "line_audio"]).values_list("pk", flat=True)
+    )
     owner_says(
         fake_model,
         say,
@@ -128,7 +129,10 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     drawn = handoffs("draw_person")[-1]["prompt"]
     assert all(part in drawn for part in ("man", LOOKS, ASKED))
     assert Attachment.objects.filter(file=portrait.file, kind="picture").exists()
-    assert not job.produced.filter(kind__in=["voice", "line_audio"]).exists()
+    audio_after = set(
+        job.produced.filter(kind__in=["voice", "line_audio"]).values_list("pk", flat=True)
+    )
+    assert audio_after == audio_before
     assert not Attachment.objects.filter(kind="sound").exists()
     assert stale_by_scene() == [
         ["starting_picture", "clip"],
@@ -158,7 +162,6 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
     make_scene_clips(fake_model, steps, say, (1,))
     clip = job.produced.filter(kind="clip", scene__number=1).latest("version")
     assert clip.picture is not None and clip.picture.sent is not None
-    # Her talking is drawn from the new portrait itself (agents.scene_agent.draw_starting_picture).
     assert portrait.file in [photo["file"] for photo in clip.picture.sent["photos"]]
     assert VOICE in handoffs("make_broll_clip")[-1]["prompt"]
     assert stale.stale_steps(Scene.objects.get(number=1)) == []
@@ -408,86 +411,146 @@ PLACES = {
 }
 
 
+def draw_in_its_room(scene: Scene) -> tuple[str, dict[str, Any]]:
+    room = place_of(scene, "room")
+    picks: list[dict[str, Any]] = []
+    if room is not None:
+        picks.append({"picture": room.pk, "take": "Use the light and setting in this room."})
+    if scene.people is None and (
+        scene.kind == Scene.Kind.TALKING or scene.person_shown == Scene.PersonShown.HAS_FACE
+    ):
+        picks.append({"person": "presenter", "take": "Use the presenter's current look."})
+    return draw(
+        scene.number, description=scene.shows or "The presenter talks to camera.", picks=picks
+    )
+
+
 def make_scene_clips(
     fake_model: FakeModel, steps: HeldSteps, say: Say, numbers: tuple[int, ...]
 ) -> None:
-    """Use the producer's live doors, then let the real scene tools finish."""
-    from .scene_script import script_scene_agents
-
-    scenes = [Scene.objects.get(number=number) for number in numbers]
-    script_scene_agents(fake_model, scenes=len(scenes))
-    calls: list[tuple[str, dict[str, Any]]] = []
-    for scene in scenes:
-        if scene.produced.filter(kind="clip").exists():
-            calls.append(
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": scene.number,
-                                "instruction": "Use this scene's current person, place and action.",
-                                "quotes": ["Go on"],
-                            }
-                        ]
-                    },
-                )
-            )
-        else:
-            calls.append(
-                (
-                    "start_scene_agent",
-                    {
-                        "scene": scene.number,
-                        "instruction": "Show this scene's planned action.",
-                        "quotes": ["Go on"],
-                    },
-                )
-            )
-    owner_says(fake_model, say, "Go on", *calls)
+    """Choose each scene's room and film it through the Producer's live tools."""
+    scenes = list(Scene.objects.filter(number__in=numbers).order_by("number"))
+    remakes = {
+        scene.number
+        for scene in scenes
+        if scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    }
+    if remakes:
+        requests = {
+            number: f"Use the current presenter and room in scene {number}."
+            for number in sorted(remakes)
+        }
+        owner_says(
+            fake_model,
+            say,
+            " ".join(requests.values()),
+            *(file_change(number, request) for number, request in requests.items()),
+        )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    owner_says(fake_model, say, "Draw the scenes.", *(draw_in_its_room(scene) for scene in scenes))
+    assert all(result.startswith("Started") for result in results_of("draw_scene_picture"))
     run(fake_model, steps)
 
-
-@pytest.fixture
-def five_shown(
-    fake_model: FakeModel, product_page_url: str, steps: HeldSteps, say: Say
-) -> ProducedItem:
-    """A chat whose finished ad is shown: scene 1 has the person talking, scenes 2 to 6 show
-    her face with the mug, all in the ad's place."""
-    # The owner requested a longer ad; the default three-to-four-scene cap does not apply.
-    fake_model.respond("check_page", READABLE)
+    fake_model.respond("transcribe_line", *({"text": scene.line} for scene in scenes if scene.line))
     owner_says(
         fake_model,
         say,
-        f"Make a minute-long ad for {product_page_url}",
-        ("read_page", {"link": product_page_url, "target_seconds": 60}),
+        "Film the scenes.",
+        *(
+            film(
+                scene.number,
+                description=scene.shows or "The presenter talks to camera.",
+                owner_asked=scene.number in remakes,
+                seconds=h3_clip_seconds(len(scene.line.split())),
+            )
+            for scene in scenes
+        ),
     )
-    owner_says(fake_model, say, "Plan it", ("write_plan", plan_for_scenes(ROOMS_PLAN)))
+    assert all(result.startswith("Started filming") for result in results_of("film"))
+    run(fake_model, steps)
+    owner_says(fake_model, say, "Keep the clips.", *(keep(scene.number) for scene in scenes))
+    assert all(result.startswith("Kept try 1") for result in results_of("keep_clip"))
+
+
+def deliver_saved_ad(fake_model: FakeModel, steps: HeldSteps, say: Say) -> ProducedItem:
+    """A delivered older ad may have a shared room and picture-led talking clips."""
+    job = Job.objects.get()
+    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    job.produced.create(
+        kind=ProducedItem.Kind.ROOM_ALONE,
+        file=file_store.save("saved-room.png", photo(214)),
+        text="A whitewashed kitchen with a window beside the table.",
+    )
+    owner_says(fake_model, say, "Make the music.", ("create_music", {"mood": "light upbeat lo-fi"}))
+    for number in job.scenes.values_list("number", flat=True):
+        filmed = legacy_clip_of_scene_2(fake_model, steps, say, prepared=True, scene_number=number)
+        scene = filmed.scene
+        if scene.kind != Scene.Kind.TALKING:
+            continue
+        start = scene.produced.create(
+            job=job,
+            kind=ProducedItem.Kind.STARTING_PICTURE,
+            file=file_store.save(f"saved-scene-{number}.png", photo(number)),
+            step=scene.steps.create(
+                kind=SceneStep.Kind.STARTING_PICTURE,
+                status=SceneStep.Status.FINISHED,
+                tool_call=filmed.tool_call,
+                **SceneStep.snapshot(scene),
+            ),
+            sent={"photos": [{"file": portrait.file}]},
+        )
+        filmed.produced.filter(kind=ProducedItem.Kind.CLIP).update(picture=start)
+    scenes, music = assembly_inputs(job)
+    timeline = work.ad_timeline(scenes, music, job=job)
+    first = job.produced.filter(kind=ProducedItem.Kind.CLIP).order_by("scene__number").first()
+    assert first is not None and job.session is not None
+    ad = job.produced.create(
+        kind=ProducedItem.Kind.FINISHED_AD,
+        file=file_store.save("saved-room-ad.mp4", file_store.read(first.file)),
+        cuts=[asdict(cut) for cut in timeline.cuts],
+        seconds=timeline.seconds,
+    )
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        ad=job.number,
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
+    return ad
+
+
+@pytest.fixture
+def shown(
+    fake_model: FakeModel,
+    archived_broll_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Say,
+) -> ProducedItem:
+    return deliver_saved_ad(fake_model, steps, say)
+
+
+@pytest.fixture
+def five_shown(fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Say) -> ProducedItem:
+    """A delivered older ad before the owner asks for five different rooms."""
+    save_legacy_ad(ROOMS_PLAN)
     fake_model.respond("fact_check", facts_ok(*SCENES))
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]),
-        turn(says="Checked."),
+    owner_says(
+        fake_model,
+        say,
+        "Make the presenter and check the script.",
+        ("create_person", {}),
+        ("run_planning_checks", NO_CHOICES),
     )
-    say("Go on")
-    make_scene_clips(fake_model, steps, say, SCENES)
-    fake_model.respond(
-        "produce",
-        turn(calls=[("assemble_ad", {})]),
-        turn(calls=[REVIEW_FIRST_AD]),
-        turn(says="Done."),
-    )
-    say("Go on")
-    return Job.objects.get().produced.get(kind="finished_ad")
+    assert all(scene.fact_checked for scene in Scene.objects.all())
+    return deliver_saved_ad(fake_model, steps, say)
 
 
-def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_a_new_ad(
+def test_five_different_rooms_give_each_scene_its_own_reference_and_new_ad(
     fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
 ) -> None:
-    job = Job.objects.get()
-    ad_person = job.produced.get(kind="person_in_room")
+    job = five_shown.job
+    shared_room = job.produced.get(kind=ProducedItem.Kind.ROOM_ALONE)
     paid_before = len(paid_for())
     owner_says(
         fake_model,
@@ -496,85 +559,49 @@ def test_five_different_rooms_gives_each_scene_its_own_place_and_new_clips_make_
         *[("set_place", {"scene": n, "new_place": PLACES[n]}) for n in ROOMS],
     )
 
-    # The presenter drawn in one go in each new place, from her portrait and the place's
-    # words, then the scene's room taken out of that picture (spec #401).
-    assert paid_for()[paid_before:] == ["make_scene_person_in_room", "make_scene_room"] * 5
-    portrait = job.produced.get(kind="portrait")
-    for number in ROOMS:
-        scene = Scene.objects.get(number=number)
-        room = scene.produced.get(kind="scene_room")
-        person = scene.produced.get(kind="scene_person_in_room")
-        assert PLACES[number] in str(person.text)
-        assert (person.made_from, person.person) == (None, portrait)
-        assert room.made_from == person
-        assert scene.place == person
-        # What its clips are sent of its place: its own, not the ad's.
-        assert scene_place(scene, scene.person_shown) == ("person_in_room", person)
-        assert place_of(scene, "room") == room
-    # Only the portrait goes in, as her face; the room alone is an edit of her picture.
-    assert [handoff["pictures"] for handoff in handoffs("make_scene_person_in_room")] == [
-        [portrait.file]
-    ] * 5
-    assert [handoff["pictures"] for handoff in handoffs("make_scene_room")] == [
-        [Scene.objects.get(number=n).produced.get(kind="scene_person_in_room").file] for n in ROOMS
-    ]
-    # Scene 1 keeps the ad's place; the five changed scenes have their own.
-    assert scene_place(Scene.objects.get(number=1), "has face")[1] == ad_person
-    # Every changed scene's starting picture and clip are stale; nothing was started.
-    assert stale_by_scene() == [[], *[["starting_picture", "clip"]] * 5]
+    assert paid_for()[paid_before:] == ["draw_scene_room"] * 5
+    rooms = {
+        scene.number: scene.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+        for scene in job.scenes.filter(number__in=ROOMS)
+    }
+    assert len({room.file for room in rooms.values()}) == 5
+    for number, room in rooms.items():
+        scene = job.scenes.get(number=number)
+        assert scene.place == place_of(scene, "room") == room
+        assert PLACES[number] in room.text
+        assert Attachment.objects.filter(file=room.file).exists()
+    assert place_of(job.scenes.get(number=1), "room") == shared_room
+    assert stale_by_scene() == [[], *[["clip"]] * 5]
     for call in ToolCall.objects.filter(tool="set_place"):
-        assert "starting picture and clip are stale now" in call.result
         number = call.arguments["scene"]
-        assert f'Use see with scene {number} and what "place"' in call.result
-    assert steps.held == []
-    # Each picture was shown to the shop owner.
-    assert (
-        Attachment.objects.filter(
-            file__in=job.produced.filter(kind="scene_person_in_room").values("file")
-        ).count()
-        == 5
-    )
+        assert f"Choose reference picture {rooms[number].pk}" in call.result
+        assert "clip is stale now" in call.result
+    assert not steps.held
 
-    # The scripted producer makes the five clips again and assembles.
     make_scene_clips(fake_model, steps, say, ROOMS)
-    owner_says(fake_model, say, "Go on", ("assemble_ad", {}))
+    owner_says(fake_model, say, "Join the changed scenes.", ("assemble_ad", {}))
 
     assert paid_for()[paid_before:].count("make_broll_clip") == 5
-    assert "make_talking_clip" not in paid_for()[paid_before:]
-    # Each starting picture used its own place: her talking the portrait and its own room alone,
-    # anything else its own person-and-room picture; H3 received only that start.
-    for number in ROOMS:
-        scene = Scene.objects.get(number=number)
-        clip = scene.produced.filter(kind="clip").order_by("version").last()
-        assert clip is not None and clip.sent is not None
+    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    ad = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).latest("version")
+    assert ad.version == 2 and ad.cuts[0]["clip"] == five_shown.cuts[0]["clip"]
+    cuts = {cut["scene"]: cut["clip"] for cut in ad.cuts}
+    for number, room in rooms.items():
+        scene = job.scenes.get(number=number)
+        clip = scene.produced.filter(kind=ProducedItem.Kind.CLIP).latest("version")
         assert clip.picture is not None and clip.picture.sent is not None
-        shared = [
-            photo["file"]
-            for photo in clip.picture.sent["photos"]
-            if photo.get("library_number") is None
-        ]
-        assert shared == (
-            [job.produced.get(kind="portrait").file, scene.produced.get(kind="scene_room").file]
-            if scene.kind == Scene.Kind.TALKING
-            else [scene.produced.get(kind="scene_person_in_room").file]
-        )
-        assert clip.sent["pictures"] == []
-    ad = job.produced.filter(kind="finished_ad").order_by("version").last()
-    assert ad is not None and ad.version == 2
+        sent = {entry["file"] for entry in clip.picture.sent["photos"]}
+        assert {room.file, portrait.file} <= sent
+        assert sent.isdisjoint({other.file for n, other in rooms.items() if n != number})
+        assert shared_room.file not in sent
+        assert cuts[number] == clip.pk
     assert stale_by_scene() == [[]] * 6
-    assert ad.cuts[0]["clip"] == five_shown.cuts[0]["clip"]
-    spent = ModelCall.objects.filter(
-        created_at__gt=five_shown.created_at, created_at__lt=ad.created_at
-    ).aggregate(cost=Sum("cost_usd"))["cost"]
-    assert spent > 0
-    assert "cost" not in answer_of("assemble_ad").lower()
 
 
-def test_a_small_edit_of_a_scenes_place_edits_the_picture_it_has_now(
-    fake_model: FakeModel, five_shown: ProducedItem, say: Say
+def test_a_small_edit_of_a_scenes_place_uses_its_existing_room(
+    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
 ) -> None:
-    job = Job.objects.get()
-    ad_person = job.produced.get(kind="person_in_room")
+    shared_room = five_shown.job.produced.get(kind=ProducedItem.Kind.ROOM_ALONE)
     paid_before = len(paid_for())
     owner_says(
         fake_model,
@@ -583,274 +610,113 @@ def test_a_small_edit_of_a_scenes_place_edits_the_picture_it_has_now(
         ("set_place", {"scene": 3, "edit": "Make the light brighter."}),
     )
 
-    assert paid_for()[paid_before:] == ["edit_scene_place"]
     scene = Scene.objects.get(number=3)
-    edited = scene.produced.get(kind="scene_person_in_room")
-    assert handoffs("edit_scene_place")[-1]["pictures"] == [ad_person.file]
-    assert (scene.place, edited.made_from, edited.person) == (
-        edited,
-        ad_person,
-        job.produced.get(kind="portrait"),
-    )
-    assert stale_by_scene() == [[], [], ["starting_picture", "clip"], [], [], []]
-    assert "Scene 3's starting picture and clip are stale now" in answer_of("set_place")
+    edited = scene.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    assert paid_for()[paid_before:] == ["edit_scene_place"]
+    assert handoffs("edit_scene_place")[-1]["pictures"] == [shared_room.file]
+    assert scene.place == edited and edited.made_from == shared_room
+    assert stale_by_scene() == [[], [], ["clip"], [], [], []]
+    assert "Scene 3's clip is stale now" in answer_of("set_place")
+    assert not steps.held
 
 
-def test_a_scene_edited_in_the_ads_place_that_shows_nobody_is_sent_the_ads_room(
-    fake_model: FakeModel, five_shown: ProducedItem, say: Say
+def test_a_scene_can_show_only_the_mug_in_its_edited_room(
+    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
 ) -> None:
     owner_says(
         fake_model,
         say,
-        "Brighter.",
+        "Make the light brighter.",
         ("set_place", {"scene": 3, "edit": "Make the light brighter."}),
     )
     scene = Scene.objects.get(number=3)
-    edited = {
-        **plan_edits.scene_plan(scene).model_dump(),
-        "on_screen": "using",
-        "sound": "voice_over",
-        "shows": "A hand holds the mug in a close-up.",
-        "saved_person_in_shot": False,
-    }
-    owner_says(
-        fake_model,
-        say,
-        "Hide her face.",
-        ("edit_scene", {"scene": 3, "scene_plan": edited, "owner_asked": True}),
+    edited = scene.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    new_row = edit_scene_fields(
+        scene, shows="A hand holds the mug in a close-up.", people=[], speaker="presenter"
     )
-
-    assert not answer_of("edit_scene").startswith("Refused:")
+    owner_says(
+        fake_model, say, "Hide her face.", ("edit_scene", {"scene": 3, "scene_plan": new_row})
+    )
+    assert answer_of("edit_scene").startswith("Changed the plan"), answer_of("edit_scene")
     scene.refresh_from_db()
-    # Its own place is the ad's presenter picture edited, so its room is the ad's room alone.
-    assert scene_place(scene, scene.person_shown) == (
-        "room",
-        Job.objects.get().produced.get(kind="room_alone"),
-    )
+    assert scene.people == [] and place_of(scene, "room") == edited
+
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    owner_says(fake_model, say, "Draw the mug in that room.", draw_in_its_room(scene))
+    run(fake_model, steps)
+    sent = handoffs("draw_scene_picture")[-1]["pictures"]
+    assert edited.file in sent
+    assert five_shown.job.produced.get(kind=ProducedItem.Kind.PORTRAIT).file not in sent
 
 
-def test_a_talking_scene_can_get_its_own_place(
-    fake_model: FakeModel, five_shown: ProducedItem, say: Say
-) -> None:
-    paid_before = len(paid_for())
-    owner_says(
-        fake_model,
-        say,
-        "Put her in a garden.",
-        ("set_place", {"scene": 1, "new_place": "A garden."}),
-    )
-    assert paid_for()[paid_before:] == ["make_scene_person_in_room", "make_scene_room"]
-    scene = Scene.objects.get(number=1)
-    assert scene.place is not None
-    assert scene.place.kind == ProducedItem.Kind.SCENE_PERSON_IN_ROOM
-    assert "starting picture and clip are stale now" in answer_of("set_place")
-    # Her talking there is drawn from her portrait and the garden alone.
-    assert talking_portrait_and_room(scene) == (
-        Job.objects.get().produced.get(kind="portrait"),
-        scene.produced.get(kind="scene_room"),
-    )
-
-
-def test_her_talking_in_an_edited_place_is_drawn_from_the_edited_picture_of_her(
+def test_a_new_presenter_uses_the_same_edited_room_in_the_next_film(
     fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
 ) -> None:
-    # Her talking is drawn from her portrait and the room alone (Nov 9 2026), but no room alone
-    # shows an edited place, so the edited picture of her is used and the edit isn't lost.
-    job = Job.objects.get()
-    scene = Scene.objects.get(number=1)
-    assert scene.kind == Scene.Kind.TALKING
-    assert talking_portrait_and_room(scene) == (
-        job.produced.get(kind="portrait"),
-        job.produced.get(kind="room_alone"),
-    )
+    job = five_shown.job
+    old_portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
     owner_says(
         fake_model,
         say,
         "Make the opening brighter.",
         ("set_place", {"scene": 1, "edit": "Make the light brighter."}),
     )
-    scene = Scene.objects.get(number=1)
-    edited = scene.produced.get(kind="scene_person_in_room")
-    assert talking_portrait_and_room(scene) is None
+    scene = job.scenes.get(number=1)
+    edited = scene.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
+    new_portrait = job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).latest("version")
+    assert new_portrait != old_portrait
+    assert stale_by_scene() == [["starting_picture", "clip"]] * 6
 
     make_scene_clips(fake_model, steps, say, (1,))
-    clip = job.produced.filter(kind="clip", scene__number=1).latest("version")
+
+    assert place_of(scene, "room") == edited
+    clip = scene.produced.filter(kind=ProducedItem.Kind.CLIP).latest("version")
     assert clip.picture is not None and clip.picture.sent is not None
-    drawn_from = [photo["file"] for photo in clip.picture.sent["photos"]]
-    assert drawn_from[-1] == edited.file
-    assert job.produced.get(kind="room_alone").file not in drawn_from
+    sent = {item["file"] for item in clip.picture.sent["photos"]}
+    assert {edited.file, new_portrait.file} <= sent
+    assert old_portrait.file not in sent
+    assert stale.stale_steps(scene) == []
 
 
-@pytest.mark.parametrize("saved_prompt", ["current", "legacy"])
-def test_a_new_person_is_drawn_again_in_each_place_never_the_ads_newest(
-    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say, saved_prompt: str
-) -> None:
-    owner_says(
-        fake_model, say, "Garden for scene 2.", ("set_place", {"scene": 2, "new_place": PLACES[2]})
-    )
-    job = Job.objects.get()
-    scene = Scene.objects.get(number=2)
-    own_room = scene.produced.get(kind="scene_room")
-    if saved_prompt == "legacy":
-        own_place = scene.produced.get(kind="scene_person_in_room")
-        assert own_place.made_from is None and own_room.made_from == own_place
-        own_place.text = (
-            "An upright 9:16 photo of a real, everyday customer: the person in this picture, "
-            "in the room described below. Take only their face and hair from the picture, "
-            "not its background, light, pose or clothes. The person: A woman. Whatever "
-            "setting that names, draw them in the room below, in the clothes it describes. "
-            f"The room: {PLACES[2]} It is a lived-in room, lit only by its own lights: no "
-            "ring light, no studio light, no beauty filter and no background blur. The person "
-            "stands in the room in a relaxed, natural pose, and nothing else happens. Add no "
-            "text, captions or logos."
-        )
-        own_place.save(update_fields=["text"])
-    owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
-    new = job.produced.filter(kind="portrait").order_by("version").last()
-    assert new is not None and new.version == 2
-    # The has-face scenes show her as she was: the talking scene's picture and clip, and the
-    # starting pictures and clips of all scenes showing her face.
-    assert stale_by_scene() == [["starting_picture", "clip"]] * 6
-    assert "drawn again for the new person" in answer_of("remake_person")
-    # Until drawn again, no picture of her in a place is sent: not the old person's.
-    for number in (2, 3):
-        scene = Scene.objects.get(number=number)
-        assert scene_place(scene, scene.person_shown)[1] is None
-
-    paid_before = len(paid_for())
-    make_scene_clips(fake_model, steps, say, (2, 3))
-
-    # Drawn again once for the ad's place and once in scene 2's own room, from the new
-    # portrait; each kept with the portrait it shows.
-    assert [p for p in paid_for()[paid_before:] if "person_in_room" in p] == [
-        "make_person_in_room",
-        "make_scene_person_in_room",
-    ]
-    two, three = Scene.objects.get(number=2), Scene.objects.get(number=3)
-    own = scene_place(two, two.person_shown)[1]
-    ad = scene_place(three, three.person_shown)[1]
-    assert own is not None and ad is not None
-    assert (own.kind, own.person, own.made_from) == ("scene_person_in_room", new, own_room)
-    assert (ad.kind, ad.person) == ("person_in_room", new)
-    # Drawn in one go from the new portrait and the words of scene 2's place, as before.
-    redrawn = handoffs("make_scene_person_in_room")[-1]
-    assert redrawn["pictures"] == [new.file]
-    assert PLACES[2] in redrawn["prompt"]
-
-
-def test_a_picture_edit_keeps_its_shared_person_as_an_input_that_can_go_stale(
+def test_an_edited_picture_keeps_the_cast_snapshot_until_the_person_changes(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Say,
 ) -> None:
-    from .test_producer_broll import SHOWS
-    from .test_scene_agent_changes import change
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-
-    fake_model.respond(
-        "check_scene_picture",
-        {**PICTURE_PASSES, "physics": {"passes": False, "says": "One thumb floats."}},
-        PICTURE_PASSES,
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                change(
-                    line=Scene.objects.get(number=3).line,
-                    shows=SHOWS,
-                    kind="talking",
-                    person_shown="has face",
-                )
-            ]
-        ),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(
-            calls=[
-                (
-                    "edit_starting_picture",
-                    {
-                        "keep": ["the person", "the room"],
-                        "change": "Join the thumb to the hand",
-                        "anything_else": "not needed here",
-                        "picks": PICTURE_FORM["picks"],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM)]),
-    )
+    scene = Scene.objects.get(number=1)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    owner_says(fake_model, say, "Draw the opening.", draw_in_its_room(scene))
+    run(fake_model, steps)
+    original = scene.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     owner_says(
         fake_model,
         say,
-        "Go on",
+        "Join the thumb to the hand.",
         (
-            "start_scene_agent",
+            "edit_scene_picture",
             {
-                "scene": 3,
-                "instruction": "Show the presenter using it.",
-                "quotes": ["Go on"],
+                "scene": 1,
+                "picture": original.pk,
+                "change": "Join the thumb to the hand.",
+                "keep": ["the presenter and setting"],
             },
         ),
     )
     run(fake_model, steps)
-    assert stale.stale_steps(Scene.objects.get(number=3)) == []
-    owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
-    assert stale.stale_steps(Scene.objects.get(number=3)) == ["starting_picture", "clip"]
-
-
-def test_a_new_person_in_an_edited_place_is_drawn_from_its_words_and_its_change(
-    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
-) -> None:
+    edited = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("version")
+    assert edited != original and scene.current_picture() == edited
     owner_says(
         fake_model,
         say,
-        "Make scene 3's kitchen brighter.",
-        ("set_place", {"scene": 3, "edit": "Make the light brighter."}),
+        "Give the presenter a younger look.",
+        (
+            "remake_person",
+            {"name": "presenter", "remake": "look", "looks": "A woman in her thirties."},
+        ),
     )
-    owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
-    job = Job.objects.get()
-    new = job.produced.filter(kind="portrait").order_by("version").last()
-    assert new is not None
-
-    make_scene_clips(fake_model, steps, say, (3,))
-
-    # Scene 3's place is the ad's presenter picture edited: she is drawn again in one go, in
-    # the ad's room from the before-picture's words, with the edit said after them.
-    redrawn = handoffs("make_scene_person_in_room")[-1]
-    assert redrawn["pictures"] == [new.file]
-    assert job.produced.get(kind="before_picture").text in redrawn["prompt"]
-    assert "With these changes, in order: Make the light brighter." in redrawn["prompt"]
-    scene = Scene.objects.get(number=3)
-    own = scene_place(scene, scene.person_shown)[1]
-    assert own is not None
-    assert (own.kind, own.person) == ("scene_person_in_room", new)
-    assert own.made_from == job.produced.get(kind="room_alone")
-
-
-def test_an_edit_of_the_ads_place_after_a_remake_finds_the_ads_room(
-    fake_model: FakeModel, five_shown: ProducedItem, steps: HeldSteps, say: Say
-) -> None:
-    owner_says(fake_model, say, "Make her younger.", ("remake_person", {"remake": "look"}))
-    make_scene_clips(fake_model, steps, say, (3,))
-    owner_says(
-        fake_model,
-        say,
-        "Make scene 3's kitchen brighter.",
-        ("set_place", {"scene": 3, "edit": "Make the light brighter."}),
-    )
-    owner_says(fake_model, say, "Make her older.", ("remake_person", {"remake": "look"}))
-    make_scene_clips(fake_model, steps, say, (3,))
-
-    # The ad's room alone is drawn once, from the first shared picture; a presenter picture
-    # drawn again after a remake, and an edit of it, are in that room.
-    job = Job.objects.get()
-    scene = Scene.objects.get(number=3)
-    room = job.produced.get(kind="room_alone")
-    assert place_of(scene, "room") == room
-    own = scene_place(scene, scene.person_shown)[1]
-    assert own is not None
-    assert own.person == job.produced.filter(kind="portrait").order_by("version").last()
-    assert own.made_from == room
+    assert "portrait" in answer_of("remake_person").lower()
+    assert stale.stale_steps(scene) == ["starting_picture"]
+    owner_says(fake_model, say, "Film the earlier edit.", film(1, picture=edited.pk))
+    assert "starting picture is out of date" in answer_of("film")
+    assert not steps.held and not handoffs("make_broll_clip")

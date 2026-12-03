@@ -1135,6 +1135,10 @@ class ReferencePhoto(models.Model):
         return f"Scene {self.scene.number}'s photo of {self.thing}"
 
 
+# The earlier worker used this value. It remains readable on saved steps and their versions.
+HISTORICAL_SCENE_WORK = "scene_agent"
+
+
 class SceneStep(models.Model):
     """One piece of a scene's work, run in the background: its starting picture, and later
     its audio, transcript and clip. A scene tool starts it and returns at once; when it
@@ -1148,7 +1152,6 @@ class SceneStep(models.Model):
         TRANSCRIPT = "transcript"
         CLIP = "clip"
         FILM_SCENE = "film_scene"
-        SCENE_AGENT = "scene_agent"
 
     class Way(models.IntegerChoices):
         """Historical filming mode; see ADR 0012's archived B-roll picture logic."""

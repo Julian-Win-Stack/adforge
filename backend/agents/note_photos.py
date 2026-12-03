@@ -1,6 +1,6 @@
 """Photos and videos sent with scene notes must reach their scenes or be explained.
 
-Photos reach a scene's agent through the library and a note handoff. Videos reach the
+Photos reach a scene through its drawing references. Videos reach the
 scene as a watched moment. An explicit reason why a file cannot be
 used also settles it, so no attachment is quietly dropped at the end of a producer turn.
 """
@@ -47,7 +47,7 @@ def hold_the_turn(session: Session) -> bool:
     SystemNote.objects.create(
         session=session,
         kind=SystemNote.Kind.NOTE_PHOTO,
-        text=_reminder(waiting, numbered_ads=session.jobs.count() > 1, one_agent=session.one_agent),
+        text=_reminder(waiting, numbered_ads=session.jobs.count() > 1),
     )
     return True
 
@@ -69,10 +69,10 @@ def _waiting(session: Session) -> list[Attachment]:
     )
     waiting = []
     for attachment in attachments:
-        if _settled(attachment, one_agent=session.one_agent):
+        if _settled(attachment):
             attachment.settled_at = timezone.now()
             attachment.save(update_fields=["settled_at"])
-        elif not session.one_agent or not _waiting_for_earlier_work(attachment):
+        elif not _waiting_for_earlier_work(attachment):
             waiting.append(attachment)
     return waiting
 
@@ -92,7 +92,7 @@ def _waiting_for_earlier_work(attachment: Attachment) -> bool:
     )
 
 
-def _settled(attachment: Attachment, *, one_agent: bool = False) -> bool:
+def _settled(attachment: Attachment) -> bool:
     """An explicit refusal, a removed scene or a completed scene handoff settles a file.
 
     A video handoff is its scene's selected watched moment. A rejected video already has
@@ -104,9 +104,9 @@ def _settled(attachment: Attachment, *, one_agent: bool = False) -> bool:
         return True
     job = scene.job
     if is_photo:
-        if one_agent:
-            return _picked_for_draw(scene, attachment)
-        return _first_handoff(job, attachment, finished=True) is not None
+        return _picked_for_draw(scene, attachment) or (
+            _first_handoff(job, attachment, finished=True) is not None
+        )
     video = job.product.videos.filter(file=attachment.file).first()
     if video is None:
         return False
@@ -157,8 +157,6 @@ def _first_handoff(
     Run time matters: every checkpoint in a producer turn is written before any tool
     runs, so an add_to_library followed by pass_note has a newer asset than call time.
     """
-    from .scene_agent import PENDING_NOTE_DELIVERED
-
     if photo.note_for_id is None:
         return None
     originals = _library_photos(job, photo)
@@ -175,7 +173,7 @@ def _first_handoff(
             agent_fix__step__scene_id=photo.note_for_id,
             created_at__gte=photo.message.created_at,
         )
-        .exclude(reason=PENDING_NOTE_DELIVERED)
+        .exclude(reason=SceneAgentRun.PENDING_DELIVERED)
         .select_related("agent_fix__step__tool_call")
         .order_by("created_at", "pk")
     )
@@ -238,28 +236,21 @@ def _taken_photos(window: SceneAgentRun, locked: Session) -> list[tuple[int, Lib
     return handed
 
 
-def _reminder(waiting: list[Attachment], *, numbered_ads: bool, one_agent: bool) -> str:
+def _reminder(waiting: list[Attachment], *, numbered_ads: bool) -> str:
     """The system note holding the producer's turn open for the attachments `waiting`."""
     unused = " ".join(
         f"{_owner_file_name(file)}, sent with the "
         f"{_target(file.note_scene, file.ad, numbered_ads=numbered_ads)} note, "
-        f"isn't in {_scene_now(file, numbered_ads=numbered_ads, one_agent=one_agent)}"
+        f"isn't in {_scene_now(file, numbered_ads=numbered_ads)}"
         for file in waiting
     )
     about = "it" if len(waiting) == 1 else "them"
-    handoff = (
-        "then hand each scene its note with pass_note."
-        if all(file.kind == Attachment.Kind.PICTURE for file in waiting)
-        else "then attach a moment from each video to its scene with set_references; "
-        "hand any photo's scene its note with pass_note."
-    )
-    if one_agent:
-        uses = []
-        if any(file.kind == Attachment.Kind.PICTURE for file in waiting):
-            uses.append("name each photo's library item in draw_scene_picture picks for its scene")
-        if any(file.kind == Attachment.Kind.VIDEO for file in waiting):
-            uses.append("attach a moment from each video to its scene with set_references")
-        handoff = f"then {' and '.join(uses)}."
+    uses = []
+    if any(file.kind == Attachment.Kind.PICTURE for file in waiting):
+        uses.append("name each photo's library item in draw_scene_picture picks for its scene")
+    if any(file.kind == Attachment.Kind.VIDEO for file in waiting):
+        uses.append("attach a moment from each video to its scene with set_references")
+    handoff = f"then {' and '.join(uses)}."
     return (
         f"{unused} Put {about} in the library with add_to_library, {handoff} "
         "If a file can't be used, call cant_use_owner_files naming it "
@@ -277,14 +268,12 @@ def _target(scene: int | None, ad: int | None, *, numbered_ads: bool) -> str:
     return f"Ad {ad or 1}, scene {scene}" if numbered_ads else f"Scene {scene}"
 
 
-def _scene_now(file: Attachment, *, numbered_ads: bool, one_agent: bool) -> str:
+def _scene_now(file: Attachment, *, numbered_ads: bool) -> str:
     """The note's target by its number now, retaining its number as sent after a reorder."""
     assert file.note_for is not None
     now, then = file.note_for.number, file.note_scene
     moved = "" if now == then else f" (scene {then} is scene {now} now)"
-    where = "note to its agent" if file.kind == Attachment.Kind.PICTURE else "video moment"
-    if one_agent and file.kind == Attachment.Kind.PICTURE:
-        where = "drawing references"
+    where = "drawing references" if file.kind == Attachment.Kind.PICTURE else "video moment"
     return f"{_target(now, file.ad, numbered_ads=numbered_ads).lower()}'s {where} yet{moved}."
 
 

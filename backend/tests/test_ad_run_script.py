@@ -15,9 +15,8 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ad-runs/run.py"
 
 
-@pytest.mark.parametrize("one_agent", [True, False])
 def test_the_run_records_which_agent_received_each_first_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, one_agent: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     links = [
         {
@@ -40,6 +39,10 @@ def test_the_run_records_which_agent_received_each_first_message(
         assert body is None or isinstance(body, bytes)
         data = json.loads(body) if body else None
         method = request.get_method()
+        if not path and method == "POST":
+            ident = str(len(sessions) + 1)
+            sessions.append(ident)
+            return io.BytesIO(json.dumps({"id": ident}).encode())
         if not path and method == "GET":
             read_calls += 1
             if read_calls > 8:
@@ -53,10 +56,7 @@ def test_the_run_records_which_agent_received_each_first_message(
         elif operation == "messages" and method == "GET":
             plan: dict[str, str | int] = {"title": "A small everyday fix"}
             card = {"id": 1, "state": "open", "questions": [{"key": "plan", "choices": [plan]}]}
-            if one_agent:
-                card["buy"] = "Packs flat"
-            else:
-                plan.update(style="product_shots", seconds=15)
+            card["buy"] = "Packs flat"
             return io.BytesIO(json.dumps([{"plan_card": card}]).encode())
         elif operation == "plan-cards/1/answer" and method == "POST":
             assert isinstance(data, dict)
@@ -70,16 +70,8 @@ def test_the_run_records_which_agent_received_each_first_message(
     def shell(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         code = command[-1]
         output = ""
-        if "Session.objects.create" in code:
-            assert ("one_agent=True" in code) is one_agent
-            ident = str(len(sessions) + 1)
-            sessions.append(ident)
-            output = f"STARTED_SESSION {ident} {one_agent}\n"
-        elif "DONEID" in code:
+        if "DONEID" in code:
             output = "".join(f"DONEID {ident}\n" for ident in approved)
-        elif "AGENT_PATH" in code:
-            assert "['2']" in code
-            output = f"AGENT_PATH 2 {one_agent}\n"
         elif "SPENT" in code:
             output = "SPENT 0\n"
         else:
@@ -88,11 +80,10 @@ def test_the_run_records_which_agent_received_each_first_message(
             )
         return subprocess.CompletedProcess(command, 0, output, "")
 
-    flags = ["--one-agent"] if one_agent else []
     monkeypatch.setattr(
         sys,
         "argv",
-        [str(SCRIPT), str(tmp_path), "--name", "Comparison", "--pause-at", "20", *flags],
+        [str(SCRIPT), str(tmp_path), "--name", "Comparison", "--pause-at", "20"],
     )
     monkeypatch.setattr(time, "sleep", lambda _: None)
     monkeypatch.setattr(urllib.request, "urlopen", api)
@@ -102,10 +93,9 @@ def test_the_run_records_which_agent_received_each_first_message(
     assert sent == {"1": links[0]["message"], "2": links[1]["url"]}
     assert approved == {"1": {"use_picks": True}, "2": {"use_picks": True}}
     assert json.loads((tmp_path / "ads.json").read_text()) == {"one": "1", "two": "2"}
-    path = "one_agent" if one_agent else "legacy"
     assert json.loads((tmp_path / "run.json").read_text())["agent_paths"] == {
-        "one": path,
-        "two": path,
+        "one": "one_agent",
+        "two": "one_agent",
     }
 
     # An interruption after recording ads.json can leave a session's path missing.
@@ -114,14 +104,19 @@ def test_the_run_records_which_agent_received_each_first_message(
     del run["agent_paths"]["two"]
     run_path.write_text(json.dumps(run))
     read_calls = 0
-    if one_agent:
-        sys.argv.remove("--one-agent")
-    else:
-        sys.argv.append("--one-agent")
     runpy.run_path(str(SCRIPT), run_name="__main__")
     assert sessions == ["1", "2"]
     assert sent == {"1": links[0]["message"], "2": links[1]["url"]}
     assert json.loads((tmp_path / "run.json").read_text())["agent_paths"] == {
-        "one": path,
-        "two": path,
+        "one": "one_agent",
+        "two": "one_agent",
     }
+
+    # A pre-cutover run can lack a path entry while its known historical path stays intact.
+    run = json.loads(run_path.read_text())
+    run.pop("new_chat_path")
+    run["agent_paths"] = {"one": "legacy"}
+    run_path.write_text(json.dumps(run))
+    read_calls = 0
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert json.loads(run_path.read_text())["agent_paths"] == {"one": "legacy", "two": "unknown"}

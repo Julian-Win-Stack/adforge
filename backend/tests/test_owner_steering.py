@@ -16,7 +16,7 @@ from .legacy_ads import archived_broll_checked  # noqa: F401
 from .test_producer_broll import assemble_through_the_chat, checked  # noqa: F401
 from .test_producer_fixes import shown  # noqa: F401
 from .test_producer_plan_edits import answer_of, owner_says
-from .test_write_plan import MIXED_SCENES
+from .test_write_plan import MIXED_SCENES, free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -46,11 +46,11 @@ def archived_shown(
                     "shows": "The mug sits on a windowsill.",
                 },
             },
-            ["silent", "broll", "talking"],
+            ["silent", "silent", "talking"],
         ),
-        ("remove_scene", {"scene": 3}, ["talking", "broll"]),
-        ("remove_scene", {"scene": 1}, ["broll", "talking"]),
-        ("reorder_scenes", {"order": [2, 1, 3]}, ["broll", "talking", "talking"]),
+        ("remove_scene", {"scene": 3}, ["talking", "silent"]),
+        ("remove_scene", {"scene": 1}, ["silent", "talking"]),
+        ("reorder_scenes", {"order": [2, 1, 3]}, ["silent", "talking", "talking"]),
         (
             "edit_scene",
             {
@@ -59,7 +59,7 @@ def archived_shown(
                     "line": "Pick up your mug from our shop today and enjoy every sip.",
                 },
             },
-            ["talking", "broll", "talking"],
+            ["talking", "silent", "talking"],
         ),
     ],
 )
@@ -75,7 +75,7 @@ def test_an_owner_requested_plan_change_after_the_ad_is_shown_is_kept_without_sp
     before = paid_for()
     if tool == "edit_scene":
         previous = scene_plan(Scene.objects.get(number=arguments["scene"])).model_dump()
-        arguments = {**arguments, "scene_plan": previous | arguments["scene_plan"]}
+        arguments = {**arguments, "scene_plan": free_scene_from(previous | arguments["scene_plan"])}
     owner_says(
         fake_model, say, "Change my ad this way.", (tool, {**arguments, "owner_asked": True})
     )
@@ -216,6 +216,7 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
     second_plan = {
         **old_plan,
         "line": second,
+        "purpose": "Show the mug in use while finishing the owner's script.",
         "seconds": h3_clip_seconds(len(second.split())),
         "shows": "A hand lifts the mug from the table.",
     }
@@ -226,8 +227,11 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
         fake_model,
         say,
         "Split it.",
-        ("edit_scene", {"scene": 2, "scene_plan": first_plan, "owner_asked": True}),
-        ("add_scene", {"at": 3, "scene_plan": second_plan, "owner_asked": True}),
+        (
+            "edit_scene",
+            {"scene": 2, "scene_plan": free_scene_from(first_plan), "owner_asked": True},
+        ),
+        ("add_scene", {"at": 3, "scene_plan": free_scene_from(second_plan), "owner_asked": True}),
         ("run_planning_checks", NO_CHOICES),
     )
 
@@ -254,7 +258,11 @@ def test_shortening_an_owner_line_that_already_fits_is_refused(
         f'Scene 2 must say exactly: "{line}"',
         (
             "edit_scene",
-            {"scene": 2, "scene_plan": scene_plan(scene).model_dump(), "owner_asked": True},
+            {
+                "scene": 2,
+                "scene_plan": free_scene_from(scene_plan(scene).model_dump()),
+                "owner_asked": True,
+            },
         ),
         ("shorten_owner_line", {"scene": 2}),
     )
@@ -299,7 +307,7 @@ def test_an_owner_can_choose_the_opening_before_the_first_ad(
             "edit_scene",
             {
                 "scene": 1,
-                "scene_plan": opening,
+                "scene_plan": free_scene_from(opening),
                 "owner_asked": True,
             },
         ),
@@ -320,11 +328,13 @@ def test_an_owner_can_choose_the_opening_before_the_first_ad(
             "edit_scene",
             {
                 "scene": 1,
-                "scene_plan": {
-                    **opening,
-                    "shows": "A low angle of the mug on the windowsill.",
-                    "line": "Our stoneware mug is ready for your warm morning tea at home.",
-                },
+                "scene_plan": free_scene_from(
+                    {
+                        **opening,
+                        "shows": "A low angle of the mug on the windowsill.",
+                        "line": "Our stoneware mug is ready for your warm morning tea at home.",
+                    }
+                ),
             },
         ),
     )
@@ -347,6 +357,8 @@ def test_owner_steering_keeps_the_picture_evidence_checks(
     archived_shown: ProducedItem,
     say: Callable[..., None],
 ) -> None:
+    scene = Scene.objects.get(number=1)
+    original = free_scene_from(scene_plan(scene).model_dump())
     owner_says(
         fake_model,
         say,
@@ -355,15 +367,14 @@ def test_owner_steering_keeps_the_picture_evidence_checks(
             "edit_scene",
             {
                 "scene": 1,
-                "product_state": "in its box",
-                "packaging_photo": 400,
+                "scene_plan": {**original, "start_photo": 400},
                 "owner_asked": True,
             },
         ),
     )
     assert answer_of("edit_scene").startswith("Refused:")
-    assert "no such picture" in answer_of("edit_scene")
-    assert Scene.objects.get(number=1).packaging_photo != 400
+    assert "400" in answer_of("edit_scene")
+    assert Scene.objects.get(number=1).start_photo != 400
 
 
 def test_a_legacy_reorder_can_move_a_talking_scene_to_the_middle(
@@ -414,7 +425,16 @@ def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
         fake_model,
         say,
         f'Scene 2 must say exactly "{original}".',
-        ("edit_scene", {"scene": 2, "line": original, "owner_asked": True}),
+        (
+            "edit_scene",
+            {
+                "scene": 2,
+                "scene_plan": free_scene_from(
+                    scene_plan(removed).model_dump() | {"line": original}
+                ),
+                "owner_asked": True,
+            },
+        ),
     )
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Go on.", ("run_planning_checks", NO_CHOICES))

@@ -7,8 +7,10 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn, TurnRequest
+from jobs.models import Job
 
 from .conftest import READABLE, chat, checked_plan, results_of
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -43,13 +45,11 @@ def test_doubtful_photos_plan_at_once_without_an_owner_question(
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": None})]),
-        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))]),
         turn(says="I planned with the product photo on your page."),
     )
     fake_model.respond("check_page", READABLE)
     say(shampoo_page_url)
-
-    from jobs.models import Job
 
     job = Job.objects.get()
     worry = job.product.photo_worry
@@ -58,19 +58,22 @@ def test_doubtful_photos_plan_at_once_without_an_owner_question(
     assert not any("?" in text for role, text in chat(api, session_id) if role != "user")
 
 
-def test_no_clear_product_photo_still_stops_before_keeping_a_plan(
+def test_no_clear_product_photo_warns_the_producer_without_asking_the_owner(
     api: APIClient,
     fake_model: FakeModel,
     page_read: str,
     session_id: str,
     say: Callable[..., None],
 ) -> None:
-    from jobs.models import Job
-
     Job.objects.get().product.library.update(kind="chart")
-    fake_model.respond("produce", turn(calls=[("write_plan", checked_plan())]), turn(says=""))
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", free_plan_from(checked_plan()))]), turn(says="")
+    )
     say("Plan the ad")
 
-    assert not Job.objects.get().scenes.exists()
-    notices = [text for role, text in chat(api, session_id) if role == "notice"]
-    assert any("I need a clear photo of your product." in text for text in notices)
+    assert Job.objects.get().scenes.count() == 3
+    answer = results_of("write_plan")[0]
+    assert answer.startswith("Saved 3 scenes")
+    assert "The library has no usable shop photo of this product" in answer
+    assert "Ask for a clear product photo" in answer
+    assert not any("clear photo of your product" in text for _, text in chat(api, session_id))

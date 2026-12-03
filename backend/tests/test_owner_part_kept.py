@@ -3,7 +3,7 @@ yes to a scene's owner part, every other scene whose plan shows the same part ge
 approved, with the shop owner's photos of it, and every later fix draws with it without
 asking again. Going back to a version made before a photo of it sets the photo aside, as for
 any reference photo. The first ad is made through the chat, its owner parts put on the scenes
-as the planner and the shop owner's answers would. The scene agent picks the approved part
+as the planner and the shop owner's answers would. The Producer picks the approved part
 for its starting picture; the models are faked at the gateway."""
 
 from collections.abc import Callable
@@ -18,8 +18,8 @@ from jobs.models import ReferencePhoto, Scene
 
 from .conftest import NO_CHOICES, PLAN, HeldSteps, broll, facts_ok, handoffs
 from .legacy_ads import save_legacy_ad
-from .part_scene import part_scene_agent, script_part_picture  # noqa: F401
-from .test_producer_broll import LINE_2, SHOWS, calling, instructed, run  # noqa: F401
+from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
+from .test_producer_broll import LINE_2, SHOWS, calling, instructed  # noqa: F401
 from .test_producer_owner_photos import (  # noqa: F401 (fixtures)
     LINE_3,
     OWNER_MUG,
@@ -94,8 +94,8 @@ def approved(
     say: Say,
 ) -> None:
     """Scenes 2 and 3 planned with the same owner part; the shop owner sent a photo of it
-    for scene 2, whose picture and the part's own were drawn with it, and said yes to it.
-    Scene 3's picture was drawn before the yes, without the photo."""
+    for scene 2, whose part was drawn with it, and said yes to it. Scene 3 inherits the
+    approved part and its photo before filming."""
     photos_sent(fake_model, say, OWNER_MUG)
     Scene.objects.filter(number__in=(2, 3)).update(owner_part=HANDLE)
     ReferencePhoto.objects.create(
@@ -108,7 +108,7 @@ def approved(
     owner_parts.approve(scene(2))
 
 
-# The approved part stays in the library for the scene agent to pick when it draws.
+# The approved part stays in the library for the Producer to pick when it draws.
 
 
 @pytest.mark.without_end_card_rules
@@ -116,18 +116,10 @@ def test_a_scene_planned_with_the_approved_part_sends_its_clip_the_parts_picture
     fake_model: FakeModel, approved: None, steps: HeldSteps, say: Say
 ) -> None:
     (part,) = [item for item in library_of(scene(3).job) if isinstance(item.source, OwnerPart)]
-    script_part_picture(fake_model, part.number)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 3, "instruction": "Show the approved handle.", "quotes": ["Go on"]},
-        ),
-    )
-    run(fake_model, steps)
+    draw_part_scene(fake_model, steps, say, scene=3, item=part.number)
+    film_part_scene(fake_model, steps, say, scene=3)
 
-    # The agent selected the approved part; its recoloured version draws the picture.
+    # The Producer selected the approved part; its recoloured version draws the picture.
     (recoloured,) = handoffs("recolour_picture")
     assert recoloured["pictures"][0] == part.file
     assert "recolour_picture.png" in handoffs("draw_scene_picture")[-1]["pictures"]
@@ -135,3 +127,4 @@ def test_a_scene_planned_with_the_approved_part_sends_its_clip_the_parts_picture
     assert video["starting_picture"]
     assert video["example_pictures"] == []
     assert owner_parts.is_approved(scene(3))
+    assert scene(3).photos_in_use().get(thing="handle").file == owner_file(1)

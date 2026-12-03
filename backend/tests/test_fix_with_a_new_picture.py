@@ -1,67 +1,62 @@
-"""A clip the judge failed is fixed with a new picture, not new words (#408), through the chat,
-faking only outside services."""
-
-from collections.abc import Callable
+"""The Producer can change a failed clip's frames while keeping the plan (#408)."""
 
 import pytest
 
+from agents import tasks
 from gateway.fake import FakeModel, turn
+from jobs.models import AgentFixTry, Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import HeldSteps, handoffs, results_of
+from .conftest import ScriptedProducer, WorkerStopped, handoffs
 from .test_clip_judge import product
+from .test_one_agent_film import film, product_plan, write_through_chat
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import FLOATS, failing
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_end_pictures import end_picture
+from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = pytest.mark.django_db(transaction=True)
-
-START = ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]})
-DRAW = ("draw_starting_picture", PICTURE_FORM)
-
-
-def film_pictures() -> list[list[str]]:
-    """The labels of the pictures each film call handed back, oldest first."""
-    from agents.models import ToolCall
-
-    return [
-        [picture["label"] for picture in pictures]
-        for pictures in ToolCall.objects.filter(tool="film")
-        .order_by("created_at", "id")
-        .values_list("pictures", flat=True)
-    ]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 def test_filming_again_with_the_same_picture_posts_a_developer_notice(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    from jobs.models import AgentFixTry, Job
-
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[DRAW]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone tracks the hand"}})]),
+    producer.told("Draw the start for the second scene.", draw(2), turn())
+    producer.woken(turn())
+    producer.told("Film it.", film(2), turn())
+    producer.woken(turn())
+    failed = recent_results(fake_model)[-1]
+    fake_model.respond("collect_clip", WorkerStopped())
+    producer.told(
+        "Try a camera move with the same picture.",
+        film(2, description="The phone tracks the hand."),
+        turn(),
     )
-    calling(fake_model, say, START)
-    run(fake_model, steps)
+    with pytest.raises(WorkerStopped):
+        producer.steps.run_next()
+    tasks.carry_on_after_the_worker_starts()
+    producer.woken(turn())
 
-    failed, passed = results_of("film")
-    assert "It fails." in failed
-    assert FLOATS in failed
-    assert passed.splitlines()[-2] == "It passes."
+    assert "It fails." in failed.text and FLOATS in failed.text
+    assert "It passes." in recent_results(fake_model)[-1].text
     first, second = AgentFixTry.objects.order_by("number")
-    assert first.picture_id == second.picture_id
+    picture = first.picture
+    assert picture is not None and first.picture_id == second.picture_id
+    assert [clip["starting_picture"] for clip in handoffs("make_broll_clip")] == [
+        picture.file,
+        picture.file,
+    ]
     # The failed try's own starting picture comes back with its frames.
-    assert any(f"starting picture {first.picture_id}" in label for label in film_pictures()[0])
+    assert any(
+        f"starting picture {picture.pk}" in frame.label and frame.key == picture.file
+        for frame in failed.pictures
+    )
     [again] = [
         warning
         for warning in warnings_for_ad(Job.objects.get())
@@ -72,30 +67,30 @@ def test_filming_again_with_the_same_picture_posts_a_developer_notice(
 
 
 def test_an_end_picture_on_the_same_start_is_filmed_after_a_judge_fail(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    from jobs.models import Job
-
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES, PICTURE_PASSES)
     fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[DRAW]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(fake_model, say, START)
-    run(fake_model, steps)
+    producer.told("Draw the start for the second scene.", draw(2), turn())
+    producer.woken(turn())
+    producer.told("Film the pour.", film(2), turn())
+    producer.woken(turn())
+    assert "It fails." in recent_results(fake_model)[-1].text
 
-    failed, passed = results_of("film")
-    assert "It fails." in failed
-    assert "It passes." in passed
-    clips = handoffs("make_broll_clip")
-    assert len(clips) == 2
+    producer.told("Make the ending show the full cup.", end_picture(2), turn())
+    producer.woken(turn())
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert end.made_from == start
+    producer.told("Film again, with that ending.", film(2, end_picture=end.pk), turn())
+    producer.woken(turn())
+
+    assert "It passes." in recent_results(fake_model)[-1].text
+    first, second = handoffs("make_broll_clip")
+    assert first["starting_picture"] == second["starting_picture"] == start.file
+    assert first.get("end_picture") is None and second["end_picture"] == end.file
+    assert len(handoffs("draw_scene_picture")) == len(handoffs("make_end_picture")) == 1
     assert not any(
         warning.get("kind") == "same_picture_filmed_again"
         for warning in warnings_for_ad(Job.objects.get())

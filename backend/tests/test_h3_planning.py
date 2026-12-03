@@ -99,11 +99,13 @@ def script_plan(
     target: int | None = None,
     checks: bool = False,
 ) -> None:
-    """Read the page and save the dialogue and scenes through the checked plan."""
+    """Read the page and save the dialogue and scenes through the Producer."""
+    from .test_write_plan import free_plan_from
+
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": target})]),
-        turn(calls=[("write_plan", plan_for_scenes(plan))]),
+        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(plan)))]),
         *([turn(calls=[("run_planning_checks", NO_CHOICES)])] if checks else []),
         turn(says="Here is your ad's plan."),
     )
@@ -167,7 +169,7 @@ def test_a_no_face_scene_may_show_her_feet(
 
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.on_screen, scene.saved_person_in_shot, scene.shows) == ("using", False, action)
+    assert (scene.saved_person_in_shot, scene.shows) == (False, action)
     assert handoffs("fact_check")[0]["lines"][1]["shows"] == action
 
 

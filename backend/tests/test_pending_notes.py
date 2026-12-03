@@ -1,241 +1,163 @@
-"""Late owner notes keep completed clips and report why the next run must wait."""
-
-from collections.abc import Callable
-from threading import Event, Thread
-from typing import Any
+"""Owner notes stay filed while existing scene work settles."""
 
 import pytest
-from django.db import close_old_connections, connections, transaction
-from django.db.models.signals import post_save
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import tasks
-from agents.models import ToolCall
+from adforge.retry import OutsideServiceDown
+from agents.models import AskedChangeFiling
 from gateway.fake import FakeModel, turn
-from jobs.models import Scene, SceneAgentRun, SceneStep
+from gateway.models import ModelCall
+from jobs import stale
+from jobs.library import OwnerPart, library_of
+from jobs.models import Job, Scene, SceneStep
 
-from .conftest import HeldSteps, handoffs, recorded
-from .legacy_ads import save_legacy_ad
+from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, recorded, results_of
+from .test_free_scene_plan import free_plan, free_scene
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_pause import pause
-from .test_producer_broll import calling, checked  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("producer_starts_page_read"),
+    pytest.mark.usefixtures("producer_starts_page_read", "planned"),
+    pytest.mark.parametrize(
+        "the_plan",
+        [
+            free_plan(
+                free_scene(shows="The mug sits by the window."),
+                free_scene(shows="A hand turns the mug on the table."),
+                free_scene(shows="The mug sits on a shelf."),
+            )
+        ],
+        indirect=True,
+    ),
 ]
 
 
-@pytest.mark.parametrize("producer_reads_finish", [False, True])
-def test_a_pending_note_on_pause_keeps_the_finished_clip_and_tells_the_producer(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-    producer_reads_finish: bool,
+def test_a_note_filed_while_filming_stays_pending_through_pause(
+    fake_model: FakeModel, producer: ScriptedProducer, api: APIClient
 ) -> None:
-    sent = False
-    reading = Event()
-    outcome_saved = Event()
-    allow_reply = Event()
-    producers: list[Thread] = []
-    errors: list[BaseException] = []
+    request = "Scene 2: Keep the blue handle visible."
+    instruction = "Keep the blue handle visible."
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Draw scene 2.", draw(2))
+    producer.steps_run()
+    producer.told("Film scene 2.", film(2))
+    (filming,) = producer.steps.held
 
-    def producer() -> None:
-        close_old_connections()
-        try:
-            tasks.wake_producer(session_id)
-        except BaseException as error:
-            errors.append(error)
-        finally:
-            connections.close_all()
-
-    def read_before_note_starts(
-        sender: type[SceneStep], instance: SceneStep, **kwargs: Any
-    ) -> None:
-        if (
-            not producer_reads_finish
-            or instance.kind != "scene_agent"
-            or instance.status != "finished"
-        ):
-            return
-
-        def after_commit() -> None:
-            thread = Thread(target=producer)
-            producers.append(thread)
-            thread.start()
-            assert reading.wait(10), errors
-
-        transaction.on_commit(after_commit)
-
-    def note_outcome(sender: type[SceneAgentRun], instance: SceneAgentRun, **kwargs: Any) -> None:
-        if instance.finished_at is not None and "couldn't start" in instance.reason:
-            outcome_saved.set()
-
-    def reply(asked: Any) -> Any:
-        if (
-            producer_reads_finish
-            and SceneStep.objects.filter(kind="scene_agent", status="finished").exists()
-            and not outcome_saved.is_set()
-        ):
-            reading.set()
-            assert allow_reply.wait(15)
-        return turn(says="Paused; your clip is kept.")
-
-    def note_after_keep(sender: type[ToolCall], instance: ToolCall, **kwargs: Any) -> None:
-        nonlocal sent
-        if sent or instance.tool != "keep_clip" or instance.finished_at is None:
-            return
-        sent = True
-        fake_model.respond(
-            "produce",
-            turn(
-                calls=[
-                    (
-                        "pass_note",
-                        {
-                            "scenes": [
-                                {
-                                    "scene": 2,
-                                    "instruction": "Keep the blue handle visible.",
-                                    "quotes": ["The handle is blue"],
-                                }
-                            ]
-                        },
-                    )
-                ]
-            ),
-            turn(says="I passed on the handle note."),
+    def note_before_the_clip_finishes() -> dict[str, object]:
+        step = SceneStep.objects.get(pk=filming)
+        assert step.taken_at is not None and step.status == SceneStep.Status.RUNNING
+        assert (
+            ModelCall.objects.filter(
+                purpose="make_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED
+            ).count()
+            == 1
         )
-        say("The handle is blue")
-        assert pause(api, session_id) == {"paused": True}
+        producer.told(
+            request,
+            (
+                "file_scene_change",
+                {
+                    "scene": 2,
+                    "instruction": instruction,
+                    "quotes": [instruction],
+                    "new_asked_change": instruction,
+                },
+            ),
+            film(2, owner_asked=True),
+            "I filed the note and will wait for this clip.",
+        )
+        assert "A clip is already filming" in results_of("file_scene_change")[-1]
+        assert "in progress" in results_of("film")[-1]
+        assert pause(api, producer.session_id) == {"paused": True}
+        return CLIP_PRODUCT_OK
 
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show the mug.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-    )
-    post_save.connect(note_after_keep, sender=ToolCall)
-    post_save.connect(read_before_note_starts, sender=SceneStep)
-    post_save.connect(note_outcome, sender=SceneAgentRun)
-    fake_model.answer_unscripted("produce", reply)
-    try:
-        steps.run_held()
-    finally:
-        allow_reply.set()
-        post_save.disconnect(note_after_keep, sender=ToolCall)
-        post_save.disconnect(read_before_note_starts, sender=SceneStep)
-        post_save.disconnect(note_outcome, sender=SceneAgentRun)
-        for thread in producers:
-            thread.join(15)
-            assert not thread.is_alive()
-    assert not errors
-    assert sent
-    step = SceneStep.objects.get(kind="scene_agent")
+    fake_model.respond("check_clip_product", note_before_the_clip_finishes)
+    producer.steps.run_held()
+
+    filing = AskedChangeFiling.objects.get()
+    assert filing.owner_message.text == request
+    assert filing.coverage.scene.number == 2
+    assert not filing.runs.exists()
+    step = SceneStep.objects.get(pk=filming)
     assert step.status == SceneStep.Status.FINISHED
+    assert step.producer_read_at is not None
+    assert "Try 1" in step.result
+    run = step.tool_call.scene_run
+    assert run is not None
+    clip = run.agent_fix.tries.get().clip
+    assert clip is not None
+    given = str(handoffs("produce")[-1]).lower()
+    assert "blue handle" in given and "pause" in given
+    assert len(fake_model.clips_submitted) == 1
+
+    producer.told("Use the take that finished.", keep(2), "I kept the completed clip.")
+    assert results_of("keep_clip")[-1].startswith("Kept try 1")
     scene = Scene.objects.get(number=2)
-    assert scene.status == Scene.Status.FINISHED
-    assert step.agent_fix.passed_id is not None
-    card = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
-    )
-    assert len(card["versions"]) == 1
-    assert card["versions"][0]["picture"] == card["picture"]
+    assert stale.current_clip(scene) == clip
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    [card] = [item for item in cards if item["scene"] == 2]
+    [version] = card["versions"]
+    assert version["in_ad"] and version["picture"] == card["picture"]
     signals = [
         message["step"]
-        for message in api.get(f"/api/sessions/{session_id}/messages/").json()
+        for message in api.get(f"/api/sessions/{producer.session_id}/messages/").json()
         if message["step"] is not None
     ]
     assert signals[-1] == {"ad": 1, "scene": 2, "kind": "clip", "state": "made"}
-    given = str(handoffs("produce")[-1]).lower()
-    assert "scene 2" in given and "paused" in given
-    assert "blue handle" in given
-    assert "pass_note" in given
-    assert "couldn't start" in given
-    assert not any(
-        "tool failed" in text.lower() or "unexpected" in text.lower()
-        for _, text in recorded(api, session_id)
-    )
+    assert not filing.runs.exists()
+    assert not producer.steps.held
 
 
-def test_a_missing_part_picture_does_not_hold_other_notes_and_is_drawn_once(
-    fake_model: FakeModel,
-    page_read: str,
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
+def test_a_missing_part_picture_does_not_hold_another_scene_and_is_shared_on_retry(
+    fake_model: FakeModel, producer: ScriptedProducer, api: APIClient, settings: Settings
 ) -> None:
-    from copy import deepcopy
+    settings.RETRY_DELAYS_SECONDS = []
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond("make_part_picture", OutsideServiceDown("the picture service answered 503"))
+    part = {
+        "what": "lid",
+        "source": "owner's words",
+        "looks": "A round wooden lid with a knob.",
+    }
 
-    from adforge.retry import OutsideServiceDown
-
-    from .conftest import NO_CHOICES, paid_for, results_of
-    from .test_owner_part_library import FACTS_OK, PART_PLAN
-
-    drawing = fake_model.edit
-
-    def unavailable(**asked: Any) -> Any:
-        raise OutsideServiceDown("the picture service answered 503")
-
-    # The plan is kept while its outside picture service is unavailable. When it
-    # recovers, every note starts; its scene agent draws the missing part once.
-    fake_model.edit = unavailable  # type: ignore[method-assign]
-    plan = deepcopy(PART_PLAN)
-    save_legacy_ad(plan)
-    fake_model.edit = drawing  # type: ignore[method-assign]
-    fake_model.respond("fact_check", FACTS_OK)
-    calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
-    before = paid_for().count("make_part_picture")
-
-    def notes(other: int) -> tuple[str, dict[str, Any]]:
-        return "pass_note", {
-            "scenes": [
-                {"scene": 2, "instruction": "Show its lid.", "quotes": ["Go on"]},
-                {"scene": other, "instruction": "Show the mug.", "quotes": ["Go on"]},
-            ]
-        }
-
-    calling(fake_model, say, notes(1))
-    answer = results_of("pass_note")[-1]
-    assert "Scene 2's note opens a new run" in answer
-    assert "Scene 1's note opens a new run" in answer
-    assert len(steps.held) == 2
-    assert paid_for().count("make_part_picture") == before
-
-    calling(fake_model, say, notes(4))
-    answer = results_of("pass_note")[-1]
-    assert "Scene 2's note opens a new run" in answer
-    assert "Scene 4's note opens a new run" in answer
-    assert len(steps.held) == 3
-    assert paid_for().count("make_part_picture") == before
-
-    from .test_producer_broll import run
-
-    fake_model.answer_unscripted(
-        "scene_agent", lambda _: turn(calls=[("give_up", {"reason": "Try a different shot."})])
+    producer.told(
+        "The mug has a round wooden lid. Show it in scenes 2 and 3, and draw scene 1 too.",
+        ("set_owner_part", {"scenes": [2, 3], "part": part}),
+        [draw(2), draw(1)],
+        "Two drawings are underway.",
     )
-    run(fake_model, steps)
-    assert paid_for().count("make_part_picture") == before + 1
-    assert not any(
-        "tool failed" in text.lower() or "unexpected" in text.lower()
-        for _, text in recorded(api, session_id)
+    assert len(producer.steps.held) == 2
+    part_calls = ModelCall.objects.filter(purpose="make_part_picture").order_by("id")
+    assert not part_calls.exists()
+    producer.steps.run_held()
+
+    rows = SceneStep.objects.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+    assert rows.get(scene__number=2).status == SceneStep.Status.FAILED
+    assert rows.get(scene__number=1).status == SceneStep.Status.FINISHED
+    assert list(part_calls.values_list("outcome", flat=True)) == [ModelCall.Outcome.FAILED]
+    assert any(
+        "picture of the lid for scene 2 failed" in text
+        for _, text in recorded(api, producer.session_id)
     )
+
+    producer.told(
+        "Try the two pictures with the lid again.",
+        [draw(2), draw(3)],
+        "The lid shots are underway.",
+    )
+    producer.steps.run_held()
+    assert rows.filter(scene__number__in=[2, 3], status=SceneStep.Status.FINISHED).count() == 2
+    assert list(part_calls.values_list("outcome", flat=True)) == [
+        ModelCall.Outcome.FAILED,
+        ModelCall.Outcome.SUCCEEDED,
+    ]
+    [lid] = [item for item in library_of(Job.objects.get()) if isinstance(item.source, OwnerPart)]
+    independent, first_lid, second_lid = handoffs("draw_scene_picture")
+    assert lid.file not in independent["pictures"]
+    assert lid.file in first_lid["pictures"] and lid.file in second_lid["pictures"]

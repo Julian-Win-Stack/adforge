@@ -9,13 +9,14 @@ from django.db import connection, connections, transaction
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import note_photos, scene_agent, scene_tools, tasks
-from agents.models import SystemNote, ToolCall
+from agents import note_photos, tasks
+from agents.models import SystemNote
 from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
-from jobs.models import Job, OwnerQuestion, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, OwnerQuestion, Scene
 
+from .archived_cards import saved_run
 from .conftest import (
     MUG_FRONT,
     HeldSteps,
@@ -25,10 +26,11 @@ from .conftest import (
     producer_turns,
 )
 from .test_note_photos import sending_notes
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling
 from .test_producer_messages import what_the_user_said
 from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -248,7 +250,7 @@ def test_a_scene_picture_check_can_take_waiting_words_before_the_producer_reads_
     session_id: str,
     say: Callable[..., None],
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    planned: None,
     steps: HeldSteps,
 ) -> None:
     url = f"/api/sessions/{session_id}/messages/"
@@ -272,19 +274,13 @@ def test_a_scene_picture_check_can_take_waiting_words_before_the_producer_reads_
             assert (refused.status_code, refused.json()["detail"]) == (409, READ)
         return PICTURE_PASSES
 
-    fake_model.respond(
-        "scene_agent",
-        meanwhile(
-            send_while_the_scene_works, turn(calls=[("draw_starting_picture", PICTURE_FORM)])
-        ),
-        turn(calls=[("give_up", {"reason": "Only a picture was needed."})]),
-    )
+    def drawing() -> dict[str, Any]:
+        send_while_the_scene_works()
+        return {}
+
+    fake_model.respond("draw_scene_picture", drawing)
     fake_model.respond("check_scene_picture", check_picture)
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
+    calling(fake_model, say, draw(2))
     steps.run_next()
     assert ("user", "The handle is painted green.") in chat(api, session_id)
 
@@ -321,51 +317,17 @@ def test_a_pending_paste_reserves_its_photo_number_without_exposing_the_photo(
     assert list(messages.owner_photos(session, through=other.seq)) == [1, 2]
 
 
-def test_a_busy_scene_gets_only_the_owner_words_the_producer_had_for_its_call(
-    api: APIClient,
-    session_id: str,
-    scene_agent_ready: None,  # noqa: F811
-    fake_model: FakeModel,
-    say: Callable[..., None],
-    steps: HeldSteps,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
-    monkeypatch.setattr(tasks.run_producer, "delay", lambda *_: None)
-    url = f"/api/sessions/{session_id}/messages/"
-    sent = api.post(url, {"text": "Private draft before I finish editing."}, format="json")
-    assert sent.status_code == 201
-    checkpoint = ToolCall.objects.get(session_id=session_id, tool="start_scene_agent")
-    assert "was passed to scene 2" in scene_tools.forward_change(
-        checkpoint, Scene.objects.get(number=2), "Show the new view."
-    )
-    pending = SceneAgentRun.objects.latest("id")
-    assert [quote["text"] for quote in pending.quotes] == ["Go on"]
-    assert api.delete(f"{url}{sent.json()['message']['seq']}/").status_code == 204
-
-
 def test_a_legacy_joined_answer_holds_its_companion_messages_only(
     api: APIClient,
     session_id: str,
-    scene_agent_ready: None,  # noqa: F811
-    fake_model: FakeModel,
+    planned: None,
     say: Callable[..., None],
-    steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
-    step = SceneStep.objects.get(scene__number=2, kind=SceneStep.Kind.SCENE_AGENT)
+    step, fixing = saved_run(Scene.objects.get(job__session_id=session_id, number=2))
     question = OwnerQuestion.objects.create(
         scene=step.scene,
-        agent_fix=scene_agent.started(step),
+        agent_fix=fixing,
         tool_call=step.tool_call,
         question="Can I use another photo?",
         wants=OwnerQuestion.Wants.PHOTO,

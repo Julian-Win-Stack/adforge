@@ -51,11 +51,6 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
-
-
 @pytest.fixture
 def planned(page_read: str, fake_model: FakeModel, say: Callable[..., None]) -> None:
     scenes = [free_from_checked(scene) for scene in product_plan()["scenes"]]
@@ -242,6 +237,7 @@ def test_a_reference_film_reuses_the_product_cutout_and_recolour(
 def test_the_draw_sends_the_real_logo_pixels_to_the_picture_model(
     planned: None, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    calling(fake_model, say, ("create_person", {"name": "presenter"}))
     fake_model.answer_unscripted("produce", lambda _: turn())
     logo = {"shown": True, "description": "A small sun", "image": 1, "box": [250, 250, 750, 750]}
     fake_model.respond("describe_product_logo", logo)
@@ -365,6 +361,7 @@ def test_see_opens_a_library_photo_and_a_watched_moment_in_the_same_chat(
 def test_the_owner_can_answer_one_scenes_question_while_another_scene_draws(
     planned: None, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    calling(fake_model, say, ("create_person", {"name": "presenter"}))
     fake_model.respond(
         "produce",
         turn(calls=[draw(2)]),
@@ -383,6 +380,7 @@ def test_the_owner_can_answer_one_scenes_question_while_another_scene_draws(
         "produce", turn(calls=[draw(description="A hand lifts the lid straight off.")])
     )
     say("It lifts straight off.")
+    assert len(steps.held) == 1, results_of("draw_scene_picture")[-1]
     steps.run_held()
     built = recent_results(fake_model)[-1]
     assert "Scene 1" in built.text and built.pictures
@@ -398,10 +396,12 @@ def test_an_outside_service_failure_names_the_scene_and_leaves_other_work_runnin
     settings: Settings,
 ) -> None:
     settings.RETRY_DELAYS_SECONDS = []
+    calling(fake_model, say, ("create_person", {"name": "presenter"}))
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond("draw_scene_picture", OutsideServiceDown("picture service unavailable"))
     calling(fake_model, say, draw(), draw(2))
+    assert len(steps.held) == 2, results_of("draw_scene_picture")
     steps.run_next()
     failed = recent_results(fake_model)[-1]
     assert "scene 1" in failed.text.lower() and "couldn't be made" in failed.text

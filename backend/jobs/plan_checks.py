@@ -21,7 +21,7 @@ from .pace import (
     target_length_finding,
 )
 from .plan_form import CastMember, PlanForm, ScenePlan
-from .scene_paths import ScenePath, free_scene_path, path_for
+from .scene_paths import ScenePath, free_scene_path
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,6 @@ def check_plan(
     suggested_option: object = None,
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
-    free_scenes: bool = False,
     cast: Sequence[CastMember] | None = None,
     require_photographed_option: bool = False,
 ) -> CheckedPlan:
@@ -112,7 +111,7 @@ def check_plan(
         findings.append(
             _Finding(f'The page does not sell an option called "{plan.product_option}".')
         )
-    if chosen and chosen != requested and (requested or (free_scenes and plan.product_option)):
+    if chosen and chosen != requested and (requested or plan.product_option):
         if chosen == product_options.ALL:
             finding = "The shop owner chose all product options on the plan card."
         else:
@@ -134,7 +133,7 @@ def check_plan(
             )
         elif len(listed_options) == 1:
             selected = listed_options[0]
-        elif free_scenes:
+        else:
             selected = _option_name(suggested_option, listed_options)
     option = product_options.named_in(listed_options, selected)
     shop_photos = usable_shop_photos(library)
@@ -182,36 +181,19 @@ def check_plan(
             for finding in _photo_problems(photo, by_number, option, owner_chose=bool(chosen))
         )
     for number, scene in enumerate(plan.scenes, start=1):
-        path = (
-            free_scene_path(scene)
-            if free_scenes
-            else path_for(scene.on_screen, scene.starts_from, scene.sound)
-        )
+        paths.append(free_scene_path(scene))
         scene_findings = _scene_problems(
             scene,
             plan,
             by_number,
             option,
             ad_colour,
-            free_scenes=free_scenes,
             owner_chose=bool(chosen),
             named_cast=cast is not None,
         )
-        if isinstance(path, str):
-            scene_findings.append(_Finding(path))
-        else:
-            paths.append(path)
         findings.extend(finding.with_prefix(f"Scene {number}: ") for finding in scene_findings)
     cuts = [scene.seconds for scene in plan.scenes]
     duration = ad_seconds(cuts)
-    if not free_scenes:
-        return CheckedPlan(
-            paths,
-            [finding.text for finding in findings],
-            selected,
-            needs_product_photo,
-            target_length_finding(duration, target_seconds),
-        )
     if all(seconds is not None and math.isfinite(seconds) and seconds > 0 for seconds in cuts):
         duration = sum(seconds for seconds in cuts if seconds is not None) + END_CARD_SECONDS
     if length_finding := target_length_finding(duration, target_seconds):
@@ -266,27 +248,11 @@ def _scene_problems(
     option: str,
     ad_colour: str,
     *,
-    free_scenes: bool,
     owner_chose: bool,
     named_cast: bool,
 ) -> list[_Finding]:
     problems: list[_Finding] = []
-    if free_scenes:
-        problems.extend(_free_length_findings(scene))
-    elif scene.seconds is None:
-        problems.append(_Finding("Give the scene a length in seconds."))
-    elif not math.isfinite(scene.seconds) or not 0 < scene.seconds <= LONGEST_CLIP_SECONDS:
-        problems.append(
-            _Finding(
-                f"The length must be more than zero and at most {LONGEST_CLIP_SECONDS} seconds."
-            )
-        )
-    elif scene.on_screen == "text" and scene.seconds < 1 / FRAME_RATE:
-        problems.append(
-            _Finding(
-                f"An only-text scene needs at least one video frame ({1 / FRAME_RATE:g} seconds)."
-            )
-        )
+    problems.extend(_free_length_findings(scene))
     if not scene.shows:
         problems.append(_Finding("Say who is in the shot and what happens."))
     if scene.saved_person_in_shot and plan.person is None and not named_cast:
@@ -306,21 +272,12 @@ def _scene_problems(
     if scene.on_screen == "text":
         if scene.start_photo is not None:
             problems.append(_Finding("An only-text scene has no starting photo."))
-            if free_scenes or scene.start_photo not in library:
-                problems.extend(
-                    _photo_problems(
-                        scene.start_photo,
-                        library,
-                        option,
-                        real_start=free_scenes,
-                        owner_chose=owner_chose,
-                        free_scenes=free_scenes,
-                    )
+            problems.extend(
+                _photo_problems(
+                    scene.start_photo, library, option, real_start=True, owner_chose=owner_chose
                 )
+            )
         return problems
-    if not free_scenes and scene.sound != "music" and scene.line:
-        if problem := speech_problem(scene.line, scene.seconds):
-            problems.append(_Finding(problem))
     if scene.starts_from == "real_photo" and scene.start_photo is None:
         problems.append(
             _Finding("Give the library number of the shop photo this shot starts from.")
@@ -336,7 +293,6 @@ def _scene_problems(
                 real_start=scene.starts_from == "real_photo",
                 ad_colour=ad_colour,
                 owner_chose=owner_chose,
-                free_scenes=free_scenes,
             )
         )
     return problems
@@ -386,7 +342,6 @@ def _photo_problems(
     real_start: bool = False,
     ad_colour: str = "",
     owner_chose: bool = False,
-    free_scenes: bool = False,
 ) -> list[_Finding]:
     photo = library.get(number)
     if photo is None:
@@ -406,7 +361,7 @@ def _photo_problems(
     processed_owner_photo = (
         isinstance(photo.source, OwnerPhoto) and photo.file != photo.source.original
     )
-    if real_start and (not original or (free_scenes and processed_owner_photo)):
+    if real_start and (not original or processed_owner_photo):
         problems.append(
             _refusal(
                 f"Library picture {number} is not an original shop photo.",

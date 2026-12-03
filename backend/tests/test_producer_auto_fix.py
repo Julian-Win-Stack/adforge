@@ -1,21 +1,29 @@
-"""First clips and retries belong to one scene-agent chat. External models are scripted;
-real scene tools draw, film and judge each try. Explicit historical checkpoint fixtures
-remain for old ads' cards, versions and fixing records.
-"""
+"""The Producer judges and selects clips, and archived fixing records stay readable."""
 
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from django.test import override_settings
+from pytest_django import Settings
+from rest_framework.test import APIClient
 
-from chat.models import Attachment, Message
-from gateway.fake import FakeModel
+from agents import tasks
+from chat.models import Message
+from gateway.fake import FakeModel, turn
 from jobs import notices, work
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps, paid_for
+from .conftest import (
+    CLIP_PRODUCT_OK,
+    HeldSteps,
+    ScriptedProducer,
+    WorkerStopped,
+    chat,
+    paid_for,
+    recorded,
+    results_of,
+)
 from .legacy_records import (
     legacy_assemble_through_the_chat as legacy_assemble_through_the_chat,
 )  # noqa: F401
@@ -23,23 +31,17 @@ from .legacy_records import (
     legacy_clip_of_scene_2 as legacy_clip_of_scene_2,
 )
 from .legacy_records import seed_legacy_fix
-from .test_producer_broll import (
-    calling,
-    checked,  # noqa: F401 (a fixture)
-    instructed,  # noqa: F401 (a fixture)
-    made_ready,
-    run,
-)
+from .test_producer_broll import checked  # noqa: F401 (historical fixture)
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 FLOATS = "The teapot rises at 1.2 s with no hand on it. A real one stays on the bench."
 SPINS = "The mug spins at 2 s and shows its back. A real one keeps its front to the camera."
 REMADE = "A hand tips the teapot and tea pours into the mug while the teapot stays in the hand."
 REMADE_AGAIN = "A hand holds the teapot by its handle and pours tea into the mug."
-# Owner notes on scene 2, as other tests send them.
-HOVERS = "The hand only hovers over the mug; it should pour the tea into it."
-NOTED = "Tea pours from the teapot into the mug and steam rises from it."
 
 
 def failing(problem: str) -> dict[str, Any]:
@@ -47,94 +49,53 @@ def failing(problem: str) -> dict[str, Any]:
     return {**CLIP_PRODUCT_OK, "verdict": "fail", "fault": problem}
 
 
-def rewrite(prompt: str) -> dict[str, Any]:
-    return {"motion_prompt": prompt, "motion_prompt_reason": "It keeps the teapot in the hand."}
-
-
 def clip_of_scene_2(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> SceneStep:
     """Compatibility name for the explicitly historical scene-2 clip fixture."""
     return legacy_clip_of_scene_2(fake_model, steps, say)
-
-
-def clips() -> list[int]:
-    """The version of each of scene 2's clips, oldest first."""
-    return list(
-        ProducedItem.objects.filter(kind="clip", scene__number=2)
-        .order_by("id")
-        .values_list("version", flat=True)
-    )
-
-
-def shown_clips() -> list[str]:
-    """The file of each clip shown in the chat, oldest first."""
-    return list(
-        Attachment.objects.filter(kind="video", message__role=Message.Role.AGENT)
-        .order_by("id")
-        .values_list("file", flat=True)
-    )
 
 
 def labels() -> list[str]:
     return [version.label for version in work.versions(Scene.objects.get(number=2))]
 
 
-# --- The judge fails the first clip; the agent's second try passes -------------------------
-
-
-def start_live_scene(
-    fake_model: FakeModel,
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> SceneStep:
-    """The producer starts the live scene agent after the chat prepares its audio."""
-    from .test_scene_pictures import PICTURE_PASSES
-
-    made_ready(fake_model, steps, say, (2,))
-    fake_model.answer_unscripted(
-        "transcribe_line", lambda _: {"text": Scene.objects.get(number=2).line}
-    )
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {
-                "scene": 2,
-                "instruction": "Show the planned action.",
-                "quotes": ["Go on"],
-            },
-        ),
-    )
-    return SceneStep.objects.get(kind=SceneStep.Kind.SCENE_AGENT, scene__number=2)
-
-
 @pytest.fixture
-def fixed_on_second_clip(
+def direct_plan(producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str) -> None:
+    from .test_scene_pictures import PICTURE_PASSES
+    from .test_write_plan import plan, write_through_chat
+
+    write_through_chat(producer, fake_model, product_page_url, plan())
+    producer.told("Make the portrait.", ("create_person", {"name": "presenter"}), "Portrait ready.")
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+
+def queue_direct_clip(
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> SceneStep:
-    """Two clips in one scene chat from distinct pictures. The second passes."""
-    from gateway.fake import turn
+    *,
+    scene: int = 2,
+    description: str = "The camera tracks the hand as the product comes into view.",
+) -> None:
+    """Tell the Producer to draw a fresh picture and start filming it."""
+    from .test_one_agent_film import film
+    from .test_one_agent_scene_pictures import draw
 
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM
-
-    fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        # A clip the judge failed is fixed with a new starting picture.
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", {"form": {**FILM["form"], "camera": "The phone tracks the hand"}})]),
+    line = Scene.objects.get(number=scene).line
+    fake_model.answer_unscripted("transcribe_line", lambda _: {"text": line})
+    producer.told("Draw the scene.", draw(scene, description=description), "Drawing the scene.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    producer.steps.run_next()
+    producer.told(
+        "Film the scene from that picture.", film(scene, description=description), "Filming."
     )
-    step = start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    step.refresh_from_db()
-    return step
+    assert results_of("film")[-1].startswith("Started")
+
+
+def keep_direct_clip(producer: ScriptedProducer, scene: int, attempt: int) -> None:
+    from .test_one_agent_film import keep
+
+    producer.told("Keep this take.", keep(scene, **{"try": attempt}), "I kept the clip.")
+    assert results_of("keep_clip")[-1].startswith(f"Kept try {attempt}")
 
 
 # Historical fixing-agent fixtures imported by old-record card and round tests.
@@ -199,27 +160,28 @@ def remade_twice(
     return step
 
 
-def test_failed_clips_are_fixed_in_the_scene_agents_same_chat(
-    fixed_on_second_clip: SceneStep,
+def test_a_failed_take_and_its_replacement_each_keep_their_picture_and_judge_result(
+    direct_plan: None,
+    producer: ScriptedProducer,
     fake_model: FakeModel,
+    api: APIClient,
 ) -> None:
-    from .conftest import handoffs
+    from .test_one_agent_scene_pictures import recent_results
 
-    conversations = handoffs("scene_agent")
-    assert FLOATS in str(conversations[2])
-    assert not [request for request in fake_model.turns_taken if request.purpose == "fix_scene"]
-    assert "remake_clip_prompt" not in paid_for()
-    assert "rewrite_clip_prompt" not in paid_for()
-    assert "kept try 2" in fixed_on_second_clip.result
+    fake_model.respond("check_clip_product", failing(FLOATS))
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    first = recent_results(fake_model)[-1]
+    assert FLOATS in first.text and first.pictures
+    assert "cost" not in first.text.lower()
+    queue_direct_clip(producer, fake_model, description=REMADE)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 2, 2)
 
-
-def test_each_filmed_try_is_a_card_version_with_its_starting_picture(
-    fixed_on_second_clip: SceneStep,
-    api: Any,
-    session_id: str,
-) -> None:
     card = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
+        row
+        for row in api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+        if row["scene"] == 2
     )
     assert [each["verdict"] for each in card["versions"]] == ["fail", "pass"]
     assert [each["in_ad"] for each in card["versions"]] == [False, True]
@@ -228,159 +190,73 @@ def test_each_filmed_try_is_a_card_version_with_its_starting_picture(
     assert all(each["sent"]["pictures"] == [] for each in card["versions"])
     assert paid_for().count("draw_scene_picture") == 2
     assert paid_for().count("make_broll_clip") == 2
+    assert not {"rewrite_clip_prompt", "remake_clip_prompt", "fix_scene"} & set(paid_for())
 
 
-def test_the_producer_is_told_once_when_the_scene_agent_picks_a_clip(
-    fixed_on_second_clip: SceneStep,
-) -> None:
-    from .conftest import handoffs
-
-    ended = [
-        event
-        for request in handoffs("produce")
-        for event in request["conversation"]
-        if event.get("kind") == "step_finished"
-        and "scene 2's agent kept try 2" in event.get("text", "")
-    ]
-    assert len(ended) == 1
-    assert "cost" not in ended[0]["text"].lower()
-
-
-def test_a_first_clip_that_passes_can_be_kept_without_further_filming(
+@pytest.mark.parametrize("checks", [True, False], ids=["checks on", "checks off"])
+def test_a_talking_take_is_transcribed_and_can_be_kept_without_a_second_film(
+    direct_plan: None,
+    producer: ScriptedProducer,
     fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    settings: Settings,
+    checks: bool,
 ) -> None:
-    from .scene_script import script_scene_agents
+    settings.QUALITY_CHECKS = checks
+    queue_direct_clip(producer, fake_model, scene=1)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 1, 1)
+    paid = paid_for()
+    assert paid.count("draw_scene_picture") == paid.count("make_broll_clip") == 1
+    assert paid.count("transcribe_line") == 1
+    assert ("check_clip_pass_through" in paid) is checks
+    assert ("check_scene_picture" in paid) is checks
 
-    script_scene_agents(fake_model)
-    step = start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    step.refresh_from_db()
-    assert "kept try 1" in step.result
-    assert paid_for().count("make_broll_clip") == 1
-    assert paid_for().count("draw_scene_picture") == 1
-    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 3
 
-
-def test_a_talking_scene_runs_its_word_and_clip_checks_in_its_agent(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+def test_giving_up_keeps_the_failed_take_on_its_card_without_asking_for_a_photo(
+    direct_plan: None, producer: ScriptedProducer, fake_model: FakeModel, api: APIClient
 ) -> None:
-    from .scene_script import make_scene_clip
-
-    make_scene_clip(fake_model, steps, say, scene=1)
-
-    assert paid_for().count("make_broll_clip") == 1
-    assert paid_for().count("transcribe_line") == 1
-    assert paid_for().count("check_clip_pass_through") == 1
-    assert any(turn.purpose == "scene_agent" for turn in fake_model.turns_taken)
-
-
-@override_settings(QUALITY_CHECKS=False)
-def test_checks_off_still_runs_the_scene_agent_and_keeps_its_first_clip(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    from .scene_script import script_scene_agents
-
-    script_scene_agents(fake_model)
-    step = start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    step.refresh_from_db()
-    assert "kept try 1" in step.result
-    assert not [purpose for purpose in paid_for() if purpose.startswith("check_clip_")]
-    assert "check_scene_picture" not in paid_for()
-    assert paid_for().count("make_broll_clip") == 1
-    assert len([turn for turn in fake_model.turns_taken if turn.purpose == "scene_agent"]) == 3
-
-
-def test_a_scene_agent_give_up_leaves_its_failed_try_on_the_card_without_asking_for_a_photo(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: Any,
-    session_id: str,
-) -> None:
-    from gateway.fake import turn
-
-    from .conftest import chat, recorded
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM
-
+    alternative = "Draw a different view from the same photo."
     fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        turn(
-            calls=[
-                (
-                    "give_up",
-                    {
-                        "reason": "A needed side is unseen.",
-                        "alternative": "Draw a different view from the same photo.",
-                    },
-                )
-            ]
-        ),
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    producer.told(
+        "Can you use another shot?",
+        ("give_up", {"scene": 2, "reason": "A needed side is unseen.", "alternative": alternative}),
+        "I'll try a different view.",
     )
-    step = start_live_scene(fake_model, steps, say)
-    run(fake_model, steps)
-    step.refresh_from_db()
-    assert "Draw a different view from the same photo." in step.result
-    assert "no usable clip" in step.result
-    shown = str(chat(api, session_id))
-    assert "send a photo" not in shown
-    assert any("couldn't be filmed as planned" in text for _, text in recorded(api, session_id))
+    result = results_of("give_up")[-1]
+    assert alternative in result and "ended without a new clip" in result
+    assert "send a photo" not in str(chat(api, producer.session_id))
+    assert any("ended without a new clip" in text for _, text in recorded(api, producer.session_id))
     card = next(
-        each for each in api.get(f"/api/sessions/{session_id}/scenes/").json() if each["scene"] == 2
+        row
+        for row in api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+        if row["scene"] == 2
     )
-    assert len(card["versions"]) == 1
-    assert card["versions"][0]["verdict"] == "fail"
-    assert not card["versions"][0]["in_ad"]
+    [version] = card["versions"]
+    assert version["verdict"] == "fail" and not version["in_ad"]
 
 
-def test_worker_restart_keeps_the_first_paid_clip_and_reads_the_failure_before_retrying(
-    fake_model: FakeModel,
-    checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+def test_restart_reads_the_judge_finding_before_the_producer_films_again(
+    direct_plan: None, producer: ScriptedProducer, fake_model: FakeModel
 ) -> None:
-    from agents import tasks
-    from gateway.fake import turn
+    from .test_one_agent_scene_pictures import recent_results
 
-    from .conftest import WorkerStopped, handoffs
-    from .test_scene_film import FILM
-    from .test_scene_pictures import PICTURE_FORM
-
-    fake_model.respond("check_clip_product", failing(FLOATS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-        WorkerStopped(),
-    )
-    start_live_scene(fake_model, steps, say)
+    fake_model.respond("check_clip_product", WorkerStopped(), failing(FLOATS))
+    queue_direct_clip(producer, fake_model)
     with pytest.raises(WorkerStopped):
-        steps.run_held()
+        producer.steps.run_next()
     assert paid_for().count("make_broll_clip") == 1
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    fake_model.respond("produce", turn(says="The scene is ready."))
+
     tasks.carry_on_after_the_worker_starts()
-    steps.run_held()
+    producer.steps.run_held()
+    assert paid_for().count("make_broll_clip") == 1
+    assert FLOATS in recent_results(fake_model)[-1].text
+
+    queue_direct_clip(producer, fake_model, description=REMADE)
+    producer.steps.run_next()
+    keep_direct_clip(producer, 2, 2)
     assert paid_for().count("make_broll_clip") == 2
-    assert FLOATS in str(handoffs("scene_agent")[-1])
 
 
 # --- Jobs made before the fixing agent: the old auto-fix's remakes -------------------------

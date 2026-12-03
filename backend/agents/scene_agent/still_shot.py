@@ -5,7 +5,7 @@ import io
 import PIL.Image
 
 from adforge import file_store
-from agents.scene_forms import NOT_STILL, PULL_BACK, PUSH_IN, StillShot
+from agents.scene_prompts import NOT_STILL, PULL_BACK, PUSH_IN, StillShot
 from jobs import real_photo
 
 __all__ = ["NOT_STILL", "PULL_BACK", "PUSH_IN", "StillShot", "crop", "frames"]

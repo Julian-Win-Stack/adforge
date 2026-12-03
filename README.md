@@ -20,7 +20,7 @@ A chat agent that turns a product page into a short video ad. Send the product l
 
 The main agent is the only one you chat with. Send one product link to start the page read. Once the page checks out, the agent says what the product is and asks any questions it can identify from the page. You can answer while it looks at the photos and writes three ideas. Pick an idea or tell the agent to use its recommendations to start the ad.
 
-In a one-agent chat, the same Producer writes the idea and each scene's purpose. It starts
+The Producer writes the idea and each scene's purpose. It starts
 independent picture and clip work together, checks the results and chooses the takes that
 serve the idea. Then it adds the captions, words on screen and music, and reviews the joined
 ad before showing it to you. You can send notes while scenes are being made. An older saved
@@ -36,7 +36,7 @@ flowchart LR
     P --> J[Edit, join and review]
 ```
 
-[Code walkthrough](docs/how-it-works.md#one-agent-from-product-link-to-finished-ad) · [Old path during rollout](docs/how-it-works.md#old-path-until-it-is-removed)
+[Code walkthrough](docs/how-it-works.md#one-agent-from-product-link-to-finished-ad)
 
 Why each part is like this:
 

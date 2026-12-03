@@ -23,6 +23,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def _finished_clip(
     scene: Scene, source: Path, seconds: float, *, last_word: float, version: int = 1
 ) -> None:
+    from .test_edit_plan_form import filming_receipt
+
     # Filming lies before the assembly seam. Give the chat the clips that step would keep,
     # including a soundtrack and overheard words even in a shot planned for music only.
     job = scene.job
@@ -49,6 +51,7 @@ def _finished_clip(
         version=version,
         file=file_store.save(source.name, source.read_bytes()),
         seconds=seconds,
+        sent=filming_receipt(scene) if scene.people is not None else None,
     )
     words = (scene.line or "Accidental speech").split()
     word_time = (last_word - 0.6) / len(words)

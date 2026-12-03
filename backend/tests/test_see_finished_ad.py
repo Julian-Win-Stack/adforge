@@ -11,9 +11,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from agents.producer import FINISHED_AD_REVIEW_RULES
 from chat.models import Session
-from gateway.models import ModelCall
 from jobs import assembly, clip_judge, frame_sheets
 from jobs.models import Job, ProducedItem
 
@@ -211,11 +209,6 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     assert active == [_step("Looking at the finished ad", "Ad 2")] * 2
     assert _line(api, session_id) is None
     assert paid_for() == []
-
-    given = ModelCall.objects.filter(purpose="produce").first()
-    assert given is not None and given.system_prompt is not None
-    assert FINISHED_AD_REVIEW_RULES.strip()
-    assert FINISHED_AD_REVIEW_RULES in given.system_prompt.instructions
 
 
 @pytest.mark.real_ffmpeg

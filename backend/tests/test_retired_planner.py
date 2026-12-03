@@ -16,9 +16,13 @@ def test_producer_has_no_old_planner_tools_or_model() -> None:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("name", sorted(RETIRED))
+@pytest.mark.parametrize(
+    ("name", "next_tool"),
+    [(name, "write_plan") for name in sorted(RETIRED)]
+    + [("start_scene_agent", "file_scene_change"), ("pass_note", "file_scene_change")],
+)
 def test_restarting_an_unfinished_retired_call_finishes_without_running_it(
-    name: str, fake_model: FakeModel
+    name: str, next_tool: str, fake_model: FakeModel
 ) -> None:
     session = Session.objects.create()
     call = ToolCall.objects.create(
@@ -29,7 +33,7 @@ def test_restarting_an_unfinished_retired_call_finishes_without_running_it(
 
     call.refresh_from_db()
     assert call.finished and call.answer == "cant"
-    assert "Use write_plan" in call.result
+    assert next_tool in call.result
     assert not fake_model.asked
 
 

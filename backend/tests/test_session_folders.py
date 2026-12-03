@@ -190,7 +190,7 @@ def test_a_session_cannot_be_deleted_while_it_is_working(api: APIClient, running
             call_id="scene",
             arguments={},
         )
-        scene.steps.create(kind=SceneStep.Kind.SCENE_AGENT, tool_call=call, line=scene.line)
+        scene.steps.create(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, tool_call=call, line=scene.line)
     else:
         job.product.page_html_key = "accepted.html"
         job.product.save(update_fields=["page_html_key"])

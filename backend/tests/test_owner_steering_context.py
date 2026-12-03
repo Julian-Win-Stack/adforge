@@ -12,57 +12,44 @@ from jobs.pace import h3_clip_seconds
 from jobs.plan_edits import scene_plan
 
 from .conftest import HeldSteps, facts_ok, handoffs, results_of
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
 from .test_owner_steering import saved_line
-from .test_producer_broll import checked, run  # noqa: F401
+from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_producer_fixes import shown  # noqa: F401
 from .test_producer_plan_edits import owner_says
-from .test_scene_agent_changes import change
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _plan_for(number: int, **changes: object) -> dict[str, Any]:
-    return scene_plan(Scene.objects.get(number=number)).model_dump() | changes
+    return free_scene_from(scene_plan(Scene.objects.get(number=number)).model_dump() | changes)
 
 
-def scene_script(fake_model: FakeModel, *changes: tuple[str, dict[str, object]]) -> None:
+def film_note(
+    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], scene: int
+) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        *[turn(calls=[changed]) for changed in changes],
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
+    row = Scene.objects.get(number=scene)
+    calling(fake_model, say, draw(scene, description=row.shows))
+    run(fake_model, steps)
+    fake_model.respond("transcribe_line", {"text": row.line})
+    calling(fake_model, say, film(scene, seconds=5, description=row.shows, owner_asked=True))
+    run(fake_model, steps)
 
 
-def note(fake_model: FakeModel, say: Callable[..., None], words: str, *, scene: int = 2) -> None:
-    owner_says(
-        fake_model,
-        say,
-        words,
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": scene,
-                        "instruction": words,
-                        "quotes": [words],
-                        "owner_asked": True,
-                        "new_asked_change": words,
-                    }
-                ]
-            },
-        ),
+def note(scene: int, words: str) -> tuple[str, dict[str, Any]]:
+    return (
+        "file_scene_change",
+        {"scene": scene, "instruction": words, "quotes": [words], "new_asked_change": words},
     )
 
 
 def test_an_earlier_owner_correction_reaches_the_scene_fact_check_during_a_later_note(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
-    steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     correction = "The mug holds 500 ml, not the 350 ml on our page."
@@ -70,29 +57,28 @@ def test_an_earlier_owner_correction_reaches_the_scene_fact_check_during_a_later
     say(correction)
     later = "Have scene 2 say the corrected size."
     line = "The mug holds five hundred millilitres of your favourite tea at home."
-    scene = Scene.objects.get(number=2)
-    scene_script(fake_model, change(line=line, shows=scene.shows))
     fake_model.respond("fact_check", facts_ok(2))
-    note(fake_model, say, later)
-    run(fake_model, steps)
-
-    assert results_of("change_scene"), results_of("pass_note")
-    assert not any(answer.startswith("Refused:") for answer in results_of("change_scene")), (
-        results_of("change_scene")
+    owner_says(
+        fake_model,
+        say,
+        later,
+        note(2, later),
+        ("edit_scene", {"scene": 2, "scene_plan": _plan_for(2, line=line), "owner_asked": True}),
+        ("run_planning_checks", {}),
     )
+
+    assert not results_of("edit_scene")[-1].startswith("Refused:")
     given = handoffs("fact_check")[-1]
     owner_messages = [entry["text"] for entry in given["conversation"] if entry["by"] == "user"]
     assert correction in owner_messages and later in owner_messages
     assert given["lines"][0]["line"] == line
     assert Scene.objects.get(number=2).line == line
-    assert not any(answer.startswith("Refused:") for answer in results_of("change_scene"))
     assert not handoffs("rewrite_line")
 
 
-def test_a_shared_owner_change_reaches_cohesion_while_the_other_scene_still_has_its_old_action(
+def test_the_producer_can_read_both_scenes_during_a_shared_change(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
-    steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     old = "She sets the mug on a wooden workbench."
@@ -104,29 +90,20 @@ def test_a_shared_owner_change_reaches_cohesion_while_the_other_scene_still_has_
     )
     words = "In scenes 2 and 3, set the mug on a tile instead of the wooden workbench."
     new = "A hand sets the mug on a tile."
-    line = Scene.objects.get(number=2).line
-    changed = change(line=line, shows=new)
-    scene_script(fake_model, changed, changed)
-    fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond("check_scene_cohesion", {"decision": "matches", "reason": "Owner asked."})
-    note(fake_model, say, words)
-    run(fake_model, steps)
+    owner_says(
+        fake_model,
+        say,
+        words,
+        note(2, words),
+        ("edit_scene", {"scene": 2, "scene_plan": _plan_for(2, shows=new), "owner_asked": True}),
+        ("read_ad", {"scene": None}),
+    )
 
-    given = handoffs("check_scene_cohesion")[-1]
-    assert words in [
-        message["text"] for message in given["conversation"] if message["by"] == "user"
-    ]
-    assert {
-        "number": 3,
-        "kind": "talking",
-        "line": Scene.objects.get(number=3).line,
-        "shows": old,
-        "usage": "",
-        "result": "",
-    } in given["other_scenes"]
+    assert words in str(handoffs("produce")[-1])
+    assert not results_of("edit_scene")[-1].startswith("Refused:")
+    assert all(action in results_of("read_ad")[-1] for action in (old, new))
     assert Scene.objects.get(number=2).shows == new
     assert Scene.objects.get(number=3).shows == old
-    assert not any("doesn't match" in answer for answer in results_of("change_scene"))
 
 
 @pytest.mark.parametrize("number", [2, 3], ids=["broll", "talking"])
@@ -156,15 +133,13 @@ def test_an_exact_owner_short_line_passes_planning_change_and_filming_at_the_sho
         "run_planning_checks"
     )
     assert not handoffs("lengthen_line")
-    scene = Scene.objects.get(number=number)
-    scene_script(fake_model, change(line=line, shows=scene.shows))
-    note(fake_model, say, "Film that exact line.", scene=number)
-    run(fake_model, steps)
+    words = "Film that exact line."
+    owner_says(fake_model, say, words, note(number, words))
+    film_note(fake_model, steps, say, number)
 
     assert Scene.objects.get(number=number).line == line
     assert handoffs("make_broll_clip")[-1]["seconds"] == 5
     assert f"<d>[English] {line}</d>" in handoffs("make_broll_clip")[-1]["prompt"]
-    assert not any(answer.startswith("Refused:") for answer in results_of("change_scene"))
     assert not any(answer.startswith("Refused:") for answer in results_of("film"))
 
 
@@ -190,11 +165,17 @@ def test_checking_an_expanded_ad_keeps_the_owners_exact_short_line(
             "add_scene",
             {
                 "at": 4,
-                "scene_plan": _plan_for(2, shows="The mug rests on a display shelf.", **expanded),
+                "scene_plan": _plan_for(
+                    2,
+                    purpose="Show the mug's shape from the side.",
+                    shows="The mug rests on a display shelf.",
+                    **expanded,
+                ),
                 "owner_asked": True,
             },
         ),
     )
+    assert answer_of("add_scene").startswith("Changed the plan:"), answer_of("add_scene")
     fake_model.answer_unscripted(
         "fact_check", lambda request: facts_ok(*(line.scene for line in request.handoff.lines))
     )
@@ -303,9 +284,9 @@ def test_a_checked_new_owner_script_replaces_the_old_script_without_a_rewrite_no
         )
     fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check my new line.", ("run_planning_checks", NO_CHOICES))
-    scene_script(fake_model)
-    note(fake_model, say, "Film the new words.")
-    run(fake_model, steps)
-    assert new in str(handoffs("scene_agent")[-1])
-    assert old not in str(handoffs("scene_agent")[-1])
+    words = "Film the new words."
+    owner_says(fake_model, say, words, note(2, words))
+    film_note(fake_model, steps, say, 2)
+    prompt = handoffs("make_broll_clip")[-1]["prompt"]
+    assert new in prompt and old not in prompt
     assert not any("I changed" in text or "I left out" in text for _, text in chat(api, session_id))

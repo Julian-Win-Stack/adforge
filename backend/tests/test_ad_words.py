@@ -12,7 +12,6 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from chat.models import Session
 from gateway.fake import FakeModel
 from jobs import assembly, page_text, words_page
 from jobs.checks import FactCheckHandoff
@@ -369,7 +368,6 @@ def test_the_direct_words_page_shows_its_saved_idea_look_and_product_photo_colou
     api: APIClient,
     photo: str,
 ) -> None:
-    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
     look = "Soft side light and unhurried movement."
     chosen_plan = _direct_plan(look=look, product_photos=[2])
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=chosen_plan)
@@ -443,7 +441,6 @@ def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
     ad_plan = _direct_plan(product_photos=[1])
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
     for number, colour in ((1, "#bc3471"), (2, "#2256a0")):
@@ -488,7 +485,6 @@ def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
     monkeypatch: pytest.MonkeyPatch,
     api: APIClient,
 ) -> None:
-    Session.objects.filter(pk=producer.session_id).update(one_agent=True)
     shot = {
         **MIXED_SCENES[1],
         "line": None,
@@ -800,10 +796,15 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert first.words_page is not None and second.words_page is not None
     assert first.words_page["html"] == "<p>Ad one</p>"
     assert second.words_page["html"] == "<p>Ad two</p>"
+    assert first.words_page["end_card_seconds"] == 2.4
+    assert second.words_page["end_card_seconds"] == 4
     assert second.words_page["layer"] != first.words_page["layer"]
     snapshot = handoffs("produce")[-1]["snapshot"]
-    assert "Ad 1's words page: saved, 2.4-second end card, needs a new join." in snapshot
-    assert "Ad 2's words page: saved, 4-second end card, needs a new join." in snapshot
+    one, _, two = snapshot.partition("\n\nAd 2\n")
+    assert "Words on screen: saved. Joined ad: none." in one
+    assert "Words on screen: saved. Joined ad: version 1." in two
+    joined = second.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert joined.end_card is not None and "words_page" not in joined.end_card
     [legacy] = commands
     assert any(arg.endswith("end-card.png") for arg in legacy)
     assert all("overlay=" not in arg for arg in legacy)

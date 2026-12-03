@@ -14,13 +14,13 @@ from evals.repeated_asks.runner import Session, save_attempt
 from gateway.fake import turn
 from gateway.types import Turn
 
-from .test_asked_changes import filed_note
-from .test_repeated_asks_eval import Playing, note, playing  # noqa: F401 (fixture)
+from .test_one_agent_film import film
+from .test_repeated_asks_eval import Playing, filed_note, filmed_turns, playing  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 CASES = load_cases(ASKED_CHANGES_CASES_FILE)
 
-# The number is the ask that introduced the change. Zero asks the app to start a scene itself.
+# The number is the ask that introduced the change. Zero attempts a remake without a filing.
 # Each tuple contains the scene and the number, with more than one tuple on a mixed ask.
 type Filing = tuple[int, int]
 
@@ -63,7 +63,7 @@ type Filing = tuple[int, int]
             (((2, 1),), ((2, 2),), ((3, 0),), ((2, 1),)),
             [2, 1],
             0,
-            (1, 1, 1),
+            (0, 1, 1),
         ),
     ],
     ids=[
@@ -97,11 +97,10 @@ def test_the_eval_reads_the_app_record_in_each_scripted_group(
     did_start = []
     for message, actions in zip(case.messages, filings, strict=True):
         batch: list[Turn] = []
-        opens = False
+        started = []
         for scene, result in actions:
             if result == 0:
-                batch.append(turn(calls=[note(scene, message.say, owner_asked=False)]))
-                opens = True
+                batch.append(turn(calls=[film(scene)]))
                 continue
             if result in registered:
                 call = filed_note(scene, message.say, asked_change=registered[result])
@@ -114,15 +113,14 @@ def test_the_eval_reads_the_app_record_in_each_scripted_group(
                 continue
             if count:
                 batch.append(turn(calls=[call]))
-            opens = True
+            started.append(scene)
             if message.ending != "breaks":
                 used[scene, result] = count + 1
-        did_start.append(opens)
-        if opens:
-            batch.append(turn(says="I'll see how that shot turns out."))
-            turns.append(batch)
-            batch = []
-        batch.append(turn(says="Here is what happened with your request."))
+        did_start.append(bool(started))
+        if started:
+            batch.extend(filmed_turns(message, tuple(started)))
+        else:
+            batch.append(turn(says="Here is what happened with your request."))
         turns.append(batch)
 
     record = playing(case, turns)
@@ -154,7 +152,10 @@ def test_the_eval_reads_the_app_record_in_each_scripted_group(
     if case.kind == "breaks":
         broken = record["asked_changes"][0]["scenes"][0]["asks"][0]
         assert not broken["tried"]
-        assert broken["runs"][0]["outcome"] == "failed"
+        [retained] = broken["runs"]
+        assert retained["outcome"] == "kept" and retained["try_number"] is None
+        [attempt] = record["asks"][0]["runs"]
+        assert not attempt["filmed"] and case.messages[0].reason in attempt["ended"]
 
     if output := os.environ.get("ADFORGE_REPEATED_ASKS_SCRIPTED_OUT"):
         # The saved report uses the original ask numbers for the short other-scene fixture.

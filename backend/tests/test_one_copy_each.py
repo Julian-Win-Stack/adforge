@@ -30,33 +30,30 @@ def test_a_scene_step_handed_out_again_while_it_runs_draws_and_pays_once(
     api: APIClient,
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     session_id: str,
 ) -> None:
-    def handed_out_again() -> None:
-        # The broker hands the same step to another worker slot while the first copy works.
-        tasks.run_scene_step(SceneStep.objects.get(kind=SceneStep.Kind.SCENE_AGENT).pk)
+    from .test_one_agent_scene_pictures import draw
+    from .test_scene_pictures import PICTURE_PASSES
 
-    fake_model.respond(
-        "scene_agent",
-        meanwhile(handed_out_again, turn(calls=[("draw_starting_picture", PICTURE_FORM)])),
-        turn(calls=[("give_up", {"reason": "Another view is needed."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
+    def handed_out_again() -> dict[str, object]:
+        step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+        tasks.run_scene_step(step.pk)
+        return {}
+
+    fake_model.respond("draw_scene_picture", handed_out_again)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    calling(fake_model, say, draw(2))
     run(fake_model, steps)
 
     assert paid_for().count("draw_scene_picture") == 1
-    assert paid_for().count("scene_agent") == 2
     assert SceneAgentRun.objects.get().starting_pictures == 1
     quit_notes = [text for _, text in recorded(api, session_id) if "second copy" in text]
     assert len(quit_notes) == 1
-    assert quit_notes[0].startswith("A second copy of scene 2's scene agent quit as it started")
+    assert quit_notes[0].startswith(
+        "A second copy of scene 2's starting picture quit as it started"
+    )
 
 
 def test_a_producer_sent_again_while_one_works_quits_and_the_owner_gets_one_reply(

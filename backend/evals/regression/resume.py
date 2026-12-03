@@ -48,10 +48,11 @@ def resume_point(store: Store, run: str, scenario: str, *, replayed: bool) -> Re
 
 
 def carry_on(session_id: str) -> None:
-    """Start the restored chat's work again: each running scene step is handed out again
-    and the producer is woken, and each tool left unfinished runs again when its agent
-    does. Unlike the app after a worker restart, no step is failed: the save is whole, and a
-    "the worker restarted" failure would be a false finding in a graded ad."""
+    """Hand out the saved scene steps, or wake the Producer when none are pending.
+
+    The steps wake the Producer with their findings. A saved checkpoint has no dead worker
+    to report, so pending work resumes from its saved provider receipts.
+    """
     from django.db import transaction
     from django.utils import timezone
 
@@ -69,12 +70,11 @@ def carry_on(session_id: str) -> None:
             status=SceneStep.Status.RUNNING, tool_call__session_id=session_id
         )
         steps = list(running.values_list("pk", flat=True))
-        # Each step checks for itself whether it is a scene agent's own clip or transcript,
-        # which its scene agent makes again, and then only marks itself finished.
         running.update(taken_at=None, seen_at=timezone.now())
         for step in steps:
             transaction.on_commit(partial(_hand_out, step))
-    tasks.wake_producer(session_id)
+    if not steps:
+        tasks.wake_producer(session_id)
 
 
 def _hand_out(step: int) -> None:

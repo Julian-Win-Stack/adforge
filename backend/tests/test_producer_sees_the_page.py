@@ -353,8 +353,10 @@ def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(
     assert "Hand-thrown in our studio from speckled stoneware." in seen["result"]
     assert sheet_labels(seen) == ["Library picture 1 (numbered and labelled under it)"]
     before, after = handoffs("produce")[-2:]
-    assert playbooks.read("planning") not in before.get("snapshot", "")
-    assert playbooks.read("planning") in after["snapshot"]
+    advice = playbooks.read("planning")
+    assert advice not in str(before["conversation"])
+    assert advice not in after["snapshot"]
+    assert seen["result"].count(advice) == 1
 
 
 def test_see_page_before_any_page_is_read_is_refused(producer: ScriptedProducer) -> None:

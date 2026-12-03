@@ -56,14 +56,12 @@ function Panel({
   sessionId,
   messages,
   scene = 1,
-  oneAgent = false,
 }: {
   sessionId: string | null;
   messages: Message[];
   scene?: number;
-  oneAgent?: boolean;
 }) {
-  const work = useSceneWork({ sessionId, messages, watch: null, oneAgent });
+  const work = useSceneWork({ sessionId, messages, watch: null });
   const first = work.byAd.get(1);
   if (!first) return null;
   const ad: PanelAd = { ad: 1, label: "Your ad", work: first, videos: [], cut: true };
@@ -128,7 +126,7 @@ test("the scene card shows four recorded tries and the kept clip's finding", asy
   expect(card.getByText("Kept with findings. The handle is briefly covered.")).toBeTruthy();
 });
 
-test("the sole one-agent take stays on its card after checking while it awaits a choice", async () => {
+test("a single take stays on its card after checking while it awaits a choice", async () => {
   const version: CardVersion = {
     number: 1,
     label: "v1 first version",
@@ -142,7 +140,7 @@ test("the sole one-agent take stays on its card after checking while it awaits a
   };
   vi.stubGlobal("fetch", async () => Response.json([{ scene: 1, versions: [version] }]));
   const picture = said([file("picture", "/start.png", 1)]);
-  render(<Panel sessionId="one" messages={[picture]} oneAgent />);
+  render(<Panel sessionId="one" messages={[picture]} />);
 
   const card = within(screen.getByRole("article", { name: "Scene 1" }));
   const clip = await card.findByRole("button", { name: /^Clip 1,/ });
@@ -176,7 +174,7 @@ test("a given-up remake explains its alternative beside the retained older clip"
       },
     ]),
   );
-  render(<Panel sessionId="one" messages={SCENES} oneAgent />);
+  render(<Panel sessionId="one" messages={SCENES} />);
   const card = within(screen.getByRole("article", { name: "Scene 1" }));
   expect(await card.findByText("Kept the earlier clip")).toBeTruthy();
   expect(card.getByText("Keep the wide shot.")).toBeTruthy();

@@ -12,21 +12,51 @@ from rest_framework.test import APIClient
 
 from evals import code_tests
 from evals.code_tests import Scene, Shipped, demo_floor, end_card, name_said
-from gateway.fake import FakeModel
+from gateway.fake import FakeModel, turn
 from jobs import work
 from jobs.models import Job, ProducedItem
 from jobs.pace import END_CARD_SECONDS
+from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import HeldSteps
+from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, checked_plan
 from .test_producer_assemble import assemble, finish
+from .test_write_plan import free_plan_from
 
 # Each request commits on its own, as on the real server; the counting rules need no database.
 chat_test = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
-def made(fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]) -> None:
-    """A finished ad of the mug plan: talking selfie, B-roll, talking propped."""
+def checked_demo(fake_model: FakeModel, page_read: str, say: Callable[..., None]) -> None:
+    """A direct plan with the presenter demonstrating the product over an off-camera line."""
+    plan = free_plan_from(checked_plan())
+    plan["cast"].append({**plan["cast"][0], "name": "Narrator"})
+    plan["scenes"][1].update(
+        people=[EARLIER_PRESENTER],
+        speaker="Narrator",
+        shows="The presenter turns the mug in their hands to show its shape and handle.",
+    )
+    fake_model.respond("fact_check", FACTS_OK)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan)]),
+        turn(calls=[("create_person", {"name": EARLIER_PRESENTER})]),
+        turn(calls=[("run_planning_checks", NO_CHOICES)]),
+        turn(says="The script is checked."),
+    )
+    say("Plan and check the ad.")
+    assert list(Job.objects.get().scenes.order_by("number").values_list("kind", flat=True)) == [
+        "talking",
+        "broll",
+        "talking",
+    ]
+
+
+@pytest.fixture
+def made(
+    fake_model: FakeModel, checked_demo: None, steps: HeldSteps, say: Callable[..., None]
+) -> None:
+    """A finished ad with a filmed demonstration between two talking scenes."""
     finish(fake_model, steps, say)
     assemble(fake_model, say)
 

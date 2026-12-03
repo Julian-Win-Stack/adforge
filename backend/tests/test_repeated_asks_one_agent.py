@@ -3,23 +3,17 @@
 from dataclasses import replace
 
 import pytest
-from pytest_django import Settings
 
 from evals.repeated_asks.cases import ASKED_CHANGES_CASES_FILE, load_cases
 from evals.repeated_asks.per_ask import summarize
 from gateway.fake import turn
 from gateway.types import Turn
-from jobs.models import SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, SceneStep
 
 from .test_one_agent_film import film, keep
 from .test_repeated_asks_eval import Playing, playing  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def test_a_broken_film_does_not_spend_one_of_the_three_owner_tries(playing: Playing) -> None:  # noqa: F811
@@ -51,7 +45,7 @@ def test_a_broken_film_does_not_spend_one_of_the_three_owner_tries(playing: Play
     record = playing(case, turns)
     assert not record["error"], record
     assert record["one_agent"] is True
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.SCENE_AGENT).exists()
+    assert not SceneStep.objects.filter(kind=HISTORICAL_SCENE_WORK).exists()
     changes = record["asked_changes"]
     (change,) = changes
     (scene,) = change["scenes"]

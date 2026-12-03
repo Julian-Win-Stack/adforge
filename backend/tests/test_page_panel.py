@@ -40,6 +40,7 @@ from .conftest import (
     recorded,
     results_of,
 )
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -126,7 +127,7 @@ def test_a_pasted_page_with_photos_is_kept_as_the_page_and_the_ad_is_planned_fro
     fake_model.respond("filter_page_text", {"distractions": [5], "buyers_words": [6]})
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))]),
         turn(says="Here's the plan."),
     )
 
@@ -426,7 +427,9 @@ def test_a_question_typed_while_a_one_photo_paste_is_checked_doesnt_answer_the_p
         return READABLE
 
     fake_model.respond("check_page", checked_while_asked)
-    fake_model.respond("produce", turn(calls=[("write_plan", checked_plan(product_colour=None))]))
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))])
+    )
     fake_model.answer_unscripted("produce", lambda _: turn(says="I'm using the photo you sent."))
 
     paste(PASTE, ("front.png", FRONT))
@@ -512,7 +515,7 @@ def test_the_photos_of_a_pasted_page_join_the_library_as_the_pages_labelled(
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))]),
         turn(says="Here's the plan."),
     )
 
@@ -548,7 +551,7 @@ def test_one_pasted_product_photo_plans_without_asking_for_more(
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", checked_plan(product_colour=None))]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan(product_colour=None)))]),
         turn(says="I planned with your product photo."),
     )
 

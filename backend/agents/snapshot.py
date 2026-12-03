@@ -20,8 +20,8 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import one_agent_note, playbooks
-from .page_for_producer import PAGE_HEADING, page_words
+from . import one_agent_note
+from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -34,27 +34,10 @@ AD_AS_IT_STANDS = (
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     """Today's date, the shared page and Product card, and the work kept for each ad."""
     date = timezone.localdate().isoformat()
-    today = f"Today's date: {date}."
     jobs = list(session.jobs.select_related("product").order_by("number"))
     chat_files = chat_pictures(session, through=read_up_to)
     pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    # The full page answer stays on its row after folding. Keep the guides together
-    # from that first view because later turns can plan another ad or replace its music.
-    guidance = (
-        (
-            playbooks.read("planning"),
-            playbooks.read("starting-guide"),
-            playbooks.read("ad-types"),
-        )
-        if not session.one_agent
-        and session.tool_calls.filter(
-            Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
-            tool__in=("read_page", "see_page", "use_photos"),
-            result__contains=f"\n\n{PAGE_HEADING}",
-        ).exists()
-        else ()
-    )
     multi = len(plans) > 1
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []
@@ -64,58 +47,23 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         if card := product_card.for_producer(product):
             shared.append(card)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
-    if session.one_agent:
-        numbers = {picture.file: number for number, picture in chat_files.items()}
-        notes = []
-        for job, scenes in plans:
-            pending = (
-                bool(scenes)
-                and all(scene.status == Scene.Status.FINISHED for scene in scenes)
-                and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
-            )
-            note = one_agent_note.for_ad(
-                job, scenes, date=date, chat_pictures=numbers, editing=pending
-            )
-            notes.append(f"Ad {job.number}\n{note}" if multi else note)
-        sections = (
-            AD_AS_IT_STANDS,
-            *shared,
-            *(notes or [f"Today: {date}."]),
-            *breakdowns,
-            pictures,
-        )
-        return "\n\n".join(section for section in sections if section)
-    if not multi and not any(scenes for _, scenes in plans):
-        words = _words_page_status(jobs[0]) if jobs else ""
-        sections = (today, "\n".join(shared), *breakdowns, *guidance, words, pictures)
-        return "\n\n".join(section for section in sections if section)
-    lines = [AD_AS_IT_STANDS, today, *shared]
-    edit_pending = False
+    numbers = {picture.file: number for number, picture in chat_files.items()}
+    notes = []
     for job, scenes in plans:
-        title = _idea_title(job)
-        if multi:
-            lines.append(f"\nAd {job.number}" + (f" ({title})" if title else ""))
-        elif title:
-            lines.append(f"Idea: {title}.")
-        if idea := plan_idea(job, session.one_agent):
-            lines.append(idea)
-        if session.one_agent and (cast := _cast_words(job)):
-            lines.append(cast)
-        lines.append(_words_page_status(job))
-        if not scenes:
-            lines.append("The plan has not been written yet.")
-            continue
-        lines.append(f"The plan: {len(scenes)} scenes.")
-        lines += [_planned(scene, with_purpose=session.one_agent) for scene in scenes]
-        versions = [(scene, work.versions(scene)) for scene in scenes]
-        for scene, found in versions:
-            if scene.kind != Scene.Kind.TEXT:
-                lines.append(f"Scene {scene.number}: {_versions(found)}")
-        if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
-            lines.append(f"The latest joined ad is version {finished.version}.")
-        edit_pending = edit_pending or _edit_pending(session, job, versions)
-    edit = (playbooks.read("edit"),) if edit_pending else ()
-    sections = ("\n".join(lines), *breakdowns, *guidance, *edit, pictures)
+        pending = (
+            bool(scenes)
+            and all(scene.status == Scene.Status.FINISHED for scene in scenes)
+            and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
+        )
+        note = one_agent_note.for_ad(job, scenes, date=date, chat_pictures=numbers, editing=pending)
+        notes.append(f"Ad {job.number}\n{note}" if multi else note)
+    sections = (
+        AD_AS_IT_STANDS,
+        *shared,
+        *(notes or [f"Today: {date}."]),
+        *breakdowns,
+        pictures,
+    )
     return "\n\n".join(section for section in sections if section)
 
 
@@ -191,15 +139,6 @@ def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> st
             origin = "posted by the app"
         lines.append(f"Chat picture {number}: {origin}, message {picture.message.seq}.")
     return "\n".join(["From the app, pictures available as references:", *lines]) if lines else ""
-
-
-def _idea_title(job: Job) -> str:
-    chosen = job.chosen_plan or {}
-    idea = chosen.get("idea")
-    if isinstance(idea, dict) and isinstance(title := idea.get("title"), str):
-        return title
-    owner_idea = chosen.get("owner_idea")
-    return owner_idea if isinstance(owner_idea, str) else ""
 
 
 def _edit_pending(
@@ -350,8 +289,8 @@ def _sent_in_full(sent: SentList) -> list[str]:
     return lines
 
 
-def plan_idea(job: Job, one_agent: bool) -> str:
-    return f"Idea sentence: {job.idea}" if one_agent and job.idea else ""
+def plan_idea(job: Job) -> str:
+    return f"Idea sentence: {job.idea}" if job.idea else ""
 
 
 def _cast_words(job: Job) -> str:

@@ -14,9 +14,11 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Turn
-from jobs.models import Job
+from jobs.models import Job, SceneStep
 
 from .conftest import HeldSteps, chat, recorded, results_of
+from .test_one_agent_scene_pictures import draw
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -45,22 +47,14 @@ def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
     fake_model.respond(
         "produce",
         turn(calls=[("create_person", {})]),
-        turn(
-            calls=[
-                ("run_planning_checks", {}),
-                (
-                    "start_scene_agent",
-                    {"scene": 2, "instruction": "Film it.", "quotes": ["Check the plan"]},
-                ),
-            ]
-        ),
+        turn(calls=[("run_planning_checks", {}), draw(2)]),
         turn(reply),
     )
     say("Check the plan")
 
     assert chat(api, session_id)[-1] == ("agent", reply)
     assert results_of("run_planning_checks")[0].startswith("Failed: ")
-    assert results_of("start_scene_agent")[0].startswith("Started scene 2's agent")
+    assert results_of("draw_scene_picture")[0].startswith("Started scene 2's starting picture")
     assert len(steps.held) == 1
     assert not Job.objects.get(session_id=session_id).scenes.filter(fact_checked=True).exists()
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
@@ -170,14 +164,7 @@ def test_a_scene_finishing_after_the_filter_stop_cannot_wake_the_producer(
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                (
-                    "start_scene_agent",
-                    {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]},
-                )
-            ]
-        ),
+        turn(calls=[draw(2)]),
         turn("On it."),
     )
     say("Go on")
@@ -194,8 +181,11 @@ def test_a_scene_finishing_after_the_filter_stop_cannot_wake_the_producer(
     turns_before = ModelCall.objects.filter(purpose="produce").count()
     # Work already in flight can finish, but its result must not restart the stopped
     # producer and spend anything on another turn.
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need another view."})]))
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     steps.run_held()
+    drawn = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, scene__number=2)
+    assert drawn.status == SceneStep.Status.FINISHED
+    assert ModelCall.objects.filter(purpose="draw_scene_picture").count() == 1
     assert ModelCall.objects.filter(purpose="produce").count() == turns_before
 
     fake_model.respond("produce", turn("Send the next product's link."))

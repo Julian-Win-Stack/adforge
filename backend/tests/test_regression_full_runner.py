@@ -1,10 +1,10 @@
-"""Picture and full regression scenarios through the actual chat and scene agents."""
+"""Picture and full regression scenarios through the actual chat and Producer."""
 
 import io
 import itertools
-import json
 import re
 import subprocess
+from collections.abc import Sequence
 from decimal import Decimal
 from threading import Barrier, Lock, get_ident
 from typing import Any
@@ -24,12 +24,11 @@ from gateway import fake
 from gateway.fake import FakeModel, turn
 from gateway.gateway import running_tool
 from gateway.models import ModelCall
-from gateway.types import RefusedForMoney, ToolUse, Turn, TurnRequest
+from gateway.types import EDITING_FOR, Picture, PictureQuality, RefusedForMoney, Turn
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import NO_CHOICES, READABLE, facts_ok, keep_film_if_ready
-from .test_product_shots import SILENT_FILM, SILENT_PICTURE
+from .conftest import NO_CHOICES, READABLE, REVIEW_FIRST_AD, facts_ok
 from .test_regression_runner import (
     WORDS,
     WORDS_PAGE,
@@ -37,45 +36,77 @@ from .test_regression_runner import (
     read_and_offer_ideas,
     saved_scenario,  # noqa: F401
 )
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
+PICTURE_PASSES = {
+    "product_same": {"passes": True, "says": "The product matches."},
+    "physics": {"passes": True, "says": "Everything is possible."},
+    "product_ready": {"passes": True, "says": "The mug is ready to pour into."},
+}
 
 
-def scene_turn(request: TurnRequest) -> Turn:
-    if (choice := keep_film_if_ready(request)) is not None:
-        return choice
-    if any(tool.name == "film_silent" for tool in request.tools):
-        if any(
-            isinstance(event, ToolUse) and event.tool == "film_silent"
-            for event in request.handoff.conversation
-        ):
-            return turn(calls=[("give_up", {"reason": "The silent shot could not start."})])
-        drawn_silent = any(
-            isinstance(event, ToolUse) and event.tool == "draw_silent_picture"
-            for event in request.handoff.conversation
-        )
-        return turn(
-            calls=[("film_silent", SILENT_FILM)]
-            if drawn_silent
-            else [("draw_silent_picture", SILENT_PICTURE)]
-        )
-    drawn = [
-        event
-        for event in request.handoff.conversation
-        if isinstance(event, ToolUse) and event.tool == "draw_starting_picture"
-    ]
-    ruling = json.JSONDecoder().raw_decode(drawn[-1].result.split(": ", 1)[1])[0] if drawn else {}
-    redraw = not drawn or ruling.get("status") == "failed"
-    return turn(calls=[("draw_starting_picture", PICTURE_FORM)] if redraw else [("film", FILM)])
+def draws(*scenes: int) -> Turn:
+    return turn(
+        calls=[
+            ("draw_scene_picture", {"scene": number, "description": "The mug in window light."})
+            for number in scenes
+        ]
+    )
+
+
+def films(*scenes: int, end_pictures: dict[int, int] | None = None) -> Turn:
+    return turn(
+        calls=[
+            (
+                "film",
+                {
+                    "scene": number,
+                    "description": "The view moves towards the mug as it is used.",
+                    "sounds": "Quiet room tone",
+                    **({"end_picture": end_pictures[number]} if end_pictures else {}),
+                },
+            )
+            for number in scenes
+        ]
+    )
+
+
+def keeps(*, retry_scene: int | None = None) -> Turn:
+    return turn(
+        calls=[
+            (
+                "keep_clip",
+                {
+                    "scene": scene,
+                    "try": 2 if scene == retry_scene else 1,
+                    "still_wrong": "",
+                    "clean_seconds": None,
+                },
+            )
+            for scene in (1, 2, 3)
+        ]
+    )
 
 
 def finishing() -> Turn:
     return turn(calls=[("write_words_page", {"html": WORDS_PAGE}), ("assemble_ad", {})])
+
+
+def deliver(question: str = "") -> list[Turn]:
+    return [finishing(), turn(calls=[REVIEW_FIRST_AD]), turn(says="Here is your ad." + question)]
+
+
+def script_scenes(*, redraw: bool = False, retry_clip: bool = False) -> list[Turn]:
+    draws_and_wait = [draws(1, 2, 3), turn(says="The pictures are being made.")]
+    if redraw:
+        draws_and_wait.extend((draws(1), turn()))
+    films_and_wait = [films(1, 2, 3), turn(says="The scenes are being filmed.")]
+    if retry_clip:
+        films_and_wait.extend((draws(1), turn(), films(1), turn()))
+    return [*draws_and_wait, *films_and_wait]
 
 
 def script_render(
@@ -86,11 +117,12 @@ def script_render(
     late_music: bool = False,
     question: str = "",
     plan: dict[str, Any] | None = None,
+    redraw: bool = False,
+    retry_clip: bool = False,
 ) -> None:
     fake_model.respond("check_page", READABLE)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.answer_unscripted("scene_agent", scene_turn)
     if full:
 
         def heard(_: object) -> dict[str, str]:
@@ -108,40 +140,21 @@ def script_render(
         "produce",
         *read_and_offer_ideas(scenario),
         turn(calls=[("write_plan", plan if plan is not None else eval_plan())]),
-        turn(calls=[("create_person", {})]),
+        turn(calls=[("create_person", {"name": name}) for name in ("Presenter", "Guest")]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         *(
             [turn(calls=[("create_music", {"mood": "light upbeat"})])]
             if full and not late_music
             else []
         ),
-        turn(
-            calls=[
-                (
-                    "start_scene_agent",
-                    {
-                        "scene": number,
-                        "instruction": "Film the planned scene.",
-                        "quotes": [scenario.first_message],
-                    },
-                )
-                for number in (1, 2, 3)
-            ]
-        ),
-        turn(says="The planned scenes are being made."),
+        *script_scenes(redraw=redraw, retry_clip=retry_clip),
+        *([keeps(retry_scene=1 if retry_clip else None)] if full else []),
         *(
             [turn(calls=[("create_music", {"mood": "light upbeat"})])]
             if full and late_music
             else []
         ),
-        *(
-            [
-                finishing(),
-                turn(says="Here is your finished ad." + question),
-            ]
-            if full
-            else []
-        ),
+        *(deliver(question) if full else []),
     )
 
 
@@ -156,12 +169,10 @@ def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_f
     if silent_scene:
         plan["product_colour"] = "amber"
         plan["scenes"][-1] = {
-            "on_screen": "product",
-            "starts_from": "drawn",
-            "sound": "music",
             "seconds": 4,
             "shows": "The shampoo bottle sits on the counter.",
-            "saved_person_in_shot": False,
+            "purpose": "Show the bottle's shape clearly.",
+            "text_only": False,
         }
     script_render(fake_model, scenario, plan=plan)
     ledger = SpendLedger(store.run_dir("pictures") / "spend.json", Decimal("25"), pacing=False)
@@ -198,9 +209,10 @@ def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_f
     )
 
 
-def test_scene_agents_overlap_at_the_paid_service_with_separate_database_connections(
+def test_scene_draws_overlap_at_the_paid_service_with_separate_database_connections(
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, scenario = saved_scenario
     script_render(fake_model, scenario)
@@ -209,19 +221,33 @@ def test_scene_agents_overlap_at_the_paid_service_with_separate_database_connect
     threads: set[int] = set()
     connections: set[int] = set()
 
-    def simultaneous(request: TurnRequest) -> Turn:
-        if not any(
-            isinstance(event, ToolUse) and event.tool == "draw_starting_picture"
-            for event in request.handoff.conversation
-        ):
+    original = fake_model.edit
+
+    def simultaneous(
+        *,
+        model: str,
+        prompt: str,
+        pictures: Sequence[bytes],
+        size: str,
+        quality: PictureQuality = "high",
+        on_azure: bool = False,
+    ) -> Picture:
+        if EDITING_FOR.get() == "draw_scene_picture":
             with lock:
                 threads.add(get_ident())
                 assert connection.connection is not None
                 connections.add(connection.connection.info.backend_pid)
             arrived.wait(timeout=10)
-        return scene_turn(request)
+        return original(
+            model=model,
+            prompt=prompt,
+            pictures=pictures,
+            size=size,
+            quality=quality,
+            on_azure=on_azure,
+        )
 
-    fake_model.answer_unscripted("scene_agent", simultaneous)
+    monkeypatch.setattr(fake_model, "edit", simultaneous)
     ledger = SpendLedger(store.run_dir("parallel") / "spend.json", Decimal("25"), pacing=False)
     result = run_scenario(
         store,
@@ -268,7 +294,7 @@ def test_full_scenario_finishes_and_exports_the_same_round_shape_with_real_video
     results = read_json(exported / "results.json")
     assert set(results) == {f"{scenario.key}:{number}" for number in (1, 2, 3)}
     assert all(row["kept"] for row in results.values())
-    # The scene agent filmed one clip per scene: each scene folder holds that one clip once,
+    # The Producer filmed one clip per scene: each scene folder holds that one clip once,
     # named as its first, with nothing left from the earlier attempt.
     assert all([t["remake"] for t in row["tries"]] == [None] for row in results.values())
     for number in (1, 2, 3):
@@ -310,7 +336,7 @@ def test_full_scenario_finishes_and_exports_the_same_round_shape_with_real_video
         "fact_checked" in row["scene_row"] and "shortened_from" in row["scene_row"]
         for row in manifest
     )
-    assert all(row["step_row"]["kind"] == "scene_agent" for row in manifest)
+    assert all(row["step_row"]["kind"] == "draw_scene_picture" for row in manifest)
     assert all(row["window"]["starting_pictures"] >= 1 for row in manifest)
     assert all(row["fixing_row"]["finished_at"] is None for row in manifest)
     import psycopg
@@ -322,7 +348,7 @@ def test_full_scenario_finishes_and_exports_the_same_round_shape_with_real_video
             with copied.cursor() as cursor:
                 cursor.execute("SELECT kind FROM jobs_produceditem")
                 kinds = {row[0] for row in cursor.fetchall()}
-    assert {"portrait", "person_in_room", "room_alone", "music"} <= kinds
+    assert {"portrait", "music"} <= kinds
     assert not {"starting_picture", "clip", "finished_ad"} & kinds
     prefix = read_json(
         store.scenario_dir("full", scenario.key) / "checkpoints/plan/prefix-state.json"
@@ -336,13 +362,23 @@ def test_picture_checks_can_redraw_before_the_pre_film_stop(
     fake_model: FakeModel,
 ) -> None:
     store, scenario = saved_scenario
-    script_render(fake_model, scenario)
-    fake_model.respond(
+    script_render(fake_model, scenario, redraw=True)
+
+    def picture_check(_: object) -> dict[str, Any]:
+        call = running_tool()
+        assert call is not None
+        active = call.scene_run
+        assert active is not None
+        if call.arguments.get("scene") == 1 and active.starting_pictures == 0:
+            return {
+                **PICTURE_PASSES,
+                "product_same": {"passes": False, "says": "The rim has the wrong shape."},
+            }
+        return PICTURE_PASSES
+
+    fake_model.answer_unscripted(
         "check_scene_picture",
-        {
-            **PICTURE_PASSES,
-            "product_same": {"passes": False, "says": "The rim has the wrong shape."},
-        },
+        picture_check,
     )
     ledger = SpendLedger(store.run_dir("redraw") / "spend.json", Decimal("25"), pacing=False)
     result = run_scenario(
@@ -502,14 +538,14 @@ def test_clips_refused_for_money_stop_the_run_and_resume_without_redrawing_pictu
     first = read_json(folder / "result.json")
     assert first["status"] == "stopped"
 
-    # Topped up. Only the producer's last two turns are scripted: planning again would fail.
+    # Topped up. Only selection and delivery are scripted: planning again would fail.
     # The first attempt's turns were numbered in its own process: number these after them.
     fake_model._scripts.clear()
     monkeypatch.setattr(fake, "_call_ids", itertools.count(1000))
     fake_model.respond(
         "produce",
-        finishing(),
-        turn(says="Here is your finished ad."),
+        keeps(),
+        *deliver(),
     )
     assert run(store, [scenario], name="broke", yes=True, pacing=False, to="full") == 0
 

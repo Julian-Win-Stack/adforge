@@ -19,7 +19,7 @@ from chat.models import Attachment
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs.library import library_of
+from jobs.library import library_of, watch_of
 from jobs.models import Job, ReferenceAdBreakdown
 
 from .conftest import handoffs, paid_for, recorded, results_of
@@ -191,7 +191,9 @@ def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
     lines = text.splitlines()
     assert "0–1 s" in lines[1] and "Try this" in lines[1] and "First" in lines[1]
     assert "Product alone" in lines[2] and "Push in" in lines[2] and "Second" in lines[2]
-    assert "skeleton" in lines[-1]
+    assert "Keep this breakdown private" in text
+    assert "movement is available as video 1" in lines[-1]
+    assert "set_references" in lines[-1] and "example pictures" in lines[-1]
     assert all(
         "Try this" not in message["text"]
         for message in api.get(f"/api/sessions/{session_id}/messages/").json()
@@ -204,7 +206,14 @@ def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
     job.product.refresh_from_db()
     assert job.product.page_text == page_text
     assert library_of(job) == library
-    assert not job.product.videos.exists()
+    movement = job.product.videos.get()
+    assert movement.position == 1 and movement.file == stored.file
+    watch = watch_of(movement)
+    assert watch is not None
+    assert [(moment.start, moment.end, moment.happens) for moment in watch.moments] == [
+        (shot["start"], shot["end"], shot["camera"]) for shot in stored.shots
+    ]
+    assert watch.transcript == ""
 
     breakdown_turn(fake_model)
     say("Look at that same reference ad again.")
@@ -212,6 +221,7 @@ def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
     assert results_of(TOOL) == [text, text]
     assert paid_for().count(LABEL) == paid_for().count(TRANSCRIBE) == 1
     assert ReferenceAdBreakdown.objects.filter(session_id=session_id).count() == 1
+    assert job.product.videos.get() == movement
 
 
 def test_the_label_call_is_asked_again_when_it_reorders_the_measured_shots(

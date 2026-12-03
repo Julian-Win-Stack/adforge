@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.one_agent_guidance import TOOLS
 from agents.producer_versions import AssembleAd
 from chat.models import Session
 from gateway.fake import FakeModel, turn
@@ -40,7 +41,7 @@ def test_the_producer_is_told_the_assembly_contract_without_retired_cuts(
     say("How do you put the ad together?")
 
     offered = next(tool for tool in fake_model.turns_taken[0].tools if tool.name == "assemble_ad")
-    assert offered.description == getdoc(AssembleAd)
+    assert offered.description == f"{getdoc(AssembleAd)}\n\n{TOOLS['assemble_ad']}"
 
 
 @pytest.mark.django_db(transaction=True)

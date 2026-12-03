@@ -9,6 +9,7 @@ import pytest
 
 from adforge.file_store import read
 from agents.models import ToolCall
+from agents.plan_tools import OneAgentWritePlan
 from chat.models import Message, Session
 from evals.owner_notes.chat import SAY_YES, Chat, Notes, make_first_version, send_notes, since
 from evals.owner_notes.provider import OwnerNotesProvider
@@ -22,6 +23,7 @@ from jobs.models import Job, ProducedItem
 from .conftest import (
     NO_CHOICES,
     READABLE,
+    REVIEW_FIRST_AD,
     HeldSteps,
     a_video,
     checked_plan,
@@ -29,13 +31,15 @@ from .conftest import (
     handoffs,
     picture,
 )
-from .scene_script import script_scene_agents
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import (
     assemble_through_the_chat,
     checked,  # noqa: F401 (a fixture)
 )
 from .test_producer_picture_then_clip import assembled  # noqa: F401 (a fixture)
-from .test_regression_runner import CARD
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -59,18 +63,19 @@ def test_a_case_sends_the_note_to_the_producer_and_keeps_what_was_made(
 ) -> None:
     chat = a_chat()
     start = since(chat)
-    # The producer passes exact owner words; the real scene tools draw and film one try.
+    filing = {"scene": 2, "instruction": TURN, "quotes": [NOTE_2], "new_asked_change": NOTE_2}
+    scene = Job.objects.get().scenes.get(number=2)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("transcribe_line", {"text": scene.line})
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                ("pass_note", {"scenes": [{"scene": 2, "instruction": TURN, "quotes": [NOTE_2]}]})
-            ]
-        ),
+        turn(calls=[("file_scene_change", filing), draw(2, description=TURN)]),
         turn(says="I'm fixing scene 2."),
+        turn(calls=[film(2, description=TURN, owner_asked=True)]),
+        turn(says="I'm filming the revised scene."),
+        turn(calls=[keep(2), ("assemble_ad", {})]),
         turn(says="Scene 2 is fixed."),
     )
-    script_scene_agents(fake_model)
 
     turned = send_notes(chat, Notes([NOTE_2]))
     kept = record(chat, start, turned, {"id": "mug-turn", "ad": "mug", "wants": "a turn"}, tmp_path)
@@ -78,12 +83,14 @@ def test_a_case_sends_the_note_to_the_producer_and_keeps_what_was_made(
     assert turned.sent == [NOTE_2]
     assert turned.error == ""
     assert [(call["tool"], call["arguments"]) for call in kept["tool_calls"]][0] == (
-        "pass_note",
-        {"scenes": [{"scene": 2, "instruction": TURN, "quotes": [NOTE_2]}]},
+        "file_scene_change",
+        filing,
     )
-    assert NOTE_2 in str(handoffs("scene_agent")[-1])
-    assert TURN in str(handoffs("scene_agent")[-1])
-    assert {"draw_starting_picture", "film"} <= {call["tool"] for call in kept["tool_calls"]}
+    assert NOTE_2 in str(handoffs("produce")[-1])
+    assert TURN in handoffs("make_broll_clip")[-1]["prompt"]
+    assert {"draw_scene_picture", "film", "keep_clip"} <= {
+        call["tool"] for call in kept["tool_calls"]
+    }
     assert "plans" not in kept
     assert json.loads((tmp_path / "record.json").read_text())["sent"] == turned.sent
     text = (tmp_path / "chat.md").read_text()
@@ -185,11 +192,11 @@ def test_the_first_version_is_made_from_round_4s_pictures_and_clips(
 ) -> None:
     ad = a_round_4_of(Job.objects.get(), tmp_path / "round-4")
 
-    with use_model(OwnerNotesProvider(ad, real=fake_model)):
+    with use_model(OwnerNotesProvider(ad, real=fake_model, fake=fake_model)):
         assemble_through_the_chat(fake_model, steps, say)
 
     made = ProducedItem.objects.filter(scene__number=2)
-    # The scene agent replays the saved starting picture and clip, not a newly made look.
+    # The direct Producer replays the actual saved media.
     assert read(made.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == ad.scene(2).picture
     # The fake's own clips for the talking scenes are red and lime.
     assert colour_at(read(made.get(kind=ProducedItem.Kind.CLIP).file), 1.0) == "yellow"
@@ -203,47 +210,46 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
     (tmp_path / "start-picture.png").write_bytes(picture(720, 1280, (223, 22, 99)))
     (tmp_path / "clip.mp4").write_bytes(a_video(160, 284, sound=True, seconds=5))
     ad = SavedAd("8", tmp_path, "Round 4 product", shampoo_page_url, [], [saved])
-    submitted = checked_plan(
-        scenes=[
-            {
-                "on_screen": "product",
-                "starts_from": "drawn",
-                "sound": "music",
-                "seconds": 5,
-                "shows": "The product on the counter.",
-            }
-        ],
-        person=None,
-        voice=None,
-        product_colour=None,
-        product_photos=[1],
+    submitted = free_plan_from(
+        checked_plan(
+            scenes=[
+                {
+                    "on_screen": "product",
+                    "starts_from": "drawn",
+                    "sound": "music",
+                    "seconds": 5,
+                    "shows": "The product on the counter.",
+                }
+            ],
+            person=None,
+            voice=None,
+            product_colour=None,
+            product_photos=[1],
+        )
     )
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": ad.url, "target_seconds": None})]),
-        turn(calls=[("show_plan_card", CARD)]),
         turn(calls=[("write_plan", submitted)]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(calls=[("create_music", {"mood": "Light acoustic guitar"})]),
-        turn(
-            calls=[
-                ("start_scene_agent", {"scene": 1, "instruction": "Film it.", "quotes": [ad.url]})
-            ]
-        ),
+        turn(calls=[draw()]),
         turn(says="I'm making the scene."),
-        turn(calls=[("assemble_ad", {})]),
+        turn(calls=[film(seconds=5)]),
+        turn(says="I'm filming the scene."),
+        turn(calls=[keep(1), ("assemble_ad", {})]),
+        turn(calls=[REVIEW_FIRST_AD]),
         turn(says="Here is your ad."),
     )
-    script_scene_agents(fake_model)
     with use_model(OwnerNotesProvider(ad, real=fake_model, fake=fake_model)):
         make_first_version(Chat(), ad, most_rounds=3)
 
     assert ToolCall.objects.get(tool="write_plan").answer == "made"
     job = Job.objects.get()
     assert job.scenes.get().line == line
-    assert job.person_looks and job.person_voice
+    assert job.cast and job.cast[0]["looks"] and job.cast[0]["voice"]
     assert read(job.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == saved.picture
     assert read(job.produced.get(kind=ProducedItem.Kind.CLIP).file) == saved.clip
     filmed = job.model_calls.get(purpose="make_broll_clip")
@@ -251,3 +257,27 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
     assert filmed.output == {"video_id": "round4-1"}
     assert filmed.tool_call is not None and filmed.tool_call.tool == "film"
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+
+def test_round_4_can_replay_a_visible_presenter_with_off_camera_speech(
+    tmp_path: Path, fake_model: FakeModel
+) -> None:
+    scene = SavedScene(1, "It sits here.", shows="She holds it.", person_shown="has face")
+    ad = SavedAd("8", tmp_path, "Round 4 product", "https://shop.test/mug", [], [scene])
+    provider = OwnerNotesProvider(ad, real=fake_model, fake=fake_model)
+    proposed = {
+        "idea": "Show where it fits.",
+        "product_photos": [],
+        "music_mood": "Quiet guitar",
+        "cast": [{"name": "Nina", "looks": "Dark curls", "gender": "woman", "voice": "Soft"}],
+    }
+
+    written = OneAgentWritePlan.model_validate(provider._replay_plan(proposed))
+
+    [shot] = written.scenes
+    [presenter, narrator] = written.cast
+    assert shot.shows == scene.shows and shot.line == scene.line
+    assert presenter.name == "Nina"
+    assert shot.people == [presenter.name] and shot.speaker == narrator.name
+    assert (presenter.looks, narrator.voice) == ("Dark curls", "Soft")
+    assert shot.for_storage().sound == "voice_over"

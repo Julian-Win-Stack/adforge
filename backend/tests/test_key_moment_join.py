@@ -45,7 +45,6 @@ def test_a_full_clip_has_no_trim_advice(end: float, length: float) -> None:
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
 
 
@@ -137,21 +136,17 @@ def test_the_chat_reviews_the_actual_cut_and_reports_the_effective_trim(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("legacy", [False, True], ids=["before-key-moment", "legacy-agent"])
-def test_an_older_plan_or_the_legacy_agent_can_still_join(
+def test_an_older_plan_can_still_join(
     planned: None,
     producer: ScriptedProducer,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    legacy: bool,
 ) -> None:
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
-    if legacy:
-        assert job.session is not None
-        job.session.one_agent = False
-        job.session.save(update_fields=["one_agent"])
-    start, length = (1, 3) if legacy else (0, 5)
+    # Older plans could save scene purposes before they could identify a key moment.
+    Job.objects.filter(pk=job.pk).update(key_moment=None)
+    start, length = 1, 3
     producer.told(
         "Save the window for the second shot.",
         ("set_cut_windows", {"windows": [{"scene": 2, "start": start, "length": length}]}),
@@ -160,12 +155,9 @@ def test_an_older_plan_or_the_legacy_agent_can_still_join(
     assert f"Scene 2 uses clip seconds {start} to {start + length}" in window
     assert "key moment" not in window
 
-    # Older plans did not have a key moment, although their scene purposes were saved.
-    if not legacy:
-        Job.objects.filter(pk=job.pk).update(key_moment=None)
     producer.told("Put it together.", ("create_music", {}), ("assemble_ad", {}), REVIEW_FIRST_AD)
     joined = results_of("assemble_ad")[-1]
     assert joined.startswith("Assembled the ad")
-    assert ("one world" in joined) is not legacy
+    assert "one world" in joined
     assert "key moment" not in joined and PURPOSE not in joined
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1

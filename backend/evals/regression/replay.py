@@ -76,6 +76,7 @@ def source_for(
     if stage == "clips":
         kept = read_json(folder / "kept-pictures.json", [])
         required = {
+            "call",
             "picture",
             "scene_id",
             "scene_row",
@@ -174,13 +175,13 @@ def _keep_plan(job: Job, prefix: dict[str, Any]) -> None:
         .values_list("steps__started_at", flat=True)
         .first()
     )
+    steps = SceneStep.objects.filter(scene__job=job)
+    steps.update(picture_step=None, picture=None, made_from=None)
     calls = _later_calls(job, set())
     AgentFixTry.objects.filter(agent_fix__step__scene__job=job).delete()
     AgentFix.objects.filter(step__scene__job=job).update(passed=None, kept=None, first_clip=None)
     _remove_calls(job, calls)
     AgentFix.objects.filter(step__scene__job=job).delete()
-    steps = SceneStep.objects.filter(scene__job=job)
-    steps.update(picture_step=None, picture=None, made_from=None)
     steps.delete()
     _remove_items(
         job,
@@ -265,6 +266,15 @@ def _later_calls(job: Job, keep: set[int]) -> set[int]:
                 tool__in=(
                     "start_scene_agent",
                     "pass_note",
+                    "draw_scene_picture",
+                    "edit_scene_picture",
+                    "use_shop_photo",
+                    "make_end_picture",
+                    "film",
+                    "keep_clip",
+                    "reuse_clip",
+                    "give_up",
+                    "file_scene_change",
                     "write_words_page",
                     "assemble_ad",
                     "look_at_clip",
@@ -304,8 +314,10 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
     from django.utils import timezone
 
     from agents.models import SystemNote, ToolCall
+    from agents.one_agent_scenes import MAKING_STEPS
     from chat.models import Message
     from jobs.models import (
+        HISTORICAL_SCENE_WORK,
         AgentFix,
         AgentFixTry,
         Job,
@@ -314,22 +326,37 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
         SceneStep,
     )
 
-    by_scene = {int(row["scene_id"]): row for row in selections}
-    if set(by_scene) != set(job.scenes.values_list("pk", flat=True)):
-        raise MissingPrefix("baseline has no kept starting picture for every scene")
+    kept_scenes = {int(row.get("kept_scene_id", row["scene_id"])) for row in selections}
+    if kept_scenes != set(job.scenes.exclude(kind=Scene.Kind.TEXT).values_list("pk", flat=True)):
+        raise MissingPrefix("baseline has no kept pre-film selection for every filmed scene")
+    by_scene: dict[int, dict[str, Any]] = {}
+    for row in selections:
+        scene_id = int(row["scene_id"])
+        earlier = by_scene.setdefault(scene_id, row)
+        if earlier["call"] != row["call"]:
+            raise MissingPrefix("baseline reused two different film selections from the same scene")
+    reused = {int(row["kept_scene_id"]): row for row in selections if "kept_scene_id" in row}
+    if set(reused).intersection(by_scene):
+        raise MissingPrefix("baseline reused a clip from a scene that also reused another clip")
+    selections = list(by_scene.values())
     for row in selections:
         if (
             not SceneStep.objects.filter(
-                pk=row["step"], scene_id=row["scene_id"], kind="scene_agent"
+                pk=row["step"],
+                scene_id=row["scene_id"],
+                kind__in=(HISTORICAL_SCENE_WORK, *MAKING_STEPS),
             ).exists()
             or not AgentFix.objects.filter(pk=row["fixing"], step_id=row["step"]).exists()
             or not SceneAgentRun.objects.filter(
                 pk=row["window"]["id"], agent_fix_id=row["fixing"]
             ).exists()
             or not SceneAgentRun.objects.filter(agent_fix_id=row["fixing"], number=1).exists()
-            or not job.produced.filter(
-                pk=row["picture"], scene_id=row["scene_id"], kind="starting_picture"
-            ).exists()
+            or (
+                row["picture"] is not None
+                and not job.produced.filter(
+                    pk=row["picture"], scene_id=row["scene_id"], kind="starting_picture"
+                ).exists()
+            )
         ):
             raise MissingPrefix("baseline has an incomplete kept-picture execution snapshot")
         if (
@@ -342,7 +369,7 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
             ).exists()
         ):
             raise MissingPrefix("baseline has an incomplete kept end-picture pair")
-    selected = {int(row["picture"]) for row in selections}
+    selected = {int(row["picture"]) for row in selections if row["picture"] is not None}
     selected.update(int(row["end_picture"]) for row in selections if row.get("end_picture"))
     kept = _picture_dependencies(job, selected)
     retained_steps = {int(row["step"]) for row in selections}
@@ -362,6 +389,8 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
         picture.sent = {**(picture.sent or {}), "run": row["window"]["id"]}
         picture.save(update_fields=["step", "sent"])
 
+    steps = SceneStep.objects.filter(scene__job=job)
+    steps.update(picture_step=None, picture=None, made_from=None)
     calls = _later_calls(job, retained_calls)
     AgentFixTry.objects.filter(agent_fix__step__scene__job=job).delete()
     AgentFix.objects.filter(step__scene__job=job).update(
@@ -370,9 +399,7 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
     # Preserve picture receipts before cascading old execution windows away.
     _remove_calls(job, calls)
     AgentFix.objects.filter(step__scene__job=job).exclude(pk__in=retained_fixes).delete()
-    unwanted_steps = SceneStep.objects.filter(scene__job=job).exclude(pk__in=retained_steps)
-    unwanted_steps.update(picture_step=None, picture=None, made_from=None)
-    unwanted_steps.delete()
+    steps.exclude(pk__in=retained_steps).delete()
     discarded = set(
         job.produced.filter(
             kind__in=("clip", "transcript", "line_audio", "finished_ad")
@@ -400,7 +427,11 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
             not in (
                 "id",
                 "scene_id",
+                "kind",
                 "tool_call_id",
+                "picture_step_id",
+                "picture_id",
+                "made_from_id",
                 "status",
                 "seen_at",
                 "taken_at",
@@ -412,12 +443,15 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
         }
         SceneStep.objects.filter(pk=step_id).update(
             **step,
-            status=SceneStep.Status.RUNNING,
+            kind=SceneStep.Kind.DRAW_SCENE_PICTURE
+            if row["picture"] is not None
+            else SceneStep.Kind.FILM_SCENE,
+            status=SceneStep.Status.FINISHED,
             seen_at=timezone.now(),
             taken_at=None,
-            finished_at=None,
-            producer_read_at=None,
-            result="",
+            finished_at=timezone.now(),
+            producer_read_at=timezone.now(),
+            result="Replayed the saved pre-film inputs.",
             reason="",
         )
         window = {
@@ -469,6 +503,15 @@ def _keep_pictures(job: Job, selections: list[dict[str, Any]]) -> None:
             )
         }
         AgentFix.objects.filter(pk=fix_id).update(**fix, said=[], scene_before=scene)
+    # Reuse is post-film work. Reopen its destination without its old clip or a fake
+    # starting-picture receipt. Its source scene is ready to film from the saved inputs.
+    for scene_id, row in reused.items():
+        scene = {
+            key: value
+            for key, value in row["kept_scene_row"].items()
+            if key not in ("id", "job_id", "status")
+        }
+        Scene.objects.filter(pk=scene_id, job=job).update(**scene, status=Scene.Status.PLANNED)
     job.status = Job.Status.READY_TO_RENDER
     job.words_page = None
     job.save(update_fields=["status", "words_page"])
@@ -490,27 +533,39 @@ def before_tool(stage: Stage | None, agent: Agent, call: ToolCall) -> str | None
             return "This run already replayed that stage; continue from its saved outputs."
     if (
         stage != "clips"
-        or call.agent_fix is None
-        or call.tool
-        not in (
-            "draw_starting_picture",
-            "edit_starting_picture",
-            "draw_silent_picture",
-            "use_real_photo",
-        )
+        or agent.name != "producer"
+        or call.tool not in ("draw_scene_picture", "edit_scene_picture", "use_shop_photo")
     ):
         return None
-    from agents.scene_agent.draw_starting_picture import current_picture
+    from agents.loop import Refused
+    from agents.one_agent_scenes import open_run
+    from agents.producer_common import _a_planned_scene
     from jobs import scene_pictures
+    from jobs.models import ProducedItem, SceneStep
 
-    picture = current_picture(call)
-    fixing = call.agent_fix
-    failed = fixing.tries.filter(clip__isnull=False, passed=False).exists()
+    number, ad = call.arguments.get("scene"), call.arguments.get("ad")
+    if not isinstance(number, int) or (ad is not None and not isinstance(ad, int)):
+        return None
+    try:
+        scene = _a_planned_scene(call, number, ad=ad)
+    except Refused:
+        return None
+    picture = (
+        scene.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
+        )
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    run = open_run(scene)
     if (
         picture is not None
         and (picture.ruling or {}).get("status") in ("passed", "unchecked")
-        and scene_pictures.matches(picture, fixing.step.scene)
-        and not failed
+        and scene_pictures.matches(picture, scene)
+        and run is not None
+        and not run.agent_fix.tries.filter(
+            sent__scene_run=run.pk, clip__isnull=False, passed=False
+        ).exists()
     ):
         return (
             "The kept starting picture was replayed and is still current; film it before redrawing."

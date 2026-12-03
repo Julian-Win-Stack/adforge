@@ -90,14 +90,12 @@ def _shown(
 ) -> tuple[list[CardVersion], ProducedItem | None]:
     if made is None:
         made = work.versions(scene)
-    running_steps, unselected_steps, rulings = _try_results(scene)
-    findings = {}
-    if scene.job.session is not None and scene.job.session.one_agent:
-        findings = dict(
-            SceneAgentRun.objects.filter(agent_fix__step__scene=scene, kept_id__isnull=False)
-            .order_by("finished_at", "pk")
-            .values_list("kept_id", "still_wrong")
-        )
+    running_steps, retrying_steps, unselected_steps, rulings = _try_results(scene)
+    findings = dict(
+        SceneAgentRun.objects.filter(agent_fix__step__scene=scene, kept_id__isnull=False)
+        .order_by("finished_at", "pk")
+        .values_list("kept_id", "still_wrong")
+    )
     # Each version with a clip, as the version the card shows it as: a clip brought back is
     # the one it was brought back from.
     shown_as: dict[int, int] = {}
@@ -149,7 +147,12 @@ def _shown(
                 refilm=work.version_refilm_offer(scene, version)
                 if work.version_refilm_reason(scene, clip)
                 else "",
-                status=_status(here, verdict, working=clip.step_id in running_steps),
+                status=_status(
+                    here,
+                    verdict,
+                    working=clip.step_id in running_steps
+                    or (verdict == "fail" and clip.step_id in retrying_steps),
+                ),
                 still_wrong=findings.get(clip.pk, ""),
             )
         )
@@ -193,34 +196,53 @@ def missing_clip(scene: Scene, number: int, clips: list[CardVersion]) -> str:
     return f"Scene {scene.number} has no clip {number}. Choose from {choices}."
 
 
-def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, Any] | None]]:
+def _try_results(
+    scene: Scene,
+) -> tuple[set[int], set[int], set[int], dict[int, dict[str, Any] | None]]:
     """Running and unselected try steps and their clip rulings, read in one query.
 
     A try's clip step counts as finished for visibility even before the check starts.
     Its parent scene step is the one that is still running. A stopped step can also
     leave behind a saved clip whose judge never got to a result. Read the clip by its
-    filming step because the try only links it once the judge is done.
+    filming step because the try only links it once the judge is done. A failed clip is
+    being redone when a direct film in the same run is active. Only the current film is
+    checking.
     """
+    active_films = SceneStep.objects.filter(
+        kind=SceneStep.Kind.FILM_SCENE, status=SceneStep.Status.RUNNING
+    )
     tries = AgentFixTry.objects.filter(
         agent_fix__step__scene=scene,
         agent_fix__is_scene_agent=True,
         step__produced__kind=ProducedItem.Kind.CLIP,
     ).annotate(
-        filming=Exists(
-            SceneStep.objects.filter(
-                tool_call_id=OuterRef("tool_call_id"),
-                kind=SceneStep.Kind.FILM_SCENE,
-                status=SceneStep.Status.RUNNING,
+        filming=Exists(active_films.filter(tool_call_id=OuterRef("tool_call_id"))),
+        retrying=Exists(
+            active_films.filter(
+                tool_call__scene_run_id=OuterRef("tool_call__scene_run_id"),
             )
-        )
+        ),
     )
     running_steps: set[int] = set()
+    retrying_steps: set[int] = set()
     unselected_steps: set[int] = set()
     rulings: dict[int, dict[str, Any] | None] = {}
-    for step, parent_status, filming, clip, first, passed, kept, saved, ruling in tries.values_list(
+    for (
+        step,
+        parent_status,
+        filming,
+        retrying,
+        clip,
+        first,
+        passed,
+        kept,
+        saved,
+        ruling,
+    ) in tries.values_list(
         "step_id",
         "agent_fix__step__status",
         "filming",
+        "retrying",
         "clip_id",
         "agent_fix__first_clip_id",
         "agent_fix__passed_id",
@@ -231,10 +253,12 @@ def _try_results(scene: Scene) -> tuple[set[int], set[int], dict[int, dict[str, 
         running = filming or parent_status == SceneStep.Status.RUNNING
         if running:
             running_steps.add(step)
+        if retrying:
+            retrying_steps.add(step)
         if clip is None or clip not in (first, passed, kept):
             unselected_steps.add(step)
         rulings[saved] = ruling
-    return running_steps, unselected_steps, rulings
+    return running_steps, retrying_steps, unselected_steps, rulings
 
 
 def _status(here: bool, verdict: Verdict, *, working: bool) -> ClipStatus | None:
