@@ -33,6 +33,7 @@ const circles = new Set([
   ".scene-status-ring", // clip progress
   ".scene-thumb-badge", // mark over a shot thumbnail
   ".notice-list-item::before", // list bullet
+  ".composer-preview-remove", // the remove button on an attached file
   ".session-item.active .session-open::before", // the open chat
 ]);
 
