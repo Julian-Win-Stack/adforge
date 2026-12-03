@@ -376,10 +376,13 @@ export async function getMessagesSince(
   sessionId: string,
   after: number,
   changedAfter: number | null = null,
+  pictureKeys: readonly string[] = [],
 ): Promise<Polled> {
   const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
+  const trackedPictures =
+    pictureKeys.length > 0 ? `&picture_keys=${encodeURIComponent(pictureKeys.join(","))}` : "";
   const response = await fetch(
-    `/api/sessions/${sessionId}/messages/?after=${after}${changes}&picture_progress=1`,
+    `/api/sessions/${sessionId}/messages/?after=${after}${changes}&picture_progress=1${trackedPictures}`,
     {
       headers: { "X-Step-Line-Format": "parts" },
     },

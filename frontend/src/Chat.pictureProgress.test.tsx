@@ -44,15 +44,26 @@ async function openChat() {
     landed: [] as { key: string; seq: number }[],
   };
   const requests: URL[] = [];
+  let nextPollFails = false;
   vi.stubGlobal("fetch", async (url: string) => {
     const path = new URL(url, "http://chat.example");
     if (!path.pathname.endsWith("/messages/")) return Response.json([]);
     requests.push(path);
+    if (nextPollFails) {
+      nextPollFails = false;
+      return new Response(null, { status: 500 });
+    }
     const after = Number(path.searchParams.get("after"));
+    const keys = path.searchParams.get("picture_keys")?.split(",") ?? [];
     return Response.json(
       messages.filter(({ seq }) => seq > after),
       {
-        headers: { "X-Picture-Progress": JSON.stringify(progress) },
+        headers: {
+          "X-Picture-Progress": JSON.stringify({
+            active: progress.active,
+            landed: progress.landed.filter(({ key }) => keys.includes(key)),
+          }),
+        },
       },
     );
   });
@@ -70,12 +81,16 @@ async function openChat() {
   const nextPoll = async () => {
     await act(async () => vi.advanceTimersByTimeAsync(2000));
   };
-  return { messages, progress, requests, nextPoll };
+  const refuseNextPoll = () => {
+    nextPollFails = true;
+  };
+  return { messages, progress, requests, nextPoll, refuseNextPoll };
 }
 
 test("the picture frame starts from the server's age and gives way to one finished picture", async () => {
-  const { messages, nextPoll, progress, requests } = await openChat();
+  const { messages, nextPoll, progress, requests, refuseNextPoll } = await openChat();
   expect(requests[0].searchParams.get("picture_progress")).toBe("1");
+  expect(requests[0].searchParams.has("picture_keys")).toBe(false);
   expect(screen.queryByRole("progressbar")).toBeNull();
 
   progress.active = [picture("mug")];
@@ -88,17 +103,25 @@ test("the picture frame starts from the server's age and gives way to one finish
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(Number(frame.getAttribute("aria-valuenow"))).toBeGreaterThan(63);
 
+  refuseNextPoll();
+  await nextPoll();
+  expect(screen.getByRole("progressbar")).toBe(frame);
+  expect(requests.at(-1)?.searchParams.get("picture_keys")).toBe("mug");
+
   messages.push(landed(2, "/desk-mug.png"));
   progress.active = [];
   progress.landed = [{ key: "mug", seq: 2 }];
   await nextPoll();
+  expect(requests.at(-1)?.searchParams.get("picture_keys")).toBe("mug");
   expect(screen.queryByRole("progressbar")).toBeNull();
   const [image] = screen.getAllByRole("img", { name: /Picture the agent made/ });
   expect(image.getAttribute("src")).toBe("/desk-mug.png");
+  await nextPoll();
+  expect(requests.at(-1)?.searchParams.has("picture_keys")).toBe(false);
 });
 
 test("scene picture frames keep their start order and settle independently", async () => {
-  const { messages, nextPoll, progress } = await openChat();
+  const { messages, nextPoll, progress, requests } = await openChat();
   progress.active = [
     picture("first-scene", "Ad 1 · Scene 1 picture"),
     picture("another-scene", "Ad 2 · Scene 1 picture"),
@@ -116,6 +139,7 @@ test("scene picture frames keep their start order and settle independently", asy
   progress.active = [progress.active[1]];
   progress.landed = [{ key: "first-scene", seq: 2 }];
   await nextPoll();
+  expect(requests.at(-1)?.searchParams.get("picture_keys")).toBe("first-scene,another-scene");
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   expect(screen.getByText("Ad 2 · Scene 1 picture")).toBeTruthy();
   expect(screen.getAllByRole("img", { name: /Picture the agent made/ })).toHaveLength(1);

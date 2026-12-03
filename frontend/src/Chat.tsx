@@ -82,6 +82,7 @@ export function Chat({
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
+  const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
@@ -162,6 +163,7 @@ export function Chat({
   });
 
   useEffect(() => {
+    pictureKeys.current = [];
     if (sessionId === null) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -176,12 +178,13 @@ export function Chat({
       try {
         const id = sessionId as string;
         const seen = lastSeq.current;
-        let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
+        const trackedPictures = pictureKeys.current;
+        let polled = await getMessagesSince(id, seen, lastChange.current, trackedPictures);
         if (stopped) return;
         const beforePlan = planSeen.current;
         if (!sameScenePlan(polled.scenePlan, beforePlan) && lastSeq.current > 0) {
           // Replanning changes which scene old messages refer to. Refresh their cards.
-          polled = await getMessagesSince(id, 0, lastChange.current);
+          polled = await getMessagesSince(id, 0, lastChange.current, trackedPictures);
           if (stopped) return;
           const refreshed = polled.messages;
           const through = refreshed.at(-1)?.seq ?? 0;
@@ -220,6 +223,7 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
         const observedAt = performance.now();
         setPictureActivity((previous) =>
           updatePictureActivity(previous, polled.pictureProgress, observedAt),
