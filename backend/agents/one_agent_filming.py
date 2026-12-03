@@ -8,7 +8,7 @@ from chat import messages
 from chat.models import Attachment, Message
 from gateway.models import ModelCall
 from jobs import colours, cut_and_send, library, notices, pace, scene_pictures, script_words, work
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
 
 from . import execution_boundary, one_agent_scenes, scene_agent, step_signals
@@ -20,6 +20,18 @@ from .scene_agent.film import judge_picture_references, render_try, submit_try
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
 from .scene_agent.reference import pieces_for
 from .scene_forms import prose_video_prompt
+
+SAME_SCENE_TRIES = 2
+CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
+CLIP_LIMIT_REACHED = (
+    "All four clip tries of this run have been used. Keep the best take that shows the "
+    "scene's purpose, or give up the scene."
+)
+UNCHANGED_THIRD_TRY = (
+    "This third try used the same planned action as try 2. Change the angle, framing or "
+    "action for the next try and carry the same purpose."
+)
+KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 
 
 def submitted_films() -> QuerySet[ModelCall]:
@@ -56,8 +68,8 @@ class FilmScene(AdTool):
                 scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
                 one_agent_scenes.require_idle_scene(scene)
                 run = one_agent_scenes.open_run(scene)
-                if run is not None and lifecycle.clips_used_up(run):
-                    raise Refused(lifecycle.CLIP_LIMIT_REACHED)
+                if run is not None and run.clips >= CLIP_TRIES:
+                    raise Refused(CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
                 picture = self.starting_picture(scene)
                 one_agent_scenes.start_making_step(
@@ -144,13 +156,15 @@ def film(step: SceneStep) -> ProducedItem:
             seconds=tool.clip_seconds(scene),
             picture_photos=judge_picture_references(scene, picture, colour),
         )
-        row = submit_try(fixing, call, run, picture, prompt, sent, background_step=step)
+        row = submit_try(
+            fixing, call, run, picture, prompt, sent, background_step=step, clip_limit=CLIP_TRIES
+        )
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
         raise Refused(
             "The video request was interrupted before its receipt was saved. It may have been "
             "billed. Repeat the request only if the owner asks for a new clip."
         )
-    render_try(fixing, row, transcribe=bool(step.line), background_step=step)
+    render_try(fixing, row, transcribe=bool(step.line), background_step=step, clip_limit=CLIP_TRIES)
     assert row.clip is not None
     return row.clip
 
@@ -163,20 +177,69 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
         role=Message.Role.NOTICE,
         step=step_signals.signal(step, Message.StepState.MADE),
     )
-    result = lifecycle._told(clip.agent_try, step.tool_call.scene_run)
+    row = clip.agent_try
+    run = step.tool_call.scene_run
+    result = lifecycle._told(row, run, clip_limit=CLIP_TRIES)
     words = ""
+    speech_has_finding = False
     if step.line:
         transcript = work.clip_transcript(clip)
         if transcript is None:
             words = "\nThe spoken words could not be read back."
+            speech_has_finding = True
         else:
             heard = transcript.text
             match = script_words.tidy(heard) == script_words.tidy(step.line)
-            finding = (
+            speech_has_finding = not match
+            read_back = (
                 "They match the planned line." if match else "They differ from the planned line."
             )
-            words = f"\nWords heard: {heard!r}. {finding}"
-    return ToolResult(f"Scene {step.scene.number}. {result.text}{words}", result.pictures)
+            words = f"\nWords heard: {heard!r}. {read_back}"
+    ruling = clip.ruling or {}
+    finding = (
+        speech_has_finding
+        or ruling.get("verdict") in {"fail", "unsure"}
+        or bool(ruling.get("detail_not_shown"))
+    )
+    notes = retry_notes(step, row, finding=finding)
+    return ToolResult(f"Scene {step.scene.number}. {result.text}{words}{notes}", result.pictures)
+
+
+def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
+    """Report what the next try can address, including a third try with the same action."""
+    advice = retry_advice(step.scene, row.number) if finding else ""
+    run = step.tool_call.scene_run
+    if run is not None and _unchanged_third_try(step, row, run):
+        advice += f"\n{UNCHANGED_THIRD_TRY}"
+    return advice
+
+
+def _unchanged_third_try(step: SceneStep, row: AgentFixTry, run: SceneAgentRun) -> bool:
+    if row.number != SAME_SCENE_TRIES + 1:
+        return False
+    previous = _tries(run).filter(number=SAME_SCENE_TRIES).select_related("step").first()
+    return previous is not None and previous.step is not None and previous.step.shows == step.shows
+
+
+def retry_advice(scene: Scene, number: int) -> str:
+    """Advice for a failed or flawed filmed try, from the ad and scene as saved."""
+    if number <= SAME_SCENE_TRIES:
+        phase = f"the scene as written, try {number} of {SAME_SCENE_TRIES}"
+    else:
+        phase = f"a different scene with the same purpose, try {number - SAME_SCENE_TRIES} of 2"
+    if number < SAME_SCENE_TRIES:
+        action = (
+            "Fix what went wrong in this scene first. Try a smaller action, a bigger view "
+            "of the product, or an edit to the starting picture."
+        )
+    elif number < CLIP_TRIES:
+        action = (
+            "Try a different scene that shows the same purpose. A new angle, framing or "
+            "simpler action can carry it."
+        )
+    else:
+        action = "Keep the best take that shows the purpose, or give up if no take shows it."
+    return f"\nIdea: {scene.job.idea}\nPurpose: {scene.purpose}\nThis was {phase}. {action}"
 
 
 def _ready_run(scene: Scene) -> SceneAgentRun:
@@ -188,7 +251,10 @@ def _ready_run(scene: Scene) -> SceneAgentRun:
 
 
 class KeepSceneClip(AdTool, KeepClip):
-    """Finish this scene's run with a filmed try. Use the judge's advice and your own check."""
+    """Finish the run with the best filmed try that shows the scene's purpose. Small flaws
+    outside the product can stay when the take shows the purpose. Leave out a wrong-looking
+    product or a take that misses the purpose. Keep at least two seconds of the action.
+    Use the judge's advice and your own check."""
 
     scene: int
     try_number: int = Field(alias="try", ge=1, description="Try number from this scene's run.")
@@ -204,7 +270,14 @@ class KeepSceneClip(AdTool, KeepClip):
             note = self._clean_note(filmed.clip, words)
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
-            _keep(run.agent_fix, run, filmed.clip, snapshot=filmed.scene_row, still_wrong=words)
+            filmed_plan = filmed.step.plan_choices if filmed.step is not None else {}
+            _keep(
+                run.agent_fix,
+                run,
+                filmed.clip,
+                snapshot={**filmed_plan, **filmed.scene_row},
+                still_wrong=words,
+            )
             kept = run.agent_fix.kept
             assert kept is not None
             messages.add(
@@ -229,7 +302,9 @@ class KeepSceneClip(AdTool, KeepClip):
 
 
 class GiveUpScene(AdTool):
-    """End this scene's run without keeping a new clip. Say what happened and what you'll do."""
+    """End this run when no take shows the scene's purpose. Say why and what you'll do
+    instead. You can reshape the ad, carry the purpose in another scene, or move the camera
+    over a shop photo. Choose what makes the best ad."""
 
     name = "give_up"
     scene: int
@@ -245,14 +320,17 @@ class GiveUpScene(AdTool):
             run = _ready_run(scene)
             explanation = f"{reason} Alternative: {alternative}"
             kept = scene_agent.abandon_run(run.agent_fix, run, explanation)
+            outcome = (
+                KEPT_PREVIOUS_CLIP
+                if kept
+                else f"Scene {scene.number}'s run ended without a new clip."
+            )
             if not kept:
                 notices.post_notice(
                     scene.job,
                     notices.SCENE_WITHOUT_CLIP,
-                    f"Scene {scene.number}'s run ended without a new clip. {explanation}",
+                    f"{outcome} {explanation}",
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-            return scene_agent.checkpoint_ending(
-                call, run, f"Scene {scene.number}'s run ended without a new clip. {explanation}"
-            )
+            return scene_agent.checkpoint_ending(call, run, f"{outcome} {explanation}")

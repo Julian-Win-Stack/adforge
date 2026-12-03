@@ -1,6 +1,7 @@
 """Run the Producer's own scene steps using the saved runs that the cards read."""
 
 from collections.abc import Sequence
+from typing import Any
 
 from django.db import transaction
 from pydantic import BaseModel, Field
@@ -11,13 +12,13 @@ from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import library_items, scene_references, work
 from jobs.library import library_of
-from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
 from . import hard_list, scene_agent
 from .loop import Refused
 from .models import ToolCall
-from .producer_common import AdTool, _a_checked_scene
+from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_pictures import library_ancestry
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
@@ -33,11 +34,12 @@ from .scene_agent.draw_starting_picture import (
 MAKING_STEPS = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
 
 
-def locked_scene(call: ToolCall, number: int, *, ad: int | None) -> Scene:
+def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: bool = True) -> Scene:
     """Read the current scene while holding the ad lock, even across an edit or replan."""
-    scene = _a_checked_scene(call, number, ad=ad)
+    read_scene = _a_checked_scene if needs_clip else _a_planned_scene
+    scene = read_scene(call, number, ad=ad)
     Job.objects.select_for_update().get(pk=scene.job_id)
-    locked = _a_checked_scene(call, number, ad=ad)
+    locked = read_scene(call, number, ad=ad)
     if locked.pk != scene.pk:
         raise Refused("The scene changed. Read the current plan and choose its scene.")
     return locked
@@ -60,6 +62,22 @@ def open_run(scene: Scene) -> SceneAgentRun | None:
         .order_by("-created_at", "-pk")
         .first()
     )
+
+
+def run_inputs(scene: Scene) -> dict[str, Any]:
+    return {**lifecycle._row(scene), **{field: getattr(scene, field) for field in PLAN_CHOICES}}
+
+
+def record_run_edit(run: SceneAgentRun, before: dict[str, Any], scene: Scene) -> None:
+    """Remember a direct edit so the agent can choose a take from before it."""
+    after = run_inputs(scene)
+    owner_replaced_line = before["owner_words"] != after["owner_words"]
+    for name, value in after.items():
+        if before[name] == value or (owner_replaced_line and name in {"line", "owner_words"}):
+            continue
+        original, last = run.scene_edits.get(name, (before[name], before[name]))
+        run.scene_edits[name] = [original if before[name] == last else before[name], value]
+    run.save(update_fields=["scene_edits"])
 
 
 def start_making_step(
@@ -146,7 +164,8 @@ class DrawScenePicture(AdTool):
         hard_list.refuse_how_to_photo(scene.job, list(named))
 
         session_id = scene.job.session_id
-        assert session_id is not None
+        if session_id is None:
+            raise Refused("Draw the scene's starting picture in its ad's chat.")
         earlier = ProducedItem.objects.filter(
             job__session_id=session_id,
             kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
