@@ -1,4 +1,5 @@
-"""Page-video scenes draw in the video's colour and film with its movement reference."""
+"""A video the owner sent gives a scene its movement; the shop's own page videos never reach
+filming."""
 
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +27,7 @@ from .test_broll_sent_list_end_to_end import (
     PICKED,
     PRESSED,
     a_plan,
+    as_owner_videos,
     item_of,
     page_with_a_video,  # noqa: F401
     watched,
@@ -87,6 +89,36 @@ def video_scene_ready(
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("produce", lambda _: turn())
+    if scenario != "page":
+        as_owner_videos()
+
+
+@pytest.mark.parametrize("video_scene_ready", ["page"], indirect=True)
+@pytest.mark.without_end_card_rules
+def test_a_page_video_moment_is_never_sent_to_filming(
+    fake_model: FakeModel,
+    video_scene_ready: None,
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    # The archived plan gave scene 2 a page-video moment before page videos were barred.
+    _make(fake_model, steps, say, draw(2))
+    calling(fake_model, say, _film(2, examples=[_example()]))
+    answer = results_of("film")[-1]
+    assert answer.startswith("Refused:") and "page video 1" in answer
+    assert "no_piece" in answer
+
+    calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
+    refused = results_of("set_references")[-1]
+    assert refused.startswith("Refused:") and "page video 1" in refused
+    assert Scene.objects.get(number=3).piece is None
+
+    calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
+    _make(fake_model, steps, say, draw(2))
+    _make(fake_model, steps, say, _film(2))
+    (sent,) = handoffs("make_broll_clip")
+    assert sent["starting_picture"]
+    assert not sent.get("reference_videos")
 
 
 REFERENCE_MOVE = "Copy the pump pressing movement."
@@ -163,7 +195,7 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
 
 @pytest.mark.parametrize("refused", [False, True])
 @pytest.mark.without_end_card_rules
-def test_page_video_scene_uses_an_example_with_its_watched_moment(
+def test_an_owner_video_scene_uses_an_example_with_its_watched_moment(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,
@@ -248,7 +280,7 @@ def test_a_piece_too_short_to_send_is_left_out_of_reference_filming_with_a_notic
 
 
 @pytest.mark.without_end_card_rules
-def test_page_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
+def test_an_owner_video_film_uses_the_planned_piece_without_a_look_or_video_purpose(
     fake_model: FakeModel,
     video_scene_ready: None,
     steps: HeldSteps,

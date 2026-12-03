@@ -36,6 +36,7 @@ from jobs.models import (
 )
 from jobs.picture_rules import SIDE_RULE
 from jobs.recolour import recolour
+from jobs.scene_details import ScenePiece
 from jobs.scene_look import with_ad_look
 
 from . import (
@@ -60,7 +61,7 @@ from .scene_agent.film import (
     submit_try,
 )
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
-from .scene_agent.reference import pieces_for
+from .scene_agent.reference import pieces_for, refuse_page_video
 from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
 
 SAME_SCENE_TRIES = 2
@@ -175,6 +176,8 @@ class FilmScene(AdTool):
                         "Name the one speaker for this line with edit_scene before filming."
                     )
                 self.clip_seconds(scene)
+                if scene.piece is not None:
+                    refuse_page_video(scene, ScenePiece.model_validate(scene.piece))
                 examples = self.example_items(scene)
                 picture = None if examples else self.starting_picture(scene)
                 source = None
