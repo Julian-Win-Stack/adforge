@@ -302,8 +302,13 @@ class AddToLibrary(Tool):
         )
         if not added and not watched:
             raise Failed(f"nothing was added to the library.\n{said}")
+        handoff = (
+            "For a scene note, use the library item in that scene's draw_scene_picture picks."
+            if call.session.one_agent
+            else "Pass a scene its owner's direction with pass_note."
+        )
         return (
-            f"{said}\nPass a scene its owner's direction with pass_note. "
+            f"{said}\n{handoff} "
             "Call see on a library_item by its number "
             "when you need to know what it shows. For a file you can't use, call "
             "cant_use_owner_files with a plain reason."

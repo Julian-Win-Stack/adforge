@@ -11,7 +11,7 @@ from jobs import colours, cut_and_send, library, notices, pace, scene_pictures, 
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
 
-from . import execution_boundary, one_agent_scenes, scene_agent, step_signals
+from . import execution_boundary, one_agent_changes, one_agent_scenes, scene_agent, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -61,13 +61,20 @@ class FilmScene(AdTool):
         default=None,
         description="Source clip length, 5 to 15 whole seconds. Null uses the planned length.",
     )
+    owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
             if not call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).exists():
                 scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
                 one_agent_scenes.require_idle_scene(scene)
-                run = one_agent_scenes.open_run(scene)
+                run, filing = one_agent_changes.run_for_work(
+                    call,
+                    scene,
+                    one_agent_scenes.open_run(scene),
+                    filming=True,
+                    owner_asked=self.owner_asked,
+                )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise Refused(CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
@@ -79,6 +86,7 @@ class FilmScene(AdTool):
                     run=run,
                     note=self.description,
                     picture=picture,
+                    filing=filing,
                 )
                 scene.plan_again()
         return f"Started filming scene {self.scene}. You'll see the clip when it is ready."
@@ -202,7 +210,11 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
         or bool(ruling.get("detail_not_shown"))
     )
     notes = retry_notes(step, row, finding=finding)
-    return ToolResult(f"Scene {step.scene.number}. {result.text}{words}{notes}", result.pictures)
+    filed = one_agent_changes.result(run, step)
+    return ToolResult(
+        f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}",
+        result.pictures,
+    )
 
 
 def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
@@ -257,26 +269,47 @@ class KeepSceneClip(AdTool, KeepClip):
     Use the judge's advice and your own check."""
 
     scene: int
-    try_number: int = Field(alias="try", ge=1, description="Try number from this scene's run.")
+    try_number: int = Field(
+        alias="try", ge=0, description="Try from this run, or 0 for the earlier owner-asked clip."
+    )
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
             run = _ready_run(scene)
-            filmed = _tries(run).filter(number=self.try_number, clip__isnull=False).first()
-            if filmed is None or filmed.clip is None:
-                raise Refused("Choose a filmed try from this scene's run.")
+            if self.try_number == 0:
+                clip = run.agent_fix.first_clip
+                if run.asked_filing_id is None or clip is None:
+                    raise Refused("Try 0 is only the earlier clip of an owner-asked remake.")
+                snapshot = (
+                    lifecycle._row(scene)
+                    if clip.step is None
+                    else {
+                        **clip.step.plan_choices,
+                        "line": clip.step.line,
+                        "shows": clip.step.shows,
+                    }
+                )
+                label = "the earlier clip"
+            else:
+                filmed = _tries(run).filter(number=self.try_number, clip__isnull=False).first()
+                if filmed is None or filmed.clip is None:
+                    raise Refused("Choose a filmed try from this scene's run.")
+                clip = filmed.clip
+                filmed_plan = filmed.step.plan_choices if filmed.step is not None else {}
+                snapshot = {**filmed_plan, **filmed.scene_row}
+                label = f"try {self.try_number}"
             words = self.still_wrong.strip()
-            note = self._clean_note(filmed.clip, words)
+            note = self._clean_note(clip, words)
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
-            filmed_plan = filmed.step.plan_choices if filmed.step is not None else {}
             _keep(
                 run.agent_fix,
                 run,
-                filmed.clip,
-                snapshot={**filmed_plan, **filmed.scene_row},
+                clip,
+                snapshot=snapshot,
                 still_wrong=words,
+                reason="Kept the earlier clip" if self.try_number == 0 else "",
             )
             kept = run.agent_fix.kept
             assert kept is not None
@@ -297,7 +330,7 @@ class KeepSceneClip(AdTool, KeepClip):
                 ),
             )
             return scene_agent.checkpoint_ending(
-                call, run, f"Kept try {self.try_number} for scene {scene.number}.\n{note}"
+                call, run, f"Kept {label} for scene {scene.number}.\n{note}"
             )
 
 

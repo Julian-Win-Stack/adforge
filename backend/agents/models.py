@@ -256,6 +256,10 @@ class AskedChangeFiling(models.Model):
     tool_call = models.ForeignKey(ToolCall, on_delete=models.CASCADE, related_name="+")
     instruction = models.TextField()
     refusal = models.TextField(blank=True, db_default="")
+    before_clip = models.ForeignKey(
+        "jobs.ProducedItem", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    scene_edits = models.JSONField(default=dict, blank=True, db_default={})
 
     class Meta:
         constraints = [
