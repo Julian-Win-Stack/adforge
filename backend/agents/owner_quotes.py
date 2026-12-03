@@ -52,6 +52,16 @@ def check_session_quotes(
     return check_quotes(_said(session, through), quotes)
 
 
+def is_owner_sentence(session: Session, quote: str, *, through: int) -> bool:
+    """Check a full sentence or standalone line, so a quote cannot drop a negation."""
+    words = _words(quote.strip().rstrip(".!?"))
+    return bool(words) and any(
+        _words(sentence.strip().rstrip(".!?")) == words
+        for message in _said(session, through)
+        for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", message.text)
+    )
+
+
 def checked_owner_lines(
     session: Session, lines: Iterable[str], *, through: int | None = None
 ) -> set[str]:

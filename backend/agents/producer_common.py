@@ -1,5 +1,6 @@
 """Shared lookups, checks and reply helpers for the Producer's tools."""
 
+import re
 from collections.abc import Collection
 from datetime import datetime
 
@@ -16,9 +17,63 @@ from jobs.models import (
     SceneStep,
 )
 
-from . import picture_budget, producer_history
+from . import asked_changes, owner_quotes, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
+
+_VIDEO = r"(?:videos?|footage|clips?)"
+_STILLS = r"(?:text|words?|stills?|(?:still )?(?:photos?|images?|pictures?)|graphics?)"
+_SCENE = r"(?:ads?|scenes?|shots?|cuts?|screens?|slides?|open(?:er|ing))"
+_TEXT_ONLY = rf"(?:{_STILLS}[- ]only|(?:just|only) (?:(?:a|the) )?{_STILLS})"
+_NO_VIDEO = rf"(?:with no|without(?: a| any)?|instead of) (?:the )?{_VIDEO}"
+_SCENE_WITHOUT_FOOTAGE = re.compile(
+    rf"\b(?:{_STILLS}[- ]only {_SCENE}|{_SCENE}\b[^.!?]*\b(?:{_TEXT_ONLY}|{_NO_VIDEO}))\b"
+)
+_REQUEST_START = (
+    r"^(?:(?:yes|ok(?:ay)?),? )?(?:(?:for|in) [^,.!?]+, )?"
+    r"(?:please )?(?:(?:can|could|would) you )?"
+)
+_ASK_TO_EDIT = re.compile(
+    _REQUEST_START + r"(?:add|change|create|give|include|keep|make|replace|show|switch|use|write|"
+    r"(?:i|we) (?:want|need|would like)|(?:i|we)'d like)\b"
+)
+_SHORT_TEXT_ONLY_ASK = re.compile(
+    rf"^(?:please )?(?:(?:use|show) )?(?:{_TEXT_ONLY}|(?:no|skip) (?:the )?{_VIDEO})"
+    rf"(?: (?:for|in|on) [^.?!]*\b{_SCENE}\b[^.?!]*)?(?:,? please)?[.!?]?$"
+)
+_NEGATED_ASK = re.compile(r"\b(?:not|never|avoid|don't|doesn't|shouldn't)\b")
+_DECLINED_TEXT_ONLY = re.compile(rf"\b(?:instead of|rather than|skip) (?:a |the )?{_TEXT_ONLY}\b")
+_REPLACEMENT = re.compile(
+    _REQUEST_START + r"(?:replace|change|switch)\b[^.!?]*?\b(?:with|to|into) ([^.?!]+)"
+)
+_REQUESTED_MODE = re.compile(rf"\b(?:{_TEXT_ONLY}|{_NO_VIDEO})\b")
+
+
+def _asks_for_text_only(quote: str) -> bool:
+    request = " ".join(quote.casefold().replace("’", "'").split())
+    if _NEGATED_ASK.search(request) or _DECLINED_TEXT_ONLY.search(request):
+        return False
+    replacement = _REPLACEMENT.search(request)
+    if replacement is not None and not _REQUESTED_MODE.search(replacement[1]):
+        return False
+    return bool(
+        _SHORT_TEXT_ONLY_ASK.fullmatch(request)
+        or (_ASK_TO_EDIT.match(request) and _SCENE_WITHOUT_FOOTAGE.search(request))
+    )
+
+
+def text_only_refusal(call: ToolCall, quote: str | None) -> str | None:
+    """Require the owner's own request from the chat the Producer has read."""
+    if quote and _asks_for_text_only(quote):
+        message = asked_changes.owner_message_for(call)
+        if message is not None and owner_quotes.is_owner_sentence(
+            call.session, quote, through=message.seq
+        ):
+            return None
+    return (
+        "A scene without video needs the owner's exact request for it. Put the words over "
+        "a filmed shot or on the end card, where a guarantee, returns line or warranty can go."
+    )
 
 
 def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) -> str:

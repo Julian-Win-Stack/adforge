@@ -200,9 +200,15 @@ def test_a_text_only_scene_can_be_changed_back_to_footage(
     planned: None, producer: ScriptedProducer
 ) -> None:
     footage = free_from_checked(product_plan()["scenes"][1]) | {"purpose": PURPOSE}
-    words_only = {**footage, "text_only": True, "shows": "The offer appears on plain text."}
+    request = "Use a text-only screen instead of video in the second scene."
+    words_only = {
+        **footage,
+        "text_only": True,
+        "shows": "The offer appears on plain text.",
+        "owner_text_only_quote": request,
+    }
     producer.told(
-        "Use words in the second scene first.",
+        request,
         ("edit_scene", {"scene": 2, "scene_plan": words_only}),
         turn(),
     )

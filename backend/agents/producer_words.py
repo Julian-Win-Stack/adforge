@@ -34,7 +34,7 @@ seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accept
 {pace.END_CARD_SECONDS} seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.LONG_END_CARD_MAX}.
 If the edit is short, let shots play longer with set_cut_windows. Keep the end card at its
 chosen length.
-Use the page for the words and background of a text-only cut. It plays at its planned length.
+For a text-only cut the owner asked for, the page draws its words and background for its duration.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
 """

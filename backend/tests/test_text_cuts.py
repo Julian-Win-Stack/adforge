@@ -1,6 +1,7 @@
 """Text scenes go straight from the plan to the ad's words page and join."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_django import Settings
@@ -8,7 +9,8 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from gateway.fake import FakeModel
+from gateway.fake import FakeModel, turn
+from gateway.types import BlockedBySafetyFilter
 from jobs import assembly, words_page
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import END_CARD_SECONDS
@@ -26,7 +28,8 @@ from .conftest import (
 )
 from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip
-from .test_one_agent_film import film
+from .test_one_agent_film import film, product_plan
+from .test_one_agent_scene_pictures import draw
 from .test_producer_assemble import ads_shown
 from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
 
@@ -43,6 +46,107 @@ TEXT_SCENE = {
     "shows": "Only a line of text, shown on a plain background.",
     "saved_person_in_shot": False,
 }
+TEXT_REQUEST = "Add a screen with just the words 'Ready to go'."
+
+
+def write_an_owner_text_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, link: str, arguments: dict[str, Any]
+) -> None:
+    scenes = [
+        scene | {"owner_text_only_quote": TEXT_REQUEST} if scene["on_screen"] == "text" else scene
+        for scene in arguments["scenes"]
+    ]
+    write_through_chat(
+        producer, fake_model, link, arguments | {"scenes": scenes}, owner_request=TEXT_REQUEST
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner_request", "quote"),
+    [
+        ("", None),
+        ("Make the opening shorter.", "Make the opening shorter."),
+        ("The product page has no video.", "The product page has no video."),
+        ("I already tried a text-only scene.", "I already tried a text-only scene."),
+        (
+            "Replace the text-only screen with footage.",
+            "Replace the text-only screen with footage.",
+        ),
+        ("Don't add a text-only scene.", "add a text-only scene."),
+        (
+            "Keep the filmed opening, not a text-only scene.",
+            "Keep the filmed opening, not a text-only scene.",
+        ),
+    ],
+    ids=[
+        "no-quote",
+        "unrelated",
+        "no-video-description",
+        "text-only-description",
+        "texts-removed",
+        "negated-fragment",
+        "negated-sentence",
+    ],
+)
+def test_new_text_cuts_need_the_owners_request(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    owner_request: str,
+    quote: str | None,
+) -> None:
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        plan(scenes=[TEXT_SCENE | {"owner_text_only_quote": quote}], person=None, voice=None),
+        owner_request=owner_request,
+    )
+
+    [written] = results_of("write_plan")
+    assert written.startswith("Refused:")
+    assert "over a filmed shot" in written and "on the end card" in written
+    assert "guarantee" in written and "returns" in written and "warranty" in written
+    assert not Job.objects.get().scenes.exists()
+
+
+def test_the_producer_cannot_add_text_or_replace_failed_footage_without_an_owner_request(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the opening shot.", draw(), "The picture is underway.")
+    producer.steps.run_held()
+    fake_model.respond("make_clip", BlockedBySafetyFilter("The service refused the shot."))
+    producer.told("Try filming the opening.", film(), "The clip is underway.")
+    producer.steps.run_held()
+    text = free_scene_from(TEXT_SCENE)
+    producer.told(
+        "Let me know what happened.",
+        (
+            "give_up",
+            {"scene": 1, "reason": "The service refused the shot.", "alternative": "Replan it."},
+        ),
+        ("add_scene", {"at": 3, "owner_asked": True, "scene_plan": text}),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "owner_asked": True,
+                "scene_plan": text | {"owner_text_only_quote": "Please use a text-only scene."},
+            },
+        ),
+        "I'll suggest a new shot.",
+    )
+
+    assert "ended without a new clip" in results_of("give_up")[-1]
+    for tool in ("add_scene", "edit_scene"):
+        [answer] = results_of(tool)
+        assert answer.startswith("Refused:")
+        assert "over a filmed shot" in answer and "on the end card" in answer
+    job = Job.objects.get()
+    assert job.scenes.count() == 2 and not job.scenes.filter(kind=Scene.Kind.TEXT).exists()
 
 
 @pytest.mark.real_words_page
@@ -60,7 +164,7 @@ def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
         "seconds": 3.0,
         "shows": "Animated text over a full-screen shop photo of the product.",
     }
-    write_through_chat(
+    write_an_owner_text_plan(
         producer, fake_model, product_page_url, plan(scenes=[opening], person=None, voice=None)
     )
     page = """
@@ -104,7 +208,7 @@ def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
 def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(
+    write_an_owner_text_plan(
         producer,
         fake_model,
         product_page_url,
@@ -155,7 +259,7 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
 def test_a_text_cut_checks_a_fallback_card_without_checking_its_direction(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(
+    write_an_owner_text_plan(
         producer, fake_model, product_page_url, plan(scenes=[TEXT_SCENE], person=None, voice=None)
     )
     job = Job.objects.get()
@@ -206,7 +310,7 @@ def test_a_text_cut_checks_a_fallback_card_without_checking_its_direction(
 def test_the_plan_explains_why_a_text_cut_cannot_have_a_voice_over(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(
+    write_an_owner_text_plan(
         producer,
         fake_model,
         product_page_url,
@@ -224,7 +328,7 @@ def test_the_plan_explains_why_a_text_cut_cannot_have_a_voice_over(
 def test_the_plan_refuses_text_shorter_than_one_video_frame(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(
+    write_an_owner_text_plan(
         producer,
         fake_model,
         product_page_url,
@@ -238,7 +342,13 @@ def test_the_plan_refuses_text_shorter_than_one_video_frame(
         "Use one full frame for the text.",
         (
             "write_plan",
-            free_plan_from(plan(scenes=[{**TEXT_SCENE, "seconds": 0.04}], person=None, voice=None)),
+            free_plan_from(
+                plan(
+                    scenes=[{**TEXT_SCENE, "seconds": 0.04, "owner_text_only_quote": TEXT_REQUEST}],
+                    person=None,
+                    voice=None,
+                )
+            ),
         ),
         "I saved the cut.",
     )
@@ -253,9 +363,17 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0]]))
     job = Job.objects.get()
     paid = paid_for()
+    request = "No video for the second scene, please."
     producer.told(
-        "Add a short text cut after the opener.",
-        ("add_scene", {"ad": job.number, "at": 2, "scene_plan": free_scene_from(TEXT_SCENE)}),
+        request,
+        (
+            "add_scene",
+            {
+                "ad": job.number,
+                "at": 2,
+                "scene_plan": free_scene_from(TEXT_SCENE) | {"owner_text_only_quote": request},
+            },
+        ),
         "I added the cut.",
     )
     cut = job.scenes.get(number=2)
@@ -296,7 +414,7 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
 def test_an_approved_voice_change_only_refilms_footage_and_leaves_the_text_ready(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
-    write_through_chat(
+    write_an_owner_text_plan(
         producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0], TEXT_SCENE])
     )
     job = Job.objects.get()
@@ -340,7 +458,7 @@ def test_a_part_correction_reaches_the_other_shot_and_leaves_the_text_ready(
         ],
         person=None,
     )
-    write_through_chat(producer, fake_model, product_page_url, written)
+    write_an_owner_text_plan(producer, fake_model, product_page_url, written)
     shot, text, sibling = Job.objects.get().scenes.order_by("number")
     shot.fact_checked = True
     shot.owner_part = {"what": "the lid", "source": "owner's words", "looks": "A wooden lid."}
@@ -421,12 +539,19 @@ def test_a_real_ad_joins_two_clips_around_the_text_cut_and_rejoins_changed_words
         producer,
         fake_model,
         product_page_url,
-        plan(scenes=[MIXED_SCENES[0], TEXT_SCENE, {**MIXED_SCENES[2], "seconds": 0.64}]),
+        plan(scenes=[MIXED_SCENES[0], {**MIXED_SCENES[2], "seconds": 0.64}]),
     )
-    [written] = results_of("write_plan")
-    assert written.startswith("Saved 3 scenes with a total scene length of 7.28 seconds.")
     job = Job.objects.get()
-    first, text, third = job.scenes.all()
+    first, third = job.scenes.all()
+    third.number = 3
+    third.save(update_fields=["number"])
+    text = job.scenes.create(
+        **TEXT_SCENE,
+        number=2,
+        kind=Scene.Kind.TEXT,
+        status=Scene.Status.FINISHED,
+        fact_checked=True,
+    )
     _finished_clip(first, clip(tmp_path, "first", seconds=1.5), 1.5, last_word=0.84)
     _finished_clip(third, clip(tmp_path, "third", seconds=0.64, colour="blue"), 0.64, last_word=0.8)
     job.produced.create(
@@ -449,12 +574,17 @@ def test_a_real_ad_joins_two_clips_around_the_text_cut_and_rejoins_changed_words
         "Show me the first draft, then change the words in its middle.",
         ("write_words_page", {"html": page("Meet the mug", "lime"), "end_card_seconds": 2}),
         ("assemble_ad", {}),
+        (
+            "edit_scene",
+            {"scene": 2, "scene_plan": free_scene_from(TEXT_SCENE), "overlay": "Make it yours"},
+        ),
         ("write_words_page", {"html": page("Make it yours", "magenta"), "end_card_seconds": 2}),
         ("assemble_ad", {}),
         "Here are the two edits.",
     )
 
     original, revised = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version")
+    assert results_of("edit_scene")[-1].startswith("Changed the plan")
     assert original.cuts == revised.cuts
     middle = revised.cuts[1]
     assert middle["clip"] is None and not middle["sounded"]

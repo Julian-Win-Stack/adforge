@@ -47,9 +47,14 @@ MODEL_PICK = {
 
 
 def _write(
-    producer: ScriptedProducer, fake_model: FakeModel, link: str, arguments: dict[str, Any]
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    link: str,
+    arguments: dict[str, Any],
+    *,
+    owner_request: str = "",
 ) -> None:
-    write_through_chat(producer, fake_model, link, arguments)
+    write_through_chat(producer, fake_model, link, arguments, owner_request=owner_request)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
@@ -217,13 +222,17 @@ def test_a_whole_shop_model_is_refused_in_other_free_plan_slots(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, slot: str
 ) -> None:
     scene = MIXED_SCENES[2] | {"shows": SHOP_MODEL, "start_photo": None}
+    request = ""
     if slot == "real-photo":
         scene["start_photo"] = 2
     elif slot == "cast":
         scene["saved_person_in_shot"] = True
     elif slot == "text":
-        scene.update(on_screen="text", shows="Mug care instructions on screen.")
-    _write(producer, fake_model, product_page_url, plan(scenes=[scene]))
+        request = "Use a text-only screen for the care instructions."
+        scene.update(
+            on_screen="text", shows="Care instructions on screen.", owner_text_only_quote=request
+        )
+    _write(producer, fake_model, product_page_url, plan(scenes=[scene]), owner_request=request)
     if slot != "product-alone":
         _shop_model_page(fake_model)
 

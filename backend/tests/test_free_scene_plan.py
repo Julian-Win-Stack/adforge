@@ -61,7 +61,8 @@ def free_from_checked(scene: Mapping[str, Any]) -> dict[str, Any]:
 def test_scene_choices_are_derived_from_the_free_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    text = free_scene(text_only=True, seconds=2)
+    request = "Include two text-only scenes."
+    text = free_scene(text_only=True, seconds=2, owner_text_only_quote=request)
     wearing = free_scene(
         shows="The person wears the product and speaks.",
         line="I reach for it first thing.",
@@ -73,6 +74,7 @@ def test_scene_choices_are_derived_from_the_free_plan(
         fake_model,
         product_page_url,
         free_plan(text, wearing, text, photo, person={"looks": "Dark curls", "gender": "woman"}),
+        owner_request=request,
     )
 
     [saved] = results_of("write_plan")
@@ -270,7 +272,13 @@ def test_scene_edits_return_advice_and_keep_the_changes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     shot = free_scene()
-    text = free_scene(text_only=True, seconds=2, line="Say this in a text-only scene.")
+    request = "Add a text-only scene and move it to the start."
+    text = free_scene(
+        text_only=True,
+        seconds=2,
+        line="Say this in a text-only scene.",
+        owner_text_only_quote=request,
+    )
     write_through_chat(
         producer,
         fake_model,
@@ -278,7 +286,7 @@ def test_scene_edits_return_advice_and_keep_the_changes(
         free_plan(shot, voice="A calm voice", target_seconds=2),
     )
     producer.told(
-        "Add a scene and move it to the start.",
+        request,
         ("add_scene", {"at": 2, "scene_plan": text}),
         ("reorder_scenes", {"order": [2, 1]}),
         ("edit_scene", {"scene": 2, "scene_plan": shot | {"shows": "A hand enters at the edge."}}),
